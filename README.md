@@ -1,6 +1,6 @@
 <img src="assets/icon.svg" width="64" height="64" alt="">
 
-# factorio
+# factorio-with-claude
 
 人間と Claude が一緒に Factorio を遊び、その様子を YouTube Live で配信するためのプロジェクトです。
 
