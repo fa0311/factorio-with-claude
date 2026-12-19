@@ -835,7 +835,8 @@ def main():
         text = json.dumps(order, ensure_ascii=False)
         print("\n" + text)
         if "--write" in flags:
-            QUEUE.write_text(text + "\n", encoding="utf-8")
+            from .paths import write_atomic
+            write_atomic(QUEUE, text + "\n")
             print(f"written to {QUEUE}")
     elif cmd == "sim":
         minutes = 60

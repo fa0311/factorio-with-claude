@@ -46,7 +46,8 @@ SPAWN = (5, -16)       # where builders appear (build.SPAWN)
 HALF = 0.25            # half the width a worker is taken to have (the game: 0.2)
 REACH = 7.5            # build.REACH: a builder places from this far
 CLEAR = 2              # nodes (1 tile) of free ground around a standing spot (build.CLEARANCE)
-WALKWAY = 2.0          # trees and rocks this close to our buildings are in the way
+WALKWAY = 2.0          # trees this close to our buildings are in the way
+ROCKS = 6.0            # rocks and wreckage this close (they are wide, and workers snag on their corners)
 NO_COLLIDE_TYPES = {"transport-belt", "corpse", "resource", "item-entity", "straight-rail", "curved-rail-a",
                     "curved-rail-b", "half-diagonal-rail", "rail-ramp", "fish", "character"}
 DEFENCES = {"gun-turret", "laser-turret", "flamethrower-turret", "stone-wall", "radar", "gate"}
@@ -522,8 +523,8 @@ def orphans(files=None):
             o["verdict"], o["why"] = "keep", chests[key] + f", holds {o['items']} items"
         elif o["name"] in DEFENCES:
             o["verdict"], o["why"] = "keep", "defence in no plan (bin/perimeter decides)"
-        elif not o["minable"]:
-            o["verdict"], o["why"] = "keep", "cannot be mined"
+        elif not o["minable"] or o["name"].startswith("crash-site"):
+            o["verdict"], o["why"] = "keep", "the crashed ship (landmark)"
         elif o["type"] == "electric-pole":
             if o["fed"]:
                 o["verdict"], o["why"] = "keep", f"powers {o['fed']} machines"
@@ -533,7 +534,7 @@ def orphans(files=None):
                 o["why"] = f"loose pole: powers nothing, {o['wires'] or 0} wire"
         elif owned_links:
             q = owned_links[0]
-            o["verdict"], o["why"] = "keep", f"connected to {q[0]} at ({q[1]:g},{q[2]:g})"
+            o["verdict"], o["why"] = "keep", f"connected to {q[0]} at ({q[1]:g},{q[2]:g}), status {o['status']}"
         elif o["status"] == "working":
             o["verdict"], o["why"] = "keep", "working"
         o["human"] = bool(human)
@@ -560,25 +561,31 @@ def orphans(files=None):
 
 # --- trees and rocks in the walkways, litter, remnants --------------------------------------
 
-def walkway_wild(files=None):
-    """Trees and rocks within WALKWAY tiles of something of ours that stands: [(name, x, y)]."""
+def walkway_wild(files=None, wrecks=False):
+    """Trees within WALKWAY tiles and rocks within ROCKS tiles of something of ours that
+    stands: [(name, x, y)]. With `wrecks`: the crash-site wreckage (neutral) that close
+    instead: workers snag on it in the iron field (the ship itself is ours and stays)."""
     con = db()
     ours = con.execute("select x1, y1, x2, y2 from entity where force = 'player' and type != 'character' "
                        "and x > -150").fetchall()
+    far = max(WALKWAY, ROCKS)
     cells = {}
     for b in ours:
-        for cx in range(math.floor((b[0] - WALKWAY) / 8), math.floor((b[2] + WALKWAY) / 8) + 1):
-            for cy in range(math.floor((b[1] - WALKWAY) / 8), math.floor((b[3] + WALKWAY) / 8) + 1):
+        for cx in range(math.floor((b[0] - far) / 8), math.floor((b[2] + far) / 8) + 1):
+            for cy in range(math.floor((b[1] - far) / 8), math.floor((b[3] + far) / 8) + 1):
                 cells.setdefault((cx, cy), []).append(b)
     out = []
-    for name, x, y, x1, y1, x2, y2 in con.execute(
-            "select name, x, y, x1, y1, x2, y2 from entity where type in ('tree', 'simple-entity') and force != 'player'"):
-        if name.startswith("crash-site"):
+    for name, kind, x, y, x1, y1, x2, y2 in con.execute(
+            "select name, type, x, y, x1, y1, x2, y2 from entity where force != 'player' and "
+            "(type in ('tree', 'simple-entity') or name like 'crash-site%')"):
+        wreck = name.startswith("crash-site")
+        if wreck != wrecks:
             continue
+        limit = WALKWAY if kind == "tree" else ROCKS
         for b in cells.get((math.floor(x / 8), math.floor(y / 8)), ()):
             dx = max(b[0] - x2, 0, x1 - b[2])
             dy = max(b[1] - y2, 0, y1 - b[3])
-            if math.hypot(dx, dy) <= WALKWAY:
+            if math.hypot(dx, dy) <= limit:
                 out.append((name, x, y))
                 break
     con.close()
@@ -651,7 +658,14 @@ def survey(verbose=True):
     wild = walkway_wild(files)
     report["wild"] = wild
     kinds = Counter("rock" if "rock" in n else "tree" for n, _, _ in wild)
-    say(f"== trees and rocks within {WALKWAY:g} tiles of our buildings: {kinds['tree']} trees, {kinds['rock']} rocks")
+    say(f"== in the walkways: {kinds['tree']} trees within {WALKWAY:g} tiles of our buildings, "
+        f"{kinds['rock']} rocks within {ROCKS:g}")
+    wrecks = walkway_wild(files, wrecks=True)
+    report["wrecks"] = wrecks
+    say(f"== crash-site wreckage within {ROCKS:g} tiles of our buildings: {len(wrecks)} (workers snag on it; "
+        "kept until crew.lua can clear it: docs/tidy.md)")
+    for n, x, y in wrecks:
+        say(f"  {n} at ({x:g},{y:g})")
 
     walk = Walk(files=files)
     pockets = built_pockets(walk)
