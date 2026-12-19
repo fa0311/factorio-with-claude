@@ -513,6 +513,13 @@ def foreman(status, state):
     order = [n for n in alloc.get("urgent") or [] if n in planned]
     order += sorted((n for n in planned if n not in order), key=lambda n: -weights.get(n, 0))
     order = [n for n in order if n not in active and skip.get(n, 0) <= now]
+    # The survey time runs out within one big plan or two: the next pass goes on from the plan
+    # where it stopped, so a plan at the head that is surveyed and not sent (robots-fab, one
+    # entity short, 2026-12-20) cannot hold every plan behind it unseen.
+    resume = state.pop("survey_resume", None)
+    if resume in order:
+        k = order.index(resume)
+        order = order[k:] + order[:k]
     # The scheduler's per-plan material shares are not used as caps: split over 50 plans
     # they left every plan short of a worthwhile round and nothing was built (23:03-23:15,
     # 1,600 iron and 8,000 copper in the depots). Plans draw in weight order instead, each
@@ -536,6 +543,7 @@ def foreman(status, state):
                 continue
             if time.time() > deadline:
                 why[name] = "survey time over"
+                state["survey_resume"] = name
                 break   # the next pass goes on: what was looked at is remembered (stands, starved, active)
             floor = None if name.startswith(EXEMPT) else depot_floor()
             state["surveys"] += 1
