@@ -8,13 +8,22 @@ into a branch belt that ends in a block of depot chests. When those chests are f
 branch backs up and the splitter passes everything on to the rows: the depots fill only
 while they are below what the builders need, then science gets the whole lane again.
 
-The user's order (2026-12-19 23:00): growing the factory comes before research. Default
-share 1/2. Sizes follow the factory, never fixed counts: the chests hold the hour's need of
+The user's order (2026-12-19 23:00): growing the factory comes before research; share 1/2.
+The user's order (2026-12-20 00:40): science gets its iron first. The bus iron lane is the
+science lane: lane 8 is all the rows have (home ore runs out), and a half splitter upstream of
+every row plus steel-1's half left the rows a quarter (5 packs/min, 1 of 42 labs). A walking
+builder cannot set a splitter's output priority, so the iron tap is CLOSED by default
+(share 0): its branch belt is turned to face the lane and side-loads the split half straight
+back onto it. The builders' iron comes from the outposts' depots and the rows' tail chests
+(depot="tail" in agent/base.py), which get only what every row leaves: self-limiting. Once the
+builder sets `priority` on splitters (patch in the 2026-12-20 report), `--share 1/2` with
+priority to the lane gives the same order with the chests as overflow. Sizes follow the factory, never fixed counts: the chests hold the hour's need of
 the plans the builders work on next (agent/schedule.py, the same need `bin/schedule`
 reports), the inserters take the most the branch can carry (share x belt rate), and the
 plan never shrinks below what already stands.
 
-  bin/supply                 write plans/builder-iron.json and plans/builder-copper.json
+  bin/supply                 write plans/builder-iron.json (closed) and plans/builder-copper.json
+  bin/supply --share 1/2     open the iron tap again (half the science lane to the depots)
   bin/supply --dry           print the layout and the numbers only
   bin/supply --share 3/4     a second lane splitter upstream (1/2 + 1/4 of the lane)
   bin/supply depots          the config/depots.json lines of the taps (to add by hand)
@@ -42,7 +51,8 @@ CHEST_SLOTS = 32          # game: iron-chest inventory size
 PLATE_STACK = 100         # game: stack size of iron, copper and steel plates
 BELT_PER_MIN = 900        # game: transport-belt 15 items/s (both sides)
 FAST_SWINGS = 144         # game: fast-inserter rotation 0.04 a tick -> 144 swings a minute, hand 1 (no stack bonus)
-SHARES = ("1/2", "3/4")   # what the ground at the bus head can lay (docs/supply.md: why 1/4 cannot)
+SHARES = ("0", "1/2", "3/4")   # 0: closed; the rest is what the ground at the bus head can lay (docs/supply.md: why 1/4 cannot)
+IRON_SHARE = "0"          # science first (2026-12-20): the iron tap is closed unless asked for
 
 # The taps. Tiles are top-left (Plan.add); the bus lanes are x = 8 iron, 11 copper, 14 the
 # last lane of the group; rows of the factory branch off from y = -39 (iron) / -51 (copper),
@@ -108,6 +118,8 @@ def sizes(item, need, share, standing=0):
     branch = float(Fraction(share)) * BELT_PER_MIN
     take = math.ceil(branch / FAST_SWINGS)
     hold = math.ceil(need / chest_holds()) if need else 0
+    if branch == 0:   # closed: keep what stands, add nothing
+        return {"branch_per_min": 0, "chests": standing, "for_intake": 0, "for_need": hold}
     return {"branch_per_min": round(branch), "chests": max(take, hold, standing), "for_intake": take, "for_need": hold}
 
 
@@ -132,7 +144,8 @@ def layout(item, want, share="1/2", world=None):
     lx, sy, ex = t["lane"], t["split"], t["exit"]
     # the splitter stands over the lane belt (the build swaps the belt piece for it)
     p.add("splitter", lx, sy, dir="north", replace=True)
-    p.add("transport-belt", lx + 1, sy - 1, dir="east")
+    # closed: the branch's first piece faces the lane, so the split half side-loads back onto it
+    p.add("transport-belt", lx + 1, sy - 1, dir="west" if share == "0" else "east")
     p.add("underground-belt", lx + 2, sy - 1, dir="east", ug="input")
     p.add("underground-belt", ex, sy - 1, dir="east", ug="output")
     if share == "3/4":
@@ -145,7 +158,7 @@ def layout(item, want, share="1/2", world=None):
             p.add("underground-belt", lx + 2, s2 - 1, dir="east", ug="input")
             # comes up beside the branch's way down and side-loads onto it
             p.add("underground-belt", ex, s2 - 1, dir="east", ug="output")
-    elif share != "1/2":
+    elif share not in ("0", "1/2"):
         p.problems.append(f"share {share}: only {', '.join(SHARES)} fit the bus head")
     for x, y, d in t["path"]:
         p.add("transport-belt", x, y, dir=d)
@@ -187,6 +200,12 @@ def describe(item, p, sz, share, need):
     t = TAPS[item]
     got = len(p.depots)
     lane = {"iron-plate": "iron", "copper-plate": "copper"}[item]
+    if share == "0":
+        return (f"Builders' {lane} tap, CLOSED (science first, 2026-12-20): the splitter on the bus {lane} lane x={t['lane']} "
+                f"at y={t['split'] + 0.5} stays, but the branch's first belt faces the lane and side-loads the split half back "
+                f"onto it, so the whole lane runs on to the rows. The {got} chests at x {t['x'][0]}..{t['x'][1]}, y {t['row'] + 0.5} "
+                f"keep what they hold for the builders. Builders' iron: outpost depots and the rows' tail chests. "
+                f"`bin/supply --share 1/2` opens it. agent/supply.py")
     return (f"Builders' {lane} tap: a splitter on the bus {lane} lane x={t['lane']} at y={t['split'] + 0.5} (upstream of every row) "
             f"sends {share} of the lane (at most {sz['branch_per_min']}/min) under the bus to {got} iron chests at "
             f"x {t['x'][0]}..{t['x'][1]}, y {t['row'] + 0.5} filled by fast inserters ({got * FAST_SWINGS}/min). "
@@ -194,7 +213,7 @@ def describe(item, p, sz, share, need):
             f"the branch backs up and the whole lane runs on to the rows. agent/supply.py")
 
 
-def build(share="1/2", dry=False, out=print):
+def build(share=IRON_SHARE, dry=False, out=print):
     from .world import World
     need, _ = hour_need()
     world = World()
@@ -208,8 +227,8 @@ def build(share="1/2", dry=False, out=print):
         tap_share = share if item == "iron-plate" else "1/2"
         p = layout(item, sz["chests"], tap_share, world)
         p.description = describe(item, p, sz, tap_share, need.get(item, 0))
-        info = {"kind": "tap", "item": item, "share": tap_share, "at": [t["lane"] + 1, t["split"] + 0.5],
-                "depot_intake": min(sz["branch_per_min"], len(p.depots) * FAST_SWINGS),
+        info = {"kind": "tap" if tap_share != "0" else "tap-closed", "item": item, "share": tap_share, "at": [t["lane"] + 1, t["split"] + 0.5],
+                "depot_intake": 0 if tap_share == "0" else min(sz["branch_per_min"], len(p.depots) * FAST_SWINGS),
                 "chests": len(p.depots), "holds": len(p.depots) * chest_holds(), "need_hour": need.get(item, 0),
                 "chests_for_need": sz["for_need"], "chests_for_intake": sz["for_intake"],
                 # the scheduler credits the tap with min(intake, what these plans make) (schedule.builder_supply)
@@ -329,7 +348,7 @@ def status(watch=0, out=print):
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     words = [a for a in argv if not a.startswith("--")]
-    share = "1/2"
+    share = IRON_SHARE
     if "--share" in argv:
         share = argv[argv.index("--share") + 1]
         words = [w for w in words if w != share]

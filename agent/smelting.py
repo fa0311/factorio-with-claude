@@ -178,7 +178,101 @@ def steel_2():
     return p
 
 
-STAGES = {"steel-1": steel_1, "brick-1": brick_1, "steel-2": steel_2}
+
+# --- the lane rule (2026-12-20) ----------------------------------------------------------------
+# An inserter drops onto the FAR lane of a belt. A row of furnaces whose output inserters all
+# stand on one side of the plate belt fills one lane only: a yellow lane carries 7.5/s (450/min),
+# a steel furnace on plates makes 0.625/s (37.5/min), so 12 steel or 24 stone furnaces fill it and
+# the rest stand full_output (east-iron-1: 12 of 24 blocked, x-east-plant 18 of 18). Every
+# smelting generator keeps furnaces per output lane <= lane rate / furnace rate: furnaces on both
+# sides of the output belt (one lane each), the second half of a row on the other lane, or a
+# faster belt where it is researched. `lane_overloads(entities)` checks a plan for guards/lint.
+LANE_PER_MIN = {"transport-belt": 450, "fast-transport-belt": 900, "express-transport-belt": 1350}
+FURNACE_SPEED = {"stone-furnace": 1, "steel-furnace": 2, "electric-furnace": 2}
+PLATE_SECONDS = 3.2              # iron-plate and copper-plate; steel is 16 s for 5 plates in
+_UG = {"underground-belt": "transport-belt", "fast-underground-belt": "fast-transport-belt",
+       "express-underground-belt": "express-transport-belt"}
+_STEP = {"north": (0, -1), "south": (0, 1), "east": (1, 0), "west": (-1, 0)}
+_LEFT = {"north": "west", "south": "east", "east": "north", "west": "south"}
+
+
+def furnaces_per_lane(furnace="steel-furnace", belt="transport-belt", seconds=PLATE_SECONDS):
+    """How many furnaces one output lane takes: lane rate / furnace rate."""
+    return int(LANE_PER_MIN[belt] // (60 / seconds * FURNACE_SPEED[furnace]))
+
+
+def lane_overloads(entities, seconds=PLATE_SECONDS):
+    """[(tile, lane, furnaces, per_min, cap)] for every belt lane of a plan that its furnaces'
+    output inserters load beyond what the lane carries. Follows each belt downstream inside the
+    plan (turns keep the lane; undergrounds are passed through) and adds up per (end, lane)."""
+    belts, furn = {}, {}
+    for e in entities:
+        item = e["item"]
+        if item in LANE_PER_MIN or item in _UG:
+            belts[(math.floor(e["x"]), math.floor(e["y"]))] = (e.get("dir", "north"), _UG.get(item, item), e.get("ug"))
+        elif item in FURNACE_SPEED:
+            for dx in (-1, 0):
+                for dy in (-1, 0):
+                    furn[(math.floor(e["x"]) + dx, math.floor(e["y"]) + dy)] = item
+    load = {}
+    for e in entities:
+        if "inserter" not in e["item"] or "drop" not in e:
+            continue
+        ix, iy = math.floor(e["x"]), math.floor(e["y"])
+        dx, dy = _STEP[e["drop"]]
+        reach = 2 if e["item"] == "long-handed-inserter" else 1
+        src, dst = (ix - dx * reach, iy - dy * reach), (ix + dx * reach, iy + dy * reach)
+        if src not in furn or dst not in belts:
+            continue
+        d = belts[dst][0]
+        far = e["drop"]                       # the lane on the far side from the inserter
+        lane = "left" if _LEFT[d] == far else "right"
+        if far not in (_LEFT[d], {"north": "south", "south": "north", "east": "west", "west": "east"}[_LEFT[d]]):
+            continue                          # dropped from behind or ahead: both lanes, skip
+        t, seen = dst, set()
+        while t in belts and t not in seen:   # to the end of the run inside the plan
+            seen.add(t)
+            d, kind, ug = belts[t]
+            sx, sy = _STEP[d]
+            nxt = (t[0] + sx, t[1] + sy)
+            if ug == "input":
+                for k in range(1, 12):
+                    c = (t[0] + sx * k, t[1] + sy * k)
+                    if c in belts and belts[c][2] == "output":
+                        nxt = c
+                        break
+            if nxt not in belts:
+                break
+            nd = belts[nxt][0]
+            if nd != d and belts[nxt][2] is None:
+                bx, by = _STEP[nd]
+                behind = (nxt[0] - bx, nxt[1] - by)
+                if behind in belts and belts[behind][0] == nd:
+                    break                     # a side-load: it fills one lane of a new belt (counted there by its own rows)
+            t = nxt
+        key = (t, lane)
+        rate = 60 / seconds * FURNACE_SPEED[furn[src]]
+        n, r, cap = load.get(key, (0, 0.0, LANE_PER_MIN[belts[dst][1]]))
+        load[key] = (n + 1, r + rate, min(cap, LANE_PER_MIN[belts[dst][1]]))
+    return [(k[0], k[1], n, round(r), cap) for k, (n, r, cap) in sorted(load.items()) if r > cap + 0.5]
+
+ORE_EAST_SPLIT = (107, -19)   # splitter (top-left tile) on rocket-feed's ore belt, x = 108 going south
+ORE_EAST_ROW = -15            # the link runs west on this row (-17 is x-east-trunk's, -14 defense-1-ne's)
+ORE_EAST_TRUNK = -25          # iron-1's ore trunk (x = -25, going north to the furnace line)
+
+
+def iron_ore_east():
+    """East iron ore into the home furnaces: a splitter on rocket-feed's ore belt (bands C and D of the east patch, 450 ore/min, a dead end until rocket-smelt stands) sends its west half along y = -15 to the side of iron-1's ore trunk at (-25,-15). The home patch is running out (16 of the 24 furnaces of the y = -26 line waited for ore, 3 drills exhausted, 2026-12-20); its furnaces have room for 900 ore/min, and their plates are bus lane 8, the science lane. While rocket-smelt is not built the whole belt comes here; after, the splitter shares it half and half."""
+    p = Plan("iron-ore-east", iron_ore_east.__doc__)
+    sx, sy = ORE_EAST_SPLIT
+    p.add("splitter", sx, sy, dir="south", replace=True)
+    p.belt([(sx, sy + 1), (sx, ORE_EAST_ROW - 1)])
+    p.route((sx, ORE_EAST_ROW), (ORE_EAST_TRUNK + 1, ORE_EAST_ROW), last="west", straight=True)
+    p.depots = []
+    return p
+
+
+STAGES = {"steel-1": steel_1, "brick-1": brick_1, "steel-2": steel_2, "iron-ore-east": iron_ore_east}
 
 
 def depots():
@@ -200,6 +294,19 @@ def main():
         for name, fn in STAGES.items():
             print(f"{name:9} {fn.__doc__}")
         return
+    if args[0] == "lanes":
+        # bin/smelting lanes [PLAN...]: furnace output lanes loaded beyond what they carry
+        bad = 0
+        for path in ([PLANS / f"{a}.json" for a in args[1:]] or sorted(PLANS.glob("*.json"))):
+            try:
+                ents = json.loads(path.read_text(encoding="utf-8"))["entities"]
+            except (OSError, ValueError, KeyError):
+                continue
+            for tile, lane, n, rate, cap in lane_overloads(ents):
+                bad += 1
+                print(f"{path.stem}: {n} furnaces put {rate}/min on the {lane} lane of the belt ending at {tile}; "
+                      f"the lane carries {cap}/min")
+        sys.exit(1 if bad else 0)
     if args[0] == "check":
         sys.exit(1 if oil.check(list(STAGES)) else 0)
     if args[0] == "needs":

@@ -226,7 +226,7 @@
     "factory"
    ],
    "gives": {},
-   "note": "splitter tap: 1/2 of the bus iron lane x=8 at (9,-36.5) to 18 depot chests; full chests back the branch up and the lane runs on (agent/supply.py)"
+   "note": "tap CLOSED (science first): branch turned back onto lane 8; builders' iron from outpost depots and tail chests (agent/supply.py)"
   },
   "radar-2-ssw": {
    "class": "defence",
@@ -1577,6 +1577,17 @@
    ],
    "gives": {},
    "note": "plastic and advanced-circuit depots for roboports, fab network storage chests; bin/robots depot"
+  },
+  "iron-ore-east": {
+   "class": "supply",
+   "needs": [
+    "rocket-feed",
+    "iron-1"
+   ],
+   "gives": {
+    "iron-plate": 450
+   },
+   "note": "east ore (rocket-feed bands C/D) split into iron-1's ore trunk at (-25,-15) (agent/smelting.py)"
   }
  }
 }

@@ -151,6 +151,9 @@ for i, ent in ipairs(p.entities) do
       if ent.dir and here.direction ~= dir and (here.type == "transport-belt" or here.type == "splitter") then
         r.rotate = true
       end
+      if ent.priority and here.type == "splitter" and here.splitter_output_priority ~= ent.priority then
+        r.rotate = true   -- set right like a turn: the rotate command carries the priority
+      end
       if ent.recipe and here.type == "assembling-machine" then
         local now = here.get_recipe()
         if not now or now.name ~= ent.recipe then r.recipe = true end
@@ -468,13 +471,15 @@ def orders(plan, info, kit, todo, spots):
         if ent.get("_adjust"):
             cmd = {"type": "rotate", "x": ent["x"], "y": ent["y"]}
             if info["entities"][i].get("rotate"):
-                cmd["dir"] = ent["dir"]
+                cmd["dir"] = ent.get("dir", "north")
+                if ent.get("priority"):
+                    cmd["priority"] = ent["priority"]
             if info["entities"][i].get("recipe"):
                 cmd["recipe"] = ent["recipe"]
             cmds.append(cmd)
             continue
         cmd = {"type": "place", "item": ent["item"], "x": ent["x"], "y": ent["y"]}
-        for key in ("dir", "recipe", "drop", "ug", "bar"):
+        for key in ("dir", "recipe", "drop", "ug", "bar", "priority"):
             if key in ent:
                 cmd[key] = ent[key]
         if info["entities"][i].get("upgrade"):
