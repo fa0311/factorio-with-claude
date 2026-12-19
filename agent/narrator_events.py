@@ -134,7 +134,7 @@ def waiting(cur):
     if labs and not cur.get("research") and not cur.get("queue"):
         add("research_idle", 0)
     dark = _status(cur, "no_power")
-    if dark:
+    if dark >= 3:  # one pole short somewhere is not worth a line
         add("no_power", dark, machines=dark)
     assemblers = _total(cur, "assembling-machine")
     short = _status(cur, "item_ingredient_shortage", "assembling-machine")

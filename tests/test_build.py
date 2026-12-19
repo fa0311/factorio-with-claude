@@ -159,5 +159,64 @@ class OrdersTest(unittest.TestCase):
         self.assertEqual(sorted(build.tour((0, 0), stops[:4], (50, 0))), sorted(stops[:4]))
 
 
+class DepotsTest(unittest.TestCase):
+    """config/depots.json is read again when it changes, in place (assault imported the list)."""
+
+    def setUp(self):
+        import json, tempfile
+        from pathlib import Path
+        self.dir = Path(tempfile.mkdtemp(prefix="factorio-depots-"))
+        self.file = self.dir / "depots.json"
+        self.file.write_text(json.dumps(DEPOTS[:1]))
+        self.own = list(DEPOTS[:1])
+        self.patches = [mock.patch.object(build, "DEPOTS_FILE", self.file),
+                        mock.patch.object(build, "DEPOTS", self.own),
+                        mock.patch.object(build, "_DEPOTS_LIST", self.own),
+                        mock.patch.object(build, "_depots_stamp", self.file.stat().st_mtime)]
+        for p in self.patches:
+            p.start()
+
+    def tearDown(self):
+        for p in reversed(self.patches):
+            p.stop()
+        import shutil
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def touch(self, text):
+        import os
+        self.file.write_text(text)
+        st = self.file.stat()
+        os.utime(self.file, (st.st_atime, st.st_mtime + 5))
+
+    def test_a_changed_file_is_read_again_in_place(self):
+        import json
+        self.touch(json.dumps(DEPOTS))
+        self.assertIs(build.refresh_depots(), self.own)
+        self.assertEqual(self.own, DEPOTS)
+
+    def test_a_half_written_file_keeps_the_old_list(self):
+        self.touch("[{")
+        build.refresh_depots()
+        self.assertEqual(self.own, DEPOTS[:1])
+
+    def test_survey_reloads_before_sending_the_chests(self):
+        import json
+        self.touch(json.dumps(DEPOTS))
+        sent = []
+        with mock.patch.object(build, "lua_json", lambda code: sent.append(code) or {}):
+            build.survey({"entities": []})
+        self.assertIn("40.5", sent[0])
+
+
+class SurveyLuaTest(unittest.TestCase):
+    def test_obstacles_only_around_entities_still_to_build(self):
+        sent = []
+        with mock.patch.object(build, "lua_json", lambda code: sent.append(code) or {}):
+            build.survey({"entities": []})
+        code = sent[0]
+        grow = code.index("x1, y1 = math.min(x1, ent.x)")
+        self.assertIn("if not r.exists or r.rotate or r.recipe then", code[grow - 200:grow])
+
+
 if __name__ == "__main__":
     unittest.main()

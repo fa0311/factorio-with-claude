@@ -490,7 +490,8 @@ def oil_refinery_2():
     p.connect(((HCRACK2 - 1, CY - 2), "east"),
               p.network_goals("water", foreign="only", near=(HCRACK2, CY - 2), limit=60), "water", margin=15)
     p.connect(((wports[0][0] - 1, CRUDE_ROW + 2), "east"),
-              p.network_goals("water", near=(HCRACK2, CY - 2), limit=80), "water", margin=30)
+              p.network_goals("water", foreign="only", box=(oil.REFINERIES[0], CRUDE_ROW, REFS2[0], CRUDE_ROW + 10)),
+              "water", margin=20)
     # Phase 4: buffer tanks at the east ends of the crude and gas headers.
     p.phase = 4
     connect_tank(p, "crude-oil", crude_ports[-1][0] + 3, CRUDE_ROW - 1)
@@ -631,7 +632,14 @@ def check_files(paths, skip=(), verbose=True):
         proto = PROTOS.entity(e["item"])
         if proto and proto["type"] == "electric-pole":
             anchors.append((e["x"], e["y"], proto["wire"]))
-    problems += oil.check_fluids(ents, own)[0]
+    # Pipe problems (pairs) are reported for every plan given; keep those on our tiles.
+    ours = {t for _, e in mine for t in footprint(e)}
+    for q in oil.check_fluids(ents, own)[0]:
+        import re
+        m = re.search(r"at \((-?\d+), (-?\d+)\)", q)
+        if ("dives into" in q or "no partner" in q) and m and (int(m.group(1)), int(m.group(2))) not in ours:
+            continue
+        problems.append(q)
     problems += oil.check_power(ents, own, anchors)
     problems += check_segments(names, skip)
     if verbose:
@@ -664,8 +672,14 @@ def segments(names, skip=()):
 
 
 def check_segments(names, skip=()):
-    return [f"fluid segment {w} x {h} over {EXTENT_LIMIT} (game limit 320): {box}"
-            for w, h, box in segments(names, skip) if max(w, h) > EXTENT_LIMIT]
+    """Segments over the game's limit are problems; over EXTENT_LIMIT, a warning (printed)."""
+    out = []
+    for w, h, box in segments(names, skip):
+        if max(w, h) > 320:
+            out.append(f"fluid segment {w} x {h} over the game limit 320: {box}")
+        elif max(w, h) > EXTENT_LIMIT:
+            print(f"  warning: fluid segment {w} x {h} near the limit 320: {box}")
+    return out
 
 
 def check(names=None):

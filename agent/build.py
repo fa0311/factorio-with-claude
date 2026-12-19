@@ -5,10 +5,12 @@
   bin/build verify PLAN           report which entities of the plan are missing in the game
   bin/build repair [N]            mend damaged entities with repair packs and rebuild what is gone
                                   from the plans that stand, with N workers (default 2; --dry lists only)
-  bin/build sweep                 send a worker to pick up everything lying on the ground
+  bin/build sweep [X1 Y1 X2 Y2]   send a worker to pick up everything lying on the ground around
+                                  our buildings, or in that area (--dry counts only)
   bin/build lumber [N]            send a worker to cut the N nearest trees
-  bin/build scrap X1 Y1 X2 Y2 [N] take down what stands in the area and is in no plan
-                                  (--dry lists only; --keep=name,name spares those; turrets always stay)
+  bin/build scrap X1 Y1 X2 Y2 [N] take down what stands in the area on no plan's spot
+                                  (--dry lists only; --keep=name,name spares those; defences, big poles,
+                                  depot chests and roster chests always stay; --turrets takes gun turrets too)
 
   --partial   build as far as the depot stock reaches instead of refusing (run again later)
   --detach    start the workers and return
@@ -51,6 +53,7 @@ from .paths import ROOT
 DEPOTS_FILE = ROOT / "config" / "depots.json"
 DEPOTS = json.loads(DEPOTS_FILE.read_text())
 _depots_stamp = DEPOTS_FILE.stat().st_mtime
+_DEPOTS_LIST = DEPOTS   # the list refresh_depots keeps current (not a stand-in a test put there)
 
 
 def refresh_depots():
@@ -59,7 +62,7 @@ def refresh_depots():
     global _depots_stamp
     try:
         stamp = DEPOTS_FILE.stat().st_mtime
-        if stamp != _depots_stamp:
+        if stamp != _depots_stamp and DEPOTS is _DEPOTS_LIST:
             DEPOTS[:] = json.loads(DEPOTS_FILE.read_text())
             _depots_stamp = stamp
     except (OSError, ValueError):
@@ -565,63 +568,168 @@ rcon.print(helpers.table_to_json(out))
     return lua_json(code)
 
 
-def sweep():
-    """Send one worker to pick up everything that lies on the ground."""
-    spots = lua_json(r'''
+AREA_MAX = 512  # a scrap or sweep box is never larger than this a side (bounded RCON calls only)
+
+
+def base_boxes(margin=1, cell=32):
+    """The ground our buildings stand on as boxes [x1, y1, x2, y2]: the 32-tile cells of the
+    local map (world.db) that hold something of ours, `margin` cells around them, as runs
+    along x. Sweeps search these and nothing else (never the whole surface)."""
+    from . import world
+    db = world.connect()
+    rows = db.execute("select x, y from entity where force = 'player' and type != 'character'").fetchall()
+    db.close()
+    cells = {(math.floor(x / cell) + i, math.floor(y / cell) + j) for x, y in rows
+             for i in range(-margin, margin + 1) for j in range(-margin, margin + 1)}
+    boxes = []
+    for cy in sorted({c[1] for c in cells}):
+        xs = sorted(cx for cx, y in cells if y == cy)
+        first = prev = xs[0]
+        for cx in xs[1:] + [None]:
+            if cx is None or cx != prev + 1 or (cx - first) * cell >= AREA_MAX:
+                boxes.append([first * cell, cy * cell, (prev + 1) * cell, (cy + 1) * cell])
+                first = cx
+            prev = cx
+    return boxes
+
+
+def litter(boxes):
+    """Items lying on the ground inside the boxes, per 8-tile cell: {(cx, cy): count}."""
+    out = {}
+    for i in range(0, len(boxes), 12):  # a few boxes per call keeps every call short
+        got = lua_json(r"""
 local cells = {}
-for _, e in pairs(game.surfaces[1].find_entities_filtered{type = "item-entity"}) do
-  local k = math.floor(e.position.x / 8) .. "," .. math.floor(e.position.y / 8)
-  cells[k] = (cells[k] or 0) + 1
+for _, b in ipairs(helpers.json_to_table('""" + json.dumps(boxes[i:i + 12]) + r"""')) do
+  for _, e in pairs(game.surfaces[1].find_entities_filtered{type = "item-entity", area = {{b[1], b[2]}, {b[3], b[4]}}}) do
+    local p = e.position
+    if p.x >= b[1] and p.x < b[3] and p.y >= b[2] and p.y < b[4] then
+      local k = math.floor(p.x / 8) .. "," .. math.floor(p.y / 8)
+      cells[k] = (cells[k] or 0) + 1
+    end
+  end
 end
 local out = {}
 for k, n in pairs(cells) do out[#out + 1] = {k, n} end
-rcon.print(helpers.table_to_json(out))''')
+rcon.print(helpers.table_to_json(out))""")
+        for k, n in got or []:
+            cell = tuple(map(int, k.split(",")))
+            out[cell] = out.get(cell, 0) + n
+    return out
+
+
+def sweep(area=None, dry=False):
+    """Send one worker to pick up everything that lies on the ground around our buildings
+    (base_boxes), or inside `area` (x1, y1, x2, y2). Items riding on belts are not on the ground."""
+    if area:
+        x1, y1, x2, y2 = area
+        if x2 - x1 > AREA_MAX or y2 - y1 > AREA_MAX:
+            raise SystemExit(f"sweep: the area is over {AREA_MAX} tiles a side")
+        boxes = [[x1, y1, x2, y2]]
+    else:
+        boxes = base_boxes()
+    spots = litter(boxes)
     if not spots:
         print("nothing on the ground")
-        return
-    cells = sorted(tuple(map(int, k.split(","))) for k, _ in spots)
+        return []
+    cells = sorted(spots)
+    print(f"{sum(spots.values())} items in {len(cells)} places: "
+          + ", ".join(f"{n} near ({cx * 8 + 4},{cy * 8 + 4})" for (cx, cy), n in sorted(spots.items())[:40]))
+    if dry:
+        return []
     cmds = []
-    for cx, cy in cells:
-        x, y = cx * 8 + 4, cy * 8 + 4
-        cmds.append({"type": "walk", "x": x, "y": y, "radius": 3})
-        cmds.append({"type": "pickup", "x": x, "y": y, "radius": 8})
-    print(f"{sum(n for _, n in spots)} items in {len(cells)} places")
+    at = SPAWN
+    rest = [(cx * 8 + 4, cy * 8 + 4) for cx, cy in cells]
+    while rest:  # nearest next: a short walk
+        rest.sort(key=lambda c: math.dist(at, c))
+        at = rest.pop(0)
+        cmds.append({"type": "walk", "x": at[0], "y": at[1], "radius": 3})
+        cmds.append({"type": "pickup", "x": at[0], "y": at[1], "radius": 8})
     return start([(None, None, cmds)], HELPERS)
 
 
-KEEP = {"gun-turret", "radar", "stone-wall"}
+# Never scrapped by area: defences, and what joins or powers things a plan cannot know about.
+KEEP = {"gun-turret", "laser-turret", "flamethrower-turret", "radar", "stone-wall", "rocket-silo",
+        "big-electric-pole", "medium-electric-pole", "substation"}
+HELPERS_OUT = 2  # helpers working at once at most (sweeps, scraps, lumber together)
 
 
-def scrap(x1, y1, x2, y2, workers=2, dry=False, keep=()):
-    """Take down everything of ours in the area that no plan file accounts for, except
-    defences and whatever is named in `keep`."""
-    planned = set()
+def protected():
+    """Positions (in half tiles) that an area scrap never touches: every spot a plan builds
+    on, whatever tier stands there (verify counts a higher tier as standing, so must scrap),
+    every depot chest (config/depots.json: the builders' stock is in them), and every chest or
+    machine a roster job takes from or stores in."""
+    spots = set()
     for path in (ROOT / "plans").glob("*.json"):
-        for e in json.loads(path.read_text(encoding="utf-8"))["entities"]:
-            planned.add((e["item"], round(e["x"] * 2), round(e["y"] * 2)))
-    found = lua_json(f'''
-local out = {{}}
-for _, e in pairs(game.surfaces[1].find_entities_filtered{{area = {{{{{x1}, {y1}}}, {{{x2}, {y2}}}}}, force = "player"}}) do
-  if e.type ~= "character" and e.minable then
-    out[#out + 1] = {{name = e.name, x = e.position.x, y = e.position.y}}
-  end
-end
-rcon.print(helpers.table_to_json(out))''') or []
-    doomed = [e for e in found if (e["name"], round(e["x"] * 2), round(e["y"] * 2)) not in planned
-              and e["name"] not in KEEP and e["name"] not in keep]
-    count = Counter(e["name"] for e in doomed)
-    print(f"scrapping {len(doomed)} of {len(found)} entities: " + ", ".join(f"{n} {name}" for name, n in count.items()))
-    if dry or not doomed:
-        return []
-    doomed.sort(key=lambda e: (round(e["x"] / 6), e["y"]))
+        try:
+            entities = json.loads(path.read_text(encoding="utf-8"))["entities"]
+        except (OSError, ValueError, KeyError):
+            raise SystemExit(f"scrap: cannot read {path.name} (being written?); nothing scrapped, try again")
+        for e in entities:
+            spots.add((round(e["x"] * 2), round(e["y"] * 2)))
+    for d in json.loads((ROOT / "config" / "depots.json").read_text(encoding="utf-8")):
+        spots.add((round(d["chest"][0] * 2), round(d["chest"][1] * 2)))
+    try:
+        roster = json.loads((ROOT / "config" / "roster.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise SystemExit("scrap: cannot read config/roster.json; nothing scrapped, try again")
+    for spec in roster.values():
+        for c in spec.get("job", []):
+            if c.get("type") in ("take", "store", "put") and "x" in c:
+                spots.add((round(c["x"] * 2), round(c["y"] * 2)))
+    return spots
+
+
+def scrap_jobs(doomed, workers=2):
+    """Unbuild commands for the entities [{name, x, y}], split between the workers. A worker
+    mines each one into its inventory with whatever it holds (nothing drops on the ground),
+    picks up anything that did fall, and the director has it hand everything in afterwards."""
+    doomed = sorted(doomed, key=lambda e: (round(e["x"] / 6), e["y"]))
     jobs = []
-    for part in split(doomed, [1] * len(doomed), min(workers, math.ceil(len(doomed) / 5))):
+    for part in split(doomed, [1] * len(doomed), max(1, min(workers, HELPERS_OUT, math.ceil(len(doomed) / 5)))):
         cmds = []
         for e in part:
             cmds.append({"type": "walk", "x": e["x"], "y": e["y"], "radius": 4})
             cmds.append({"type": "unbuild", "x": e["x"], "y": e["y"], "name": e["name"]})
+            cmds.append({"type": "pickup", "x": e["x"], "y": e["y"], "radius": 2})
         jobs.append((part, None, cmds))
-    return start(jobs, HELPERS)
+    return jobs
+
+
+def helpers_free():
+    return HELPERS_OUT - sum(1 for n in crew.status() if n in HELPERS)
+
+
+def scrap(x1, y1, x2, y2, workers=2, dry=False, keep=(), turrets=False, only=None):
+    """Take down everything of ours in the area that stands on no plan's spot, except the
+    KEEP kinds, depot and roster chests (protected) and whatever is named in `keep`.
+    `turrets` lets gun turrets be taken too (the ones a plan no longer lists: take the turret
+    out of its plan file first, or the foreman builds it again). `only` limits the scrap to
+    those exact (name, x, y). The list is always printed; `dry` stops there."""
+    if x2 - x1 > AREA_MAX or y2 - y1 > AREA_MAX:
+        raise SystemExit(f"scrap: the area is over {AREA_MAX} tiles a side")
+    spots = protected()
+    spare = (KEEP - {"gun-turret"} if turrets else KEEP) | set(keep)
+    found = lua_json(f"""
+local out = {{}}
+for _, e in pairs(game.surfaces[1].find_entities_filtered{{area = {{{{{x1}, {y1}}}, {{{x2}, {y2}}}}}, force = "player"}}) do
+  if e.type ~= "character" and e.minable then
+    out[#out + 1] = {{name = e.name, x = e.position.x, y = e.position.y, by = e.last_user and e.last_user.name or ""}}
+  end
+end
+rcon.print(helpers.table_to_json(out))""") or []
+    wanted = None if only is None else {(n, round(x * 2), round(y * 2)) for n, x, y in only}
+    doomed = [e for e in found if (round(e["x"] * 2), round(e["y"] * 2)) not in spots and e["name"] not in spare
+              and (wanted is None or (e["name"], round(e["x"] * 2), round(e["y"] * 2)) in wanted)]
+    count = Counter(e["name"] for e in doomed)
+    print(f"scrapping {len(doomed)} of {len(found)} entities: " + ", ".join(f"{n} {name}" for name, n in count.items()))
+    for e in sorted(doomed, key=lambda e: (e["name"], e["x"], e["y"])):
+        print(f"  {e['name']:24} {e['x']:7} {e['y']:7}" + (f"  placed by {e['by']}" if e.get("by") else ""))
+    if dry or not doomed:
+        return []
+    free = helpers_free()
+    if free <= 0:
+        raise SystemExit(f"scrap: {HELPERS_OUT} helpers are out already; wait for them")
+    return start(scrap_jobs(doomed, min(workers, free)), HELPERS)
 
 
 def lumber(count=30, near=(40, -20)):
@@ -634,6 +742,8 @@ def lumber(count=30, near=(40, -20)):
     for x, y in trees[:count]:
         cmds.append({"type": "walk", "x": x, "y": y, "radius": 3})
         cmds.append({"type": "fell", "x": x, "y": y})
+    if helpers_free() <= 0:
+        raise SystemExit(f"lumber: {HELPERS_OUT} helpers are out already; wait for them")
     return start([(None, None, cmds)], HELPERS)
 
 
@@ -769,14 +879,15 @@ def main():
     flags = {a for a in args if a.startswith("--") or a == "-v"}
     args = [a for a in args if a not in flags]
     if args[:1] == ["sweep"]:
-        print(sweep())
+        print(sweep(tuple(map(float, args[1:5])) if len(args) >= 5 else None, dry="--dry" in flags))
         return
     if args[:1] == ["lumber"]:
         print(lumber(int(args[1]) if len(args) > 1 else 30))
         return
     if args[:1] == ["scrap"]:
         keep = next((a[7:].split(",") for a in flags if a.startswith("--keep=")), ())
-        print(scrap(*map(float, args[1:5]), workers=int(args[5]) if len(args) > 5 else 2, dry="--dry" in flags, keep=keep))
+        print(scrap(*map(float, args[1:5]), workers=int(args[5]) if len(args) > 5 else 2, dry="--dry" in flags,
+                    keep=keep, turrets="--turrets" in flags))
         return
     if args[:1] == ["repair"]:
         print(repair(int(args[1]) if len(args) > 1 else 2, dry="--dry" in flags))
