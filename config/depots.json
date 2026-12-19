@@ -258,21 +258,5 @@
  {"item": "piercing-rounds-magazine", "chest": [15.5, -10.5], "stand": [15.5, -9.5]},
  {"item": "piercing-rounds-magazine", "chest": [16.5, 13.5], "stand": [16.5, 12.5]},
  {"item": "piercing-rounds-magazine", "chest": [15.5, 14.5], "stand": [15.5, 15.5]},
- {"item": "steel-plate", "chest": [269.5, 64.5], "stand": [269.5, 65.5]},
- {"item": "iron-plate", "chest": [160.5, 317.5], "stand": [160.5, 316.5]},
- {"item": "iron-plate", "chest": [159.5, 317.5], "stand": [159.5, 316.5]},
- {"item": "iron-plate", "chest": [157.5, 317.5], "stand": [157.5, 316.5]},
- {"item": "iron-plate", "chest": [156.5, 317.5], "stand": [156.5, 316.5]},
- {"item": "iron-plate", "chest": [154.5, 317.5], "stand": [154.5, 316.5]},
- {"item": "iron-plate", "chest": [153.5, 317.5], "stand": [153.5, 316.5]},
- {"item": "iron-plate", "chest": [151.5, 317.5], "stand": [151.5, 316.5]},
- {"item": "iron-plate", "chest": [150.5, 317.5], "stand": [150.5, 316.5]},
- {"item": "iron-plate", "chest": [148.5, 317.5], "stand": [148.5, 316.5]},
- {"item": "iron-plate", "chest": [147.5, 317.5], "stand": [147.5, 316.5]},
- {"item": "iron-plate", "chest": [145.5, 317.5], "stand": [145.5, 316.5]},
- {"item": "iron-plate", "chest": [144.5, 317.5], "stand": [144.5, 316.5]},
- {"item": "iron-plate", "chest": [142.5, 317.5], "stand": [142.5, 316.5]},
- {"item": "iron-plate", "chest": [141.5, 317.5], "stand": [141.5, 316.5]},
- {"item": "iron-plate", "chest": [139.5, 317.5], "stand": [139.5, 316.5]},
- {"item": "iron-plate", "chest": [138.5, 317.5], "stand": [138.5, 316.5]}
+ {"item": "steel-plate", "chest": [269.5, 64.5], "stand": [269.5, 65.5]}
 ]

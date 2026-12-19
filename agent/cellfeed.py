@@ -494,7 +494,10 @@ def feed_iron_1(cell=CELL):
 
 CHAIN_HANDOVER = (240, 296)   # x-chain-01's ore belt ends at (240,297) facing north (expand.py patch, 2026-12-20)
 CHAIN_ORE = 840               # its 28 drills (bin/expand: x-chain-01 'mine')
-IRON_2_DEPOT = 16             # builders' chests on v2-feed-iron-2's plate route (8 stacks each: 12,800 plates)
+# Builders' chests on v2-feed-iron-2's plate route (8 stacks each). 0 since v2-cell-1a stands: the
+# chests sat ahead of the cell's gates and took every plate the steel branch left, so the cell's
+# gear and circuit rows got none (2026-12-20); the builders draw from the depots elsewhere.
+IRON_2_DEPOT = 0
 
 
 def straight_run(entities, skip=2):
@@ -551,7 +554,9 @@ def feed_iron_2(cell=CELL):
     # the splitter: the steel branch keeps its priority, and once it backs up all goes here.
     run = straight_run(p.entities[n0:])
     p.depots = []
-    if run is None or run[2] < 3 * IRON_2_DEPOT // 4 + 4:
+    if not IRON_2_DEPOT:
+        pass
+    elif run is None or run[2] < 3 * IRON_2_DEPOT // 4 + 4:
         p.problems.append(f"no straight stretch on the plate route for {IRON_2_DEPOT} depot chests")
     else:
         from .expand import tap
