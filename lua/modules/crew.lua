@@ -748,13 +748,15 @@ end
 M.status = function()
   local out = {}
   for name, w in pairs(state().workers) do
-    local items = {}
-    for _, stack in pairs(w.entity.get_main_inventory().get_contents()) do items[stack.name] = stack.count end
-    out[name] = {
-      x = math.floor(w.entity.position.x * 10) / 10, y = math.floor(w.entity.position.y * 10) / 10,
-      doing = w.cmd and w.cmd.type or nil, queued = #w.queue, error = w.error, items = items,
-      job = w.loop and true or nil, spent = w.spent,
-    }
+    if w.entity and w.entity.valid then -- a worker killed since the last tick is left out (seen as missing)
+      local items = {}
+      for _, stack in pairs(w.entity.get_main_inventory().get_contents()) do items[stack.name] = stack.count end
+      out[name] = {
+        x = math.floor(w.entity.position.x * 10) / 10, y = math.floor(w.entity.position.y * 10) / 10,
+        doing = w.cmd and w.cmd.type or nil, queued = #w.queue, error = w.error, items = items,
+        job = w.loop and true or nil, spent = w.spent,
+      }
+    end
   end
   return helpers.table_to_json(out)
 end

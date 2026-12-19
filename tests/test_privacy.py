@@ -57,19 +57,16 @@ class ChatterRedact(Redact):
     def test_stream_key(self):
         self.clean("stream key abcd-1234-efgh-5678-ijkl", "abcd-1234-efgh-5678-ijkl")
 
-    @unittest.expectedFailure
     def test_stream_key_in_capitals(self):
         """Known gap (docs/review.md): the stream-key pattern is lower case only."""
         self.clean("stream key ABCD-1234-EFGH-5678-IJKL", "ABCD-1234-EFGH-5678-IJKL")
 
-    @unittest.expectedFailure
     def test_one_value_of_a_multi_line_secret_file(self):
         """Known gap (docs/review.md): a secret file is matched as a whole, so a single value
         from an env- or JSON-style file passes when it is said on its own."""
         (self.dir / "obs.env").write_text("OBS_HOST=localhost\nOBS_PASSWORD=pa55word-xyz\n")
         self.clean("the obs password is pa55word-xyz", "pa55word-xyz")
 
-    @unittest.expectedFailure
     def test_other_absolute_paths(self):
         """Known gap (docs/review.md): only /home/ and ~/ paths are hidden."""
         self.clean("written to /tmp/claude-1000/someone/scratch.txt", "/tmp/claude-1000")
@@ -87,13 +84,11 @@ class SayRedact(Redact):
     redact = staticmethod(say.redact)
     module = say
 
-    @unittest.expectedFailure
     def test_email(self):
         """Known gap (docs/review.md): say.redact, the last filter before the stream (overlay,
         voice and game chat, used by narrator_speech for every line), has no e-mail pattern."""
         self.clean("mail someone@example.com", "someone@example.com")
 
-    @unittest.expectedFailure
     def test_home_path(self):
         """Known gap (docs/review.md): ...nor a path pattern."""
         self.clean("see /home/someone/projects", "/home/someone")

@@ -591,9 +591,14 @@ def oil2_coal():
 def oil2_ne_well():
     p = O2Plan("oil2-ne-well")
     goals = p.network_goals("crude-oil", foreign=True, box=(REFS2[0], CRUDE_ROW - 4, 10 ** 6, CRUDE_ROW + 4))
-    # Power from oil-refinery-2's last chemical-row pole (the nearest built pole is far south).
+    # Power: a straight pole line from oil-refinery-2's last chemical-row pole east to the well
+    # (Plan.wire would rather follow other plans' pole lines round by the south).
     feed = (CRACK2[-1] + 3, CY + 1)
-    p.nearest_pole = lambda x, y, built=True: feed
+    wx, wy = min(oil.wells(p.world, NE_WELL_BOX))[0]
+    end = (wx - 4, feed[1])
+    p.phase = 0
+    p.poles([feed, end], step=7)
+    p.nearest_pole = lambda x, y, built=True: end
     n, total = oil.pumpjack_field(p, NE_WELL_BOX, goals)
     p.description += f" ({n} pumpjack, {total}% = {total / 10:.1f} crude/s when planned)"
     return p

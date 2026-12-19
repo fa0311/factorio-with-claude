@@ -47,23 +47,33 @@ SLOTS = {"assembling-machine-1": 0, "assembling-machine-2": 2, "assembling-machi
          "oil-refinery": 3, "electric-furnace": 2, "rocket-silo": 4, "lab": 2, "stone-furnace": 0, "steel-furnace": 0}
 INSERTER_WATTS = {"inserter": 14700, "long-handed-inserter": 21000, "fast-inserter": 58800, "bulk-inserter": 168000}
 
-# Technology levels. `beacons` is how many beacons reach each machine (two speed-3 each).
+# Technology levels. `prod` says which recipes get productivity modules ("all", or a set of
+# recipe names; "labs" and the silo are separate keys); `beacons` is how many beacons reach each
+# machine (two speed-module 3 each).
+END = {"automation-science-pack", "logistic-science-pack", "military-science-pack", "chemical-science-pack",
+       "production-science-pack", "utility-science-pack", "rocket-part", "processing-unit", "low-density-structure",
+       "rocket-fuel", "advanced-circuit", "flying-robot-frame", "electric-engine-unit", "engine-unit"}
 LEVELS = {
     "A": {"label": "today + fast-inserter: assembler 2, steel furnace, no modules",
-          "assembler": "assembling-machine-2", "furnace": "steel-furnace", "module": None, "beacons": 0,
-          "lab_speed": 0.0, "lab_module": None, "mining": 0.0, "belt": "fast-transport-belt"},
-    "B": {"label": "blue: + productivity-module 1 in assembler 2 / chemical plant, research-speed 1-2",
-          "assembler": "assembling-machine-2", "furnace": "steel-furnace", "module": "productivity-module",
-          "beacons": 0, "lab_speed": 0.5, "lab_module": None, "mining": 0.1, "belt": "fast-transport-belt"},
-    "C": {"label": "purple: assembler 3 + 4x productivity-module 3, electric furnace 2x, research-speed 1-5",
-          "assembler": "assembling-machine-3", "furnace": "electric-furnace", "module": "productivity-module-3",
-          "beacons": 0, "lab_speed": 1.9, "lab_module": "productivity-module-3", "mining": 0.3,
+          "assembler": "assembling-machine-2", "furnace": "steel-furnace", "module": None, "prod": set(),
+          "beacons": 0, "lab_speed": 0.0, "lab_module": None, "mining": 0.0, "belt": "fast-transport-belt"},
+    "B": {"label": "green: A + research-speed 1-2 and productivity-module 1 in the labs only",
+          "assembler": "assembling-machine-2", "furnace": "steel-furnace", "module": None, "prod": set(),
+          "beacons": 0, "lab_speed": 0.5, "lab_module": "productivity-module", "mining": 0.1,
+          "belt": "fast-transport-belt"},
+    "C": {"label": "purple: assembler 3; productivity-module 3 in labs, silo, packs and the costly intermediates; "
+                   "research-speed 1-5",
+          "assembler": "assembling-machine-3", "furnace": "steel-furnace", "module": "productivity-module-3",
+          "prod": END, "beacons": 0, "lab_speed": 1.9, "lab_module": "productivity-module-3", "mining": 0.3,
           "belt": "express-transport-belt"},
-    "D": {"label": "C + 8 beacons (2x speed-module 3) on every machine, research-speed 6",
+    "D": {"label": "C with productivity-module 3 in every machine that takes it, electric furnaces, "
+                   "8 beacons (2x speed-module 3) on each, research-speed 6",
           "assembler": "assembling-machine-3", "furnace": "electric-furnace", "module": "productivity-module-3",
-          "beacons": 8, "lab_speed": 2.5, "lab_module": "productivity-module-3", "mining": 0.3,
+          "prod": "all", "beacons": 8, "lab_speed": 2.5, "lab_module": "productivity-module-3", "mining": 0.3,
           "belt": "express-transport-belt"},
 }
+# Research-speed bonuses are the usual +20/30/40/50/50/60 %: an assumption until the first is
+# researched (the tech table only says "laboratory-speed").
 
 
 # ---------------------------------------------------------------- game data
@@ -101,10 +111,11 @@ def effects(d, recipe, level):
     spec = d.machines[m]
     slots = SLOTS.get(m, 0)
     prod = speed = use = 0.0
-    if level["module"] and slots and recipe not in NO_PRODUCTIVITY:
+    if (level["module"] and slots and recipe not in NO_PRODUCTIVITY
+            and (level["prod"] == "all" or recipe in level["prod"])):
         p, s, c = MODULE[level["module"]]
         prod, speed, use = p * slots, s * slots, c * slots
-    beacons = level["beacons"] if slots else 0
+    beacons = level["beacons"] if slots and m != "rocket-silo" else 0
     if beacons:
         k = BEACON["effectivity"] * BEACON["slots"] * BEACON_PROFILE(beacons) * beacons
         speed += k * MODULE["speed-module-3"][1]
@@ -125,7 +136,7 @@ def expand(d, targets, level, stop=()):
         want = need.pop(item, 0)
         if want <= 0:
             continue
-        if item in RAW or item in stop or item in OIL:
+        if item in RAW or item in stop or item in OIL or RECIPE_FOR.get(item, item) not in d.recipes:
             raw[item] = raw.get(item, 0) + want
             continue
         name = RECIPE_FOR.get(item, item)
@@ -149,18 +160,14 @@ def _order(d, stop):
         if item in seen:
             return
         seen.add(item)
-        if item not in RAW and item not in stop and item not in OIL:
+        if item not in RAW and item not in stop and item not in OIL and RECIPE_FOR.get(item, item) in d.recipes:
             for i in d.recipes[RECIPE_FOR.get(item, item)]["in"]:
                 visit(i)
         out.append(item)
 
-    for item in list(d.recipes) + list(RAW) + list(OIL):
-        if item in d.recipes or item in RAW or item in OIL:
-            if item in RAW or item in OIL or item in d.recipes[RECIPE_FOR.get(item, item)]["out"] or True:
-                try:
-                    visit(item)
-                except KeyError:
-                    pass
+    for item in list(d.recipes) + sorted(RAW) + list(OIL):
+        if RECIPE_FOR.get(item, item) in d.recipes or item in RAW or item in OIL:
+            visit(item)
     return out[::-1]
 
 
@@ -176,7 +183,6 @@ def _oil(d, raw, crafts, level):
     hl = hc["out"]["light-oil"] * yld("heavy-oil-cracking") / hc["in"]["heavy-oil"]      # light per heavy
     lg = lc["out"]["petroleum-gas"] * yld("light-oil-cracking") / lc["in"]["light-oil"]  # gas per light
     # n refinery crafts; crack all spare heavy to light, then spare light to gas as needed.
-    n = max(h / H, (h + (l - 0) / hl) / (H + L / hl) if True else 0)
     n_light = (l + h * hl) / (L + H * hl)                       # enough light with all spare heavy cracked
     n_gas = (g + l * lg + h * hl * lg) / (G + L * lg + H * hl * lg)
     n = max(h / H, n_light, n_gas)
@@ -222,7 +228,7 @@ def summary(d, spm, level, packs=PACKS, stop=()):
         count = n / rate
         rows.append((name, m, n * 60, count, prod))
         watts += math.ceil(count - 1e-9) * w
-        beacons += b * math.ceil(count - 1e-9) / 2 if b else 0      # a beacon is shared by about two machines... x8/2 = 4 each
+        beacons += 1.3 * math.ceil(count - 1e-9) if b else 0        # rows of beacons between rows of machines
         if d.machines[m].get("burner"):
             coal_fuel += count * d.machines[m]["watts"] / d.coal_joules
     labs = spm / 60 * 60 / (1 + level["lab_speed"] + lab_slow)     # 60 s units: every infinite research
@@ -290,7 +296,7 @@ LAB_LANES = [("red|green", RED, GREEN), ("blue|military", "chemical-science-pack
              ("purple|yellow", "production-science-pack", "utility-science-pack"), ("space", "space-science-pack", None)]
 LABS_PER_ROW = 15
 # Slots: where a block's own bus starts (x of its first raw lane) and how far west its rows may go.
-SLOTS = {"A": {"x": 222, "west": 176, "gates": [(FE, 675), (CU, 225)]},
+SITE = {"A": {"x": 222, "west": 176, "gates": [(FE, 675), (CU, 225)]},
          "B": {"x": 290, "west": 252}, "C": {"x": 352, "west": 314}, "D": {"x": 414, "west": 376}}
 
 
@@ -338,7 +344,7 @@ def power_tie(p, a, b):
 def slot_a():
     """Slot A: the red block and the green block on one small bus. Returns the two plans."""
     from .layout import Bus, Plan
-    slot = SLOTS["A"]
+    slot = SITE["A"]
     x0 = slot["x"]
     p = Plan("v2-red", "v2 slot A, red science 90/min: 3 gear + 10 pack assembler 2 on their own bus "
              f"(iron lane x={x0}, copper x={x0 + 3}, gates at y={GATE_Y}); packs go to the pack street row "
@@ -423,6 +429,69 @@ def check():
     return oil.check(NAMES)
 
 
+# ---------------------------------------------------------------- blocks and budgets
+
+# What a block takes at its gates instead of making it (docs/scale.md, handover).
+HANDOVER = {"iron-plate", "copper-plate", "steel-plate", "stone-brick", "plastic-bar", "sulfur", "sulfuric-acid",
+            "lubricant", "battery", "rocket-fuel", "stone", "coal"}
+BLOCKS = [("red", [RED], "A"), ("green", [GREEN], "A"), ("military", ["military-science-pack"], "W"),
+          ("blue", ["chemical-science-pack"], "B"), ("purple", ["production-science-pack"], "C"),
+          ("yellow", ["utility-science-pack"], "D"), ("space", ["space-science-pack"], "E+F")]
+NEEDS = {"military": "military-science-pack (+ stone-wall, military-2: done)",
+         "blue": "chemical-science-pack, advanced-circuit, sulfur-processing, plastics",
+         "purple": "production-science-pack, advanced-material-processing-2, productivity-module, railway: done",
+         "yellow": "utility-science-pack, processing-unit, low-density-structure, robotics, electric-engine, battery",
+         "space": "rocket-silo, space-science-pack (first satellite), solar-energy, electric-energy-accumulators"}
+
+
+def print_blocks(d, spm, key="A"):
+    level = LEVELS[key]
+    print(f"blocks at {spm:.0f}/min, level {key} ({level['label']}); inputs are what arrives at the gates, per minute")
+    for name, packs, slot in BLOCKS:
+        crafts, raw = expand(d, pack_targets(spm, packs, level), level, HANDOVER)
+        count, watts = {}, 0.0
+        for r, n in crafts.items():
+            m, rate, _, w, _ = effects(d, r, level)
+            count[r] = n / rate
+            watts += math.ceil(n / rate - 1e-9) * w
+        total = sum(math.ceil(c - 1e-9) for c in count.values())
+        print(f"\n{name}: slot {slot}, {total} machines, {watts / 1e6:.1f} MW"
+              + (f"; research: {NEEDS[name]}" if name in NEEDS else "; buildable today"))
+        print("   in:  " + ", ".join(f"{k} {v * 60:,.0f}" for k, v in sorted(raw.items(), key=lambda kv: -kv[1]) if v > 1e-9))
+        print("   rows: " + ", ".join(f"{r} {c:.1f}" for r, c in sorted(count.items(), key=lambda kv: -kv[1])))
+
+
+def raw_cost(d, bill):
+    """Iron and copper plates (and the rest) that the entities of a plan cost, hand-crafted."""
+    crafts, raw = expand(d, {k: v for k, v in bill.items()}, LEVELS["A"], {"iron-plate", "copper-plate", "wood"})
+    return raw
+
+
+def print_budget(d):
+    from .layout import PLANS
+    rate = 450.0   # iron plates a minute of east-iron-1 (24 stone furnaces), the first supply the site can get
+    print("plan         entities  iron  copper  steel-iron  walk-min  MW    iron-min@450")
+    tot = [0, 0, 0]
+    for name in NAMES:
+        path = PLANS / f"{name}.json"
+        if not path.exists():
+            continue
+        ents = json.loads(path.read_text(encoding="utf-8"))["entities"]
+        bill = {}
+        for e in ents:
+            bill[e["item"]] = bill.get(e["item"], 0) + 1
+        raw = raw_cost(d, bill)
+        fe, cu = raw.get("iron-plate", 0), raw.get("copper-plate", 0)
+        mw = sum(d.machines[k]["watts"] * v for k, v in bill.items() if k in d.machines) / 1e6
+        mw += sum(INSERTER_WATTS.get(k, 0) * v * 0.3 for k, v in bill.items()) / 1e6
+        tot = [tot[0] + len(ents), tot[1] + fe, tot[2] + cu]
+        print(f"{name:12} {len(ents):8} {fe:5.0f} {cu:7.0f} {bill.get('assembling-machine-2', 0) * 10:11} "
+              f"{len(ents) / 60:9.0f} {mw:5.1f} {fe / rate:8.1f}")
+    print(f"{'total':12} {tot[0]:8} {tot[1]:5.0f} {tot[2]:7.0f}")
+    print("(walk-min: six builders place about one entity a second, trips included; steel-iron is the part of\n"
+          " the iron that is steel: 2 steel = 10 iron per assembler 2)")
+
+
 def main():
     args = sys.argv[1:]
     cmd = args[0] if args else "numbers"
@@ -430,6 +499,11 @@ def main():
     if cmd == "numbers":
         spm = float(args[1]) if len(args) > 1 and args[1][0].isdigit() else 90
         print_numbers(d, spm, [a for a in args[1:] if a in LEVELS])
+    elif cmd == "blocks":
+        print_blocks(d, float(args[1]) if len(args) > 1 and args[1][0].isdigit() else 90,
+                     next((a for a in args[1:] if a in LEVELS), "A"))
+    elif cmd == "budget":
+        print_budget(d)
     elif cmd == "plans":
         generate(quiet="-q" in args)
         check()

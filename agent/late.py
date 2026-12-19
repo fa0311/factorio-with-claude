@@ -187,6 +187,9 @@ class Yard:
             p.held.update((x, y) for y in range(-340, SOUTH + 1))
         for x, head in self.lanes.values():
             p.held.update((x, y) for y in range(-340, head + 1))
+        # The stone lane (laid by purple-pack, x = 62 from SOUTH to its T at -227): the belts
+        # that cross it going east, in every plan, dive under it.
+        p.held.update((STONE_X, y) for y in range(TOP["ac"] + 6, SOUTH + 1))
 
     def extend(self, name, to):
         """Lay the lane north up to row `to` (inclusive)."""
@@ -774,7 +777,9 @@ def check(names=None):
         for t in oil.footprint(e):
             if t in seen:
                 m = seen[t]
-                same = (ents[m]["item"] == e["item"] and len(oil.footprint(e)) == 1) or e.get("replace") or ents[m].get("replace")
+                same = (ents[m]["item"] == e["item"] and len(oil.footprint(e)) == 1
+                        and (ents[m].get("dir", "north"), ents[m].get("ug")) == (e.get("dir", "north"), e.get("ug")))
+                same = same or e.get("replace") or ents[m].get("replace")
                 if (n in own or m in own) and not same:
                     problems.append(f"overlap at {t}: {ents[m]['item']} and {e['item']}")
             else:

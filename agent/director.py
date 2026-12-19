@@ -345,50 +345,11 @@ def foreman(status, state):
         return
 
 
-def camera(status, state):
-    """Point the streamed player's remote view at the work: the busiest group of builders,
-    or, when nobody builds, each part of the factory in turn. `bin/look` overrides it."""
-    from . import build
-    now = time.time()
-    if now < state.get("camera", 0):
-        return
-    hold = RUNTIME / "camera.json"   # bin/look: Claude is looking at something itself
-    if hold.exists() and now < json.loads(hold.read_text()).get("until", 0):
-        return
-    from .sentinel import RESCUE
-    crewed = [(w["x"], w["y"]) for n, w in status.items() if (n in build.NAMES or n in RESCUE) and w.get("doing")]
-    if crewed:
-        # The builder with the most company within 30 tiles, and the middle of that group.
-        def group(p):
-            return [q for q in crewed if abs(q[0] - p[0]) + abs(q[1] - p[1]) < 30]
-        best = max((group(p) for p in crewed), key=len)
-        x, y = sum(p[0] for p in best) / len(best), sum(p[1] for p in best) / len(best)
-        zoom, stay, glide = 0.6, 6, 150
-    else:
-        sights = state.get("sights")
-        if not sights:
-            sights = state["sights"] = []
-            for path in sorted((ROOT / "plans").glob("*.json")):
-                try:
-                    es = json.loads(path.read_text(encoding="utf-8"))["entities"]
-                except (OSError, ValueError, KeyError):
-                    continue  # a plan somebody is writing
-                if not es:
-                    continue
-                xs, ys = [e["x"] for e in es], [e["y"] for e in es]
-                # Long plans are shown in screens of about 70 tiles.
-                rows = max(1, round((max(ys) - min(ys)) / 60))
-                cols = max(1, round((max(xs) - min(xs)) / 90))
-                for i in range(cols):
-                    for j in range(rows):
-                        sights.append((min(xs) + (max(xs) - min(xs)) * (i + 0.5) / cols,
-                                       min(ys) + (max(ys) - min(ys)) * (j + 0.5) / rows))
-        if not sights:
-            return
-        state["sight"] = (state.get("sight", -1) + 1) % len(sights)
-        (x, y), zoom, stay, glide = sights[state["sight"]], 0.45, 14, 240
-    state["camera"] = now + stay
-    crew.call("look", STREAMER, round(x, 1), round(y, 1), zoom, glide, module="camera")
+def camera(status, state, threats=()):
+    """The stream camera: agent/cameraman.py scores what is worth showing (fights, losses,
+    builders, finished plans) and moves the streamed player's remote view. `bin/look` holds win."""
+    from . import cameraman
+    cameraman.shoot(status, state, threats)
 
 
 def database(state):
@@ -621,7 +582,7 @@ def main():
         part("research", research, building)
         part("power", power, building)
         if ok:
-            part("camera", camera, status, building)
+            part("camera", camera, status, building, threats)
         part("database", database, building)
         if once:
             return

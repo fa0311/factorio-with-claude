@@ -91,15 +91,40 @@ class PlanAdd(unittest.TestCase):
             self.assertTrue(p.add("small-electric-pole", 0, 0))
             self.assertEqual(p.problems, [])
 
-    @unittest.expectedFailure
     def test_two_plans_may_not_lay_one_belt_two_ways(self):
-        """Known bug (docs/review.md): a belt of another plan facing another way is accepted;
-        purple-circuits and purple-pack do this at (62,-214) and (62,-226), and the builder
-        then turns the belt back and forth on every pass of the queue."""
+        """docs/review.md 6: purple-circuits and purple-pack did this at (62,-214) and
+        (62,-226), and the builder would turn the belt back and forth on every pass."""
         with Sandbox() as box:
-            box.plan_file("other", [{"item": "transport-belt", "x": 0.5, "y": 0.5, "dir": "north"}])
+            box.plan_file("other", [{"item": "transport-belt", "x": 0.5, "y": 0.5, "dir": "north"},
+                                    {"item": "underground-belt", "x": 2.5, "y": 0.5, "dir": "east", "ug": "input"}])
             p = Plan("t")
             self.assertFalse(p.add("transport-belt", 0, 0, dir="east"))
+            self.assertIn("plan other", p.problems[0])
+            self.assertTrue(p.add("transport-belt", 0, 0))                 # north, as the other plan
+            self.assertFalse(p.add("underground-belt", 2, 0, dir="east", ug="output"))
+            self.assertTrue(p.add("underground-belt", 2, 0, dir="east", ug="input"))
+
+    def test_one_plan_may_not_lay_one_belt_two_ways(self):
+        with Sandbox():
+            p = Plan("t")
+            self.assertTrue(p.add("transport-belt", 0, 0, dir="east"))
+            self.assertTrue(p.add("transport-belt", 0, 0, dir="east"))   # the same belt twice: fine
+            self.assertFalse(p.add("transport-belt", 0, 0, dir="north"))
+            self.assertEqual(len(p.problems), 1)
+
+    def test_unknown_items_raise(self):
+        with Sandbox():
+            with self.assertRaises(ValueError):
+                Plan("t").add("no-such-machine", 0, 0)
+
+    def test_big_machines_have_their_size(self):
+        with Sandbox() as box:
+            box.plan_file("other", [{"item": "oil-refinery", "x": 2.5, "y": 2.5},
+                                    {"item": "rocket-silo", "x": 20.5, "y": 20.5}])
+            p = Plan("t")
+            self.assertFalse(p.add("transport-belt", 4, 4))     # inside the refinery's 5x5
+            self.assertFalse(p.add("transport-belt", 24, 24))   # inside the silo's 9x9
+            self.assertEqual(p.size("pump", "east"), (2, 1))
 
     def test_own_last_version_is_not_in_the_way(self):
         world = FakeWorld(solid={(0, 0): "inserter"})
@@ -166,6 +191,21 @@ class PlanAdd(unittest.TestCase):
                 p.save()
             self.assertEqual(len(writes), 1)
             self.assertEqual(json.loads((box.plans / "t.json").read_text())["replaces"], ["old"])
+
+
+class OilCheck(unittest.TestCase):
+    def test_reports_one_belt_laid_two_ways(self):
+        from unittest import mock
+        from agent import oil, world
+        with Sandbox() as box, mock.patch.object(oil, "PLANS", box.plans), \
+                mock.patch.object(world, "World", lambda: box.world):
+            box.world.db.executescript(world.SCHEMA)
+            box.plan_file("a", [{"item": "transport-belt", "x": 0.5, "y": 0.5, "dir": "east"},
+                                {"item": "transport-belt", "x": 1.5, "y": 0.5, "dir": "east"}])
+            box.plan_file("b", [{"item": "transport-belt", "x": 0.5, "y": 0.5, "dir": "north"},
+                                {"item": "transport-belt", "x": 1.5, "y": 0.5, "dir": "east"}])
+            problems = oil.check(["b"], verbose=False)
+            self.assertEqual(problems, ["direction at (0, 0): transport-belt faces north in b, east in a"])
 
 
 class Router(unittest.TestCase):
@@ -279,10 +319,9 @@ class Router(unittest.TestCase):
             self.assertEqual(p.problems, [])
             self.assertNotIn((5, 0), p.tiles)
 
-    @unittest.expectedFailure
     def test_does_not_dive_over_an_underground_of_the_same_axis(self):
-        """Known gap (docs/review.md): the router may dive over a standing underground belt
-        running the same way; the game would pair our entrance with that one."""
+        """docs/review.md 12: a dive over a standing underground belt running the same way
+        would pair our entrance with that one."""
         world = FakeWorld(solid={(4, 0): "underground-belt", **{(5, y): "stone-wall" for y in range(-30, 31)}})
         with Sandbox(world):
             p = Plan("t")
@@ -290,8 +329,23 @@ class Router(unittest.TestCase):
             ugs = sorted(e["x"] for e in p.entities if e["item"] == "underground-belt")
             self.assertFalse(ugs and ugs[0] < 4 < ugs[-1])
 
+    def test_dives_over_another_plans_crossing_underground(self):
+        with Sandbox(FakeWorld(solid={(5, y): "stone-wall" for y in range(-30, 31)})) as box:
+            box.plan_file("other", [{"item": "underground-belt", "x": 4.5, "y": 0.5, "dir": "north", "ug": "input"}])
+            p = Plan("t")
+            p.route((0, 0), (10, 0), straight=True)
+            self.assertEqual(p.problems, [])
+            box.plan_file("other", [{"item": "underground-belt", "x": 4.5, "y": 0.5, "dir": "east", "ug": "input"}])
+            p = Plan("t")
+            p.route((0, 0), (10, 0), straight=True)
+            self.assertIn("no belt route", p.problems[0])
 
-class Poles(unittest.TestCase):
+    def test_a_route_of_one_tile_has_a_direction(self):
+        with Sandbox():
+            p = Plan("t")
+            p.route((0, 0), (0, 0), dive_first=True)
+            self.assertEqual(p.entities[0]["dir"], "north")
+
     def assert_wired(self, p):
         poles = [e for e in p.entities if e["item"] == "small-electric-pole"]
         self.assertEqual(len(pole_groups(poles)), 1, "the poles are not one network")

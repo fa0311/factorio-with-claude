@@ -211,6 +211,8 @@ class Plan:
                     moves.append(((to, d, False), 1 + (0.6 if came and d != came else 0), False))
                 if d == came and not exit_:
                     for gap in range(1, reach + 1):
+                        if self._underground_on_axis((x + dx * gap, y + dy * gap), d):
+                            break   # the game would pair our entrance with that one instead
                         to = (x + dx * (gap + 1), y + dy * (gap + 1))
                         if ok(to) and to != b:  # the last tile is a plain belt: it may have to turn
                             moves.append(((to, d, True), 6 + gap, True))
@@ -239,7 +241,20 @@ class Plan:
             elif not parent[2] or parent == start:
                 self.add("transport-belt", *tile, dir=d)
         if not goal[2]:
-            self.add("transport-belt", *b, dir=last or goal[1])
+            self.add("transport-belt", *b, dir=last or goal[1] or "north")
+
+    def _underground_on_axis(self, t, d):
+        """An underground belt on tile t (standing, in another plan or in this one) that runs
+        along d's axis. A standing one counts whatever its direction (World keeps none)."""
+        axis = (d, OPPOSITE[d])
+        if self.world.solid.get(t) == "underground-belt":
+            return True
+        if self.reserved.get(t, ("", ""))[1] == "underground-belt" and self.reserved_dir.get(t, ("north",))[0] in axis:
+            return True
+        if t in self.tiles:
+            e = self.entities[self.tiles[t]]
+            return e["item"] == "underground-belt" and e.get("dir", "north") in axis
+        return False
 
     def poles(self, points, step=7, item="small-electric-pole"):
         """Poles from the first point to the last, close enough to stay wired."""
