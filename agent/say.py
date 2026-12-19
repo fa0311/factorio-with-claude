@@ -4,11 +4,12 @@
   bin/say --clear                       blank the panel
 """
 import os
+import re
 import sys
 import unicodedata
 
 from . import rcon
-from .paths import OVERLAY
+from .paths import OVERLAY, SECRETS
 
 PREFIX = "Claude ▶ "
 MAX_WIDTH = 76  # in half-width columns; a full-width character counts as 2
@@ -49,7 +50,17 @@ def write_overlay(lines):
         os.replace(tmp, target)
 
 
+def redact(message):
+    """The stream is public: never show secrets or network addresses on it."""
+    for path in SECRETS.glob("*"):
+        secret = path.read_text().strip()
+        if secret:
+            message = message.replace(secret, "***")
+    return re.sub(r"\b\d{1,3}(\.\d{1,3}){3}\b", "***", message)
+
+
 def say(message):
+    message = redact(message)
     write_overlay(wrap(PREFIX + message))
     escaped = message.replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ")
     try:

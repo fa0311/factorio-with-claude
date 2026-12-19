@@ -12,7 +12,7 @@
 ## ディレクトリ構成
 
 ```
-bin/        実行するコマンド(server / client / stream / rcon / say)
+bin/        実行するコマンド(server / client / display / stream / rcon / say)
 agent/      Claude 側の Python パッケージ(標準ライブラリのみ)
 lua/        RCON で送る Lua スクリプト。observe/ は読み取り専用の調査
 config/     サーバー設定・MOD 一覧・管理者一覧(秘密は含めない)
@@ -45,7 +45,7 @@ runtime/    ゲーム本体・セーブ・ログ・字幕ファイル(git 管理
 
 ```sh
 bin/server                          # サーバーを起動
-bin/client                          # 配信用クライアントを起動して参加
+bin/client                          # 配信用クライアントを専用の仮想画面で起動して参加
 bin/rcon '/players online'          # コンソールコマンド
 bin/rcon -l 'rcon.print(game.tick)' # Lua を実行
 bin/rcon -f lua/observe/resources.lua

@@ -5,10 +5,12 @@
 #   bin/stream              stream to YouTube (key from secrets/youtube-key)
 #   bin/stream test.mp4     record 10 seconds to a local file instead (no stream)
 #
-# Tunables: FPS (60), BITRATE (9000k), AUDIO_SOURCE (monitor of the default sink).
+# It captures the private display and audio sink from bin/display, never the desktop.
+#
+# Tunables: FPS (60), BITRATE (9000k).
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export DISPLAY="${DISPLAY:-:1}"
+export DISPLAY="${STREAM_DISPLAY:-:2}"
 
 fps="${FPS:-60}"
 bitrate="${BITRATE:-9000k}"
@@ -22,7 +24,7 @@ eval "$(xdotool getwindowgeometry --shell "$win")"
 WIDTH=$((WIDTH / 2 * 2))
 HEIGHT=$((HEIGHT / 2 * 2))
 
-audio_source="${AUDIO_SOURCE:-$(pactl get-default-sink).monitor}"
+audio_source="${STREAM_SINK:-factorio}.monitor"
 
 # Fit the capture into a 1920x1080 frame, then draw the thought panel at the top centre,
 # clear of the minimap (top right) and the hotbar (bottom). ffmpeg's drawtext renders a

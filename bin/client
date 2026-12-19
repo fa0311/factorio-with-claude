@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# Launch the Factorio client on this desktop (GPU via VirtualGL) and join the local server.
-# This is the screen that gets streamed; it joins as the player "Claude".
+# Launch the Factorio client that gets streamed (GPU via VirtualGL) and join the local
+# server as the player "Claude". It runs on the private display set up by bin/display.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export DISPLAY="${DISPLAY:-:1}"
+bin/display
+export DISPLAY="${STREAM_DISPLAY:-:2}"
+export PULSE_SINK="${STREAM_SINK:-factorio}"
 exec vglrun -d egl runtime/client/bin/x64/factorio \
   --mp-connect 127.0.0.1:34197 --password "$(cat secrets/game-password)" "$@"

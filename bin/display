@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Start the private virtual display and audio sink that the streamed client runs on.
+# Only Factorio is ever shown or heard there, so nothing else on the desktop
+# (other windows, notifications, other apps' sound) can leak into the stream.
+# Safe to run repeatedly.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+display="${STREAM_DISPLAY:-:2}"
+sink="${STREAM_SINK:-factorio}"
+
+if ! DISPLAY="$display" xdpyinfo >/dev/null 2>&1; then
+  mkdir -p runtime/logs
+  # VNC access to this display is bound to loopback only.
+  setsid nohup Xvnc "$display" -geometry 1920x1080 -depth 24 -SecurityTypes None \
+    -interface 127.0.0.1 -rfbport 5902 > runtime/logs/display.log 2>&1 < /dev/null &
+  for _ in $(seq 50); do
+    DISPLAY="$display" xdpyinfo >/dev/null 2>&1 && break
+    sleep 0.1
+  done
+fi
+
+if ! pactl list short sinks | awk '{print $2}' | grep -qx "$sink"; then
+  pactl load-module module-null-sink "sink_name=$sink" \
+    "sink_properties=device.description=$sink" >/dev/null
+fi
