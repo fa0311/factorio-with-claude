@@ -40,7 +40,7 @@ import math
 import sqlite3
 import sys
 
-from .layout import PLANS, Plan
+from .layout import OPPOSITE, PLANS, STEP, Plan
 from .paths import ROOT
 
 PACK, PIERCING, MAG, GRENADE, WALL = ("military-science-pack", "piercing-rounds-magazine", "firearm-magazine",
@@ -78,7 +78,9 @@ TURRET_PIERCING = -34                      # the machine's west tile; its output
 DEPOT_CHEST, DEPOT_STAND, DEPOT_BAR = (-36, -179), (-37, -179), 2   # bar: 2 stacks = 400 magazines
 
 # --- the coal: one unit of mine_band (4 drills) on the free south rows of the north-west field
-COAL_BELT_Y, COAL_X = -364, -418
+HOME_COAL = (30, -56, 58, -28)    # box of the home coal patch (patch 78): free coal between coal-1's drills
+MIN_FREE_COAL = 8                 # coal tiles no other drill mines under a new drill's area
+NEST_CLEAR = 64                   # no route within 2 chunks of a known nest (runtime/threat-nests.json)
 COAL_END = (-47, N1)         # the coal belt's last tile (east); military-pack dives under the trunk from here
 
 DOC = {
@@ -92,8 +94,10 @@ DOC = {
         "machine fills a depot chest at (-35.5,-178.5) for the turret ammo haulers (bin/quartermaster). agent/military.py"),
     "military-coal": (
         "Coal for military-pack's grenades (%(coal).0f/min used at full rate): %(drills)d electric drills "
-        "(%(made).0f/min) on the free south rows of the north-west coal field (below coal-nw-2) and one belt "
-        "to (-47,-189), where military-pack takes it under the blue trunk. agent/military.py"),
+        "(%(made).0f/min) on the coal of the home patch that no other drill mines, and one belt inside the "
+        "defence ring to (-47,-189), where military-pack takes it under the blue trunk. Interim: the free "
+        "coal there (~87k) lasts until the survival research is done; no route within 2 chunks of a known nest. "
+        "agent/military.py"),
 }
 
 
@@ -319,19 +323,147 @@ def pack_plan():
     return p, r, built
 
 
+def nest_tiles():
+    """Known nests (runtime/threat-nests.json, written by bin/threat): no route of ours comes
+    within NEST_CLEAR tiles of one. Builders walk the whole route; on 2026-12-20 two died to
+    medium biters on a belt that passed 30 tiles from (-412,-198)."""
+    path = ROOT / "runtime" / "threat-nests.json"
+    return [(n["x"], n["y"]) for n in json.loads(path.read_text(encoding="utf-8"))] if path.exists() else []
+
+
+def near_nest(t, nests):
+    return any(math.dist(t, n) < NEST_CLEAR for n in nests)
+
+
+def nest_avoid(a, b, nests):
+    """Tiles of the route search box (agent/layout.Plan.route: the ends' box + 40) near a nest."""
+    lo = (min(a[0], b[0]) - 40, min(a[1], b[1]) - 40)
+    hi = (max(a[0], b[0]) + 40, max(a[1], b[1]) + 40)
+    out = set()
+    for nx, ny in nests:
+        for x in range(max(lo[0], math.floor(nx - NEST_CLEAR)), min(hi[0], math.ceil(nx + NEST_CLEAR)) + 1):
+            for y in range(max(lo[1], math.floor(ny - NEST_CLEAR)), min(hi[1], math.ceil(ny + NEST_CLEAR)) + 1):
+                if math.dist((x, y), (nx, ny)) < NEST_CLEAR:
+                    out.add((x, y))
+    return out
+
+
+def safe_route(p, a, b, nests, **kw):
+    if near_nest(a, nests) or near_nest(b, nests):
+        p.problems.append(f"route {a} -> {b}: an end is within {NEST_CLEAR} tiles of a nest")
+        return
+    p.route(a, b, avoid=nest_avoid(a, b, nests), **kw)
+
+
+def drill_sites(p, n):
+    """Up to n electric drills on free ground of the home coal patch, best first: the coal
+    under each one's 5x5 area that no other drill (standing or planned) mines, and a free
+    tile in front of it (never another plan's belt: the coal would go where it does not belong)."""
+    world, x1, y1, x2, y2 = p.world, *HOME_COAL
+    taken = set()
+    for t, (plan, item) in list(p.reserved.items()) + [(t, ("", i)) for t, i in world.solid.items()]:
+        if item in ("electric-mining-drill", "burner-mining-drill"):
+            taken.update((t[0] + dx, t[1] + dy) for dx in range(-2, 3) for dy in range(-2, 3))
+    coal = lambda t: world.ore.get(t, ("",))[0] == COAL
+    cands = []
+    for x in range(x1, x2 - 2):
+        for y in range(y1, y2 - 2):
+            cells = [(x + i, y + j) for i in range(3) for j in range(3)]
+            if not all(p._can(*c) for c in cells):
+                continue
+            area = {(x + i, y + j) for i in range(-1, 4) for j in range(-1, 4)}
+            free = [t for t in area if coal(t) and t not in taken]
+            if len(free) < MIN_FREE_COAL:
+                continue
+            for d, drop in (("north", (x + 1, y - 1)), ("south", (x + 1, y + 3)), ("west", (x - 1, y + 1)), ("east", (x + 3, y + 1))):
+                if p._can(*drop):
+                    cands.append((len(free), x, y, d, drop, area))
+                    break
+    chosen = []
+    for score, x, y, d, drop, area in sorted(cands, reverse=True):
+        if len(chosen) == n:
+            break
+        cells = {(x + i, y + j) for i in range(3) for j in range(3)}
+        # our drills may share coal (it is free coal either way), not ground or a drop tile
+        if any(cells & c[6] or drop in c[6] or c[4] in cells or c[4] == drop for c in chosen):
+            continue
+        chosen.append((score, x, y, d, drop, area, cells))
+    return chosen
+
+
 def coal_plan(coal_need):
+    """Own drills on the free coal of the home patch (inside the defence ring), one belt to
+    COAL_END. Nothing is branched off a coal belt that boilers or furnaces take from."""
     p = Plan("military-coal", "")
-    drills = max(1, math.ceil(coal_need / DRILL_RATE))
-    n, end = p.mine_band(COAL, COAL_BELT_Y, COAL_X, COAL_X + 7 * math.ceil(drills / 4) - 1)
-    if not n:
-        raise SystemExit("military-coal: no drill fits on the field")
-    grid = nearest_pole(p, COAL_X, COAL_BELT_Y)
-    pole = next(((e["x"] - 0.5, e["y"] - 0.5) for e in p.entities if e["item"] == POLE), None)
-    if grid and pole:
-        p.wire(grid, (int(pole[0]), int(pole[1])))
-    start = (end[0] + 1, end[1])
-    p.route(start, COAL_END, last="east")
-    p.description = DOC["military-coal"] % {"coal": coal_need, "drills": n, "made": n * DRILL_RATE}
+    nests = nest_tiles()
+    want = max(1, math.ceil(coal_need / DRILL_RATE))
+    cands = drill_sites(p, 4 * want)
+    if not cands:
+        raise SystemExit("military-coal: no drill fits on the home coal patch")
+    for c in cands:                                   # nothing routes over a drill we may still place
+        p.held |= c[6]
+    # the trunk from the best drill nearest the handover; the others side-load into it
+    first = min(cands[:want], key=lambda s: abs(s[4][0] - COAL_END[0]) + abs(s[4][1] - COAL_END[1]))
+    sites = [first]
+    p.held -= first[6]
+    p.add("electric-mining-drill", first[1], first[2], dir=first[3])
+    safe_route(p, first[4], COAL_END, nests, last="east")
+    if p.problems:
+        return p
+    trunk = {(round(e["x"] - 0.5), round(e["y"] - 0.5)): e.get("dir") for e in p.entities
+             if e["item"] == "transport-belt"}
+    for s in cands:
+        if len(sites) == want:
+            break
+        if s is first or any(s[6] & o[6] or s[4] in o[6] or o[4] in s[6] or o[4] == s[4] for o in sites):
+            continue
+        drop = s[4]
+        goals = []
+        for (tx, ty), d in trunk.items():
+            for side, (dx, dy) in STEP.items():
+                if side in (d, OPPOSITE[d]):
+                    continue
+                t = (tx - dx, ty - dy)          # beside the trunk, pointing into it
+                if p._can(*t) or t == drop:
+                    goals.append((abs(t[0] - drop[0]) + abs(t[1] - drop[1]), t, side))
+        n0, done = len(p.entities), False
+        for dist_, t, side in sorted(goals)[:8]:
+            if dist_ > 40:
+                break
+            before = len(p.problems)
+            if t == drop:
+                p.add("transport-belt", *t, dir=side)
+                done = True
+                break
+            safe_route(p, drop, t, nests, last=side)
+            if len(p.problems) == before:
+                done = True
+                break
+            del p.problems[before:]
+        if done and len(p.entities) - n0 <= 2 * (dist_ + 4):    # a feeder about as long as the way
+            p.held -= s[6]
+            p.add("electric-mining-drill", s[1], s[2], dir=s[3])
+            sites.append(s)
+            trunk.update({(round(e["x"] - 0.5), round(e["y"] - 0.5)): e.get("dir") for e in p.entities[n0:]
+                          if e["item"] == "transport-belt"})
+        elif done:
+            p.problems.append(f"drill at {drop}: its feeder winds ({len(p.entities) - n0} pieces)")
+    if len(sites) < want:
+        p.problems.append(f"only {len(sites)} of {want} drills fit with a feeder")
+    for c in cands:
+        p.held -= c[6]
+    # power: small poles beside the drills, wired to the nearest standing pole
+    grid = nearest_pole(p, *sites[0][4])
+    for score, x, y, d, drop, area, cells in sites:
+        ring = sorted(((x + i, y + j) for i in range(-2, 5) for j in range(-2, 5)
+                       if not (0 <= i < 3 and 0 <= j < 3)), key=lambda t: math.dist(t, (x + 1, y + 1)))
+        spot = next((t for t in ring if p._can(*t)), None)
+        if spot is None:
+            p.problems.append(f"drill at {x},{y}: no pole spot")
+            continue
+        p.wire(grid, spot)
+    made = len(sites) * DRILL_RATE
+    p.description = DOC["military-coal"] % {"coal": coal_need, "drills": len(sites), "made": made}
     return p
 
 

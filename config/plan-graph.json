@@ -1538,17 +1538,18 @@
   "military-coal": {
    "class": "supply",
    "gives": {
-    "coal": 120
+    "coal": 90
    },
    "by": "electric-mining-drill",
-   "note": "4 drills on the NW field, belt to (-47,-189); bin/military"
+   "note": "3 drills on free home-patch coal, belt inside the ring to (-47,-189); interim until survival research is done; bin/military"
   },
   "military-pack": {
    "class": "science",
    "needs": [
     "military-coal",
     "blue-pack",
-    "robots-fab"
+    "robots-fab",
+    "brick-1"
    ],
    "tech": [
     "military-science-pack"
