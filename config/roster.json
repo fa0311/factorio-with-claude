@@ -1462,7 +1462,7 @@
   ]
  },
  "すみれ": {
-  "role": "弾の補給(砲塔 65 基、bin/quartermaster)",
+  "role": "弾の補給(砲塔 66 基、bin/quartermaster)",
   "spawn": [
    -0.5,
    -16.5
@@ -1640,9 +1640,9 @@
    },
    {
     "type": "feed",
-    "x": 122.0,
+    "x": 126.0,
     "y": 78.0,
-    "radius": 1.5,
+    "radius": 5.5,
     "entity": "gun-turret",
     "item": "firearm-magazine",
     "give": 10,

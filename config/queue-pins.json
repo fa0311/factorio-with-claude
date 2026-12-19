@@ -18,7 +18,8 @@
   "mine-stone-1",
   "robots-fab",
   "oil-advanced",
-  "military-coal"
+  "military-coal",
+  "military-pack"
  ],
  "after": {
   "fix-engine-depot": [
