@@ -184,7 +184,7 @@ class Solar(unittest.TestCase):
                 if e["item"] in ("solar-panel", "radar"):
                     self.assertTrue(any(abs(e["x"] - x) < 4 and abs(e["y"] - y) < 4 for x, y in poles))
             ys = {int(e["y"] - 1.5) + j for e in p.entities if e["item"] != "small-electric-pole" for j in range(3)}
-            self.assertTrue({6, 7}.isdisjoint(ys))        # two free rows after two rows of panels
+            self.assertTrue({6, 7, 8}.isdisjoint(ys))     # three free rows after two rows of panels
 
 
 if __name__ == "__main__":

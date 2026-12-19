@@ -90,5 +90,11 @@
   "walk_tiles": 730,
   "tiles_per_s": 8,
   "note": "workers chart 48 tiles around themselves; a walk of bin/atlas scout-check is about 730 tiles at 8 tiles/s (docs/atlas.md)"
+ },
+ "array": {
+  "feeders": 12,
+  "coal_feeders": 2,
+  "depot": 8,
+  "note": "per lane: ore feeder chests (a fast inserter each), coal feeder chests, depot chests"
  }
 }

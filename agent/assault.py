@@ -43,7 +43,8 @@ from .paths import ROOT, RUNTIME
 HOME = (5.0, -30.0)             # the depot: the default side to come from
 SPAWN = (5, -13)
 NAMES = ["たける", "はやと", "りく", "げん"]  # the turret squad (not builders, not on the roster)
-WAVE_NAMES = [f"隊員{i}" for i in range(1, 21)]  # the wave
+WAVE_NAMES = ["だいき", "しょうた", "けんた", "ゆうま", "そうた", "かいと", "れん", "ゆうと", "はると", "こうき",
+              "りょう", "たくみ", "なおき", "しゅん", "けいた", "まこと", "あつし", "ごろう", "いさむ", "つよし"]  # the wave (given names, as every worker)
 WAVE_MAGAZINES = 40             # per wave worker
 GUN_RANGE, GUN_DPS = 18, 50     # submachine gun: 10 bullets a second (read from the game)
 WORM_DPS = 27                   # a small worm on one target, measured on a turret in the first run

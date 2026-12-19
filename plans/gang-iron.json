@@ -1089,41 +1089,6 @@
   },
   {
    "item": "stone-furnace",
-   "x": 452.0,
-   "y": 18.0
-  },
-  {
-   "item": "stone-furnace",
-   "x": 454.0,
-   "y": 18.0
-  },
-  {
-   "item": "stone-furnace",
-   "x": 451.0,
-   "y": 20.0
-  },
-  {
-   "item": "stone-furnace",
-   "x": 453.0,
-   "y": 20.0
-  },
-  {
-   "item": "stone-furnace",
-   "x": 451.0,
-   "y": 22.0
-  },
-  {
-   "item": "iron-chest",
-   "x": 455.5,
-   "y": 16.5
-  },
-  {
-   "item": "iron-chest",
-   "x": 457.5,
-   "y": 16.5
-  },
-  {
-   "item": "stone-furnace",
    "x": 458.0,
    "y": 19.0
   },
@@ -1141,6 +1106,41 @@
    "item": "iron-chest",
    "x": 459.5,
    "y": 17.5
+  },
+  {
+   "item": "stone-furnace",
+   "x": 442.0,
+   "y": 26.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 446.0,
+   "y": 27.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 440.0,
+   "y": 24.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 440.0,
+   "y": 22.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 438.0,
+   "y": 22.0
+  },
+  {
+   "item": "iron-chest",
+   "x": 448.5,
+   "y": 24.5
+  },
+  {
+   "item": "iron-chest",
+   "x": 449.5,
+   "y": 23.5
   }
  ]
 }

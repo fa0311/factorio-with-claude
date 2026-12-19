@@ -85,7 +85,7 @@ class Layout(unittest.TestCase):
         s = gang.side_stand(ground, "stone", (0, 5), 300)
         self.assertEqual(s[0], 101.5)
         other = gang.side_stand(ground, "stone", (0, 5), 300, [(101, math.floor(s[1]))])
-        self.assertGreaterEqual(max(abs(other[0] - s[0]), abs(other[1] - s[1])), 2)
+        self.assertNotEqual(other, s)
         self.assertIsNone(gang.side_stand(ground, "coal", (0, 5), 300))
 
 
@@ -96,12 +96,13 @@ class Jobs(unittest.TestCase):
     def test_a_round_does_not_walk_and_ends_in_the_chest(self):
         stand = self.g["stands"][1]
         cmds = gang.cycle(self.g, stand)
-        self.assertEqual([c["type"] for c in cmds][:4], ["walk", "mine", "feed", "collect"])
+        self.assertEqual([c["type"] for c in cmds][:4], ["walk", "mine", "collect", "feed"])
         self.assertEqual((cmds[0]["x"], cmds[0]["y"]), stand)      # a no-op when it stands there
         self.assertEqual(cmds[1], {"type": "mine", "name": "iron-ore", "count": gang.K})
-        self.assertEqual((cmds[2]["x"], cmds[2]["y"], cmds[2]["radius"]), (*stand, gang.FEED))
+        self.assertEqual((cmds[3]["x"], cmds[3]["y"], cmds[3]["radius"]), (*stand, gang.FEED))
         self.assertTrue(all(c["type"] == "store" and c["item"] == "iron-plate" and c["skip"] for c in cmds[4:]))
         self.assertGreaterEqual(len(gang.work(self.g, stand)), gang.HIGH)
+        self.assertEqual(cmds[1]["count"], gang.K)
 
     def test_the_founder_mines_only_what_is_missing(self):
         g, stand = self.g, self.g["stands"][0]
@@ -129,8 +130,20 @@ class Jobs(unittest.TestCase):
         self.assertGreaterEqual(n["keep"] * n["furnaces"], burnt)
         cmds = gang.coal_work((120.5, 10.5), [self.g], first=True)
         self.assertEqual([c["type"] for c in cmds][:4], ["walk", "mine", "walk", "refuel"])
+        self.assertEqual(cmds[1]["count"], 12 * n["furnaces"])
+        cmds = gang.coal_work((120.5, 10.5), [self.g], first=True, have=500)
+        self.assertEqual([c["type"] for c in cmds][:3], ["walk", "walk", "refuel"])   # it has the coal
         with self.assertRaises(ValueError):
             gang.coal_numbers((120.5, 10.5), [self.g] * 4)
+
+    def test_the_carrier_takes_the_plates_home(self):
+        home = {"stand": (5.5, -53.5), "chests": [(6.5, -53.5), (6.5, -52.5)]}
+        cmds = gang.coal_round((120.5, 10.5), [self.g], 100, 40, home)
+        kinds = [c["type"] for c in cmds]
+        self.assertEqual(kinds.count("take"), len(self.g["chests"]))
+        self.assertEqual(kinds[-3:], ["walk", "store", "store"])
+        self.assertTrue(all(c["item"] == "iron-plate" for c in cmds if c["type"] in ("take", "store")))
+        self.assertNotIn("take", [c["type"] for c in gang.coal_round((120.5, 10.5), [self.g], 100, 40)])
 
     def test_numbers(self):
         n = gang.numbers("iron")

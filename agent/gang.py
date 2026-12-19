@@ -59,7 +59,7 @@ KINDS = {
     "coal": {"ore": "coal", "product": None, "per": 1, "furnaces": 0},
 }
 GANG = 5                 # settlers in a gang: their bank of 8 furnaces is within reach of all
-K = 50                   # ore mined per round (a furnace takes a stack of 50)
+K = 25                   # ore mined per round: plates never sit in a furnace longer than 50 s
 MIN_ORE = 1500           # ore a stand must have in reach (50 minutes of mining)
 NEST_GAP = 80            # tiles kept from every known nest (the order was 60 or more)
 FURNACE_REACH = 7.8      # stand to the centre of every furnace of the gang (feed looks 8 tiles around the stand)
@@ -364,8 +364,6 @@ def side_stand(ground, name, near, need, used=()):
         d = (t[0] + 0.5 - near[0]) ** 2 + (t[1] + 0.5 - near[1]) ** 2
         if best_d is not None and d >= best_d:
             continue
-        if any(abs(t[0] - u[0]) < 2 and abs(t[1] - u[1]) < 2 for u in used):
-            continue
         if t in ground.soft or not ground.safe(*t) or ground.share(t, name) < need or not ground.open(t):
             continue
         best, best_d = t, d
@@ -380,9 +378,9 @@ def cycle(g, stand):
             {"type": "mine", "name": g["ore"], "count": K}]
     if g["furnaces"]:
         # Around the stand, not the bank: every furnace found is in reach, a neighbour gang's too.
-        cmds.append({"type": "feed", "x": stand[0], "y": stand[1], "radius": FEED, "entity": "stone-furnace",
-                     "item": g["ore"], "give": 10, "max": 40})
         cmds.append({"type": "collect", "x": stand[0], "y": stand[1], "radius": FEED, "entity": "stone-furnace"})
+        cmds.append({"type": "feed", "x": stand[0], "y": stand[1], "radius": FEED, "entity": "stone-furnace",
+                     "item": g["ore"], "give": 5, "max": 30})
     for c in g["chests"]:
         cmds.append({"type": "store", "x": c[0], "y": c[1], "item": g["product"] or g["ore"], "skip": True})
     return cmds
@@ -458,43 +456,54 @@ def guard_post(ground, g, used=()):
     return best and best[1]
 
 
+COAL_STOCK_S = 1200      # a carrier brings what its furnaces burn in this time, and half as much again
+HOME_PLATES = 3000       # plates a carrier takes home from a gang's chest per round
+
+
 def coal_numbers(coal_stand, gangs):
-    """How much a carrier mines per round and how full it keeps the furnaces."""
+    """How much a carrier mines per round and how full it keeps the furnaces. The round is long
+    (most of it is mining): the carrier walks far, so it carries a lot at a time."""
     furnaces = sum(len(g["furnaces"]) for g in gangs)
-    centres = [g["depot_stand"] for g in gangs]
-    legs = [coal_stand] + centres + [coal_stand]
+    legs = [coal_stand] + [g["depot_stand"] for g in gangs] + [coal_stand]
     walk = sum(math.dist(a, b) for a, b in zip(legs, legs[1:])) * DETOUR / RUN
     burn = furnaces * COAL_PER_FURNACE_S
-    share = burn / MINE_PER_S * 1.25
-    if share >= 0.9:
+    if burn * 1.5 >= MINE_PER_S * 0.9:
         raise ValueError(f"{furnaces} furnaces are too many for one coal carrier")
-    count = max(20, math.ceil(1.25 * burn * walk / (1 - share)))
+    count = min(45 * furnaces, max(20, math.ceil(burn * COAL_STOCK_S * 1.5)))
     seconds = count / MINE_PER_S + walk
-    keep = min(40, max(5, math.ceil(COAL_PER_FURNACE_S * seconds * 1.5)))
-    return {"count": count, "seconds": round(seconds), "keep": keep, "walk": round(walk), "furnaces": furnaces}
+    return {"count": count, "seconds": round(seconds), "keep": 40, "walk": round(walk), "furnaces": furnaces}
 
 
-def coal_round(coal_stand, gangs, count, keep):
-    cmds = [{"type": "walk", "x": coal_stand[0], "y": coal_stand[1], "radius": 0.3},
-            {"type": "mine", "name": "coal", "count": count}]
+def coal_round(coal_stand, gangs, count, keep, home=None):
+    """Mine coal, walk to each gang and top its furnaces up to `keep`. With `home` (a depot
+    stand and its chests at the base) the carrier takes the gang's plates back with it."""
+    cmds = [{"type": "walk", "x": coal_stand[0], "y": coal_stand[1], "radius": 0.3}]
+    if count > 0:
+        cmds.append({"type": "mine", "name": "coal", "count": count})
     for g in gangs:
         cmds.append({"type": "walk", "x": g["depot_stand"][0], "y": g["depot_stand"][1], "radius": 3})
         cmds.append({"type": "refuel", "x": g["centre"][0], "y": g["centre"][1], "radius": g["radius"],
-                     "min": keep, "give": keep})
+                     "min": keep, "give": 10 if keep > 10 else keep})
+        if home and g["product"] == "iron-plate":
+            cmds.append({"type": "walk", "x": g["depot_stand"][0], "y": g["depot_stand"][1], "radius": 1.5})
+            for c in g["chests"]:
+                cmds.append({"type": "take", "x": c[0], "y": c[1], "item": "iron-plate", "count": HOME_PLATES})
+    if home and any(g["product"] == "iron-plate" for g in gangs):
+        cmds.append({"type": "walk", "x": home["stand"][0], "y": home["stand"][1], "radius": 1})
+        for c in home["chests"]:
+            cmds.append({"type": "store", "x": c[0], "y": c[1], "item": "iron-plate", "skip": True})
     return cmds
 
 
-def coal_work(coal_stand, gangs, first=False, have=0):
-    """A carrier's rounds. `first`: a short round before them (three coal a furnace, less what
-    it carries already), so new furnaces do not wait a whole round for fuel."""
+def coal_work(coal_stand, gangs, first=False, have=0, home=None):
+    """A carrier's rounds. `first`: two short rounds before them (twelve coal a furnace, less what
+    it carries already, then twenty), so new furnaces do not wait a whole round for fuel."""
     n = coal_numbers(coal_stand, gangs)
-    rounds = max(2, min(CYCLES, HIGH // (2 + 2 * len(gangs)) + 2))
     cmds = []
-    if first:
-        cmds = coal_round(coal_stand, gangs, 3 * n["furnaces"] - have, 3)
-        if have >= 3 * n["furnaces"]:
-            cmds = cmds[2:]   # it has the coal: straight to the furnaces
-    return cmds + coal_round(coal_stand, gangs, n["count"], n["keep"]) * rounds
+    if first:   # short rounds first: each brings more than is burnt until the next arrives
+        cmds = coal_round(coal_stand, gangs, 12 * n["furnaces"] - have, 12, home) \
+            + coal_round(coal_stand, gangs, 20 * n["furnaces"], 25, home)
+    return cmds + coal_round(coal_stand, gangs, n["count"], n["keep"], home) * 2
 
 
 def numbers(kind, size=GANG):
@@ -660,6 +669,15 @@ def known_names():
         | set(assault.NAMES) | set(assault.WAVE_NAMES)
 
 
+def home_depot():
+    """Where carriers hand in the plates they bring from the gangs: the builders' iron chests at
+    the head of the iron lane (agent/supply.py), all in reach of one stand."""
+    from . import supply
+    chests = [d for d in supply.depots()]
+    stand = chests[len(chests) // 2]["stand"]
+    return {"stand": stand, "chests": [d["chest"] for d in chests if math.dist(d["chest"], stand) <= 8]}
+
+
 def copper_depot():
     """A builders' depot that holds copper plates (not one of the old ones)."""
     for d in json.loads(DEPOTS.read_text(encoding="utf-8")):
@@ -786,6 +804,8 @@ class Supervisor:
             standing = {(round(f[0], 1), round(f[1], 1)) for f in r["f"]}
             missing = [f for f in g["furnaces"] if (round(f[0], 1), round(f[1], 1)) not in standing]
             chests = {(round(c[0], 1), round(c[1], 1)): c for c in r["c"]}
+            g["chests_up"] = [list(k) for k in chests]
+            g["full"] = bool(chests) and all(c[3] for c in chests.values())
             for c in chests:
                 if register_depot(g, c):
                     log(f"gang {g['id']}: chest at {c[0]},{c[1]} is a depot now")
@@ -821,6 +841,11 @@ class Supervisor:
                         g["chest_next"] = now + 90
                         want_chest = None
                         log(f"gang {g['id']}: {name} makes the chest")
+                if not errand and not broken and g["furnaces"] and g["built"] and r["fuel"] == 0 \
+                        and items.get(g["ore"], 0) >= 100 and w.get("doing") == "mine":
+                    # No fuel in any furnace: no more ore into a dead bank until the carrier comes.
+                    crew.order(name, [{"type": "wait", "ticks": 1200}] + work(g, stand), True)
+                    continue
                 if errand or broken:
                     if w.get("error"):
                         g["restarts"] = g.get("restarts", 0) + 1
@@ -844,20 +869,43 @@ class Supervisor:
             if not served:
                 continue
             w = status.get(name)
+            # Only chests that stand are taken from (a take from nothing is an error).
+            served = [dict(g, chests=[k for k in g["chests"] if (round(k[0], 1), round(k[1], 1)) in g.get("chests_up", [])])
+                      for g in served]
+            try:
+                home = home_depot()
+            except Exception:
+                home = None
             if w is None:
                 self.respawn(name, c["stand"], coal_work(c["stand"], served, first=True), None)
-            elif w.get("error") or w["queued"] < 2 or c.pop("reissue", None):
+                continue
+            items = w.get("items") if isinstance(w.get("items"), dict) else {}
+            if items.get("iron-plate", 0) > 2 * HOME_PLATES:
+                home = None    # the chests at home are full: no more plates until it has handed in
+            if w.get("error") or w["queued"] < 2 or c.pop("reissue", None):
                 if w.get("error"):
+                    c["fails"] = c.get("fails", 0) + 1
                     self.note(("error", name), f"coal carrier {name} stopped: {w['error']}; restarted", every=120)
-                items = w.get("items") if isinstance(w.get("items"), dict) else {}
-                crew.order(name, coal_work(c["stand"], served, first=True, have=items.get("coal", 0)), True)
-            elif w["queued"] < 2 + 2 * (2 + 2 * len(served)):
-                crew.order(name, coal_work(c["stand"], served))
+                    if w["error"].startswith("walk:") and c["fails"] % 3 == 0:
+                        self.move_carrier(name, c, served)
+                crew.order(name, coal_work(c["stand"], served, first=True, have=items.get("coal", 0), home=home), True)
+            elif w["queued"] < 8:
+                crew.order(name, coal_work(c["stand"], served, home=home))
         history = state["history"]
         history.append([round(now), seen["tick"], made, sum(g.get("stock", 0) for g in gangs), self.count()])
         del history[:-720]
         save_state(state)
         return status
+
+    def move_carrier(self, name, c, served):
+        """A coal stand that cannot be walked to: take another one."""
+        ground, _ = ground_for(self.state)
+        used = [(math.floor(o["stand"][0]), math.floor(o["stand"][1])) for o in self.state["carriers"].values()]
+        self.state.setdefault("avoid", []).append([math.floor(c["stand"][0]), math.floor(c["stand"][1])])
+        stand = side_stand(ground, "coal", served[0]["centre"], 1500, used)
+        if stand:
+            log(f"coal carrier {name}: stand {c['stand']} cannot be reached; now {stand}")
+            c["stand"] = stand
 
     def clear_plans(self, gangs):
         """Settlers who stand on the ground of a plan that has come to the head of the build

@@ -349,11 +349,11 @@
   {"item": "inserter", "x": 403.5, "y": -25.5, "drop": "north"},
   {"item": "iron-chest", "x": 403.5, "y": -26.5, "bar": 1},
   {"item": "long-handed-inserter", "x": 403.5, "y": -28.5, "drop": "north"},
-  {"item": "locomotive", "x": 188, "y": -31, "dir": "west", "home": "東の鉄 降ろし", "put": {"coal": 20}},
+  {"item": "locomotive", "x": 188, "y": -31, "dir": "west", "home": "東の鉄 降ろし", "put": {"coal": 50}},
   {"item": "cargo-wagon", "x": 195, "y": -31, "dir": "west", "home": "東の鉄 降ろし"},
   {"item": "cargo-wagon", "x": 202, "y": -31, "dir": "west", "home": "東の鉄 降ろし"},
   {"item": "cargo-wagon", "x": 209, "y": -31, "dir": "west", "home": "東の鉄 降ろし"},
   {"item": "cargo-wagon", "x": 216, "y": -31, "dir": "west", "home": "東の鉄 降ろし"},
-  {"item": "locomotive", "x": 223, "y": -31, "dir": "east", "home": "東の鉄 降ろし", "put": {"coal": 20}, "schedule": [{"station": "東の鉄 積み", "wait_conditions": [{"compare_type": "or", "type": "full"}, {"compare_type": "or", "type": "time", "ticks": 18000}]}, {"station": "東の鉄 降ろし", "wait_conditions": [{"compare_type": "or", "type": "empty"}, {"compare_type": "or", "type": "time", "ticks": 18000}]}]}
+  {"item": "locomotive", "x": 223, "y": -31, "dir": "east", "home": "東の鉄 降ろし", "put": {"coal": 50}, "schedule": [{"station": "東の鉄 積み", "wait_conditions": [{"compare_type": "or", "type": "full"}, {"compare_type": "or", "type": "time", "ticks": 18000}]}, {"station": "東の鉄 降ろし", "wait_conditions": [{"compare_type": "or", "type": "empty"}, {"compare_type": "or", "type": "time", "ticks": 18000}]}]}
  ]
 }

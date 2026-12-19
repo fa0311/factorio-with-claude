@@ -7,6 +7,9 @@
         smelt   furnace column, top-left tile X Y   [--n N] [--rows 1|2] [--tier stone-furnace|
                 steel-furnace|electric-furnace] [--entry west|east]
         trunk   belt + small poles along a polyline   --at X Y --to X Y [--via X Y ...]
+        array   smelt array: N lanes of furnaces on both sides of an ore belt and a coal belt,
+                feeder chests for settlers, depot chests, plates on east   --lanes N
+                [--belt fast|yellow] [--furnace steel|stone] [--item iron-plate] [--search]
         supply  depot chests filled by fast inserters along a belt that starts at X Y
                 [--dir west|east|north|south] [--chests K] [--item iron-plate]
         cell    what `next` places: mine strip + furnace column beside the patch + fuel chest +
@@ -363,6 +366,128 @@ def supply(p, g, start, direction, chests, item="iron-plate", bar=8, belt="trans
             "pole": [start[0] + 2 * dx + STEP[sides[0]][0], start[1] + 2 * dy + STEP[sides[0]][1]]}
 
 
+SPLITTER = {"transport-belt": "splitter", "fast-transport-belt": "fast-splitter", "express-transport-belt": "express-splitter"}
+BELT_TECH = {"fast-transport-belt": "logistics-2", "express-transport-belt": "logistics-3"}
+
+
+def array_size(g, belt, furnace, product, lanes, feeders, depot):
+    """(furnaces a side, width, height) of a smelt array."""
+    side = math.ceil(g.belt(belt) / g.ore_per(product) / g.furnace(furnace, product) / 2)
+    side += side % 2
+    station = math.ceil(feeders / 2) * 3
+    return side, station + 1 + 5 * (side // 2) + 4 + math.ceil(depot / 4) * 3 + 2, 15 * lanes - 3
+
+
+def array(p, g, x0, y0, lanes, belt="fast-transport-belt", furnace="steel-furnace", product="iron-plate",
+          feeders=12, coal_feeders=2, depot=8, bar=8):
+    """A smelt array: `lanes` parallel lanes 15 rows apart (three free rows between lanes: the
+    builders' walkway). One lane, west to east, rows from its top:
+
+        r0      plate belt of the north furnaces        r11  plate belt of the south furnaces
+        r1      output inserters, poles                 r10  the same
+        r2,3    furnaces                                r8,9 furnaces
+        r4      inserter (ore), long-handed (coal)      r7   inserter (coal), long-handed (ore)
+        r5      ORE belt                                r6   COAL belt
+
+    Furnaces stand in five-tile units (two furnaces and a pole column) on both sides, as many
+    as one full ore belt feeds. West of the furnaces is the feeder station: chests with fast
+    inserters onto the ore belt (north) and the coal belt (south), where settlers dump what they
+    mined; drill fields join at the west head of both belts. At the east end the two plate
+    belts meet in a splitter (both lanes of one belt), pass a depot chest row and go on east:
+    full chests let the plates through, a blocked trunk stops the lane without a jam."""
+    ore = next(k for k, v in PLATE.items() if v == product)
+    side, width, height = array_size(g, belt, furnace, product, lanes, feeders, depot)
+    units = side // 2
+    station = math.ceil(feeders / 2) * 3
+    fx0 = x0 + station + 1
+    xe = fx0 + 5 * units - 1
+    out = {"lanes": [], "feeders": [], "depots": [], "furnaces": 2 * side * lanes, "furnace": furnace, "belt": belt,
+           "box": [x0 - 1, y0 - 3, x0 + width, y0 + height + 3], "side": side}
+    for lane in range(lanes):
+        r = y0 + 15 * lane
+        p.belt([(x0, r + 5), (xe, r + 5)], item=belt)
+        p.belt([(x0, r + 6), (xe, r + 6)], item=belt)
+        placed = coal_placed = 0
+        for j in range(station):
+            x = x0 + j
+            if j % 3 == 2:
+                p.add("small-electric-pole", x, r + 4)
+                p.add("small-electric-pole", x, r + 7)
+                continue
+            if placed < feeders:
+                p.add("fast-inserter", x, r + 4, drop="south")
+                p.add("iron-chest", x, r + 3)
+                out["feeders"].append({"item": ore, "chest": [x + 0.5, r + 3.5], "stand": [x + 0.5, r + 1.5], "lane": lane})
+                placed += 1
+            if coal_placed < coal_feeders:
+                p.add("fast-inserter", x, r + 7, drop="north")
+                p.add("iron-chest", x, r + 8)
+                out["feeders"].append({"item": "coal", "chest": [x + 0.5, r + 8.5], "stand": [x + 0.5, r + 10.5], "lane": lane})
+                coal_placed += 1
+        for k in (1, 4, 7, 10):
+            p.add("small-electric-pole", fx0 - 1, r + k)
+        for u in range(units):
+            ux = fx0 + 5 * u
+            for fx in (ux, ux + 2):
+                p.add(furnace, fx, r + 2)
+                p.add("inserter", fx, r + 1, drop="north")
+                p.add("inserter", fx, r + 4, drop="north")
+                p.add("long-handed-inserter", fx + 1, r + 4, drop="north")
+                p.add(furnace, fx, r + 8)
+                p.add("inserter", fx, r + 10, drop="south")
+                p.add("inserter", fx, r + 7, drop="south")
+                p.add("long-handed-inserter", fx + 1, r + 7, drop="south")
+            for k in (1, 4, 7, 10):
+                p.add("small-electric-pole", ux + 4, r + k)
+        p.belt([(fx0, r), (xe + 2, r)], item=belt)
+        p.belt([(fx0, r + 11), (xe + 1, r + 11), (xe + 1, r + 1), (xe + 2, r + 1)], item=belt)
+        p.add(SPLITTER[belt], xe + 3, r, dir="east")
+        dep = supply(p, g, (xe + 4, r), "east", depot, product, bar, belt)
+        p.wire((xe, r + 1), tuple(dep["pole"]))
+        out["depots"] += dep["depots"]
+        rate = min(g.belt(belt) / g.ore_per(product), 2 * side * g.furnace(furnace, product))
+        out["lanes"].append({"ore_in": [x0 - 1, r + 5], "coal_in": [x0 - 1, r + 6], "plates_next": dep["next"],
+                             "plates_per_min": round(rate), "pole": [fx0 - 1, r + 4]})
+    out["gives"] = sum(l["plates_per_min"] for l in out["lanes"])
+    out["coal_per_min"] = round(out["furnaces"] * g.coal(furnace), 1)
+    out["feeder_per_min"] = round(g.inserter("fast-inserter"))
+    return out
+
+
+def array_unit(name, g, cfg, at, lanes, belt, furnace, product="iron-plate", search=False, dry=False, quiet=False):
+    """plans/NAME.json: an array at `at` (with `search`: on the free ground closest to it)."""
+    p = Plan(name, "")
+    ac = cfg["array"]
+    side, w, h = array_size(g, belt, furnace, product, lanes, ac["feeders"], ac["depot"])
+    x, y = at
+    if search:
+        site = find_site(p, w + 6, h + 6, at, cfg["site_search"], step=4)
+        if not site:
+            p.problems.append(f"no free {w}x{h} ground within {cfg['site_search']} tiles of {at}")
+            return p, None
+        x, y = site[0] + 3, site[1] + 3
+    a = array(p, g, x, y, lanes, belt, furnace, product, ac["feeders"], ac["coal_feeders"], ac["depot"], cfg["supply"]["bar"])
+    standing = [t for t, nme in p.world.solid.items() if nme == "small-electric-pole"]
+    pole = a["lanes"][0]["pole"]
+    home = min(standing, key=lambda t: math.dist(t, pole), default=None)
+    powered = bool(home) and math.dist(home, pole) <= cfg["grid_reach"]
+    if powered:
+        p.wire(home, tuple(pole))
+    p.depots = a["depots"]
+    info = {"kind": "array", "item": product, "at": [x, y], "array": {k: v for k, v in a.items() if k not in ("feeders", "depots")},
+            "gives": {product: a["gives"]}, "limit": "ore fed (drill belts and feeder chests)", "powered": powered,
+            "needs": [], "tech": [t for t in (BELT_TECH.get(belt), TIER_TECH.get(furnace)) if t]}
+    n_feed = sum(1 for f_ in a["feeders"] if f_["item"] != "coal")
+    p.description = (f"Smelt array at ({x},{y}): {lanes} lanes of {2 * side} {furnace} on a {belt} = up to {a['gives']} {product}/min "
+                     f"({a['lanes'][0]['plates_per_min']} a lane). Ore: drill belts into the west heads "
+                     f"{[l['ore_in'] for l in a['lanes']]} and {n_feed} feeder chests ({a['feeder_per_min']}/min each; a lane's "
+                     f"{n_feed // lanes} chests carry {n_feed // lanes * a['feeder_per_min']}/min). Coal {a['coal_per_min']}/min at full work: "
+                     f"west heads {[l['coal_in'] for l in a['lanes']]} and {len(a['feeders']) - n_feed} coal feeder chests. "
+                     f"Plates: {len(a['depots'])} depot chests, then on east from {[l['plates_next'] for l in a['lanes']]}. agent/expand.py")
+    got = finish(p, g, info, dry, quiet, extra={"feeders": a["feeders"]})
+    return p, got
+
+
 def builders_need(g, status, builders=None):
     """Iron plates a minute the builders take: workers x entities a worker a minute x iron an entity."""
     b = status.get("build", {})
@@ -386,7 +511,7 @@ def next_name(kind):
     return f"x-{kind}-{n:02d}"
 
 
-def finish(p, g, info, dry=False, quiet=False):
+def finish(p, g, info, dry=False, quiet=False, extra=None):
     """Bill, cost, save. `info` goes into the plan file under "x"."""
     c = cost(g, p)
     info = {**info, **c}
@@ -394,7 +519,7 @@ def finish(p, g, info, dry=False, quiet=False):
         if not quiet:
             print(f"{p.name}: cannot lay this out:\n  " + "\n  ".join(p.problems[:12]))
         return None
-    meta = {"x": info}
+    meta = {"x": info, **(extra or {})}
     if getattr(p, "depots", None):
         meta["depots"] = p.depots
     if not dry:
@@ -540,11 +665,12 @@ def graph_line(name, info):
     if info.get("needs"):
         rec["needs"] = info["needs"]
     tech = TIER_TECH.get((info.get("smelt") or {}).get("tier"))
-    if tech:
-        rec["tech"] = [tech]
+    if tech or info.get("tech"):
+        rec["tech"] = info.get("tech") or [tech]
     if info.get("gives"):
         rec["gives"] = info["gives"]
-        rec["by"] = "electric-mining-drill" if info.get("mine") else info.get("smelt", {}).get("tier", "stone-furnace")
+        rec["by"] = ("electric-mining-drill" if info.get("mine") else (info.get("array") or {}).get("furnace")
+                     or info.get("smelt", {}).get("tier", "stone-furnace"))
     gain = sum(info.get("gives", {}).values())
     rec["note"] = (f"bin/expand {info.get('kind')}: {info['entities']} entities, iron {info['iron']}, {info['kw']} kW"
                    + (f", payback {(info['iron'] + info['copper']) / gain:.1f} min" if gain else ""))
@@ -588,12 +714,12 @@ def nest_dist(x, y, ns):
 def solar_box(slots):
     cols = max(1, math.ceil(math.sqrt(slots / 4.7)))
     rows = math.ceil(slots / (2 * cols))
-    return cols, rows, 7 * cols, 3 * rows + 2 * ((rows - 1) // 2)
+    return cols, rows, 7 * cols, 3 * rows + 3 * ((rows - 1) // 2)
 
 
 def solar(p, x0, y0, panels, radar=False):
     """Own power: solar panels in pairs with a small pole between each pair (7 x 3 tiles a
-    pair), two free rows after every second row of panels for the builders to stand on; the first
+    pair), three free rows after every second row of panels for the builders to stand on; the first
     slot is a radar when asked. No accumulators: the unit works by day."""
     slots = panels + (1 if radar else 0)
     cols, rows, w, h = solar_box(slots)
@@ -603,10 +729,10 @@ def solar(p, x0, y0, panels, radar=False):
             used = False
             for dx in (0, 4):
                 if k < slots:
-                    p.add("radar" if radar and k == 0 else "solar-panel", x0 + 7 * c + dx, y0 + 3 * r + 2 * (r // 2))
+                    p.add("radar" if radar and k == 0 else "solar-panel", x0 + 7 * c + dx, y0 + 3 * r + 3 * (r // 2))
                     k, used = k + 1, True
             if used:
-                p.add("small-electric-pole", x0 + 7 * c + 3, y0 + 3 * r + 2 * (r // 2) + 1)
+                p.add("small-electric-pole", x0 + 7 * c + 3, y0 + 3 * r + 3 * (r // 2) + 1)
     return {"panels": panels, "radar": radar, "box": [x0, y0, x0 + w, y0 + h], "pole": [x0 + 3, y0 + 1]}
 
 
@@ -1174,6 +1300,20 @@ def unit(args):
                 "powered": bool(home)}
         p.description = (f"Local depot: {k} chests of {item} filled by fast inserters from the belt at {at} "
                          f"(intake {dep['intake']}/min, builders take {need:.0f}/min). agent/expand.py")
+    elif kind == "array":
+        short = {"fast": "fast-transport-belt", "yellow": "transport-belt", "steel": "steel-furnace", "stone": "stone-furnace"}
+        belt_ = _opt(args, "--belt", default="fast", cast=str)
+        furn = _opt(args, "--furnace", default="steel", cast=str)
+        name = next_name("array")
+        p, info = array_unit(name, g, cfg, tuple(at), _opt(args, "--lanes", default=4), short.get(belt_, belt_), short.get(furn, furn),
+                             _opt(args, "--item", default="iron-plate", cast=str), search="--search" in args, dry=dry)
+        if info:
+            print(("(dry) " if dry else "") + report(name, info))
+            print(p.description)
+            print(graph_line(name, info))
+        else:
+            print("\n".join(p.problems[:8]))
+        return
     elif kind in ("cell", "chain", "radar", "solar"):
         if kind == "radar":
             name = next_name("radar")

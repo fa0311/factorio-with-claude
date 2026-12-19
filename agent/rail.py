@@ -1,7 +1,7 @@
 """Railways: rails, signals, stations and trains as plan entities, and the generators that lay them.
 
   bin/rail numbers [TILES [WAGONS]]  train sizes, loading times, trips and items a minute
-  bin/rail plans [-q]              generate the example plans (rail-test-*) on empty ground
+  bin/rail plans [-q]              generate the example plans (plans/rail/rail-test-*) on empty ground
   bin/rail line east-iron [-q] [--dry]   generate plans/rail-east-iron.json (the first real line)
   bin/rail check PLAN [N]          bin/build check with rail support (read-only): geometry, then the game
   bin/rail run PLAN [N]            bin/build run with rail support (--partial, --detach as there)
@@ -21,16 +21,19 @@ Positions are entity centres as the game stores them; `dir` is one of the game's
 names. The geometry tables below were read from the running game (Factorio 2.1.25) with
 LuaRailEnd.get_rail_extensions, so every piece a Track lays connects to the one before.
 
-agent/build.py does not know these entities yet: `install(build)` teaches it (survey, orders,
-verify, material count), and bin/rail runs it that way. lua/modules/rail.lua does the work in
-the game; its jobs ride in crew `wait` commands, so crew.lua needs no change.
+`install(build)` teaches agent/build.py these entities (survey, orders, verify, material count);
+build.py calls it when it is imported, so the director, bin/build and bin/rail all build rail
+plans. lua/modules/rail.lua does the work in the game; its jobs ride in crew `wait` commands,
+so crew.lua needs no change. A train's schedule job also hands the game the plan's rail tiles:
+from then on the line is guarded (the level-crossing rule, docs/rail.md).
 """
 import json
 import math
 import sys
 
 from . import crew
-from .layout import PLANS, SIZE, Plan
+from . import layout
+from .layout import Plan
 from .paths import ROOT
 
 D16 = ["north", "northnortheast", "northeast", "eastnortheast", "east", "eastsoutheast", "southeast",
@@ -49,12 +52,10 @@ VEC = {"north": (0, -1), "east": (1, 0), "south": (0, 1), "west": (-1, 0)}
 RIGHT = {"north": "east", "east": "south", "south": "west", "west": "north"}
 BACK = {"north": "south", "south": "north", "east": "west", "west": "east"}
 
-# Until layout.py asks this module for footprints (the patch is in docs/rail.md), plans holding
-# rail entities would stop every other generator ("unknown item"), so they are kept one
-# directory down, where Plan does not look.
-HOOKED = "rail" in SIZE
-RAIL_PLANS = PLANS if HOOKED else PLANS / "rail"
-SIZE.update({"rail": (2, 2), "locomotive": (2, 6), "cargo-wagon": (2, 6), "fluid-wagon": (2, 6)})
+# layout.Plan asks this module for the footprints of rail entities (layout.RAIL_ITEMS), so real
+# lines are saved in plans/ like every other plan. The example plans (bin/rail plans) stand on
+# ground nobody means to use: they are kept one directory down, where no tool looks.
+TEST_DIR = "rail"
 
 # (direction of the rail end, move) -> (piece, piece direction, piece x, y, new end x, y), offsets from the
 # end's position. Moves: S straight on, L and R one sixteenth of a turn to the left and right.
@@ -342,13 +343,6 @@ class RailPlan(Plan):
     def __init__(self, name, description="", **kw):
         super().__init__(name, description, **kw)
         self.laid = set()
-        if not HOOKED and RAIL_PLANS.exists():
-            for path in sorted(RAIL_PLANS.glob("*.json")):
-                if path.stem == name:
-                    continue
-                for e in json.loads(path.read_text(encoding="utf-8"))["entities"]:
-                    for c in (cells(e) if e["item"] in ITEMS else self._plain(e)):
-                        self.reserved[c] = (path.stem, e["item"])
 
     def _plain(self, e):
         w, h = self.size(e["item"], e.get("dir", "north"))
@@ -401,18 +395,18 @@ class RailPlan(Plan):
             self.order.append(self.phase)
         return ok
 
-    def save(self, **meta):
-        """Check the rail geometry, then write the plan (into plans/rail/ until layout.py knows
-        rail footprints, see HOOKED)."""
+    def save(self, folder=None, **meta):
+        """Check the rail geometry, then write the plan into plans/ (or `folder`)."""
         self.problems += validate([self.entities[i] for i in sorted(range(len(self.entities)), key=lambda i: self.order[i])])
         if self.problems:
             raise SystemExit(f"{self.name}: cannot lay this out:\n  " + "\n  ".join(self.problems))
         from .paths import write_atomic
-        RAIL_PLANS.mkdir(exist_ok=True)
+        folder = folder or layout.PLANS        # read at call time: the tests point it elsewhere
+        folder.mkdir(exist_ok=True)
         ranked = sorted(range(len(self.entities)), key=lambda i: self.order[i])
         lines = ",\n".join("  " + json.dumps(self.entities[i], ensure_ascii=False) for i in ranked)
         extra = "".join(' %s: %s,\n' % (json.dumps(k), json.dumps(v, ensure_ascii=False)) for k, v in meta.items())
-        return write_atomic(RAIL_PLANS / f"{self.name}.json", '{\n "name": %s,\n "description": %s,\n%s "entities": [\n%s\n ]\n}\n' % (
+        return write_atomic(folder / f"{self.name}.json", '{\n "name": %s,\n "description": %s,\n%s "entities": [\n%s\n ]\n}\n' % (
             json.dumps(self.name), json.dumps(self.description, ensure_ascii=False), extra, lines))
 
     def draw(self, margin=2):
@@ -745,7 +739,7 @@ def test_plans(quiet=False, at=None):
     made = []
 
     def done(p, note):
-        path = p.save()
+        path = p.save(folder=layout.PLANS / TEST_DIR)
         made.append(path)
         bill = ", ".join(f"{n} {item}" for item, n in sorted(p.bill().items()))
         print(f"{p.name}: {len(p.entities)} entities at {note} -> {path.relative_to(ROOT)}\n  {bill}")
@@ -811,7 +805,7 @@ def east_iron(quiet=False, save=True):
       fuel  at the east station, from east-iron-1's coal belts: a long-handed inserter at
             (369,-29) straight from the coal column into the locomotive standing at x = 369,
             and inserter -> chest (403,-27) -> long-handed inserter (403,-29) for the one at
-            x = 404. Each locomotive is also placed with 20 coal.
+            x = 404. Each locomotive is also placed with 50 coal (about 20 runs).
 
     The train is placed at the west station. It needs v2-red (the gate) and east-iron-1 (plates,
     coal, the pole rows it is wired to). Chests are barred to one train load a station, so a
@@ -823,7 +817,7 @@ def east_iron(quiet=False, save=True):
     load_name, unload_name = cfg["stations"]
     # Ring posts are placed around every other plan's ground (bin/perimeter update moves a post
     # that a new plan claims), so the unbuilt ones do not hold ground against a rail line.
-    others = [q.stem for q in PLANS.glob("*.json") if not q.stem.startswith("defense-ring-")]
+    others = [q.stem for q in layout.PLANS.glob("*.json") if not q.stem.startswith("defense-ring-")]
     p = RailPlan(cfg["name"], "東の鉄の往復線: 1-4-1 の列車 1 本が、東の鉄の製錬所 (x 364..408) で鉄板を積み、"
                  "v2 種の区画の鉄の門 (222,-37) の前 (x 184..228) で降ろす。線路は通路の東行きの線 (y -32..-31)。"
                  "高速インサータ 6 本/両、チェストは 7 スタックまで。燃料は東の駅で石炭のベルトから。"
@@ -865,14 +859,14 @@ def east_iron(quiet=False, save=True):
     p.phase += 1
     wait = cfg["wait"]
     train(p, *west, consist, unload_name,
-          [record(load_name, "full", ("time", wait)), record(unload_name, "empty", ("time", wait))], {"coal": 20})
+          [record(load_name, "full", ("time", wait)), record(unload_name, "empty", ("time", wait))], {"coal": 50})
     if not quiet:
         print(p.draw())
     bill = p.bill()
     print(f"{p.name}: {len(p.entities)} entities, track {a2 - a1} tiles: "
           + ", ".join(f"{n} {item}" for item, n in sorted(bill.items(), key=lambda kv: -kv[1])))
     if save:
-        print(f"  -> {p.save().relative_to(ROOT)}")
+        print(f"  -> plans/{p.save().name}")
     return p
 
 
@@ -1002,7 +996,7 @@ def install(build):
 def load_plan(name):
     """A plan by path or by name (looked for in plans/ and plans/rail/)."""
     from pathlib import Path
-    for path in (Path(name), PLANS / f"{name}.json", PLANS / "rail" / f"{name}.json"):
+    for path in (Path(name), layout.PLANS / f"{name}.json", layout.PLANS / TEST_DIR / f"{name}.json"):
         if path.is_file():
             return path
     raise SystemExit(f"no such plan: {name}")
