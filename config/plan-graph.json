@@ -23,7 +23,7 @@
   },
   "steel-plate": {
    "tap": 30,
-   "cap": 200
+   "cap": 600
   },
   "stone-brick": {
    "tap": 50,
@@ -1242,6 +1242,21 @@
    ],
    "gives": {},
    "note": "copper from x-copper-01's belt end to the mall's copper gate (153,-37)"
+  },
+  "rail-iron-e": {
+   "class": "supply",
+   "tech": [
+    "railway",
+    "automated-rail-transportation",
+    "fast-inserter",
+    "logistics-2",
+    "engine"
+   ],
+   "gives": {
+    "iron-ore": 1512
+   },
+   "by": "electric-mining-drill",
+   "note": "bin/rail line iron-e: ore racetrack east iron (743,-64) -> ore terminal (490,-1); 2 trains 1-4; ore hands over to an electric-furnace array"
   }
  }
 }

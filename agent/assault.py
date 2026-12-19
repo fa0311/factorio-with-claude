@@ -1329,24 +1329,30 @@ def cluster(points, join=None):
 
 
 def guns_per_structure(sv, f):
-    """Guns that kill the toughest structure in the time a fighter is under a worm's fire before
-    it is in its own firing reach (worm range - FIRE_REACH, at running speed; at least one second)."""
-    worst = max([s["hp"] / per_bullet(f["damage"], f["bonus"], f["spawner_phys"]) for s in sv["spawners"]]
-                + [w["hp"] / per_bullet(f["damage"], f["bonus"], f["phys"].get(w["name"])) for w in sv["worms"]] + [1])
+    """(guns per spawner, guns per worm). A worm fires back: enough guns to kill the toughest one in
+    the time a fighter is under its fire before it is in its own firing reach (worm range -
+    FIRE_REACH at running speed, at least a second). A spawner does not: enough to kill it while the
+    wave crosses the nest (two nest radii at running speed)."""
+    def guns(hp_bullets, seconds):
+        return max(1, math.ceil(hp_bullets / (G["rate"] * seconds)))
     reach = max([w["range"] for w in sv["worms"]] + [FIRE_REACH])
     exposure = max(1.0, (reach - FIRE_REACH) / G["run"])
-    return max(1, math.ceil(worst / (G["rate"] * exposure)))
+    worm = max([w["hp"] / per_bullet(f["damage"], f["bonus"], f["phys"].get(w["name"])) for w in sv["worms"]] + [1])
+    spawner = max([s["hp"] / per_bullet(f["damage"], f["bonus"], f["spawner_phys"]) for s in sv["spawners"]] + [1])
+    return guns(spawner, 2 * G["join"] / G["run"]), guns(worm, exposure)
 
 
-def wave_size(spawners, worms, units, measured=(0, 0), guns=8, floor=WAVE_MIN):
-    """Workers for a nest: `guns` per structure, the deaths the measured kill rate expects (one per
-    worm before anything was measured), half a gun per biter standing there."""
+def wave_size(spawners, worms, units, measured=(0, 0), guns=(8, 8), floor=WAVE_MIN):
+    """Workers for a nest: guns per spawner and per worm, the deaths the measured kill rate expects
+    (one per worm before anything was measured), half a gun per biter standing there."""
+    if isinstance(guns, (int, float)):
+        guns = (guns, guns)
     structures = spawners + worms
     if measured[0] > 0:
         deaths = structures * measured[1] / measured[0]
     else:
         deaths = worms
-    n = guns * structures + math.ceil(deaths) + units // 2
+    n = guns[0] * spawners + guns[1] * worms + math.ceil(deaths) + units // 2
     return max(floor, n)
 
 
@@ -2447,8 +2453,13 @@ def run_horde(first=None):
     PID.write_text(str(os.getpid()))
     h = Horde()
     h.s.pop("stop", None)
+    for w in h.s["waves"].values():
+        w.pop("need", None)   # computed again with the present rules
     if first:
         h.s["first"] = [list(f) for f in first]
+        for w in h.s["waves"].values():   # waves with nobody at their rally point take the named nests
+            if w.get("phase") != "attack" and not w.get("ready"):
+                w.update(target=None, target_key=None, phase="idle")
         log("first: " + " ".join(f"({f[0]:.0f},{f[1]:.0f})" for f in first))
     log(f"horde: standing campaign against every charted nest; regions {', '.join(REGIONS)}; waves of {WAVE_MIN} and more; "
         f"own share {SHARE:.0%} of the plate income; recruiting only while the server keeps {UPS_MIN:.0f} UPS")

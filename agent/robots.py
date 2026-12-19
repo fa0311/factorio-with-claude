@@ -1144,7 +1144,7 @@ def fab(units=None, save=True):
         west = b.reach[belt]
         p.route((int(west), row), (lane - 1, row), straight=True)
 
-    grid = p.nearest_pole(FAB_EAST, FAB_TOP["circuits"] + 10, built=False)
+    grid = p.nearest_pole(FAB_EAST, FAB_TOP["circuits"] + 10, built=True)   # a pole that stands: no island
     # --- circuits
     p.phase = 1
     b = FabBand(FAB_TOP["circuits"], east=FAB_LANES[CHIP] - 4)     # this band has no roboport beside it

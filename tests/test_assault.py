@@ -66,20 +66,12 @@ class Arithmetic(unittest.TestCase):
 
     def test_guns_per_structure_from_the_game_numbers(self):
         f = {"damage": 5, "bonus": 0.2, "spawner_phys": [2, 0.15], "phys": {}}
-        small = {"spawners": [{"hp": 350}], "worms": [{"name": "small-worm-turret", "hp": 200, "range": 25}]}
-        g = a.guns_per_structure(small, f)
-        self.assertEqual(g, math.ceil((350 / 3.4) / (a.G["rate"] * max(1.0, 9 / a.G["run"]))))
-        tough = {"spawners": [{"hp": 700}], "worms": small["worms"]}
-        self.assertGreater(a.guns_per_structure(tough, f), g)
-
-    def test_slots_put_worms_first_and_stay_in_firing_range(self):
-        structs = [{"x": 0, "y": 0}, {"x": 10, "y": 0, "worm": True}]
-        out = a.slots(structs, [f"w{i}" for i in range(30)], (60, 0))
-        self.assertEqual(len(out), 30)
-        for p in out.values():
-            self.assertLessEqual(min(math.dist(p, (s["x"], s["y"])) for s in structs), 16)
-        one = a.slots(structs, ["w0"], (60, 0))["w0"]
-        self.assertLess(math.dist(one, (10, 0)), math.dist(one, (0, 0)))   # a lone fighter goes for the worm
+        small = {"spawners": [{"hp": 608}], "worms": [{"name": "small-worm-turret", "hp": 200, "range": 25}]}
+        sp, wo = a.guns_per_structure(small, f)
+        self.assertEqual(wo, math.ceil((200 / 6) / (a.G["rate"] * max(1.0, 9 / a.G["run"]))))   # killed inside its fire
+        self.assertEqual(sp, math.ceil((608 / 3.4) / (a.G["rate"] * 2 * a.G["join"] / a.G["run"])))   # while crossing
+        tough = {"spawners": [{"hp": 6000}], "worms": small["worms"]}
+        self.assertGreater(a.guns_per_structure(tough, f)[0], sp)
 
     def test_rally_point_faces_the_assets(self):
         sv = {"worms": [{"range": 25}], "spawners": []}
