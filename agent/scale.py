@@ -284,8 +284,9 @@ FE, CU, GEAR, CABLE, CHIP = "iron-plate", "copper-plate", "iron-gear-wheel", "co
 RED, GREEN, INS, BELT = "automation-science-pack", "logistic-science-pack", "inserter", "transport-belt"
 AM2, LAB = "assembling-machine-2", "lab"
 
-GATE_Y = -36                 # first belt of every raw lane (north-facing); the supplier delivers onto it from (x, -35)
+GATE_Y = -37                 # first belt of every raw lane (north-facing), just north of the rail corridor
 TRUNK_POLE_Y = -29           # the pole row of the plate trunk (east-iron-1): where a slot gets its power
+MEDIAN_Y = -33               # a row of the corridor's median (between the two tracks): poles may stand there
 # The pack street: one west-flowing belt per pack, three rows apart so that a lane going north
 # can dive under each row it has to cross. The southmost row goes to the westmost riser.
 STREET = {RED: -172, GREEN: -175, "chemical-science-pack": -178, "military-science-pack": -181,
@@ -296,6 +297,7 @@ LAB_LANES = [("red|green", RED, GREEN), ("blue|military", "chemical-science-pack
              ("purple|yellow", "production-science-pack", "utility-science-pack"), ("space", "space-science-pack", None)]
 LABS_PER_ROW = 15
 # Slots: where a block's own bus starts (x of its first raw lane) and how far west its rows may go.
+SLOT_A_TOP = GATE_Y - 15 - 12 * 7      # top row of slot A's northmost band (eight bands: red 2, green 6)
 SITE = {"A": {"x": 222, "west": 176, "gates": [(FE, 675), (CU, 225)]},
          "B": {"x": 290, "west": 252}, "C": {"x": 352, "west": 314}, "D": {"x": 414, "west": 376}}
 
@@ -336,11 +338,6 @@ def to_street(p, x, head, pack):
     p.belt([(x, row), (col, row), (col, LAB_START)], last=side)
 
 
-def power_tie(p, a, b):
-    """Small poles from tile a to tile b (b is a pole of another plan or one that stands)."""
-    p.wire(a, b)
-
-
 def slot_a():
     """Slot A: the red block and the green block on one small bus. Returns the two plans."""
     from .layout import Bus, Plan
@@ -349,7 +346,7 @@ def slot_a():
     p = Plan("v2-red", "v2 slot A, red science 90/min: 3 gear + 10 pack assembler 2 on their own bus "
              f"(iron lane x={x0}, copper x={x0 + 3}, gates at y={GATE_Y}); packs go to the pack street row "
              f"y={STREET[RED]} and the lab bus.", reserve=others())
-    bus = Bus(p, x0, top=GATE_Y - 16, row_east=x0 - 4)
+    bus = Bus(p, x0, top=GATE_Y - 15, row_east=x0 - 4)
     bus.lane(FE, GATE_Y)
     bus.lane(CU, GATE_Y)
     bus.row(GEAR, 3, {"N1": FE}, GEAR, AM2, stock=0, double=("N1",))
@@ -357,9 +354,9 @@ def slot_a():
     rx, head = bus.lanes[RED]
     to_street(p, rx, head, RED)
     p.phase = 0
-    # Power: from the bus's pole column down to the trunk's pole row, with no pole on the rows
-    # y = -34..-33 (kept for the outposts' railway) and none in front of the gates.
-    for y in (GATE_Y - 6, GATE_Y, TRUNK_POLE_Y):
+    # Power: from the bus's pole column across the rail corridor to the trunk's pole row. Poles
+    # only on the corridor's median and margin rows, never on a track (see GRID).
+    for y in (GATE_Y - 5, GATE_Y, MEDIAN_Y, TRUNK_POLE_Y):
         p.add("small-electric-pole", x0 - 1, y)
     p.save()
 
@@ -382,7 +379,7 @@ def slot_a():
 def labs(name="v2-labs", first=0, rows=4):
     """`rows` rows of LABS_PER_ROW labs on the lab bus, starting at band `first` (0 = the
     southmost). The first plan also lays the four lanes and ties the bus to the grid."""
-    from .layout import PLANS, Bus, Plan
+    from .layout import Bus, Plan
     n = rows * LABS_PER_ROW
     p = Plan(name, f"v2 lab bus, bands {first + 1}..{first + rows}: {n} labs taking seven packs from four belts "
              "(red|green, blue|military, purple|yellow, space), each pack on one side of its belt. "
@@ -402,12 +399,13 @@ def labs(name="v2-labs", first=0, rows=4):
                                      "S1": LAB_LANES[3][0], "S2": LAB_LANES[2][0]}, None, LAB, stock=0)
     if not first:
         p.phase = 0
-        # The nearest pole of slot A (its plans are saved before this one is generated).
-        poles = [(int(e["x"]), int(e["y"] // 1)) for f in ("v2-red", "v2-green")
-                 for e in json.loads((PLANS / f"{f}.json").read_text(encoding="utf-8"))["entities"]
-                 if e["item"] == "small-electric-pole"]
-        a = (LAB_X - 1, LAB_START - 4)
-        power_tie(p, a, min(poles, key=lambda t: abs(t[0] - a[0]) + abs(t[1] - a[1])))
+        # Power: our own line of poles to slot A's pole column (not through other plans' poles,
+        # which may never be built): east of the lanes, south past the street, east along
+        # y = -168 and down the column west of slot A's lanes to its northmost band.
+        ax = SITE["A"]["x"] - 1
+        east = LAB_X + 3 * len(LAB_LANES)
+        p.poles([(east - 4, LAB_TOP + 4), (east, LAB_TOP + 4), (east, STREET[RED] + 4), (ax, STREET[RED] + 4),
+                 (ax, SLOT_A_TOP - 2)], step=6)
     p.save()
     return p
 

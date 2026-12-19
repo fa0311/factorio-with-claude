@@ -23,6 +23,10 @@ the furnaces into steel furnaces in place (twice the plates from the same rows a
 half the coal per plate). The same trunk rows later carry a straight shuttle railway instead
 (docs/outposts.md, trains).
 
+The north-west coal (coal-nw-*) is burnt where it is mined: boilers by the lake beside the
+patch, the electricity sent to the base over about 420 tiles of small poles (a coal belt would
+be about 750 tiles across the whole base). coal-nw-guard faces the nests near it.
+
 The coal stages (coal-2-*) are steel furnaces in place of every stone furnace of the other
 plans: the builder upgrades a stone furnace standing at the same spot (agent/build.py).
 """
@@ -163,6 +167,75 @@ STAGES = {"east-iron-1": east_iron_1,
           "east-iron-2": east_iron_band("east-iron-2", "B")}
 
 
+
+# --- north-west coal: a power plant on the coal --------------------------------------------
+
+NW_PATCH = (-424, -384, -389, -353)
+NW_COLLECT_X = -388   # the bands' coal goes north on this column...
+NW_TRUNK_X = -386     # ...turns east at y = -414 and comes south past the boilers on this one
+NW_TURN_Y = -414
+NW_TOP = -411         # top row of the first boiler; one boiler every four rows
+NW_BANDS = {"coal-nw-1": -380, "coal-nw-2": -371}
+NW_BOILERS = {"coal-nw-1": range(0, 10), "coal-nw-2": range(10, 20)}
+NW_LINE = [(-366, -415), (-180, -415), (-180, -200), (-100, -200)]   # poles to the base
+NW_BASE_POLE = (-31, -139)    # a pole that stands (bands, north-west)
+
+
+def nw_stage(name):
+    from .oil import FluidPlan, offshore_spots, register_sizes
+    register_sizes(["boiler", "steam-engine", "offshore-pump", "pipe", "pipe-to-ground", "electric-mining-drill"])
+    first = name == "coal-nw-1"
+    doc = ("North-west coal, stage 1: drills on the patch's band y=-380, the coal north and back south past "
+           "a column of 10 boilers and 20 steam engines east of the patch (18 MW), an offshore pump on the "
+           "lake west of the patch, and a pole line about 420 tiles to the base's north-west poles."
+           if first else
+           "North-west coal, stage 2: the band y=-371 and 10 more boilers / 20 engines on the same pump "
+           "and trunk (36 MW in all).")
+    others = {q.stem for q in PLANS.glob("*.json") if not q.stem.startswith("coal-2") and q.stem != name}
+    p = FluidPlan(name, doc, reserve=others)
+    tx = NW_TRUNK_X
+    if first:
+        # The trunk: collector north, across, and south past every boiler of both stages.
+        p.phase = 0
+        last_boiler = NW_TOP + 4 * (max(NW_BOILERS["coal-nw-2"])) + 2
+        p.belt([(NW_COLLECT_X, NW_BANDS["coal-nw-2"] + 2), (NW_COLLECT_X, NW_TURN_Y),
+                (tx, NW_TURN_Y), (tx, last_boiler + 1)])
+    for i in NW_BOILERS[name]:
+        top = NW_TOP + 4 * i
+        p.phase = 1 + i
+        if p.machine("boiler", tx + 2, top, dir="east") is None:
+            continue
+        p.machine("steam-engine", tx + 4, top, dir="east")
+        p.machine("steam-engine", tx + 9, top, dir="east")
+        p.add("inserter", tx + 1, top + 1, drop="east")
+        if i < 19:
+            p.lay_pipe((tx + 2, top + 3), "water")
+        for x in (tx + 1, tx + 8):
+            p.add("small-electric-pole", x, top + 3)
+    p.phase = 30
+    drills, end = p.mine_band("coal", NW_BANDS[name], NW_PATCH[0], NW_PATCH[2], flow="east", min_ore=10)
+    # Side-load the collector (north-flowing) from the west.
+    p.belt([(end[0] + 1, end[1]), (NW_COLLECT_X - 1, end[1])])
+    p.wire((end[0], end[1] - 1), (tx + 1, NW_TOP + 3))
+    if first:
+        # Water: the pump on the lake west of the patch, a pipe to the top boiler's north port.
+        top_port = (tx + 2, NW_TOP - 1)
+        for land, d, back in offshore_spots(p, (-420, -400))[:1]:
+            p.machine("offshore-pump", *land, dir=d)
+            p.connect((back, d), {top_port: "south"}, "water", margin=40)
+        # The pole line to the base.
+        p.phase = 31
+        p.wire((tx + 8, NW_TOP + 3), NW_LINE[0])
+        p.poles(NW_LINE)
+        p.wire(NW_LINE[-1], NW_BASE_POLE)
+    p.drills = drills
+    return p
+
+
+STAGES.update({"coal-nw-1": lambda: nw_stage("coal-nw-1"), "coal-nw-2": lambda: nw_stage("coal-nw-2")})
+STAGES["coal-nw-1"].__doc__ = "NW coal: band y=-380, 10 boilers / 20 engines on the coal, pole line to the base"
+STAGES["coal-nw-2"].__doc__ = "NW coal: band y=-371, 10 more boilers / 20 engines (36 MW in all)"
+
 # --- numbers -------------------------------------------------------------------------------
 
 BOILER = 27.0          # coal/min at 1.8 MW
@@ -218,7 +291,7 @@ def main():
     from .oil import check
     if args[0] == "check":
         names = [n for n in STAGES if (PLANS / f"{n}.json").exists()] + \
-                [q.stem for q in PLANS.glob("east-iron-guard*.json")]
+                [g for g in GUARDS if (PLANS / f"{g}.json").exists()]
         sys.exit(1 if check(names) else 0)
     if args[0] == "guard":
         return guard_plan(quiet)
@@ -235,26 +308,36 @@ def main():
         guard_plan(quiet=True)
 
 
+GUARDS = {"east-iron-guard": (("east-iron-1", "east-iron-2"), lambda b: b[0] > 300),
+          "coal-nw-guard": (("coal-nw-1", "coal-nw-2"), lambda b: b[0] < -300)}
+
+
 def guard_plan(quiet=False):
-    """Turret groups for the east iron outpost (agent/defense.py `guard`)."""
+    for name in GUARDS:
+        guard_one(name, quiet)
+
+
+def guard_one(gname, quiet=False):
+    """Turret groups for an outpost site (agent/defense.py `guard`)."""
     from . import defense
     defense.register_sizes()
-    names = [n for n in ("east-iron-1", "east-iron-2") if (PLANS / f"{n}.json").exists()]
+    plans, keep = GUARDS[gname]
+    names = [n for n in plans if (PLANS / f"{n}.json").exists()]
     boxes = []
     for n in names:
         ents = json.loads((PLANS / f"{n}.json").read_text(encoding="utf-8"))["entities"]
-        boxes += [b for b in defense.merge(defense.polluters(ents)) if b[0] > 300]
+        boxes += [b for b in defense.merge(defense.polluters(ents)) if keep(b)]
     box = defense.merge(boxes, link=1e9)
     every = defense.all_polluter_boxes()
-    known = defense.turret_spots(skip={"east-iron-guard"})
-    p, meta = defense.guard("east-iron-guard", box, every, known,
-                            description="Guard for the east iron outpost (east-iron-1, -2):")
+    known = defense.turret_spots(skip={gname})
+    p, meta = defense.guard(gname, box, every, known,
+                            description=f"Guard for the outpost ({', '.join(names)}):")
     meta.update({"site": names, "order": 20})
     if p.problems:
         print(p.draw())
-        raise SystemExit("east-iron-guard: " + "; ".join(p.problems))
+        raise SystemExit(f"{gname}: " + "; ".join(p.problems))
     if not p.entities:
-        print("east-iron-guard: nothing to face:", meta)
+        print(f"{gname}: nothing to face:", meta)
         return
     path = defense.save(p, meta)
     if not quiet:
