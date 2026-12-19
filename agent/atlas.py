@@ -46,7 +46,7 @@ create table if not exists patch(id int primary key, kind text, name text, tiles
   cx real, cy real, x1 int, y1 int, x2 int, y2 int, dist real, bearing text,
   nest_dist real, nest_x real, nest_y real, nest_spawners int,
   water int, cliffs int, trees int, drills int, per_min real, partial int, note text, updated int);
-create table if not exists charted(cx int, cy int, primary key (cx, cy));
+create table if not exists charted(cx int, cy int, at int, primary key (cx, cy));  -- at: first seen charted
 """
 
 
@@ -81,15 +81,25 @@ def fetch_charted(db):
     """The force's charted chunks (one RCON call: chunk flags only, no search, no charting)."""
     lines = rcon.lua(world.CHARTED, timeout=30).split("\n")
     chunks = [tuple(map(int, l.split())) for l in lines if l.strip()]
+    now = int(time.time())
     with db:
-        db.execute("delete from charted")
-        db.executemany("insert into charted values (?, ?)", chunks)
+        db.execute("create temp table now_charted(cx int, cy int)")
+        db.executemany("insert into now_charted values (?, ?)", chunks)
+        db.execute("delete from charted where (cx, cy) not in (select cx, cy from now_charted)")
+        db.executemany("insert or ignore into charted values (?, ?, ?)", [(a, b, now) for a, b in chunks])
+        db.execute("drop table now_charted")
         db.execute("insert or replace into meta values ('atlas_charted', ?)", (str(int(time.time())),))
     return set(chunks)
 
 
 def charted(db):
     return {(a, b) for a, b in db.execute("select cx, cy from charted")}
+
+
+def scanned(db):
+    """Charted chunks world.db has seen: charted before the last `bin/world scan --all`."""
+    full = int(world.meta(db, "full_scanned") or 0)
+    return {(a, b) for a, b in db.execute("select cx, cy from charted where at <= ?", (full,))}
 
 
 # --- nests -----------------------------------------------------------------------------------
@@ -147,25 +157,25 @@ def flood(tiles, reach):
     return out
 
 
-def largest_rect(free, xs, ys):
-    """Largest axis-aligned rectangle of cells in `free` over the grid xs x ys (histogram method).
-    Returns (area, x1, y1, x2, y2) in cell coordinates, inclusive."""
+def largest_rect(free, xs, ys, side=3):
+    """Largest axis-aligned rectangle of cells in `free`, at least `side` cells each way, over
+    the grid xs x ys. Returns (area, x1, y1, x2, y2) in cell coordinates, inclusive."""
     best = (0, 0, 0, -1, -1)
-    heights = {x: 0 for x in xs}
-    for y in ys:
-        for x in xs:
-            heights[x] = heights[x] + 1 if (x, y) in free else 0
-        stack = []  # (start x index, height)
-        row = [heights[x] for x in xs] + [0]
-        for i, h in enumerate(row):
-            start = i
-            while stack and stack[-1][1] >= h:
-                s, sh = stack.pop()
-                area = sh * (i - s)
-                if area > best[0]:
-                    best = (area, xs[s], y - sh + 1, xs[i - 1], y)
-                start = s
-            stack.append((start, h))
+    fx = {x: i for i, x in enumerate(xs)}
+    for y1i in range(len(ys)):
+        ok = [True] * len(xs)       # column x is free in every row y1..y2
+        for y2i in range(y1i, len(ys)):
+            y2 = ys[y2i]
+            run = 0
+            for x in xs:
+                i = fx[x]
+                ok[i] = ok[i] and (x, y2) in free
+                run = run + 1 if ok[i] else 0
+                h = y2i - y1i + 1
+                if run >= side and h >= side and run * h > best[0]:
+                    best = (run * h, x - run + 1, ys[y1i], x, y2)
+            if not any(ok):
+                break
     return best
 
 
@@ -293,14 +303,19 @@ def build(offline=False):
     reserved = Counter(chunk_of(x, y) for x, y in planned_tiles())
     ore_c = Counter(chunk_of(*t) for t in ore)
     water_c = Counter(chunk_of(*t) for t in water)
-    free = {c for c in ch if not (ore_c[c] or water_c[c] or cliffs[c] or ours[c] or enemy[c] or reserved[c])}
+    # Only chunks world.db has seen count (a chunk charted after the last `bin/world scan --all`
+    # has no rows yet); chunk centres within 80 tiles of a nest are left out.
+    seen = scanned(db)
+    # Trees, rocks, a few cliffs (cliff explosives) and a puddle (landfill) are fine; ore and buildings are not.
+    free = {c for c in ch & seen if not (ore_c[c] or water_c[c] > 50 or cliffs[c] > 3 or ours[c] or enemy[c] or reserved[c])
+            and all(math.dist(((c[0] + .5) * CHUNK, (c[1] + .5) * CHUNK), (n["x"], n["y"])) >= 80 for n in ns)}
     if ch:
         xs = list(range(min(c[0] for c in ch), max(c[0] for c in ch) + 1))
         ys = list(range(min(c[1] for c in ch), max(c[1] for c in ch) + 1))
         left = set(free)
         for _ in range(12):
             area, x1, y1, x2, y2 = largest_rect(left, xs, ys)
-            if area < 6:
+            if area < 9:
                 break
             cells = {(x, y) for x in range(x1, x2 + 1) for y in range(y1, y2 + 1)}
             left -= cells
@@ -308,11 +323,14 @@ def build(offline=False):
             cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
             n, nd = nearest_nest((cx, cy), ns, box)
             tr = sum(trees[c] for c in cells)
+            cl = sum(cliffs[c] for c in cells)
+            wt = sum(water_c[c] for c in cells)
             w, h = x2 - x1 + 1, y2 - y1 + 1
             rows.append(["site", f"{w}x{h} chunks", area * CHUNK * CHUNK, area, cx, cy, *box,
                          box_dist(BASE, box), bearing(cx, cy), nd, n and n["x"], n and n["y"], n and n["spawners"],
-                         0, 0, tr, 0, 0, int(any((x, y) not in ch for x in range(x1 - 1, x2 + 2) for y in range(y1 - 1, y2 + 2))),
-                         f"{w * CHUNK}x{h * CHUNK} tiles; {tr} trees to clear" + ("; nest within 150" if nd < 150 else "")])
+                         wt, cl, tr, 0, 0, int(any((x, y) not in ch for x in range(x1 - 1, x2 + 2) for y in range(y1 - 1, y2 + 2))),
+                         f"{w * CHUNK}x{h * CHUNK} tiles; {tr} trees, {cl} cliffs, {wt} water tiles to clear"
+                         + ("; nest within 150" if nd < 150 else "")])
     with db:
         db.execute("delete from patch")
         for i, r in enumerate(rows, 1):
@@ -383,7 +401,8 @@ def report_sites(db):
         print(f"{r['id']:3} {r['name']:12} {r['tiles']:9,}  ({r['x1']},{r['y1']})-({r['x2']},{r['y2']})".ljust(66) +
               f"{r['dist']:5.0f} {r['bearing']:4} {r['nest_dist']:6.0f}    {r['note']}"
               + ("; touches uncharted ground" if r["partial"] else ""))
-    print("free = every chunk in the box is charted and has no ore, water, cliff, building, planned entity or enemy")
+    print("free = every chunk in the box is charted (and in world.db), has no ore, building, planned entity or enemy, "
+          "at most 3 cliffs and 50 water tiles, and its centre is 80+ tiles from every nest")
 
 
 # --- radars ----------------------------------------------------------------------------------
@@ -423,7 +442,7 @@ def radar_report(db, write=False):
     return ch, standing, cover
 
 
-def radar_sites(db, ch, cover, count=4, write=False):
+def radar_sites(db, ch, cover, count=5, write=False):
     """The next ring: radars hung on standing or planned poles, or at the end of a big-pole line,
     chosen greedily for new chunks per pole. Writes plans/radar-2-*.json with write=True."""
     from .oil import PROTOS, footprint
@@ -514,9 +533,11 @@ def radar_sites(db, ch, cover, count=4, write=False):
                 return None
         return out
 
-    chosen, done = [], set(known)
+    chosen, done, bad = [], set(known), set()
     # Candidates: (a) next to an existing/planned pole; (b) a big-pole line toward a ring point.
-    for k in range(count):
+    tries = 0
+    while len(chosen) < count and tries < 60:
+        tries += 1
         best = None
         for x, y, wire, supply, owner in poles:
             if math.dist((x, y), BASE) < 250 or not safe((x, y), 100):
@@ -528,16 +549,16 @@ def radar_sites(db, ch, cover, count=4, write=False):
             a = math.radians(i * 22.5)
             for rad in (320, 400, 480):
                 dst = (BASE[0] + rad * math.sin(a), BASE[1] - rad * math.cos(a))
-                if not safe(dst, 110):
+                if (i, rad) in bad or not safe(dst, 110):
                     continue
                 g = gain(*dst, done)
                 src = min(poles, key=lambda p: math.dist(p[:2], dst))
-                n_poles = math.dist(src[:2], dst) / reach + 1
-                score = g / (1 + n_poles / 4)   # a pole line is cheap but each pole is a build step
+                n_poles = math.dist(src[:2], dst) / reach + 1 + (5 if src[4] != "standing" else 0)
+                score = g / (1 + n_poles / 10)  # a big pole is cheap (5 steel) but each is a build step far out
                 if best and best[1] == "pole" and score <= best[0]:
                     continue
                 if not best or score > best[0]:
-                    best = (score, "line", (src, dst))
+                    best = (score, "line", (src, dst, (i, rad)))
         if not best or best[0] < 60:
             break
         if best[1] == "pole":
@@ -550,16 +571,17 @@ def radar_sites(db, ch, cover, count=4, write=False):
             ents = [{"item": "radar", "x": spot[0], "y": spot[1]}]
             via = f"hung on a pole of {owner} at ({x}, {y})" + (" (powered once that plan stands)" if owner != "standing" else "")
         else:
-            src, dst = best[2]
+            src, dst, key = best[2]
             ps = line(src, dst)
+            if not ps and "-v" in sys.argv:
+                print(f"  line {src[:2]} -> ({dst[0]:.0f},{dst[1]:.0f}) blocked")
             if not ps:
-                # blocked: drop this ring point by marking its chunks done
-                done |= coverage([dst], 1)
+                bad.add(key)
                 continue
             px, py = ps[-1]
             spot = radar_next_to(px, py, big["supply"], 2)
             if not spot:
-                done |= coverage([dst], 1)
+                bad.add(key)
                 continue
             ents = [{"item": "big-electric-pole", "x": p[0], "y": p[1]} for p in ps]
             ents.append({"item": "radar", "x": spot[0], "y": spot[1]})

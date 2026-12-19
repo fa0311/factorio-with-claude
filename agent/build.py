@@ -495,6 +495,64 @@ def prepare(path, workers=1, partial=False):
     return plan, info, jobs, left
 
 
+SIDE = {"north": (0, -1), "east": (1, 0), "south": (0, 1), "west": (-1, 0)}
+
+
+def drop_tile(ent):
+    """Where a plan's inserter lays its items down (the centre of the tile), or None when the
+    plan does not say (`drop`) or the entity is not an inserter."""
+    if "inserter" not in ent["item"] or ent.get("drop") not in SIDE:
+        return None
+    reach = 2 if ent["item"].startswith("long-handed") else 1
+    dx, dy = SIDE[ent["drop"]]
+    return ent["x"] + dx * reach, ent["y"] + dy * reach
+
+
+def covers(ent, point):
+    """Does the entity's footprint hold the point?"""
+    from .layout import SIZE
+    w, h = SIZE.get(ent["item"], (1, 1))
+    if ent.get("dir") in ("east", "west"):
+        w, h = h, w
+    return abs(point[0] - ent["x"]) < w / 2 and abs(point[1] - ent["y"]) < h / 2
+
+
+def feeders(entities, target):
+    """Indices of the plan's inserters that drop onto the entity `target` (an index)."""
+    ent = entities[target]
+    out = []
+    for i, e in enumerate(entities):
+        tile = drop_tile(e) if i != target else None
+        if tile and covers(ent, tile):
+            out.append(i)
+    return out
+
+
+def feeders_after(entities, todo):
+    """The round's order with every inserter after the entity it drops onto, when both are
+    placed in this round: an inserter that stands first lays items on the empty spot, and
+    the entity can then not be placed there ("blocked at")."""
+    at = {i: k for k, i in enumerate(todo)}
+    late = {}   # inserter index -> the entity it must follow
+    for i in todo:
+        tile = drop_tile(entities[i])
+        if not tile:
+            continue
+        for j in todo:
+            if j != i and at[j] > at[i] and "inserter" not in entities[j]["item"] and covers(entities[j], tile):
+                late[i] = j
+                break
+    if not late:
+        return todo
+    out = []
+    for i in todo:
+        if i in late:
+            continue
+        out.append(i)
+        out += [k for k, j in late.items() if j == i]
+    return out
+
+
 def arrange(plan, info, stock, workers=1, partial=False):
     """Split what the survey found to do into one job per worker.
 
@@ -507,6 +565,7 @@ def arrange(plan, info, stock, workers=1, partial=False):
     if errors:
         raise SystemExit("cannot build:\n  " + "\n  ".join(errors))
     todo = [i for i, r in enumerate(info["entities"]) if not r.get("exists") or r.get("rotate") or r.get("recipe")]
+    todo = feeders_after(plan["entities"], todo)
     for i in todo:
         if info["entities"][i].get("exists"):
             plan["entities"][i]["_adjust"] = True

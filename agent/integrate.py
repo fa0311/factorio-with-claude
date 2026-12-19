@@ -325,24 +325,25 @@ class Model:
         for n, word, end in self.loose:
             e = ents[n]
             out.append((self.owner[n], f"{e['item']} at ({e['x']}, {e['y']}): nothing to {word} at {end}"))
+        short = defaultdict(list)
         for n, need in self.wants.items():
             missing = need - self.got[n]
             if missing:
                 e = ents[n]
-                out.append((self.owner[n], f"{e['item']} ({e.get('recipe', 'rocket-part')}) at ({e['x']}, {e['y']}) "
-                                           f"gets no {', '.join(sorted(missing))}"))
+                short[(self.owner[n], f"{e['item']} ({e.get('recipe', 'rocket-part')})", f"gets no {', '.join(sorted(missing))}")].append((e["x"], e["y"]))
         for n, e in enumerate(ents):
             if e is None:
                 continue
             k = kind(e)
             if k == "furnace":
                 if not self.items[n]:
-                    out.append((self.owner[n], f"furnace at ({e['x']}, {e['y']}) gets nothing to smelt"))
-                elif PROTOS.entity(e["item"]).get("electric") is False or e["item"] in ("stone-furnace", "steel-furnace"):
-                    if not self.got[n] & FUEL:
-                        out.append((self.owner[n], f"furnace at ({e['x']}, {e['y']}) gets no fuel"))
+                    short[(self.owner[n], e["item"], "gets nothing to smelt")].append((e["x"], e["y"]))
+                elif e["item"] in ("stone-furnace", "steel-furnace") and not self.got[n] & FUEL:
+                    short[(self.owner[n], e["item"], "gets no fuel")].append((e["x"], e["y"]))
             elif k == "boiler" and not self.got[n] & FUEL:
-                out.append((self.owner[n], f"boiler at ({e['x']}, {e['y']}) gets no fuel"))
+                short[(self.owner[n], e["item"], "gets no fuel")].append((e["x"], e["y"]))
+        for (plan, what, text), spots in short.items():
+            out.append((plan, f"{len(spots)} x {what} {text} (first at {min(spots)})"))
         done = set()
         for t in self.heads():
             seen = self.chain(t)
@@ -461,12 +462,29 @@ class Model:
             else:
                 for plan in self.owners[nd[3]]:
                     feeds[plan] |= via[i] - self.owners[nd[3]]
-        # A plan depends on another one only when every one of its poles does.
-        need = {}
-        for plan in {self.owner[nd[3]] for nd in poles}:
-            mine = [via[i] - {plan} for i, nd in enumerate(nodes) if nd[3] is not None and plan in self.owners[nd[3]] and i in via]
-            if mine:
-                need[plan] = set.intersection(*[set(m) for m in mine])
+        # A plan hangs on another one when none of its poles has power without the other's.
+        reach0 = set(via)
+        mine = defaultdict(list)
+        for i, nd in enumerate(nodes):
+            if nd[3] is not None:
+                for plan in self.owners[nd[3]]:
+                    mine[plan].append(i)
+        need = defaultdict(set)
+        for q in mine:
+            if q == STANDING:
+                continue
+            cut = {i for i in mine[q] if self.owners[nodes[i][3]] == {q}}
+            seen = {i for i, nd in enumerate(nodes) if nd[3] is None}
+            todo = list(seen)
+            while todo:
+                i = todo.pop()
+                for j in adj[i]:
+                    if j not in seen and j not in cut:
+                        seen.add(j)
+                        todo.append(j)
+            for plan, ps in mine.items():
+                if plan != q and any(i in reach0 for i in ps) and not any(i in seen for i in ps):
+                    need[plan].add(q)
         return islands, need
 
     def unpowered(self):

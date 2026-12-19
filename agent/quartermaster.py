@@ -627,7 +627,7 @@ def consolidate(rows):
     standing = {(r["x"], r["y"]) for r in rows}
     later = {}
     for path in sorted(PLANS.glob("defense-*.json")):
-        if path.stem.startswith(("defense-0", "defense-auto")):
+        if path.stem.startswith(("defense-0", "defense-auto", "defense-ring-")):  # hauled, not fed groups
             continue
         for e in json.loads(path.read_text(encoding="utf-8"))["entities"]:
             if e["item"] == "gun-turret" and (e["x"], e["y"]) not in standing:
