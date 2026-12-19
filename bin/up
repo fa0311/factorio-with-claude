@@ -29,4 +29,6 @@ window voicevox 'voicevox/linux-cpu-x64/run' 'runtime/voicevox/linux-cpu-x64/run
 window obs '^obs ' 'DISPLAY=:1 vglrun -d egl obs --disable-shutdown-check --disable-missing-files-check'
 sleep 8 # let the server open its port before the client connects
 window client 'x64/factorio --mp-connect' 'bin/client'
+window narrator 'bin/narrator' 'bin/narrator'
+window chatter 'bin/chatter' 'bin/chatter'
 tmux list-windows -t "$session" -F '#I #W'

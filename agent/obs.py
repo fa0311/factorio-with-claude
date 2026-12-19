@@ -67,7 +67,7 @@ def setup():
                                     {"positionX": PANEL_X + 24, "positionY": PANEL_Y + PAD})
 
     # Drop anything else that could capture the desktop or a microphone.
-    keep = {GAME, AUDIO, PANEL, TEXT}
+    keep = {GAME, AUDIO, PANEL, TEXT, "HUD panel", "HUD text"}
     for item in client.get_input_list().inputs:
         if item["inputName"] not in keep:
             client.remove_input(item["inputName"])
