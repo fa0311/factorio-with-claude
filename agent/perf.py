@@ -128,7 +128,6 @@ def _pools():
     add("arsenal", lambda: mod("arsenal").own_names())
     add("garrison", lambda: [a + b for b in mod("garrison").B for a in mod("garrison").A])
     add("explore", lambda: [a + b for b in mod("explore").B for a in mod("explore").A])
-    add("gang", lambda: [a + b for b in mod("gang").B for a in mod("gang").A])
     return out
 
 

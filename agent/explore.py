@@ -82,11 +82,6 @@ def pool():
                 taken |= set(getattr(m, f, ()))
         except Exception as problem:  # another tool is being edited: its names are unknown for now
             log(f"names: agent.{module} does not load ({type(problem).__name__}); its names are not excluded")
-    try:
-        from . import gang
-        taken |= {a + b for a in gang.A for b in gang.B}
-    except Exception as problem:
-        log(f"names: agent.gang does not load ({type(problem).__name__}); its names are not excluded")
     return [a + b for b in B for a in A if a + b not in taken]
 
 

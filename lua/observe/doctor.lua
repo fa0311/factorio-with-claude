@@ -28,7 +28,11 @@ if A.mode == "summary" then
   local cells, ncells = {}, 0
   local bx1, by1, bx2, by2 = 1e9, 1e9, -1e9, -1e9
   local net_pole, gens = {}, {}
-  for _, e in pairs(s.find_entities_filtered{force = f}) do
+  -- Bounded like every live search: A.ax1..A.ay2 (agent/doctor.py passes the base box), else
+  -- 2000 tiles around the spawn (the 4000-tile rule of docs/agents.md).
+  local LIMIT = 2000
+  local area = {{A.ax1 or -LIMIT, A.ay1 or -LIMIT}, {A.ax2 or LIMIT, A.ay2 or LIMIT}}
+  for _, e in pairs(s.find_entities_filtered{area = area, force = f}) do
     if not skip[e.type] then
       local p = e.position
       local col = tostring(math.floor(p.x / 32))

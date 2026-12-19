@@ -80,6 +80,15 @@ class Pins(unittest.TestCase):
         self.assertEqual(forced, {})
         self.assertEqual(set(dropped), {"defense-9", "defense-auto-01"})
 
+    def test_wanted_takes_pins_and_forced_plans_without_the_queue(self):
+        autopilot.force("defense-auto-02", "enemies")
+        autopilot.force("power2-x", "the plant has room", urgent=False)
+        w = autopilot.wanted({"first": ["steel-tap", "red-science"], "after": {"a": ["robots-1"]}, "hold": ["red-science"]})
+        self.assertEqual(w["urgent"], ["steel-tap", "defense-auto-02"])   # pinned first, then urgent forced; held never
+        self.assertEqual(w["admit"], {"steel-tap", "red-science", "robots-1", "defense-auto-02", "power2-x"})
+        self.assertEqual(w["hold"], {"red-science"})
+        self.assertEqual(autopilot.wanted({}, now=10 ** 12)["admit"], set())   # forced plans run out
+
     def test_attention_items_come_and_go(self):
         self.assertTrue(attention.note("director", "build:x", "x cannot be placed", "bin/build check plans/x.json --partial"))
         self.assertFalse(attention.note("director", "build:x", "x cannot be placed", "bin/build check plans/x.json --partial"))

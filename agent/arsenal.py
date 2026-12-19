@@ -88,7 +88,7 @@ def foreign_names():
     """Names the other tools use (their lists, the roster)."""
     taken = set()
     try:
-        from . import assault, build, explore, gang, quartermaster
+        from . import assault, build, explore, quartermaster
         try:
             from . import garrison
             taken |= {a + b for a in garrison.A for b in garrison.B}
@@ -96,7 +96,7 @@ def foreign_names():
             pass
         taken |= set(build.NAMES) | set(build.HELPERS) | set(quartermaster.HAULERS)
         taken |= set(assault.NAMES) | set(assault.WAVE_NAMES)
-        taken |= {a + b for a in gang.A for b in gang.B} | {a + b for a in explore.A for b in explore.B}
+        taken |= {a + b for a in explore.A for b in explore.B}
         taken |= set(json.loads((ROOT / "config" / "roster.json").read_text(encoding="utf-8")))
     except (ImportError, OSError, ValueError, AttributeError):
         pass

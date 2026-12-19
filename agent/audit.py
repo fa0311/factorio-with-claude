@@ -50,7 +50,7 @@ OWNERS = {  # file stem -> owner (the audit task's list)
     "robots": "robots", "schedule": "scheduler", "autopilot": "scheduler", "power2": "power", "power": "power",
     "mining": "base mines", "copper": "copper", "smelting": "copper", "steel": "steel",
     "late": "purple/rocket", "rocket": "purple/rocket", "garrison": "military", "assault": "military",
-    "arsenal": "military", "explore": "military", "scout": "military", "gang": "military (settlers)",
+    "arsenal": "military", "explore": "military", "scout": "military",
     "census": "operator (census)", "status": "operator (status)", "world": "operator (world.db sync)",
     "guards": "operator (guards)", "attention": "operator",
 }
@@ -312,8 +312,8 @@ def judge_census(census, now):
     if nf and nofuel / nf > NOFUEL_SHARE:
         out.append(finding("furnaces-nofuel", "serious", f"{nofuel} of {nf} furnaces have no fuel",
                            "census: " + ", ".join(f"{reg} {n}" for n, reg in fworst if n),
-                           "base mines / copper (coal lines), military (settlers' coal carriers, gang.py)",
-                           "coal delivery to those regions: bin/doctor; for settler outposts bin/gang status"))
+                           "base mines / copper (coal lines)",
+                           "coal delivery to those regions: bin/doctor"))
     return out
 
 
@@ -489,14 +489,7 @@ WORST = {
     ("director", "TEAMS"): "plans built at once: a share of the queue / of builders, not 24",
     ("director", "BUILDERS"): "builders per plan: should follow the plan's size",
     ("director", "GUARDS"): "automatic turret pairs: should follow the outline's length",
-    ("garrison", "FLOOR_DEFAULT"): "iron the depots keep: a share of iron income (extent.share)",
-    ("garrison", "STEEL_FLOOR"): "steel floor for piercing rounds: a share of steel income",
     ("garrison", "CHEST_FLOOR"): "plates a chest keeps: a share of income",
-    ("garrison", "SQUAD_MAX"): "fighters: should follow the outline's length / attack weight",
-    ("gang", "HOME_PLATES"): "plates per round: a share of the gang's output",
-    ("gang", "MIN_ORE"): "ore a stand needs: minutes of its own mining, not 1500",
-    ("gang", "GUARD_FAR"): "distance to the nearest turret: a share of the factory's span",
-    ("gang", "FEED_WALK"): "walk distance: a share of the span",
     ("explore", "MUSTER"): "muster circle 'beyond the turret ring' as a fixed 620 tiles: should be the ring radius + a margin (perimeter outline)",
     ("explore", "REACH"): "exploration reach: should follow the factory's radius and ore need",
     ("explore", "STANDING"): "scouts kept: a share, not 128",

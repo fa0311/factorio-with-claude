@@ -6,6 +6,7 @@
 -- machine statuses and the generating capacity come from the world database instead.
 local s, f = game.surfaces[1], game.forces.player
 local o = {tick = game.tick, played = game.ticks_played}
+local LEGACY_AREA = {{-2000, -2000}, {2000, 2000}}  -- the legacy branches are bounded too
 
 local function unlocks(t)
   local u = {}
@@ -49,12 +50,12 @@ if not pole and ARG.pole then
 end
 if not ARG.gens then
   -- LEGACY: a caller that does not pass gens yet (agent/narrator.py before its db_power patch).
-  -- Unbounded searches; delete this block together with the heavy block below once it is applied.
-  for _, g in pairs(s.find_entities_filtered{type = "generator", force = f, limit = 8}) do
+  -- Bounded by LEGACY_AREA but still a census of 4000 x 4000 tiles; delete this block together with the heavy block below once it is applied.
+  for _, g in pairs(s.find_entities_filtered{area = LEGACY_AREA, type = "generator", force = f, limit = 8}) do
     pole = s.find_entities_filtered{type = "electric-pole", force = f, position = g.position, radius = 9, limit = 1}[1]
     if pole then break end
   end
-  pole = pole or s.find_entities_filtered{type = "electric-pole", force = f, limit = 1}[1]
+  pole = pole or s.find_entities_filtered{area = LEGACY_AREA, type = "electric-pole", force = f, limit = 1}[1]
 end
 if pole then
   local p = pole.electric_network_statistics
@@ -76,14 +77,14 @@ o.kills, o.losses = k.input_counts, k.output_counts
 if ARG.heavy and not ARG.gens then
   -- LEGACY (see above): the caller now takes statuses and capacity from the world database.
   local cap = 0
-  for _, e in pairs(s.find_entities_filtered{force = f, type = {"generator", "solar-panel"}}) do
+  for _, e in pairs(s.find_entities_filtered{area = LEGACY_AREA, force = f, type = {"generator", "solar-panel"}}) do
     cap = cap + e.prototype.get_max_energy_production(e.quality) * 60 / 1000
   end
   o.cap = cap
   local names = {}
   for key, v in pairs(defines.entity_status) do names[v] = key end
   o.status = {}
-  for _, e in pairs(s.find_entities_filtered{force = f, type = {"mining-drill", "furnace", "assembling-machine", "lab", "inserter"}}) do
+  for _, e in pairs(s.find_entities_filtered{area = LEGACY_AREA, force = f, type = {"mining-drill", "furnace", "assembling-machine", "lab", "inserter"}}) do
     local kind = o.status[e.name] or {}
     o.status[e.name] = kind
     local st = names[e.status] or "?"

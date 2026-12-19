@@ -13,6 +13,14 @@
   "robots-ring-": {
    "class": "expansion",
    "note": "roboport chain toward outposts (bin/robots extend/frontier)"
+  },
+  "returns-": {
+   "class": "supply",
+   "note": "return chests (agent/handin.py); the director asks for them through autopilot.force"
+  },
+  "defense-auto-": {
+   "class": "defence",
+   "note": "guard turrets the director orders where enemies reach our buildings (director.guard_spot)"
   }
  },
  "depots": {
@@ -228,10 +236,7 @@
    "gives": {
     "covers": []
    },
-   "note": "far radar: charts ground for the megabase (docs/atlas.md)",
-   "needs": [
-    "v2-labs-2"
-   ]
+   "note": "far radar: charts ground for the megabase (docs/atlas.md)"
   },
   "radar-2-nw": {
    "class": "defence",
@@ -343,20 +348,6 @@
      "power-4",
      "power-5",
      "mine-stone-1"
-    ]
-   }
-  },
-  "defense-2-factory": {
-   "class": "defence",
-   "needs": [
-    "defense-1-ne"
-   ],
-   "gives": {
-    "covers": [
-     "factory",
-     "oil-refinery",
-     "oil-chemistry",
-     "oil-advanced"
     ]
    }
   },
@@ -1173,14 +1164,6 @@
     "stone-brick": 300
    },
    "note": "expand unit on the SW patch (-295,129)"
-  },
-  "rail-east-iron": {
-   "class": "expansion",
-   "tech": [
-    "railway"
-   ],
-   "gives": {},
-   "note": "rail line to the east iron (agent/rail.py)"
   },
   "steel-tap": {
    "class": "supply",

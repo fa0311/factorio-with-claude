@@ -60,7 +60,7 @@ RETRIES = 2           # a target still standing after this many visits is left a
 HOME = (5, -16)       # build.SPAWN: where every worker appears
 SUSTAIN = 60.0        # seconds below UPS_MIN before workers already out are called back
 
-# Real Japanese given names. Whatever another pool uses (builders, helpers, scouts, gang,
+# Real Japanese given names. Whatever another pool uses (builders, helpers, scouts,
 # garrison, assault, arsenal, haulers, rescue, runners, the roster) is taken out at run time.
 NAMES = ["ことは", "ことね", "ことみ", "みおり", "しおり", "かおり", "さおり", "いおり", "ひより", "ひかり",
          "ゆかり", "えみり", "あまね", "かなで", "しずか", "みなみ", "あすか", "はるか", "ほたる", "つばさ",
@@ -185,7 +185,7 @@ def taken_names(status=(), roster=()):
         except Exception as problem:   # being edited: its names are unknown for now, take no risk
             log(f"names: agent.{module} does not load ({type(problem).__name__})")
             return None
-    for module in ("explore", "gang", "garrison", "arsenal"):
+    for module in ("explore", "garrison", "arsenal"):
         try:
             m = __import__(f"agent.{module}", fromlist=["x"])
             taken |= {a + b for a in m.A for b in m.B}

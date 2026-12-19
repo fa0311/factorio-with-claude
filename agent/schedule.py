@@ -661,10 +661,11 @@ def assess(world, graph, plans, inc=None, all_tech=False, pins=None):
         except Exception:
             pins = {}
     boost = {n: float(w) for n, w in (pins.get("weights") or {}).items() if isinstance(w, (int, float))}
-    try:
-        current = set(json.loads(QUEUE.read_text(encoding="utf-8")))
-    except (OSError, ValueError):
-        current = set()
+    try:   # the operator's pins and the plans the director's parts asked for (no queue file)
+        from .autopilot import wanted
+        asked = wanted(pins)
+    except Exception:
+        asked = {"admit": set(), "urgent": [], "hold": set()}
     names = list(graph["plans"]) + [n for n in plans if n not in graph["plans"]]
     position = {n: i for i, n in enumerate(names)}
     goal_left = sum(world.tech[t]["units"] for t in needed_techs(world, graph.get("goal", "")) if not world.tech[t]["done"])
@@ -701,8 +702,11 @@ def assess(world, graph, plans, inc=None, all_tech=False, pins=None):
         if p.optional and not p.built:
             optional.add(name)
             later[name] = "optional" + (f" ({p.note})" if p.note else "")
-        if not p.known and not p.built and name not in current and not name.startswith("robots-ring"):
-            later[name] = "not in config/plan-graph.json and not in the queue: add it to either"
+        if name in asked["hold"]:
+            later[name] = "held by config/queue-pins.json"
+            continue
+        if not p.known and not p.built and name not in asked["admit"] and not name.startswith("robots-ring"):
+            later[name] = "not in config/plan-graph.json (plans or families) and not asked for: add it there"
             continue
         state = f"{p.total - len(p.missing)}/{p.total}"
         if not p.missing:
@@ -821,6 +825,10 @@ def assess(world, graph, plans, inc=None, all_tech=False, pins=None):
         if plans[name].missing and is_open(name):
             urgent.append(name)
             put(name, "urgent", 1.0, f"urgent: under attack, {hit['lost']} entities lost in the last {ATTACKED:.0f} min; " + reasons.get(name, ""))
+    for name in asked["urgent"]:   # pinned first, or forced urgent (guard, power at its limit, return chests)
+        if name in plans and plans[name].missing and is_open(name) and name not in urgent:
+            urgent.append(name)
+            put(name, "urgent", 1.0, "urgent: asked for first (queue-pins first or forced); " + reasons.get(name, ""))
     urgent = list(dict.fromkeys(urgent))
 
     # Builders' supply: when the depots and their taps cannot pay the next hour, the plans that

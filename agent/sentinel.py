@@ -16,6 +16,11 @@ raises them (no scans). The director calls `Sentinel.tick` every pass (1-2 s), w
   bin/sentinel            what is pending and the last alerts (reads runtime/alerts.json)
   bin/sentinel peek       the records waiting in the game, without taking them
   bin/sentinel owner NAME X Y   which plan owns an entity
+  bin/sentinel errors [--clear] script errors the Lua modules caught (their crash guard)
+
+Every ERRORS_EVERY seconds the pass also takes the script errors the modules' crash guards kept
+(storage.claude.lua_errors, and crew's own list) out of the game and logs them: a handler that
+fails no longer stops the server, so this log line is the only sign of the bug.
 """
 import json
 import math
@@ -38,6 +43,34 @@ KEEP = 40         # alerts kept in the file
 LOW, TOP, GIVE = 1, 10, 30   # a boiler at LOW coal or less starts a run; all below TOP get GIVE
 COAL_EVERY = 90   # seconds between two fuel runs
 POWER_TYPES = {"boiler", "generator", "offshore-pump", "pipe", "pipe-to-ground"}
+ERRORS_EVERY = 60  # seconds between two reads of the Lua modules' caught errors
+
+# The errors the crash guards of lua/modules/*.lua keep (storage.claude.lua_errors) and crew's
+# own list (storage.claude.crew.lua_errors); CLEAR takes them out. A bounded read: at most 20 each.
+LUA_ERRORS = r'''
+local c = storage.claude or {}
+local out = {}
+for _, e in ipairs(c.lua_errors or {}) do out[#out + 1] = e end
+local crew = c.crew
+for _, e in ipairs(crew and crew.lua_errors or {}) do
+  out[#out + 1] = {module = "crew", where = "worker " .. tostring(e.name), error = e.error, tick = e.tick, n = 1}
+end
+local dropped = c.lua_errors_dropped or 0
+if CLEAR then
+  c.lua_errors, c.lua_errors_dropped = nil, nil
+  if crew then crew.lua_errors = nil end
+end
+rcon.print(helpers.table_to_json({errors = out, dropped = dropped}))
+'''
+
+
+def lua_errors(clear=False):
+    """[{module, where, error, tick, n}] the modules caught since the last clear, and how many
+    were dropped beyond the 20 kept."""
+    from . import rcon
+    data = json.loads(rcon.lua(f"local CLEAR = {'true' if clear else 'false'}\n" + LUA_ERRORS, timeout=5) or "{}")
+    errors = data.get("errors") or []
+    return (errors if isinstance(errors, list) else []), int(data.get("dropped") or 0)
 
 
 def cell(x, y, size=32):
@@ -91,6 +124,7 @@ class Sentinel:
         self.said = {}                # throttle for repeated alerts
         self.next_rebuild = 0
         self.next_coal = 0
+        self.next_errors = 0
         self.power_check = False      # a power building was lost: look at the plant now
         self.dirty = True
 
@@ -353,9 +387,27 @@ class Sentinel:
         now = now or time.time()
         touched = self.digest(self.poll(), now)
         self.respond(status, leaving, now, power)
+        if now >= self.next_errors:
+            self.next_errors = now + ERRORS_EVERY
+            self.script_errors(now)
         if self.dirty:
             self.write(now)
         return touched
+
+    def script_errors(self, now):
+        """Log (and alert) the script errors the Lua modules caught, and clear them in the game."""
+        try:
+            errors, dropped = lua_errors(clear=True)
+        except (OSError, ValueError) as problem:
+            self.log(f"sentinel: could not read the Lua errors: {problem!r}"[:200])
+            return
+        for e in errors:
+            text = f"Lua error in {e.get('module')} {e.get('where')} at tick {e.get('tick')}" \
+                   + (f" ({e.get('n')} times)" if (e.get("n") or 1) > 1 else "") + f": {e.get('error')}"
+            self.log("sentinel: " + text[:400])
+            self.alert("lua", text[:200], now)
+        if dropped:
+            self.log(f"sentinel: {dropped} more Lua errors were dropped (20 are kept between two reads)")
 
     def write(self, now):
         data = {"updated": int(now), "tick": getattr(self, "tick_now", None), "counters": self.counters,
@@ -373,32 +425,29 @@ DIG_SHARE = 0.05   # share of the factory's span: coal is dug by hand only this 
 
 
 def fuel_sources(centre=None):
-    """Chests that hold coal or wood (world.db, at most 15 s old) and a free coal tile to dig at,
-    near `centre` (the boilers). The ore search is bounded to a box around the boilers: over
-    the whole map it joined every coal tile with every building and froze the director for
-    minutes in each blackout (2026-12-19)."""
+    """Chests that hold coal or wood (world.db, at most one round of live syncs old) and free
+    coal tiles to dig at near `centre` (the boilers). The ore and the buildings are read in a box
+    around the boilers only, through the indexes: over the whole map it joined every coal tile
+    with every building and froze the director for minutes in each blackout (2026-12-19)."""
     from . import world, extent
-    db = world.connect()
-    chests = db.execute("select x, y, item, count from stock where item in ('coal', 'wood') and holder like '%chest' "
-                        "order by item, count desc").fetchall()
-    ore = []
-    if centre is not None:
-        try:
-            r = max(32.0, DIG_SHARE * extent.extent()["span"])
-        except (Exception, SystemExit):
-            r = 64.0
-        cx, cy = centre
-        tiles = db.execute("select x, y from resource where name = 'coal' and amount > 50 and x between ? and ? and y between ? and ?",
-                           (cx - r, cx + r, cy - r, cy + r)).fetchall()
-        taken = db.execute("select x1, y1, x2, y2 from entity where x2 >= ? and x1 <= ? and y2 >= ? and y1 <= ?",
-                           (cx - r - 2, cx + r + 2, cy - r - 2, cy + r + 2)).fetchall()
-        busy = set()
-        for x1, y1, x2, y2 in taken:
-            for x in range(int(x1) - 2, int(x2) + 2):
-                for y in range(int(y1) - 2, int(y2) + 2):
-                    busy.add((x, y))
-        ore = [(x, y) for x, y in tiles if (int(x), int(y)) not in busy]
-    db.close()
+    with world.reading() as db:
+        chests = db.execute("select x, y, item, count from stock where item in ('coal', 'wood') and holder like '%chest' "
+                            "order by item, count desc").fetchall()
+        ore = []
+        if centre is not None:
+            try:
+                r = max(32.0, DIG_SHARE * extent.extent()["span"])
+            except (Exception, SystemExit):
+                r = 64.0
+            cx, cy = centre
+            tiles = db.execute("select x, y from resource where name = 'coal' and amount > 50 "
+                               "and x between ? and ? and y between ? and ?", (cx - r, cx + r, cy - r, cy + r)).fetchall()
+            busy = set()
+            for x1, y1, x2, y2 in world.overlapping(db, (cx - r - 2, cy - r - 2, cx + r + 2, cy + r + 2), "x1, y1, x2, y2"):
+                for x in range(int(x1) - 2, int(x2) + 2):
+                    for y in range(int(y1) - 2, int(y2) + 2):
+                        busy.add((x, y))
+            ore = [(x, y) for x, y in tiles if (int(x), int(y)) not in busy]
     return chests, ore
 
 
@@ -465,6 +514,11 @@ def main():
     args = sys.argv[1:]
     if args[:1] == ["peek"]:
         print(crew.call("peek", module="sentinel"))
+    elif args[:1] == ["errors"]:
+        errors, dropped = lua_errors(clear="--clear" in args)
+        for e in errors:
+            print(f"tick {e.get('tick')}  {e.get('module')} {e.get('where')}  x{e.get('n', 1)}  {e.get('error')}")
+        print(f"{len(errors)} errors" + (f", {dropped} dropped" if dropped else "") + (" (cleared)" if "--clear" in args else ""))
     elif args[:1] == ["owner"] and len(args) == 4:
         print(Index().owner(args[1], float(args[2]), float(args[3])))
     elif not args:

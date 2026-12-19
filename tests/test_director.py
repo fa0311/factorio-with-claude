@@ -1,5 +1,6 @@
-"""agent/director.py: how guard, defence, power and the foreman edit config/build-queue.json,
-and how the loop survives a failing part. Everything runs on a temporary copy of the queue."""
+"""agent/director.py: what guard, defence, power and the foreman hand the scheduler, and how
+the loop survives a failing part. Everything runs in a temporary root; the scheduler's
+allocation is made from a plain list of plan names (`set_queue`)."""
 import json
 import sys
 import unittest
@@ -29,7 +30,6 @@ class QueueTest(unittest.TestCase):
         self.box = Sandbox(FakeWorld()).__enter__()
         self.queue = self.box.root / "config" / "build-queue.json"
         self.patches = [
-            mock.patch.object(director, "QUEUE", self.queue),
             mock.patch.object(director, "LOG", self.box.root / "runtime" / "logs" / "director.log"),
             mock.patch.object(director, "ROOT", self.box.root),
             mock.patch.object(director, "ROSTER", self.box.root / "config" / "roster.json"),
@@ -42,7 +42,7 @@ class QueueTest(unittest.TestCase):
             mock.patch.object(director, "FOREMAN", self.box.root / "runtime" / "foreman.json"),
             mock.patch.object(director, "depot_floor", lambda: {"iron-plate": 300}),
             mock.patch.object(director, "guards_max", lambda: 60),
-            mock.patch.object(director, "allocation", lambda *a: None),   # the queue path; runtime/world.db stays out
+            mock.patch.object(director, "allocation", lambda state, now, room: self.alloc(room)),   # runtime/world.db stays out
             mock.patch("agent.perf.ups_ok", lambda *a, **k: True),
         ] + sandbox_autopilot(self.box.root)
         for p in self.patches:
@@ -55,34 +55,42 @@ class QueueTest(unittest.TestCase):
         self.box.__exit__(None, None, None)
 
     def set_queue(self, names):
+        """The plans the scheduler wants, in weight order (the first weighs most)."""
         self.queue.write_text(json.dumps(names))
 
-    def read_queue(self):
-        return json.loads(self.queue.read_text())
+    def alloc(self, room):
+        names = json.loads(self.queue.read_text()) if self.queue.exists() else []
+        return {"builders": {n: room for n in names}, "weights": {n: len(names) - i for i, n in enumerate(names)},
+                "urgent": [], "short": {}}
+
+    def forced(self):
+        """{plan: {"until", "why", "urgent"}} handed to the scheduler (autopilot.force)."""
+        path = self.box.root / "runtime" / "queue-forced.json"
+        return json.loads(path.read_text()).get("forced", {}) if path.exists() else {}
 
 
 class Power(QueueTest):
     def watch(self, queue=None, urgent=False):
         return {"queue": queue, "urgent": urgent, "why": "test", "advice": [], "line": "power line"}
 
-    def test_queues_second(self):
-        self.set_queue(["a", "b"])
+    def test_wanted_not_urgent(self):
         with mock.patch.object(power, "watch", lambda: self.watch("power-3")):
             director.power(self.state)
-        self.assertEqual(self.read_queue(), ["a", "power-3", "b"])
+        self.assertEqual(self.forced()["power-3"]["urgent"], False)
+        self.assertFalse(self.queue.exists())   # the director never writes the queue
 
-    def test_urgent_goes_first(self):
-        self.set_queue(["a", "b"])
+    def test_urgent(self):
         with mock.patch.object(power, "watch", lambda: self.watch("power-3", urgent=True)):
             director.power(self.state)
-        self.assertEqual(self.read_queue(), ["power-3", "a", "b"])
+        self.assertEqual(self.forced()["power-3"]["urgent"], True)
 
-    def test_no_duplicate_and_no_file(self):
-        with mock.patch.object(power, "watch", lambda: self.watch("power-3")):
+    def test_told_once(self):
+        with mock.patch.object(power, "watch", lambda: self.watch("power-3")), \
+                mock.patch.object(director, "forced") as forced:
             director.power(self.state)
-            self.state.clear()
+            self.state["power"] = 0
             director.power(self.state)
-        self.assertEqual(self.read_queue(), ["power-3"])
+        forced.assert_called_once()
 
     def test_waits_thirty_seconds(self):
         calls = []
@@ -93,40 +101,15 @@ class Power(QueueTest):
 
 
 class Defence(QueueTest):
-    def step(self, plan=None, drop=(), research=()):
-        return {"plan": plan, "why": "test", "drop": list(drop), "research": list(research), "notes": ["n"],
-                "assault": None}
-
-    def run_defence(self, step, research_added=()):
-        with mock.patch.object(threat, "escalate", lambda: step), \
-                mock.patch.object(threat, "queue_research", mock.Mock(return_value=list(research_added))) as q:
+    def test_observes_once_a_minute_and_queues_nothing(self):
+        obs = mock.Mock(return_value={})
+        with mock.patch.object(threat, "observe", obs), \
+                mock.patch.object(threat, "analyse", lambda o: {"verdict": "quiet: evo 0.1"}):
             director.defence(self.state)
-        return q
-
-    def test_plan_goes_first_and_dropped_leave(self):
-        self.set_queue(["iron-1", "defense-gone", "factory"])
-        q = self.run_defence(self.step("defense-a", drop=["defense-gone"], research=["laser"]))
-        self.assertEqual(self.read_queue(), ["defense-a", "iron-1", "factory"])
-        q.assert_called_once_with(["laser"], 7)
-
-    def test_nothing_to_do_leaves_the_file_alone(self):
-        self.set_queue(["iron-1"])
-        before = self.queue.stat().st_mtime_ns
-        self.run_defence(self.step())
-        self.assertEqual(self.queue.stat().st_mtime_ns, before)
-
-    def test_already_queued(self):
-        self.set_queue(["iron-1", "defense-a"])
-        self.run_defence(self.step("defense-a"))
-        self.assertEqual(self.read_queue(), ["iron-1", "defense-a"])
-
-    def test_a_plan_does_not_jump_ahead_of_the_plan_it_needs(self):
-        """docs/review.md finding 11: escalate counts a queued `after` plan as done; the
-        director must not put the new plan in front of the plan it hangs off."""
-        self.set_queue(["defense-1-ne", "iron-1"])
-        self.run_defence(self.step("defense-2-factory"))   # META: defense-2-factory after defense-1-ne
-        q = self.read_queue()
-        self.assertLess(q.index("defense-1-ne"), q.index("defense-2-factory"))
+            director.defence(self.state)
+        obs.assert_called_once()
+        self.assertEqual(self.state["defence_last"], ["quiet: evo 0.1"])
+        self.assertFalse(self.queue.exists())
 
 
 def lua_reply(covered="0", ours="10"):
@@ -139,11 +122,12 @@ class Guard(QueueTest):
     def threats(self, x=10, y=10, count=5):
         return [{"x": x, "y": y, "count": count}]
 
-    def test_orders_two_turrets_at_the_head(self):
+    def test_orders_two_urgent_turrets(self):
         self.set_queue(["iron-1"])
         with mock.patch.object(rcon, "lua", lua_reply()):
             director.guard(self.threats(), self.state)
-        self.assertEqual(self.read_queue(), ["defense-auto-01", "iron-1"])
+        self.assertTrue(self.forced()["defense-auto-01"]["urgent"])
+        self.assertEqual(json.loads(self.queue.read_text()), ["iron-1"])   # the queue is the scheduler's
         plan = json.loads((self.box.plans / "defense-auto-01.json").read_text())
         turrets = [e for e in plan["entities"] if e["item"] == "gun-turret"]
         self.assertEqual(len(turrets), 2)
@@ -156,7 +140,7 @@ class Guard(QueueTest):
         self.state.clear()
         with mock.patch.object(rcon, "lua", lua_reply(ours="1")):
             director.guard(self.threats(x=200), self.state)
-        self.assertEqual(self.read_queue(), [])
+        self.assertEqual(self.forced(), {})
         self.assertEqual(list(self.box.plans.glob("*.json")), [])
 
     def test_one_spot_once(self):
@@ -165,7 +149,7 @@ class Guard(QueueTest):
             director.guard(self.threats(), self.state)
             self.state["guard"] = 0
             director.guard(self.threats(x=14), self.state)   # within 16 tiles of the first
-        self.assertEqual(self.read_queue(), ["defense-auto-01"])
+        self.assertEqual(list(self.forced()), ["defense-auto-01"])
 
     def test_turrets_avoid_what_stands(self):
         world = self.box.world
@@ -281,7 +265,6 @@ class Foreman(QueueTest):
 
     def test_with_an_allocation_every_allocated_plan_is_built_with_its_builders_in_weight_order(self):
         self.plans("a", "b", "c")
-        self.set_queue(["c"])   # the queue does not matter
         alloc = {"builders": {"a": 2, "b": 5}, "plans": {"a": {"iron-plate": 10}, "b": {"iron-plate": 99}},
                  "urgent": ["a"], "weights": {"a": 0.1, "b": 0.9}, "short": {"c": {"iron-plate": 5}}}
         calls = []
@@ -294,13 +277,14 @@ class Foreman(QueueTest):
             director.foreman({}, self.state)
         self.assertEqual(calls, [("a", 2, None), ("b", 5, None)])   # urgent first, c gets nothing; shares are no caps
 
-    def test_builders_are_shared_by_work_and_distance(self):
-        with mock.patch.object(director, "plan_centre", lambda n: {"near": (5, -16), "far": (1005, -16)}.get(n)), \
-                mock.patch("agent.extent.extent", lambda: {"radius": 1000.0}):
-            got = director.builder_shares(["near", "far", "small", "new", "starved"],
-                                          {"near": 300, "far": 300, "small": 30, "starved": 0}, 100, 100)
-        self.assertEqual(got, {"near": 33, "far": 65, "small": 4})   # 300, 600 and 30 of 930, rounded up; the rest by survey
-        self.assertEqual(director.builder_shares([], {}, 100, 100), {})
+    def test_no_allocation_sends_nobody(self):
+        """No queue fallback: when the scheduler fails, nothing is sent and the limit says why."""
+        self.plans("todo")
+        self.set_queue(["todo"])
+        with mock.patch.object(director, "allocation", lambda *a: None), mock.patch.object(build, "prepare") as prepare:
+            director.foreman({}, self.state)
+        prepare.assert_not_called()
+        self.assertIn("scheduler", self.state["build_limit"])
 
     def test_crew_size_follows_the_server(self):
         n = director.crew_max()
@@ -311,12 +295,12 @@ class Foreman(QueueTest):
         self.assertEqual(director.crew_size(None, 100), 100)
 
     def test_builder_names_are_many_and_nobody_elses(self):
-        from agent import assault, explore, gang, garrison, quartermaster, sentinel
+        from agent import assault, explore, garrison, quartermaster, sentinel
         mine = build.NAMES[24:] + build.HELPERS   # the first 24 are older than the other pools, which avoid them
         self.assertEqual(len(set(build.NAMES)), len(build.NAMES))
         self.assertEqual(len(set(mine)), len(mine))
         self.assertGreaterEqual(len(build.NAMES), 200)
-        others = set(gang.A[i] + b for i in range(len(gang.A)) for b in gang.B) | set(explore.pool()) \
+        others = set(explore.pool()) \
             | {a + b for a in garrison.A for b in garrison.B} | set(assault.NAMES) | set(assault.WAVE_NAMES) \
             | set(quartermaster.HAULERS) | set(sentinel.RESCUE)
         self.assertEqual(set(mine) & others, set())

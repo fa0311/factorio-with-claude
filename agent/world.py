@@ -14,7 +14,7 @@
 Map tables (scan): resource(x, y, name, amount) one row per ore tile; water(x, y);
 water_chunk(cx, cy, n) water tiles per chunk; entity(name, type, x, y, dir, force, x1, y1, x2,
 y2) everything that stands.
-Live tables (sync, one STRIP-wide strip of the base box per call, so a row is at most one round
+Live tables (sync, one strip of about STRIP_LOAD machines per call, so a row is at most one round
 of strips old): machine(id, name, type, x, y, recipe, status, made); stock(x, y, holder, item,
 count) for chests, turrets and workers; generator(id, x, y, net, kw); sample(time, tick, key, value) is the history,
 keys made:ITEM / used:ITEM (per minute), power:used_kw, power:capacity_kw, research:progress,
@@ -34,6 +34,7 @@ per call (`sync_live`), the water per chunk is kept in water_chunk (no group-by 
 water tile).
 """
 import contextlib
+import json
 import math
 import sqlite3
 import sys
@@ -86,118 +87,6 @@ create table if not exists tech(name text primary key, researched int, units int
 
 REACH = 8   # tiles: no entity's bounding box reaches further from its centre (the widest is 15.6)
 
-# The live sync: one strip of the base box per call (sync_live prepends AREA = the strip,
-# BOX = the base box, GEN = {x, y} and NET of a generator of the main network as last seen,
-# ALL_GENS = look at every generator of the box, SAMPLE = add the flows, power and research).
-# Machines and chests are reported only when their centre is in the strip, so an entity that
-# straddles two strips is counted once. The workers' inventories come from the crew's own list.
-LIVE = r'''
-local s, f = game.surfaces[1], game.forces.player
-local names = {}
-for k, v in pairs(defines.entity_status) do names[v] = k end
-local ax1, ax2, by1, by2 = AREA[1][1], AREA[2][1], BOX[1][2], BOX[2][2]
-local function inside(p) return p.x >= ax1 and p.x < ax2 and p.y >= by1 and p.y < by2 end
-local out = {}
-local function gen_line(g, all)
-  out[#out + 1] = string.format("%s %d %.1f %.1f %d %.1f", all and "G" or "g", g.unit_number, g.position.x, g.position.y,
-    g.electric_network_id or -1, g.prototype.get_max_power_output() * 60 / 1000)
-end
-for _, e in pairs(s.find_entities_filtered{area = AREA, force = f, type = {"mining-drill", "furnace", "assembling-machine",
-    "lab", "generator", "boiler", "inserter", "rocket-silo", "ammo-turret", "electric-turret", "radar", "offshore-pump"}}) do
-  local p = e.position
-  if inside(p) then
-    local t = e.type
-    local crafter = t == "assembling-machine" or t == "furnace"
-    local recipe = (crafter or t == "rocket-silo") and e.get_recipe()
-    out[#out + 1] = string.format("m %d %s %s %.1f %.1f %s %s %d", e.unit_number, e.name, t, p.x, p.y,
-      recipe and recipe.name or "-", names[e.status] or "-", crafter and e.products_finished or 0)
-    if t == "generator" and not ALL_GENS then gen_line(e, false) end
-  end
-end
-for _, e in pairs(s.find_entities_filtered{area = AREA, force = f, type = {"container", "ammo-turret"}}) do
-  local p = e.position
-  if inside(p) then
-    local inv = e.get_inventory(e.type == "container" and defines.inventory.chest or defines.inventory.turret_ammo)
-    if inv then
-      for _, st in pairs(inv.get_contents()) do
-        out[#out + 1] = string.format("c %.1f %.1f %s %s %d", p.x, p.y, e.name, st.name, st.count)
-      end
-    end
-  end
-end
--- Characters move between strips: every call, all of them in the base box (workers and players).
-local seen = {}
-local function carried(e)
-  if not (e and e.valid) or seen[e.unit_number] then return end
-  seen[e.unit_number] = true
-  local p = e.position
-  if p.x < BOX[1][1] or p.x >= BOX[2][1] or p.y < by1 or p.y >= by2 then return end
-  local inv = e.get_inventory(defines.inventory.character_main)
-  if inv then
-    for _, st in pairs(inv.get_contents()) do
-      out[#out + 1] = string.format("k %.1f %.1f %s %s %d", p.x, p.y, e.name, st.name, st.count)
-    end
-  end
-end
-local crew = storage.claude and storage.claude.crew
-if crew and crew.workers then
-  for _, w in pairs(crew.workers) do carried(w.entity) end
-end
-for _, player in pairs(game.connected_players) do carried(player.character) end
-if SAMPLE then
-  local minute = defines.flow_precision_index.one_minute
-  local items = f.get_item_production_statistics(s)
-  for name in pairs(items.input_counts) do
-    out[#out + 1] = string.format("s made:%s %.2f", name, items.get_flow_count{name = name, category = "input", precision_index = minute})
-  end
-  for name in pairs(items.output_counts) do
-    out[#out + 1] = string.format("s used:%s %.2f", name, items.get_flow_count{name = name, category = "output", precision_index = minute})
-  end
-end
--- Power of the main network: the one with the most generator capacity (an arbitrary pole was
--- often on a small island: "0.2 of 39.6 MW" while the plant made 17 MW). The generator of the
--- main network last seen is looked up by position; every generator of the box only when it is
--- gone, its network changed, or ALL_GENS (once per round of strips).
-local g = (SAMPLE or ALL_GENS) and GEN and s.find_entities_filtered{position = GEN, radius = 0.5, type = "generator", force = f, limit = 1}[1]
-local main = g and g.electric_network_id
-if ALL_GENS or ((SAMPLE) and (not main or main ~= NET)) then
-  local nets, first = {}, {}
-  for _, q in pairs(s.find_entities_filtered{area = BOX, force = f, type = "generator"}) do
-    gen_line(q, true)
-    local id = q.electric_network_id
-    if id then
-      nets[id] = (nets[id] or 0) + q.prototype.get_max_power_output()
-      first[id] = first[id] or q
-    end
-  end
-  local cap = 0
-  main = nil
-  for id, c in pairs(nets) do if c > cap then main, cap = id, c end end
-  g = main and first[main]
-end
-if SAMPLE and g then
-  local pole
-  for _, q in pairs(s.find_entities_filtered{position = g.position, radius = 16, type = "electric-pole", force = f}) do
-    if q.electric_network_id == main then pole = q break end
-  end
-  if pole then
-    local stats, used = pole.electric_network_statistics, 0
-    for name in pairs(stats.input_counts) do
-      used = used + stats.get_flow_count{name = name, category = "input", precision_index = defines.flow_precision_index.five_seconds}
-    end
-    out[#out + 1] = string.format("s power:used_kw %.1f", used * 60 / 1000)
-  end
-end
-if g then out[#out + 1] = string.format("n %d %.1f %.1f", main, g.position.x, g.position.y) end
-if SAMPLE then
-  out[#out + 1] = string.format("s research:progress %.4f", f.current_research and f.research_progress or 0)
-  out[#out + 1] = "s evolution " .. game.forces.enemy.get_evolution_factor(s)
-end
-out[#out + 1] = "r " .. (f.current_research and f.current_research.name or "-")
-out[#out + 1] = "t " .. game.tick
-rcon.print(table.concat(out, "\n"))
-'''
-
 STATIC = r'''
 local f = game.forces.player
 local out = {}
@@ -220,31 +109,8 @@ end
 rcon.print(table.concat(out, "\n"))
 '''
 
-# One block of at most COLUMN x BLOCK tiles per command keeps each reply small.
-SCAN = r'''
-local s, f = game.surfaces[1], game.forces.player
-local x1, y1, x2, y2 = %d, %d, %d, %d
-local out = {}
-for _, e in pairs(s.find_entities_filtered{area = {{x1, y1}, {x2, y2}}}) do
-  local p = e.position
-  if p.x >= x1 and p.x < x2 and p.y >= y1 and p.y < y2 then
-    if e.type == "resource" then
-      out[#out + 1] = "r " .. e.name .. " " .. math.floor(p.x) .. " " .. math.floor(p.y) .. " " .. e.amount
-    elseif e.type ~= "character" and e.type ~= "item-entity" and e.type ~= "fish"
-        and e.type ~= "unit" and e.type ~= "corpse" and e.type ~= "smoke-with-trigger" then
-      local b = e.bounding_box
-      out[#out + 1] = string.format("e %%s %%s %%.2f %%.2f %%d %%s %%.2f %%.2f %%.2f %%.2f",
-        e.name, e.type, p.x, p.y, e.direction, e.force.name,
-        b.left_top.x, b.left_top.y, b.right_bottom.x, b.right_bottom.y)
-    end
-  end
-end
-for _, t in pairs(s.find_tiles_filtered{area = {{x1, y1}, {x2, y2}}, collision_mask = "water_tile"}) do
-  out[#out + 1] = "w " .. t.position.x .. " " .. t.position.y
-end
-rcon.print(table.concat(out, "\n"))
-'''
-
+# Who scans the charted map: every generated chunk, one is_chunk_charted each (about 20 ms for
+# 9000 chunks, every 30 minutes).
 CHARTED = r'''
 local s, f = game.surfaces[1], game.forces.player
 local out = {}
@@ -253,6 +119,12 @@ for c in s.get_chunks() do
 end
 rcon.print(table.concat(out, "\n"))
 '''
+
+
+def game_call(fn, module_args, header, inline_args, timeout=30):
+    """Run lua/modules/world.lua's `fn` in the game (rcon.module_call: through the loaded module,
+    else its source inline) and return its text."""
+    return rcon.module_call("world", fn, module_args, header, inline_args, timeout=timeout)
 
 
 def connect():
@@ -314,18 +186,31 @@ def rebuild_water_chunks(db, box=None):
     db.executemany("insert or replace into water_chunk values (?, ?, ?)", rows)
 
 
-STRIP = 256          # tiles: the width of the part of the base box one live sync looks at
+STRIP_LOAD = 600     # machines one live sync looks at (about 5 ms of game time a hundred)
 SAMPLE_EVERY = 15    # seconds between two samples of the flows, power and research
 SAMPLE_KEEP = 48 * 3600
 
 
-def strips(box):
+def strips(db, box, again=False):
+    """The base box cut along x into strips of about STRIP_LOAD machines each (from the machine
+    table), as [(x1, x2), ...] from west to east. Kept in meta 'live_strips' for a round of
+    syncs; `again` cuts anew (at the start of each round)."""
     x1, y1, x2, y2 = box
-    return [(x, min(x + STRIP, x2)) for x in range(x1, x2, STRIP)] or [(x1, x2)]
+    key = f"{x1} {y1} {x2} {y2}"
+    kept = (meta(db, "live_strips") or "").split("|")
+    if not again and len(kept) == 2 and kept[0] == key:
+        cuts = [int(v) for v in kept[1].split()]
+    else:
+        xs = [x for (x,) in db.execute("select x from machine where x >= ? and x < ? order by x", (x1, x2))]
+        n = max(1, math.ceil(len(xs) / STRIP_LOAD))
+        cuts = sorted({x1, x2, *(math.floor(xs[len(xs) * k // n]) for k in range(1, n))})
+        cuts = [c for c in cuts if x1 <= c <= x2]
+        db.execute("insert or replace into meta values ('live_strips', ?)", (key + "|" + " ".join(map(str, cuts)),))
+    return list(zip(cuts, cuts[1:])) or [(x1, x2)]
 
 
 def sync_live(db, now=None):
-    """One strip of the base box (STRIP tiles wide, in turn from west to east): replace its
+    """One strip of the base box (see strips(), in turn from west to east): replace its
     machines, chest and turret contents and generators; the workers' inventories every call; one
     sample of every flow, the power and the research when the last is SAMPLE_EVERY old. A full
     round of strips refreshes everything (the whole box in one call took 40-60 ms of game time,
@@ -333,17 +218,26 @@ def sync_live(db, now=None):
     now = int(now or time.time())
     box = base_box(db) or FALLBACK_BOX
     x1, y1, x2, y2 = box
-    parts = strips(box)
-    i = int(meta(db, "live_strip") or 0) % len(parts)
+    i = int(meta(db, "live_strip") or 0)
+    parts = strips(db, box, again=i == 0)
+    if i >= len(parts):   # the box changed in the middle of a round: start a new one
+        i, parts = 0, strips(db, box, again=True)
     sx1, sx2 = parts[i]
     sample = now - int(meta(db, "sampled") or 0) >= SAMPLE_EVERY
     gen = (meta(db, "power_gen") or "").split()
     all_gens = i == 0 or len(gen) != 3
-    head = (f"local AREA = {{{{{sx1}, {y1}}}, {{{sx2}, {y2}}}}}\n"
-            f"local BOX = {{{{{x1}, {y1}}}, {{{x2}, {y2}}}}}\n"
-            + (f"local GEN, NET = {{{float(gen[1])}, {float(gen[2])}}}, {int(gen[0])}\n" if len(gen) == 3 else "local GEN, NET = nil, nil\n")
-            + f"local SAMPLE, ALL_GENS = {'true' if sample else 'false'}, {'true' if all_gens else 'false'}\n")
-    rows = [line.split(" ") for line in rcon.lua(head + LIVE, timeout=30).split("\n") if line]
+    args = {"area": [[sx1, y1], [sx2, y2]], "box": [[x1, y1], [x2, y2]], "sample": sample, "all_gens": all_gens}
+    if len(gen) == 3:
+        args.update(gen=[float(gen[1]), float(gen[2])], net=int(gen[0]))
+    header = (f"local AREA = {{{{{sx1}, {y1}}}, {{{sx2}, {y2}}}}}\n"
+              f"local BOX = {{{{{x1}, {y1}}}, {{{x2}, {y2}}}}}\n"
+              + (f"local GEN, NET = {{{float(gen[1])}, {float(gen[2])}}}, {int(gen[0])}\n" if len(gen) == 3 else "local GEN, NET = nil, nil\n")
+              + f"local SAMPLE, ALL_GENS = {'true' if sample else 'false'}, {'true' if all_gens else 'false'}\n")
+    reply = game_call("live", f"[==[{json.dumps(args)}]==]", header,
+                      "{area = AREA, box = BOX, gen = GEN, net = NET, sample = SAMPLE, all_gens = ALL_GENS}")
+    rows = [line.split(" ") for line in reply.split("\n") if line]
+    if not any(r[0] == "t" for r in rows):
+        raise RuntimeError(f"live sync: no answer from the game: {reply[:200]}")
     tick = next(int(r[1]) for r in rows if r[0] == "t")
     machines, stock, gens, gens_all, samples, main = [], [], [], [], [], None
     for r in rows:
@@ -413,7 +307,8 @@ def sync_static(db):
 
 def scan_area(db, x1, y1, x2, y2):
     """Replace what the database knows about [x1,x2) x [y1,y2), in one transaction."""
-    lines = rcon.lua(SCAN % (x1, y1, x2, y2), timeout=60).split("\n")
+    lines = game_call("scan", f"{x1}, {y1}, {x2}, {y2}", f"local x1, y1, x2, y2 = {x1}, {y1}, {x2}, {y2}\n",
+                      "x1, y1, x2, y2", timeout=60).split("\n")
     ore, water, ents = [], [], []
     for line in lines:
         p = line.split(" ")

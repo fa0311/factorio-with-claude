@@ -11,6 +11,10 @@ On the deadline the call raises TimeoutError (an OSError, which the callers alre
 
 Calls that take SLOW_MS or longer, and calls that fail, are logged to runtime/logs/rcon-slow.log:
 time, tool (program/thread), caller, ms, first 100 characters of the command.
+
+A command's time grows with its length, not only with the work it does (5 kB of Lua: 300 ms;
+the same call through a loaded module: 20-50 ms). Code that runs often belongs in a module of
+lua/modules, called with module_call (which sends the source inline when it is not loaded).
 """
 import os
 import socket
@@ -19,7 +23,7 @@ import sys
 import threading
 import time
 
-from .paths import RUNTIME, SECRETS
+from .paths import LUA, RUNTIME, SECRETS
 
 HOST = os.environ.get("RCON_HOST", "127.0.0.1")
 PORT = int(os.environ.get("RCON_PORT", "27015"))
@@ -135,6 +139,26 @@ def run(command, timeout=30):
 def lua(code, timeout=30):
     """Run Lua on the server. Use rcon.print(...) in the code to return a value."""
     return run("/sc " + code, timeout=timeout)
+
+
+MODULE_RETRY = 300   # seconds before a module found missing is asked again
+_missing = {}        # module -> time.time() until which it counts as not loaded
+
+
+def module_call(module, fn, module_args, header, inline_args, timeout=30):
+    """Call `fn` of lua/modules/MODULE.lua, which must return text that starts with "ok".
+    The time of a command grows with its length (5 kB of Lua took 300 ms to reach the game,
+    2026-12-19), so the code lives in the loaded module and the call sends a few bytes. When the
+    module is not loaded (bin/crew load MODULE), its source goes inline once per MODULE_RETRY:
+    `header` is Lua that defines the names `inline_args` uses."""
+    now = time.time()
+    if now >= _missing.get(module, 0):
+        out = lua(f'rcon.print(remote.call("claude", "call", "{module}", "{fn}", {module_args}))', timeout=timeout)
+        if out.startswith("ok"):
+            return out
+        _missing[module] = now + MODULE_RETRY
+    source = (LUA / "modules" / f"{module}.lua").read_text(encoding="utf-8")
+    return lua(f"{header}local M = (function()\n{source}\nend)()\nrcon.print(M.{fn}({inline_args}))", timeout=timeout)
 
 
 def main():

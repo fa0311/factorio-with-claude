@@ -45,24 +45,25 @@ RESPONSE = 10.0       # seconds: a reserve reaches any of its posts in this time
 CLOUD_GAP = 2         # chunks: a nest the pollution cloud is this close to will attack
 HOT_SHARE = 0.25      # ...and so will one within this share of the factory's extent
 HOT_STRETCH = 1.15    # the outline within this many times a hot nest's nearest distance faces it
-PACK_MIN = 50         # never size for less than this
+PACK_MIN = 50         # physics: the smallest attack group the game sends; never size for less than this
 RESERVE = 0.2         # of the force stands at the ring's centre
 SHARE = 0.15          # the user (2026-12-19): all military together ~30% of the plates; the assault has the other 0.15
 SHARE_MAX = 0.15      # ... and never more: builders come first (growth before research and war)
 GOAL, GOAL_MINUTES = 400, 60   # the user: "hundreds of fighters within the hour"
-FLOOR_DEFAULT = 1200  # iron plates the depots keep for the builders when runtime/budget.json has no reserve
+FLOOR_MINUTES = 2.0   # minutes of the factory's iron income (extent.income) the depots keep for the builders when runtime/budget.json has no reserve
+FLOOR_LEAST = 1200    # ...and never less while the census is down (no income known): the floor of 2026-12-19
 FRESH = 600           # seconds: an attack's weight halves every FRESH seconds (where it happens now comes first)
 REPLAN_HIT = 180      # seconds: a loss at an unmanned stretch replans at most this often
 UPS_MIN = 57.0
 PASS = 3              # seconds between two looks
-BATCH = 12            # fighters spawned per pass
-KITTING_MAX = 60      # fighters crafting their kit at once
+BATCH = 12            # protocol: fighters spawned per pass (one bounded RCON order each); perf.allow caps the total
+KITTING_MAX = 60      # protocol: fighters crafting their kit at once (crafting queues cost script time)
 MAGS, MAGS_MEDIUM = 20, 40    # magazines per fighter: before and after medium biters (evolution 0.2)
 LOW_SHARE = 0.4       # resupply below this share of the kit
-STEEL_FLOOR = 1000    # piercing rounds only while the steel depots hold more than this
-CHEST_FLOOR = 150     # iron plates a chest keeps
+STEEL_MINUTES = 60    # piercing rounds only while the steel depots hold more than this many minutes of steel income
+CHEST_FLOOR = 150     # game: 1.5 of an iron chest's 32 stacks of plates stay in each chest (per chest: scales with the chests)
 LOSSES, LOSS_WINDOW = 3, 600  # a post that loses this many fighters in this many seconds is doubled
-SQUAD_MAX = 96
+SQUAD_MAX = GOAL // 4   # a post doubles up to a quarter of the force the user asked for (GOAL)
 HEAVY = 10.0          # attack weight of a ring in the last hour that puts it before everything else
 STRONG = 3.0          # attack weight that makes a post a strong point
 SORTIE_EVERY = 45     # seconds between two orders to one reserve
@@ -74,7 +75,7 @@ COLOR = (0.85, 0.15, 0.1)
 IRON = {"submachine-gun": 30, "light-armor": 40, "firearm-magazine": 4}   # checked against the game in facts()
 COPPER = {"submachine-gun": 5}
 
-# Japanese given names, built from parts no other tool uses (gang, explore, build, assault).
+# Japanese given names, built from parts no other tool uses (explore, build, assault).
 A = ["けん", "しん", "じゅん", "こう", "りゅう", "しょう", "だい", "えい", "せい", "てつ", "げん", "きん", "ぎん", "そう",
      "ちゅう", "じん", "らい", "れん", "かん", "さん", "ぶん", "もん", "りん", "ぜん", "どう", "ほう", "きょう", "りょう",
      "しゅう", "ちょう", "ゆうじ", "たい", "きゅう", "しゅん", "じょう", "まん", "ばん", "へい", "かく", "とく"]
@@ -87,10 +88,10 @@ B = ["いち", "じ", "ぞう", "た", "へい", "すけ", "のすけ", "たろ�
 
 def other_names():
     """Names other parts of the crew use (no game needed)."""
-    from . import assault, build, explore, gang, quartermaster, sentinel
+    from . import assault, build, explore, quartermaster, sentinel
     taken = set(build.NAMES) | set(build.HELPERS) | set(quartermaster.HAULERS) | set(assault.NAMES) \
         | set(assault.WAVE_NAMES) | set(sentinel.RESCUE)
-    taken |= {a + b for a in gang.A for b in gang.B} | {a + b for a in explore.A for b in explore.B}
+    taken |= {a + b for a in explore.A for b in explore.B}
     try:
         taken |= set(json.loads((ROOT / "config" / "roster.json").read_text(encoding="utf-8")))
     except (OSError, ValueError):
@@ -467,7 +468,7 @@ def adopt(old, new):
 
 # --- budget ------------------------------------------------------------------------------------------
 
-def budget_step(tokens, income, stock, dt, share=SHARE, floor=FLOOR_DEFAULT):
+def budget_step(tokens, income, stock, dt, share=SHARE, floor=FLOOR_LEAST):
     """Iron the garrison may still spend on new fighters: grows by share x income, never above
     what the depots hold over the builders' floor."""
     return min(max(0.0, stock - floor), tokens + share * income * dt / 60.0)
@@ -485,7 +486,19 @@ def floor():
     try:
         return float(json.loads(BUDGET.read_text())["reserve"]["iron-plate"])
     except (OSError, ValueError, KeyError, TypeError):
-        return float(FLOOR_DEFAULT)
+        return floor_default()
+
+
+def floor_default():
+    """FLOOR_MINUTES of iron income, at least FLOOR_LEAST."""
+    from . import extent
+    return float(max(FLOOR_LEAST, extent.share("iron-plate", FLOOR_MINUTES)))
+
+
+def steel_floor():
+    """Steel the depots keep before piercing rounds are made: STEEL_MINUTES of steel income."""
+    from . import extent
+    return extent.share("steel-plate", STEEL_MINUTES)
 
 
 def low_mark(mags):
@@ -711,8 +724,7 @@ class Game:
 
 
 def sources():
-    """Chests the fighters pay from: the plate depots of config/depots.json and the settlers'
-    chests (runtime/gang.json: each was registered as a depot when it was placed)."""
+    """Chests the fighters pay from: the plate depots of config/depots.json."""
     out, seen = [], set()
     try:
         depots = json.loads(DEPOTS.read_text(encoding="utf-8"))
@@ -724,16 +736,6 @@ def sources():
             seen.add(tuple(d["chest"]))
         elif "item" not in d:   # a general chest (leftovers handed in): whatever plates it holds
             out += [{"item": item, "chest": d["chest"], "stand": d["stand"]} for item in ("iron-plate", "copper-plate")]
-    try:
-        gangs = json.loads((RUNTIME / "gang.json").read_text(encoding="utf-8")).get("gangs", [])
-    except (OSError, ValueError):
-        gangs = []
-    for g in gangs.values() if isinstance(gangs, dict) else gangs:
-        if g.get("product") in ("iron-plate", "copper-plate") and g.get("depot_stand"):
-            for c in g.get("chests_up") or []:
-                if tuple(c) not in seen:
-                    seen.add(tuple(c))
-                    out.append({"item": g["product"], "chest": c, "stand": g["depot_stand"]})
     return out
 
 
@@ -816,7 +818,7 @@ def save(state):
 
 
 def piercing_ok(facts, depots):
-    return bool(facts["ammo"]["piercing-rounds-magazine"]["enabled"]) and depots["steel_total"] >= STEEL_FLOOR
+    return bool(facts["ammo"]["piercing-rounds-magazine"]["enabled"]) and depots["steel_total"] >= steel_floor()
 
 
 def draft(n, game):

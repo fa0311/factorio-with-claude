@@ -1,9 +1,11 @@
 -- Machines by kind and status, depot chest contents, power and research: the factory at a glance.
+-- Every search is bounded: AREA (2000 tiles around the spawn unless the caller prepends its own).
 local s, f = game.surfaces[1], game.forces.player
+local AREA = AREA or {{-2000, -2000}, {2000, 2000}}
 local names = {}
 for k, v in pairs(defines.entity_status) do names[v] = k end
 local kinds = {}
-for _, e in pairs(s.find_entities_filtered{force = f, type = {"mining-drill", "furnace", "assembling-machine", "lab", "generator", "boiler", "inserter"}}) do
+for _, e in pairs(s.find_entities_filtered{area = AREA, force = f, type = {"mining-drill", "furnace", "assembling-machine", "lab", "generator", "boiler", "inserter"}}) do
   local k = e.name
   kinds[k] = kinds[k] or {}
   local st = names[e.status] or "?"
@@ -16,14 +18,19 @@ for k, v in pairs(kinds) do
   out[#out + 1] = k .. ": " .. table.concat(parts, ", ")
 end
 table.sort(out)
-for _, c in pairs(s.find_entities_filtered{force = f, type = "container"}) do
+for _, c in pairs(s.find_entities_filtered{area = AREA, force = f, type = "container"}) do
   local items = {}
   for _, st in pairs(c.get_inventory(defines.inventory.chest).get_contents()) do
     items[#items + 1] = st.count .. " " .. st.name
   end
   if #items > 0 then out[#out + 1] = "chest " .. c.position.x .. "," .. c.position.y .. ": " .. table.concat(items, ", ") end
 end
-local pole = s.find_entities_filtered{type = "electric-pole", force = f}[1]
+-- The pole next to a generator (the first pole found anywhere was often on an island).
+local pole
+for _, g in pairs(s.find_entities_filtered{area = AREA, force = f, type = "generator", limit = 4}) do
+  pole = s.find_entities_filtered{position = g.position, radius = 9, type = "electric-pole", force = f, limit = 1}[1]
+  if pole then break end
+end
 if pole then
   local stats = pole.electric_network_statistics
   local made, used = 0, 0

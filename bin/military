@@ -4,6 +4,6 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 
-from agent.body import main  # noqa: E402
+from agent.military import main  # noqa: E402
 
 main()

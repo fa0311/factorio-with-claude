@@ -7,11 +7,11 @@ from agent import assault as a
 
 class Names(unittest.TestCase):
     def test_horde_names_are_many_unique_and_nobody_elses(self):
-        from agent import build, explore, gang, garrison, quartermaster, sentinel
+        from agent import build, explore, garrison, quartermaster, sentinel
         self.assertEqual(len(set(a.HORDE_NAMES)), len(a.HORDE_NAMES))
         self.assertGreaterEqual(len(a.HORDE_NAMES), len(a.REGIONS) * a.WAVE_MIN)
         others = set(build.NAMES) | set(build.HELPERS) | set(quartermaster.HAULERS) | set(sentinel.RESCUE) \
-            | {x + y for x in gang.A for y in gang.B} | set(explore.pool()) | {x + y for x in garrison.A for y in garrison.B} \
+            | set(explore.pool()) | {x + y for x in garrison.A for y in garrison.B} \
             | set(a.NAMES) | set(a.WAVE_NAMES[:20])
         self.assertEqual(set(a.HORDE_NAMES) & others, set())
         self.assertTrue(set(a.HORDE_NAMES) <= set(a.WAVE_NAMES))   # garrison and build avoid WAVE_NAMES

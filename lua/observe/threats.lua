@@ -124,6 +124,9 @@ for name, _ in pairs(ps.input_counts) do
 end
 local absorbed = 0
 for _, name in pairs{"biter-spawner", "spitter-spawner"} do absorbed = absorbed + (ps.output_counts[name] or 0) end
+-- The cloud: every generated chunk once (one get_pollution each; 20 ms for 8900 chunks on
+-- 2026-12-19). A walk outward from our buildings cost as much and missed the clouds of the
+-- outposts, so the loop stays; it grows with the explored map, not with a search area.
 local chunks, reach = 0, 0
 for c in s.get_chunks() do
   local v = s.get_pollution{c.x * 32 + 16, c.y * 32 + 16}
@@ -175,5 +178,5 @@ if bx1 < bx2 then
   end
 end
 out.units_near_base = near
-out.radars = s.count_entities_filtered{force = us, type = "radar"}
+out.radars = s.count_entities_filtered{area = AREA, force = us, type = "radar"}
 rcon.print(helpers.table_to_json(out))

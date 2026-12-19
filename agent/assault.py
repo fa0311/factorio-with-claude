@@ -56,7 +56,7 @@ NAMES = ["たける", "はやと", "りく", "げん"]  # the turret squad (not 
 WAVE_NAMES = ["だいき", "しょうた", "けんた", "ゆうま", "そうた", "かいと", "れん", "ゆうと", "はると", "こうき",
               "りょう", "たくみ", "なおき", "しゅん", "けいた", "まこと", "あつし", "ごろう", "いさむ", "つよし"]  # the wave (given names, as every worker)
 # The standing horde (bin/assault run): old-style given names from parts no other pool uses
-# (build, garrison, gang, explore; tests/test_assault.py checks). Part of WAVE_NAMES so that the
+# (build, garrison, explore; tests/test_assault.py checks). Part of WAVE_NAMES so that the
 # pools that avoid assault.WAVE_NAMES (garrison, build) avoid them too.
 HORDE_A = ["いわ", "くま", "とら", "たつ", "うし", "いの", "しか", "さる", "すぎ", "ふじ", "もり", "はや", "かね", "いし",
            "くろ", "こま", "よね", "たね", "まめ", "なみ", "うみ", "やま", "かわ", "たに", "はし", "みね", "さか", "かぜ",
@@ -67,7 +67,7 @@ HORDE_B = ["きち", "ぞう", "すけ", "へい", "ろう", "じ", "た", "お"
            "えもん", "じろう", "たろう", "さぶろう", "へえ", "ぞうまる"]
 HORDE_NAMES = [a + b for b in HORDE_B for a in HORDE_A]
 WAVE_NAMES = WAVE_NAMES + HORDE_NAMES
-WAVE_MAGAZINES = 40             # per wave worker
+WAVE_MAGAZINES = 40             # game: magazines per wave worker (its kit: 2 stacks of 20 in the ammo slots and inventory)
 GUN_RANGE, GUN_DPS = 18, 50     # submachine gun: 10 bullets a second (read from the game)
 WORM_DPS = 27                   # a small worm on one target, measured on a turret in the first run
 MAX_TURRETS, MAX_MAGAZINES = 12, 400       # what one assault may take from the depot
@@ -1722,16 +1722,6 @@ def plate_sources():
         elif "item" not in dp or dp.get("returns"):
             out += [{"item": i, "chest": dp["chest"], "stand": dp["stand"]} for i in ("iron-plate", "copper-plate", "iron-gear-wheel")]
     seen = {tuple(c["chest"]) for c in out}
-    try:   # the settlers' plate chests (runtime/gang.json), as the garrison pays from them
-        gangs = json.loads((RUNTIME / "gang.json").read_text(encoding="utf-8")).get("gangs", [])
-    except (OSError, ValueError, AttributeError):
-        gangs = []
-    for g in (gangs.values() if isinstance(gangs, dict) else gangs):
-        if isinstance(g, dict) and g.get("product") in ("iron-plate", "copper-plate") and g.get("depot_stand"):
-            for c in g.get("chests_up") or []:
-                if tuple(c) not in seen:
-                    seen.add(tuple(c))
-                    out.append({"item": g["product"], "chest": c, "stand": g["depot_stand"]})
     # the armoury (bin/arsenal): finished guns and magazines
     try:
         ars = json.loads((RUNTIME / "arsenal.json").read_text(encoding="utf-8")).get("chests") or []
