@@ -34,7 +34,7 @@ INS, FAST, LONG = "inserter", "fast-inserter", "long-handed-inserter"
 
 # --- where everything stands (tiles; y grows south) ------------------------------------------
 
-MINE_X = (224, 249)            # the east copper patch (225..247, -7..20)
+MINE_X = (225, 249)            # the east copper patch (225..247, -7..20)
 BANDS = [-2, 5, 12, 19]        # belt rows of the four mine bands = ore rows of the copper furnace rows
 CU_X, CU_N = 194, 10           # copper furnaces: 10 per row, x 194..223; plates leave west at x = 193
 FE_X, FE_N = 126, 12           # iron furnaces: 2 rows of 12, x 126..161
@@ -76,6 +76,22 @@ class Block(FluidPlan):
     def __init__(self, name, description="", **kw):
         register_sizes(ITEMS)
         super().__init__(name, description, **kw)
+        # Underground runs of the other plans: keep our pipe-to-grounds off those lines.
+        for t, (fluid, item, d) in list(self.pipe.items()):
+            if item != "pipe-to-ground" or t in self.tiles:
+                continue
+            dx, dy = STEP[OPPOSITE[d]]
+            for k in range(1, self.UG + 1):
+                u = (t[0] + dx * k, t[1] + dy * k)
+                if u in self.pipe and self.pipe[u][1] == "pipe-to-ground" and self.pipe[u][2] == OPPOSITE[d]:
+                    for j in range(1, k):
+                        self.dive[(t[0] + dx * j, t[1] + dy * j)].add("x" if dx else "y")
+                    break
+
+    def can_ptg(self, t, fluid, facing, avoid=()):
+        # Stricter than oil.py: no pipe-to-ground on any underground run, crossing ones
+        # included (bin/oil check reads a crossing piece as a wrong partner).
+        return not self.dive.get(t) and super().can_ptg(t, fluid, facing, avoid)
 
     # -- small pieces --
 
@@ -88,12 +104,15 @@ class Block(FluidPlan):
     def asm(self, x, y, recipe, dir="north", item=ASM):
         return self.machine(item, x, y, dir=dir, recipe=recipe)
 
-    def chest_in(self, x, y, side, put=None, kind=INS):
+    def chest_in(self, x, y, side, put=None, kind=INS, holds=None):
         """A chest feeding the machine tile-neighbour: the inserter at x,y drops away from
         `side`, the chest stands one tile further out on `side`."""
         dx, dy = STEP[side]
         self.ins(x, y, OPPOSITE[side], kind)
-        self.add("iron-chest", x + dx, y + dy, **({"put": put} if put else {}))
+        extra = {"put": put} if put else {}
+        if holds:
+            extra["holds"] = holds   # filled by hand: a note for people and for the flow check
+        self.add("iron-chest", x + dx, y + dy, **extra)
 
     def pipe_to(self, start, fluid, goals=None, **kw):
         """Route a pipe from (tile, into) to this plan's `fluid` network (or to `goals`)."""
@@ -186,7 +205,7 @@ def smelting(p):
         drills += n
         p.furnace_line(CU_X, by, CU_N)
         if end:
-            p.belt([(end[0] - 1, by), (CU_X, by)])                    # ore straight into the furnace row
+            p.belt([(end[0] - 1, by), (CU_X + 1, by)])                # ore straight into the furnace row
         p.belt([(CU_X + 3 * CU_N - 1, by + 6), (CU_X - 1, by + 6)])  # plates leave west
     # Iron: ore comes along y = -16 from the west, runs west along row A, turns, east along row B.
     p.phase = 11
@@ -317,16 +336,16 @@ def kit(p):
     p.ins(x + 5, a + 3, "south")                 # engines -> electric engines
     p.ins(x + 7, a + 5, "east")                  # electric engines -> silo
     p.ins(x + 11, a + 5, "west")                 # concrete -> silo
-    p.chest_in(x + 1, a - 1, "north")            # iron plate for gears (400)
-    p.chest_in(x + 5, a - 1, "north")            # steel for engines (200)
-    p.chest_in(x + 9, a - 1, "north")            # iron plate for pipes (500)
-    p.chest_in(x + 3, a + 5, "west")             # circuits for electric engines (400)
-    p.chest_in(x + 8, a + 7, "south")            # steel for the silo (1000)
-    p.chest_in(x + 10, a + 7, "south")           # processing units for the silo (200)
+    p.chest_in(x + 1, a - 1, "north", holds="iron-plate")            # iron plate for gears (400)
+    p.chest_in(x + 5, a - 1, "north", holds="steel-plate")            # steel for engines (200)
+    p.chest_in(x + 9, a - 1, "north", holds="iron-plate")            # iron plate for pipes (500)
+    p.chest_in(x + 3, a + 5, "west", holds="electronic-circuit")             # circuits for electric engines (400)
+    p.chest_in(x + 8, a + 7, "south", holds="steel-plate")            # steel for the silo (1000)
+    p.chest_in(x + 10, a + 7, "south", holds="processing-unit")           # processing units for the silo (200)
     p.ins(x + 9, a + 7, "south")                 # the silo comes out here
     p.add("iron-chest", x + 9, a + 8)
-    p.chest_in(x + 15, a + 4, "east")            # stone brick for concrete (500)
-    p.chest_in(x + 15, a + 6, "east")            # iron ore for concrete (100)
+    p.chest_in(x + 15, a + 4, "east", holds="stone-brick")            # stone brick for concrete (500)
+    p.chest_in(x + 15, a + 6, "east", holds="iron-ore")            # iron ore for concrete (100)
     for t in ((x + 3, a + 3), (x + 11, a + 3), (x + 3, a - 1), (x + 7, a - 1), (x + 7, a + 7), (x + 15, a + 5)):
         p.pole(*t)
     p.phase = 61
@@ -342,8 +361,8 @@ def belts(p):
     e1, e2 = EC_Y
     hx = CU_X - 2                                             # 192: the column between rows and furnaces
     # Copper rows 1 and 2 into the circuit rows.
-    p.belt([(hx, BANDS[0] + 6), (EC_X, e1 + 1)])
-    p.belt([(hx, BANDS[1] + 6), (hx, e2 + 1), (EC_X, e2 + 1)])
+    p.belt([(hx, BANDS[0] + 6), (EC_X + 1, e1 + 1)])          # (they stop short of the iron column)
+    p.belt([(hx, BANDS[1] + 6), (hx, e2 + 1), (EC_X + 1, e2 + 1)])
     # Copper rows 3 and 4 meet head-on above and below the head of the LDS / AC copper belt:
     # one lane each.
     p.belt([(hx, BANDS[2] + 6), (hx, t)], last="south")
@@ -411,27 +430,312 @@ def silo(p):
     p.pole(x + 11, y + 3)
     p.pole(x + 9, y + 5)
     p.phase = 51
-    p.add("rocket-silo", x, y, recipe="rocket-part")
+    p.add("rocket-silo", x, y)
 
 
-STAGE1 = ["rocket-rows"]
+def power(p):
+    """Poles that tie the strips together (each row brings its own poles). The steel row's
+    poles are within reach of oil-east's pole at (170.5, -17.5): that is where the block
+    joins the base's network."""
+    p.phase = 5
+    for t in ((FE_X + 3 * FE_N + 1, FE_Y[0] + 5),      # iron rows - steel row
+              (PU_X + 3, MID_Y + 9),                    # AC strip - processing units
+              (PU_X + 1, RF_Y - 1),                     # processing units - rocket fuel
+              (CRACK + 7, LIGHT_ROW + 1),               # chemical plants - refineries
+              (SPINE - 4, PU_Y)):                       # LDS row - silo chests
+        p.pole(*t)
+
+
+# --- the plans ---------------------------------------------------------------------------------
+
+PARTS = [  # (plan, phases, description) in build order
+    ("rocket-smelt", (5, 10, 11), "Rocket block 1/5: copper mine on the east patch (4 bands), 40 electric furnaces for copper, "
+                               "24 for iron, 8 for steel, the iron ore inlet belt from (108,-16)."),
+    ("rocket-oil", (30, 31, 32), "Rocket block 2/5: 4 refineries (advanced processing), heavy cracking, 5 solid fuel, "
+                                 "2 plastic, sulfur and sulfuric acid plants, headers, 2 tanks, acid and light oil pipes to the rows."),
+    ("rocket-rows", (20, 40, 41), "Rocket block 3/5: 8 cable-circuit-cable units, 6 advanced circuit, 8 low density structure, "
+                                  "6 processing unit and 8 rocket fuel assemblers and every belt between them."),
+    ("rocket-kit", (60, 61), "Rocket block 4/5: the silo's own ingredients made once (gears, pipes, engines, electric engines, "
+                             "lubricant, concrete, the silo item) from hand-filled chests."),
+    ("rocket-silo", (50, 51), "Rocket block 5/5: buffer chests for the three parts and the rocket silo (placed last)."),
+]
+LINKS = ["rocket-water", "rocket-crude"]
+STAGE2 = ["rocket-satellite"]
+ALL = [n for n, _, _ in PARTS] + LINKS + STAGE2
+
+
+def write(p, name, description, keep):
+    """Save the entities of p for which keep(phase) holds as plans/name.json (in phase order)."""
+    picked = sorted((i for i in range(len(p.entities)) if keep(p.order[i])), key=lambda i: p.order[i])
+    lines = ",\n".join("  " + json.dumps(p.entities[i], ensure_ascii=False) for i in picked)
+    path = PLANS / f"{name}.json"
+    path.write_text('{\n "name": %s,\n "description": %s,\n "entities": [\n%s\n ]\n}\n' % (
+        json.dumps(name), json.dumps(description, ensure_ascii=False), lines), encoding="utf-8")
+    return path, len(picked)
 
 
 def stage1():
-    """Stage 1: the whole block for the first launch."""
-    p = Block("rocket-rows", "Rocket block", replaces=[])
+    """Stage 1, laid out as one block and saved as five plans."""
+    p = Block("rocket-rows", "Rocket block", replaces=[n for n in ALL if n != "rocket-rows"])
     drills = smelting(p)
     rows(p)
-    plants = chemistry(p)
+    chemistry(p)
     belts(p)
     silo(p)
     kit(p)
-    return p, drills
+    power(p)
+    p.drills = drills
+    return p
+
+
+def link_water():
+    """Water: an offshore pump on the lake and a pipe to the block's water header (about 60/s used)."""
+    p = Block("rocket-water", link_water.__doc__)
+    goals = p.network_goals("water", foreign="only", box=(CRACK, WATER_ROW, REFS[-1] + 5, WATER_ROW))
+    for land, d, back in oil.offshore_spots(p, (60, 62))[:1]:
+        p.machine("offshore-pump", *land, dir=d)
+        p.connect((back, d), goals, "water", margin=30)
+        p.wire(p.nearest_pole(*land, built=False), (land[0] - STEP[d][0] * 2, land[1] - STEP[d][1] * 2 + 1))
+    return p
+
+
+def link_crude():
+    """Crude: a pipe from the block's crude header to the collector pipes of the east field (oil-east). Build it when the block may take the field's oil (see docs/rocket.md)."""
+    p = Block("rocket-crude", link_crude.__doc__)
+    goals = p.network_goals("crude-oil", foreign="only", box=oil.EAST_FIELD)
+    p.connect(((REFS[0] + 2, CRUDE_ROW), "east"), goals, "crude-oil", margin=30)
+    return p
+
+
+# --- checks -------------------------------------------------------------------------------------
+
+SMELT = {"iron-ore": "iron-plate", "copper-ore": "copper-plate", "iron-plate": "steel-plate", "stone": "stone-brick"}
+INLETS = {ORE_IN: "iron-ore", COAL_IN: "coal"}
+VEC = {"north": (0, -1), "south": (0, 1), "east": (1, 0), "west": (-1, 0)}
+
+
+def flow_check(names, verbose=True, inlets=INLETS):
+    """What the belts and inserters of the named plans carry, by following them: belt tiles pass
+    their items on, inserters move what the machine in front of them wants, machines give their
+    recipe's products, furnaces smelt what arrives, drills give the ore under them, chests
+    hold what is put in or noted in `holds`. Reports inserters with nothing to pick from or
+    drop to, belts that lead nowhere, and machines that do not get a solid ingredient."""
+    from .world import World
+    ents = [e for _, e in oil.load(names)]
+    PROTOS.need({e["item"] for e in ents}, {e["recipe"] for e in ents if e.get("recipe")})
+    world = World()
+    at, belts = {}, {}
+    for n, e in enumerate(ents):
+        for t in footprint(e):
+            if e["item"] in layout.BELTS:
+                belts[t] = n
+            elif PROTOS.entity(e["item"])["type"] not in ("electric-pole", "pipe", "pipe-to-ground"):
+                at[t] = n
+    problems = []
+
+    def outs(t):
+        e = ents[belts[t]]
+        d = e.get("dir", "north")
+        dx, dy = VEC[d]
+        if e["item"] == "underground-belt" and e.get("ug") == "input":
+            for k in range(1, 6):
+                u = (t[0] + dx * k, t[1] + dy * k)
+                if u in belts and ents[belts[u]]["item"] == "underground-belt" and ents[belts[u]].get("dir") == d:
+                    return [u] if ents[belts[u]].get("ug") == "output" else []
+            return []
+        if e["item"] == "splitter":
+            return [(u[0] + dx, u[1] + dy) for u in footprint(e)]
+        return [(t[0] + dx, t[1] + dy)]
+
+    def accepts(t, frm):
+        if t not in belts:
+            return False
+        e = ents[belts[t]]
+        d = e.get("dir", "north")
+        came = (t[0] - frm[0], t[1] - frm[1])
+        if e["item"] == "transport-belt":
+            return came != (-VEC[d][0], -VEC[d][1]) or abs(came[0]) + abs(came[1]) > 1
+        if e["item"] == "underground-belt" and e.get("ug") == "output":
+            return abs(came[0]) + abs(came[1]) > 1   # only from its partner
+        return came == VEC[d]
+
+    nxt = {t: [o for o in outs(t) if accepts(o, t)] for t in belts}
+    fed = defaultdict(int)
+    for t, os_ in nxt.items():
+        for o in os_:
+            fed[o] += 1
+    items = defaultdict(set)   # belt tile or entity index -> items
+    for t, item in inlets.items():
+        if t in belts:
+            items[t].add(item)
+    grabs, drops = defaultdict(list), defaultdict(list)
+    inserters = []
+    for n, e in enumerate(ents):
+        kind = PROTOS.entity(e["item"])["type"]
+        if kind == "inserter":
+            reach = 2 if e["item"] == LONG else 1
+            dx, dy = VEC[e["drop"]]
+            t = (math.floor(e["x"]), math.floor(e["y"]))
+            src, dst = (t[0] - dx * reach, t[1] - dy * reach), (t[0] + dx * reach, t[1] + dy * reach)
+            for end, word in ((src, "pick from"), (dst, "drop to")):
+                if end not in belts and end not in at:
+                    problems.append(f"{e['item']} at {t}: nothing to {word} at {end}")
+            inserters.append((src, dst))
+            grabs[src].append(n)
+            drops[dst].append(n)
+        elif kind == "mining-drill" and e["item"] != "pumpjack":
+            dx, dy = VEC[e.get("dir", "north")]
+            t = (math.floor(e["x"]) + 2 * dx, math.floor(e["y"]) + 2 * dy)
+            ore = Counter(world.ore.get((math.floor(e["x"]) + i, math.floor(e["y"]) + j), ("",))[0]
+                          for i in range(-2, 3) for j in range(-2, 3))
+            ore.pop("", None)
+            if t in belts and ore:
+                items[t].add(ore.most_common(1)[0][0])
+            elif t not in belts:
+                problems.append(f"drill at {t}: no belt in front")
+        elif kind == "container":
+            items[n].update((e.get("put") or {}).keys())
+            if e.get("holds"):
+                items[n].add(e["holds"])
+    wants = {}
+    for n, e in enumerate(ents):
+        recipe = "rocket-part" if e["item"] == "rocket-silo" else e.get("recipe")
+        if recipe:
+            r = PROTOS.recipe(recipe)
+            wants[n] = {i[1] for i in r["ingredients"] if i[0] == "item"}
+            items[n].update(i[1] for i in r["products"] if i[0] == "item")
+    got = defaultdict(set)
+    for _ in range(400):
+        changed = False
+        for t, os_ in nxt.items():
+            for o in os_:
+                if not items[t] <= items[o]:
+                    items[o] |= items[t]
+                    changed = True
+        for src, dst in inserters:
+            have = items[src] if src in belts else items[at[src]] if src in at else set()
+            if dst in belts:
+                key, take = dst, have
+            elif dst in at:
+                key = at[dst]
+                kind = PROTOS.entity(ents[key]["item"])["type"]
+                if key in wants:
+                    take = have & wants[key]
+                    if not take <= got[key]:
+                        got[key] |= take
+                        changed = True
+                    continue
+                if kind == "furnace":
+                    take = {SMELT[i] for i in have if i in SMELT}
+                else:
+                    take = have
+            else:
+                continue
+            if not take <= items[key]:
+                items[key] |= take
+                changed = True
+        if not changed:
+            break
+    for n, need in wants.items():
+        missing = need - got[n]
+        if missing:
+            e = ents[n]
+            problems.append(f"{e['item']} ({e.get('recipe', 'rocket-part')}) at ({e['x']}, {e['y']}) gets no {', '.join(sorted(missing))}")
+    for n, e in enumerate(ents):
+        if PROTOS.entity(e["item"])["type"] == "furnace" and not items[n]:
+            problems.append(f"furnace at ({e['x']}, {e['y']}) gets nothing to smelt")
+    # Chains: from every tile nothing flows into, downstream.
+    chains = []
+    for t in sorted(belts):
+        if fed[t]:
+            continue
+        seen, todo, ends = set(), [t], []
+        while todo:
+            u = todo.pop()
+            if u in seen:
+                continue
+            seen.add(u)
+            if not nxt[u]:
+                ends.append(u)
+            todo += nxt[u]
+        used = any(u in grabs for u in seen)
+        filled = any(u in drops for u in seen) or any(u in inlets for u in seen) or any(items[u] for u in seen)
+        chains.append((t, ends, len(seen), used, filled))
+        if not used and not all(e in belts and fed[e] > 1 for e in ends):
+            if not any(nxt[u] and any(fed[o] > 1 for o in nxt[u]) for u in seen):
+                problems.append(f"belt from {t} to {ends}: no inserter takes from it and it joins nothing")
+        if not filled:
+            problems.append(f"belt from {t}: nothing is ever put on it")
+    for t in belts:
+        e = ents[belts[t]]
+        if e["item"] == "underground-belt" and e.get("ug") == "input" and not outs(t):
+            problems.append(f"underground belt at {t} has no exit")
+        if len(items[t]) > 2:
+            problems.append(f"belt at {t} carries {sorted(items[t])}")
+    if verbose:
+        mixed = Counter(tuple(sorted(items[t])) for t in belts)
+        print(f"flow {', '.join(names)}: {len(belts)} belt tiles, {len(inserters)} inserters, {len(chains)} belt heads; "
+              + (f"{len(problems)} problems" if problems else "ok"))
+        for combo, n in sorted(mixed.items(), key=lambda c: -c[1]):
+            print(f"  {n:5} tiles carry {' | '.join(combo) or '(nothing)'}")
+        for pr in problems:
+            print("  " + pr)
+    return problems
+
+
+def numbers():
+    print((PLANS.parent / "docs" / "rocket.md").read_text(encoding="utf-8").split("## 建てる順番")[0])
 
 
 def main():
-    args = [a for a in sys.argv[1:] if not a.startswith("-")]
-    p, drills = stage1()
-    print(p.draw())
-    print("drills", drills, "problems", p.problems)
-    print(p.bill())
+    args = sys.argv[1:]
+    quiet = "-q" in args
+    args = [a for a in args if not a.startswith("-")]
+    if not args:
+        print(__doc__)
+        for name, _, text in PARTS:
+            print(f"{name:18} {text}")
+        for fn in (link_water, link_crude, satellite):
+            print(f"{'rocket-' + fn.__name__.split('_')[-1]:18} {fn.__doc__}")
+        return
+    if args[0] == "numbers":
+        return numbers()
+    if args[0] == "belts":
+        sys.exit(1 if flow_check(args[1:]) else 0)
+    if args[0] == "check":
+        names = [n for n in ALL if (PLANS / f"{n}.json").exists()]
+        bad = check(names)
+        bad += flow_check([n for n, _, _ in PARTS])
+        if (PLANS / "rocket-satellite.json").exists():
+            bad += flow_check([n for n, _, _ in PARTS] + STAGE2)
+        sys.exit(1 if bad else 0)
+    if args[0] in ("all", "stage1"):
+        p = stage1()
+        if not quiet or p.problems:
+            print(p.draw())
+        if p.problems:
+            raise SystemExit("rocket block: cannot lay this out:\n  " + "\n  ".join(p.problems))
+        for name in LINKS + STAGE2:      # they are laid out again below, against the new block
+            (PLANS / f"{name}.json").unlink(missing_ok=True)
+        for name, phases, text in PARTS:
+            path, n = write(p, name, text, lambda ph: ph in phases)
+            print(path, n, "entities")
+        print("copper drills:", p.drills, "bill:", dict(sorted(p.bill().items())))
+        for fn in (link_water, link_crude):
+            q = fn()
+            if q.problems:
+                print(q.draw())
+                raise SystemExit(f"{q.name}: cannot lay this out:\n  " + "\n  ".join(q.problems))
+            print(q.save(), len(q.entities), "entities:", q.bill())
+    if args[0] in ("all", "stage2"):
+        q = satellite()
+        if not quiet or q.problems:
+            print(q.draw())
+        if q.problems:
+            raise SystemExit(f"{q.name}: cannot lay this out:\n  " + "\n  ".join(q.problems))
+        print(q.save(), len(q.entities), "entities:", q.bill())
+
+
+def satellite():
+    """Stage 2: satellites (solar panels, accumulators, batteries, radars), the landing pad and the science belt."""
+    return Block("rocket-satellite", satellite.__doc__)

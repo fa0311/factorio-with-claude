@@ -56,7 +56,7 @@ STONE_X, SB_X, SF_X, CE_X, EC_X, EB_X, ENGINE_X, LS_X = 62, 65, 68, 74, 77, 80, 
 FC_X, COAL_X, SC_X, MS_X, SPACE_X = 89, 92, 95, 98, 101           # stage 2
 TOP = {"ec": -221, "ac": -233, "purple": -245, "lds": -257, "chem": -269, "yellow": -281,
        "military": -293, "labs": -305}
-TRUNK = -72                  # column where purple|yellow run south to the old labs
+TRUNK = -70                  # column where purple|yellow run south to the old labs
 YELLOW_COL = TRUNK - 2       # yellow packs come south here to the T
 BRANCH_COL = TRUNK - 4       # stage 2: purple|yellow north to the new labs
 BLUE_COL = TRUNK - 6         # stage 2: blue packs north to the new labs
@@ -68,9 +68,9 @@ STAGE1 = ["purple-labs", "purple-circuits", "purple-pack", "yellow-lds", "yellow
 STAGE2 = ["late2-military", "late2-labs"]
 NAMES = STAGE1 + STAGE2
 DOC = {
-    "purple-labs": "Fourth pack belt (S2) of the old labs: a long-handed inserter per lab, both rows fed from the west column x = -72 (purple on one side of the belt, yellow on the other).",
+    "purple-labs": "Fourth pack belt (S2) of the old labs: a long-handed inserter per lab, both rows fed from the west column x = -70 (purple on one side of the belt, yellow on the other).",
     "purple-circuits": "Bands -221 and -233: 12 cable + 6 circuit machines and 6 cable + 12 advanced-circuit machines, cable inserted directly; circuit lane x = 77, pair lane advanced circuit | circuit x = 74.",
-    "purple-pack": "Band -245: engines (lane x = 83), rails, electric furnaces, productivity modules and 3 production science pack machines; pair lanes steel|brick x = 65 and stone|iron x = 68, stone lane x = 62; packs leave west through a buffer chest.",
+    "purple-pack": "Band -245: engines (lane x = 83), rails, electric furnaces, productivity modules and 3 production science pack machines; pair lanes steel|brick x = 65 and iron|stone x = 68, stone lane x = 62; packs leave west through a buffer chest.",
     "yellow-lds": "Band -257: 7 machines make low density structure; pair lane structure | steel x = 86.",
     "yellow-chem": "Band -269: sulfuric acid plant and battery plant, water by pipe from the oil block; pair lane battery | engine x = 80.",
     "yellow-pack": "Band -281: 3 x electric engine > robot frame > utility science pack < processing unit; lubricant by pipe, acid from the chem band; packs leave west through a buffer chest.",
@@ -205,7 +205,7 @@ class Yard:
         self.extend(name, row + 1)
         self.p.held.discard((x, row))
         self.p.belt([(x, row), (x_end, row)])
-        self.lanes[name][1] = None
+        del self.lanes[name]
 
     def east(self, row, x_from, x_to, last="east"):
         """A product belt from the west end of a row east along `row` (under the lanes)."""
@@ -299,6 +299,29 @@ class Band:
         return (6, y + 5)
 
 
+def line(p, x1, x2, row):
+    """A belt east along `row` from x1 to x2 that goes underground only where something
+    stands, and no further: every free tile gets a piece an inserter can take from."""
+    x = x1
+    while x <= x2:
+        if not p._can(x, row):
+            p.problems.append(f"belt line on row {row}: {x} is blocked and nothing dives from before it")
+            return
+        if x < x2 and not p._can(x + 1, row):
+            e = x + 2
+            while e <= x + 5 and not (p._can(e, row) and (e == x2 or p._can(e + 1, row))):
+                e += 1
+            if e > x + 5:
+                p.problems.append(f"belt line on row {row}: cannot dive from {x}")
+                return
+            p.add("underground-belt", x, row, dir="east", ug="input")
+            p.add("underground-belt", e, row, dir="east", ug="output")
+            x = e + 1
+        else:
+            p.add("transport-belt", x, row, dir="east")
+            x += 1
+
+
 def buffer(p, x, row, flow="west"):
     """A chest in a belt: belt | inserter | chest | inserter | belt on tiles x+2 .. x-2 (for
     west). The packs wait here until the labs take them. Returns the tile the belt goes on from."""
@@ -308,6 +331,13 @@ def buffer(p, x, row, flow="west"):
     p.add(FAST, x + s, row, drop=flow)
     p.add(POLE, x, row - 1)
     return x + 2 * s
+
+
+def pipe_rules(p):
+    """For pipes from the oil block: never surface on a lane column of the bus, and keep out
+    of the bands south of ours (cross the bus in our own gap rows, come north at x = 60/61)."""
+    avoid = {(x, y) for x in range(8, 111, 3) for y in range(-340, -140)}
+    return avoid, (lambda t: 1.0 if t[1] > SOUTH + 1 and t[0] < 59 else 0)
 
 
 def riser(p, x, y_port, y_foot, fluid):
@@ -340,18 +370,24 @@ def purple_labs(p, yard):
     split = labs[0][0] + 7                      # splitter one row above the north row's S2
     p.belt([(TRUNK, t_row + 1), (TRUNK, split - 1)])
     p.add("splitter", TRUNK, split, dir="south")
+    skipped = []
     for k, (top, x, n) in enumerate(labs):
         s2 = top + 8
         for i in range(n):
-            p.add(LONG, x + 3 * i + 1, top + 6, drop="north")
-            p.add(POLE, x + 3 * i + 2, top + 6)
+            # (a lab whose pick-up tile on S2 is taken, e.g. by oil-west's pipe, is left out)
+            if p._can(x + 3 * i + 1, s2):
+                p.add(LONG, x + 3 * i + 1, top + 6, drop="north")
+                p.add(POLE, x + 3 * i + 2, top + 6)
+            else:
+                skipped.append((x + 3 * i, top))
         end = x + 3 * n - 2
         if k == 0:
-            p.route((TRUNK + 1, s2), (end, s2), straight=True)
+            line(p, TRUNK + 1, end, s2)
         else:
             p.belt([(TRUNK, split + 1), (TRUNK, s2 - 1)], last="south")
             p.add("transport-belt", TRUNK, s2, dir="east")
-            p.route((TRUNK + 1, s2), (end, s2), straight=True)
+            line(p, TRUNK + 1, end, s2)
+    p.skipped = skipped
 
 
 def purple_circuits(p, yard, grid):
@@ -399,14 +435,15 @@ def purple_circuits(p, yard, grid):
 def purple_pack(p, yard, grid):
     y = TOP["purple"]
     # --- pair lanes steel|brick and stone|iron, the stone lane
-    sb, sf = TOP["ec"] + 2, TOP["ec"] + 5            # T rows, in the free rows of the bus beside band -221
+    # T rows: free rows of the bus beside bands -221 and -233. Taps on one lane must come
+    # south to north across all plans: iron is tapped at -220 (circuits) before -228 here.
+    sb, sf = TOP["ec"] + 2, TOP["ac"] + 5
     yard.tap_e(STEEL, sb, SB_X - 1)
     yard.tap_e(BRICK, sb + 1, SB_X + 2, last="north")
     yard.pair(STEEL + "|" + BRICK, SB_X, sb, loop=True)
     yard.tap_e(FE, sf, SF_X - 1)
     p.belt([(STONE_X, SOUTH), (STONE_X, sf + 1), (SF_X + 2, sf + 1)], last="north")   # the stone lane ends here
-    yard.pair(STONE + "|" + FE, SF_X, sf, loop=True)
-    # (the T puts the west feeder on the west side: iron west, stone east; the name is by use)
+    yard.pair(FE + "|" + STONE, SF_X, sf, loop=True)
     p.phase += 1
     b = Band(p, y)
     # engines: gear > engine < pipe, twice; the engines go east on N1 to their lane
@@ -440,7 +477,7 @@ def purple_pack(p, yard, grid):
         pack_east = pack_east or x + 5
     yard.tap_w(AC + "|" + EC, y, b.reach["N2"])
     yard.tap_w(STEEL + "|" + BRICK, y + 7, b.reach["S1"])
-    yard.tap_w(STONE + "|" + FE, y + 8, s2_west)
+    yard.tap_w(FE + "|" + STONE, y + 8, s2_west)
     yard.east(y + 1, engine_west, ENGINE_X - 1)
     yard.start("engine-unit", ENGINE_X, y + 1)
     p.belt([(rail_east, y + 1), (b.reach["N1"], y + 1)])
@@ -449,8 +486,7 @@ def purple_pack(p, yard, grid):
     bx = b.west - 4
     p.belt([(pack_east, row), (bx + 2, row)])
     nxt = buffer(p, bx, row)
-    p.belt([(nxt, row), (TRUNK + 1, row)])
-    p.add("transport-belt", TRUNK, row, dir="south")
+    p.belt([(nxt, row), (TRUNK, row)], last="south")
     grid = b.poles(grid)
     p.wire(b_pole(p, b), (bx, row - 1))
     return grid
@@ -471,11 +507,11 @@ def yellow_lds(p, yard, grid):
         b.machine(x, "low-density-structure")
         b.take("N1", x, FAST), b.take("N2", x + 1), b.take("S2", x + 1), b.give("S1", x)
     row = y + 7
+    yard.east(row, b.reach["S1"], LS_X - 1)
+    yard.tap_e(STEEL, row + 1, LS_X + 2, last="north")     # before the tap further north on the same lane
     yard.tap_w(CU, y + 1, b.reach["N1"])
     yard.tap_w(STEEL, y, b.reach["N2"])
     yard.tap_w(PLASTIC, y + 8, b.reach["S2"])
-    yard.east(row, b.reach["S1"], LS_X - 1)
-    yard.tap_e(STEEL, row + 1, LS_X + 2, last="north")
     yard.pair("low-density-structure|" + STEEL, LS_X, row, loop=True)
     return b.poles(grid)
 
@@ -504,8 +540,9 @@ def yellow_chem(p, yard, grid):
     riser(p, bx, y + 2, y - 1, "sulfuric-acid")
     header(p, [(ax + 2, y - 2), (bx, y - 2)], "sulfuric-acid")
     riser(p, ax + 2, y + 6, y + 9, "water")
-    goals = p.network_goals("water", foreign="only")
-    p.connect(((ax + 2, y + 10), None), goals, "water", margin=30)
+    avoid, penalty = pipe_rules(p)
+    goals = p.network_goals("water", foreign="only", box=(40, -160, 90, -120))
+    p.connect(((ax + 2, y + 10), None), goals, "water", avoid=avoid, margin=30, penalty=penalty)
     return grid
 
 
@@ -546,7 +583,9 @@ def yellow_pack(p, yard, grid):
     for x in lube:
         riser(p, x, y + 2, y - 1, "lubricant")
     header(p, [(x, y - 2) for x in reversed(lube)], "lubricant")
-    p.connect(((lube[-1] + 1, y - 2), "west"), p.network_goals("lubricant", foreign="only"), "lubricant", margin=30)
+    avoid, penalty = pipe_rules(p)
+    p.connect(((lube[-1] + 1, y - 2), "west"), p.network_goals("lubricant", foreign="only"), "lubricant",
+              avoid=avoid, margin=30, penalty=penalty)
     return grid
 
 

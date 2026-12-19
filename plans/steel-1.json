@@ -368,7 +368,7 @@
   {"item": "transport-belt", "x": 41.5, "y": -139.5, "dir": "north"},
   {"item": "transport-belt", "x": 41.5, "y": -140.5, "dir": "north"},
   {"item": "inserter", "x": 24.5, "y": -41.5, "drop": "south"},
-  {"item": "iron-chest", "x": 24.5, "y": -40.5, "bar": 4},
+  {"item": "iron-chest", "x": 24.5, "y": -40.5, "bar": 2},
   {"item": "small-electric-pole", "x": 25.5, "y": -41.5},
   {"item": "small-electric-pole", "x": 30.5, "y": -37.5},
   {"item": "small-electric-pole", "x": 25.5, "y": -37.5}

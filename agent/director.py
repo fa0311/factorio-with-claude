@@ -250,6 +250,35 @@ def power(state):
             log(f"power: queued {w['queue']}" + (" first" if w["urgent"] else "") + f" ({w['why']})")
 
 
+def defence(state):
+    """Every minute: queue the defence plan and the research that agent/threat.py `escalate`
+    asks for (docs/defense.md). The plan goes to the front of the build queue; plans it says
+    are blocked leave the queue."""
+    from . import threat
+    now = time.time()
+    if now < state.get("defence", 0):
+        return
+    state["defence"] = now + 60
+    step = threat.escalate()
+    queue = json.loads(QUEUE.read_text(encoding="utf-8")) if QUEUE.exists() else []
+    dropped = [n for n in step["drop"] if n in queue]
+    queue = [n for n in queue if n not in dropped]
+    if step["plan"] and step["plan"] not in queue:
+        queue.insert(0, step["plan"])
+        log(f"defence: queued {step['plan']} first ({step['why']})")
+    if dropped or step["plan"]:
+        QUEUE.write_text(json.dumps(queue, ensure_ascii=False) + "\n", encoding="utf-8")
+    for n in dropped:
+        log(f"defence: took {n} out of the build queue")
+    added = threat.queue_research(step["research"])
+    if added:
+        log("defence research queued: " + ", ".join(added))
+    for note in step["notes"]:
+        if note not in state.setdefault("defence_notes", set()):
+            state["defence_notes"].add(note)
+            log("defence: " + note)
+
+
 GUARDS = 60  # most automatic turret pairs standing at once
 
 
@@ -271,8 +300,11 @@ def guard(threats, state):
         covered = rcon.lua('rcon.print(game.surfaces[1].count_entities_filtered{name="gun-turret", '
                            f'force="player", position={{{x}, {y}}}, radius=12}})').strip()
         spots.append((x, y))
-        if covered not in ("0", "1"):
-            continue
+        ours = rcon.lua('rcon.print(game.surfaces[1].count_entities_filtered{force="player", '
+                        f'position={{{x}, {y}}}, radius=20, type={{"transport-belt", "mining-drill", "furnace", "assembling-machine", '
+                        '"electric-pole", "boiler", "generator", "lab", "pipe", "inserter", "container"}}}})').strip()
+        if covered not in ("0", "1") or not ours.isdigit() or int(ours) < 4:
+            continue  # covered already, or only workers out in the wild (an assault)
         number = len(list((ROOT / "plans").glob("defense-auto-*.json"))) + 1
         if number > GUARDS:
             return
@@ -305,6 +337,7 @@ def main():
                 log(f"roster loaded: {len(roster)} workers")
             status, threats = step(roster, missing_since, known)
             guard(threats, building)
+            defence(building)
             foreman(status, building)
             research(building)
             power(building)

@@ -121,7 +121,7 @@ def steel_1():
     exit_column(p, STEEL_GAP, STEEL_ROW)
     to_lane(p, (STEEL_GAP, STEEL_ROW), STEEL_ROW, STEEL_UP, STEEL_TURN, STEEL_LANE, LANE_START + 1)
     p.phase = 3
-    p.depots = [depot(p, "steel-plate", (DEPOT_X, STEEL_ROW), "south", 4)]
+    p.depots = [depot(p, "steel-plate", (DEPOT_X, STEEL_ROW), "south", 2)]
     p.wire(world_pole(p, DEPOT_X + 1, STEEL_ROW + 1), (DEPOT_X + 1, STEEL_ROW + 1))
     return p
 
@@ -131,7 +131,10 @@ def brick_1():
     p = Plan("brick-1", brick_1.__doc__)
     p.phase = 0
     west = part(p, BRICK_EAST, BRICK_UNITS, "stone-furnace", "east")
-    p.wire((STEEL_GAP + 1, OUT_Y), (BRICK_EAST, OUT_Y))
+    # Power from steel-1's westmost pole: the poles of steel-2's pole columns (same tiles, so
+    # the bricks do not wait for steel-2), then three tiles across the gap.
+    for u in range(STEEL_2_UNITS):
+        p.add("small-electric-pole", STEEL_EAST - 5 * (STEEL_1_UNITS + u + 1), OUT_Y)
     p.phase = 1
     p.belt([STONE_IN, (BRICK_EAST - 1, IN_Y)])
     p.belt([(STEEL_GAP, COAL_Y), (west, COAL_Y)])        # steel-1's coal belt goes on west
@@ -141,7 +144,7 @@ def brick_1():
     exit_column(p, BRICK_GAP, BRICK_ROW)
     to_lane(p, (BRICK_GAP, BRICK_ROW), BRICK_ROW, BRICK_UP, BRICK_TURN, BRICK_LANE, LANE_START)
     p.phase = 3
-    p.depots = [depot(p, "stone-brick", (DEPOT_X, BRICK_ROW), "north", 8)]
+    p.depots = [depot(p, "stone-brick", (DEPOT_X, BRICK_ROW), "north", 2)]
     p.wire((DEPOT_X + 1, STEEL_ROW + 1), (DEPOT_X + 1, BRICK_ROW - 1))
     return p
 

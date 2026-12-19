@@ -458,7 +458,7 @@ class Bus:
         self.lanes = {}   # item -> [x, y of the next tile north]
         self.bands = 0
         self.depots = []  # (item, chest tile)
-        self.taps = {}    # item -> [(row of the branch, top of its band)], south to north
+        self.taps = {}    # item -> [(row of the branch, top of its band, the Row)], south to north
         self.late = []    # depots placed by finish(): (item, stacks, inserters, fallback row, "tail" or "end")
 
     def lane(self, item, start):

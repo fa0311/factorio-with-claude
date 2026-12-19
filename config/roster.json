@@ -21,14 +21,14 @@
    {
     "type": "take",
     "x": 6.5,
-    "y": -35.5,
+    "y": -34.5,
     "item": "iron-plate",
-    "count": 40
+    "count": 80
    },
    {
     "type": "craft",
     "recipe": "firearm-magazine",
-    "count": 10
+    "count": 20
    },
    {
     "type": "feed",
@@ -75,6 +75,53 @@
    {
     "type": "wait",
     "ticks": 3600
+   }
+  ]
+ },
+ "ひかり": {
+  "role": "発電所の石炭",
+  "spawn": [
+   3,
+   -30
+  ],
+  "job": [
+   {
+    "type": "walk",
+    "x": 3.5,
+    "y": -31.5,
+    "radius": 1
+   },
+   {
+    "type": "take",
+    "x": 5.5,
+    "y": -31.5,
+    "item": "coal",
+    "count": 100
+   },
+   {
+    "type": "take",
+    "x": 4.5,
+    "y": -31.5,
+    "item": "coal",
+    "count": 100
+   },
+   {
+    "type": "walk",
+    "x": 8,
+    "y": 40.5,
+    "radius": 2
+   },
+   {
+    "type": "refuel",
+    "x": 8,
+    "y": 38,
+    "radius": 20,
+    "item": "coal",
+    "min": 10
+   },
+   {
+    "type": "wait",
+    "ticks": 1200
    }
   ]
  }
