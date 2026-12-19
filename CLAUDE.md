@@ -35,10 +35,18 @@ research, then an extremely large factory. Reply to the user in Japanese.
 ## How building works
 - Plans are JSON in `plans/`, written by generators (`bin/plan`, `bin/mining`, `bin/smelting`,
   `bin/blue`, `bin/late`, `bin/oil`, `bin/oil2`, `bin/oil-west`, `bin/rocket`, `bin/power`,
-  `bin/outposts`, `bin/defense`). Never edit a plan by hand: change the generator and
+  `bin/outposts`, `bin/defense`, `bin/links`, `bin/robots`, `bin/power2`, `bin/rail`, `bin/scale`). Never edit a plan by hand: change the generator and
   regenerate, then `bin/build check plans/X.json --partial` and `bin/oil check X`.
 - `config/build-queue.json` is the build order; built plans stay in it so losses are rebuilt.
-  `bin/schedule queue` computes it from `config/plan-graph.json`; `--write` applies it.
+  The director rewrites it every few minutes from `config/plan-graph.json` (`bin/schedule queue`
+  shows the order and the reason for each plan). To change the order edit
+  `config/queue-pins.json` (`first`, `after`, `hold`), never the queue itself. A new plan needs
+  an entry in `config/plan-graph.json` or it is not queued.
+- The director builds up to 4 plans at once (24 builders). When the game feels slow, read the
+  GATE lines of `bin/status`: they name the item or research everything waits for; pin the plan
+  that makes it to `first`.
+- After construction-robotics: `bin/robots frontier`, `docs/robots.md`; power beyond 60 MW:
+  `docs/power2.md`; launch and satellites: `bin/rocket status`, `docs/rocket.md`.
 - The director (tmux session `factorio`, window `director`) builds the queue, guards, repairs,
   refuels, queues research and moves the camera. Restart it after changing code it imports:
   `tmux respawn-window -k -t factorio:director "cd $PWD && bin/director"`.
