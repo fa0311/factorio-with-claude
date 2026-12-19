@@ -91,8 +91,14 @@ RULES = {  # id: (level, heuristic, what it checks)
     "tidy-walk": ("E", False, "bin/tidy walk: an entity no builder can reach a standing spot for once everything queued stands"),
     "tidy-pocket": ("W", False, "bin/tidy walk: an enclosed pocket with room to stand in that the plan helps to close"),
     "oil-check": ("E", False, "bin/oil check (only with `bin/lint PLAN`): overlaps, fluids and power of one plan against all plan files"),
+    "weak-tier": ("W", False, "an unbuilt assembler or furnace below the best researched tier (an error in a plan nothing of stands yet); belts and inserters below their need are belt-throughput, inserter-throughput and lane-capacity"),
+    "lane-capacity": ("E", False, "furnace output inserters load one belt lane beyond its rate (agent/smelting.lane_overloads)"),
     "lint": ("W", False, "a checker that could not run (missing cache, unreadable database)"),
 }
+# weak-tier: the chains (by their first member) whose best researched tier is always worth it
+# (fewer machines for the same input). Belts, inserters and poles are chosen by need, never
+# flagged for merely not being the best.
+MACHINE_TIERS = ("stone-furnace", "assembling-machine-1")
 GATE_RULES = ("plan-file", "plan-sanity", "overlap", "occupied", "nest", "pole-island", "unpowered")
 ORDER = {"E": 0, "W": 1, "I": 2}
 
@@ -168,7 +174,7 @@ class Design:
 
     def __init__(self, plans=None, queue=None, graph=None, protos=None, recipes=None, speeds=None,
                  standing=None, water=(), depots=(), depot=None, world=None, bad=None, scope=None, model=None,
-                 nests=None):
+                 nests=None, enabled=None):
         self.plans = dict(plans or {})                    # name -> plan data
         self.nests = list(nests or [])                    # [(x, y, clearance)] agent/safepath.py
         self.bad = dict(bad or {})                        # file name -> why it is no plan
@@ -183,6 +189,7 @@ class Design:
         self.depots = list(depots)                        # config/depots.json
         self.depot = Counter(depot or {})                 # what the depot chests hold
         self.world = world                                # schedule.World or None
+        self.enabled = set(enabled or ())                 # recipes the force has (the game's recipe table)
         self.scope = list(scope) if scope is not None else self._live(self.queue)
         self._model = model
         self.notes = []                                   # checkers that could not run
@@ -294,8 +301,9 @@ class Design:
         elif names:
             scope = list(queue) + [n for n in names if n not in queue]
         from . import safepath
+        from .layout import enabled_recipes
         d = cls(plans, queue, graph, protos, recipes, speeds, standing, water, _json(DEPOTS, []), depot, world, bad,
-                nests=safepath.load())
+                nests=safepath.load(), enabled=enabled_recipes(world) if world is not None else ())
         if scope is not None:
             d.scope = d._live(scope)
         d.notes = notes
@@ -631,6 +639,8 @@ def rule_occupied(d):
                 centre = (half(r[2]), half(r[3]))
                 if rock or (centre == (half(e["x"]), half(e["y"])) and r[0] in TIER and TIER.get(e["item"]) == TIER[r[0]]):
                     continue        # builders mine rocks; another tier is upgraded in place
+                if r[8] == "player" and r[0] in BELTS and e["item"] in BELTS:
+                    continue        # a belt piece of ours where another belt piece belongs is swapped (build.py)
                 where = f"({r[2]:g},{r[3]:g})"
                 if r[8] != "player":
                     fix = "bin/tidy run --dry   # then: bin/tidy run --wrecks" if r[1] != "cliff" else fix_for(name)
@@ -1193,6 +1203,56 @@ def rule_oil(d, names):
 
 # --- the lint ----------------------------------------------------------------------------------
 
+def rule_weak_tier(d):
+    """Unbuilt assemblers and furnaces below the best researched tier (the user's rule: no
+    resources on weak items no plan needs). A plan written before the research shows here until
+    it is generated again. Belts and inserters are by need: belt-throughput, inserter-throughput."""
+    from . import layout
+    if not d.enabled:
+        return []
+    out = []
+    for name in d.scope:
+        ents = [e for e in d.plans[name].get("entities", []) if isinstance(e, dict) and "x" in e and "y" in e]
+        fresh = not any(d.stands(e) for e in ents)
+        weak, first = Counter(), {}
+        for e in ents:
+            item = e.get("item")
+            if item not in layout.TIER or layout.base(item) not in MACHINE_TIERS or d.stands(e):
+                continue
+            better = layout.best(item, d.enabled)
+            if better != item:
+                weak[(item, better)] += 1
+                first.setdefault((item, better), e)
+        for (item, better), n in sorted(weak.items()):
+            e = first[(item, better)]
+            hard = fresh
+            out.append(finding("weak-tier", name, f"{n} x {item} not built yet while {better} is researched"
+                               + (" (a new plan: generate it again)" if hard else ""),
+                               e["x"], e["y"], fix_for(name), level="E" if hard else None))
+    return out
+
+
+def rule_lane_capacity(d):
+    """smelting.lane_overloads on every queued plan, with the tier that stands where it is higher
+    than the plan's (a steel furnace in place of the plan's stone one makes twice as much; a fast
+    belt carries twice as much)."""
+    from . import layout, smelting
+    out = []
+    for name in d.scope:
+        ents = []
+        for e in d.plans[name].get("entities", []):
+            if not isinstance(e, dict) or "x" not in e or "y" not in e:
+                continue
+            r = d.at.get((half(e["x"]), half(e["y"])))
+            if r and r[0] != e["item"] and layout.same_family(r[0], e["item"]) and layout.rank(r[0]) > layout.rank(e["item"]):
+                e = dict(e, item=r[0])
+            ents.append(e)
+        for tile, lane, n, per_min, cap in smelting.lane_overloads(ents):
+            out.append(finding("lane-capacity", name, f"{n} furnaces put {per_min}/min on the {lane} lane of the belt "
+                               f"ending at {tile}, which carries {cap}/min", tile[0] + 0.5, tile[1] + 0.5, fix_for(name)))
+    return out
+
+
 CHECKS = [  # (function, rules it yields, needs the flow model)
     (rule_plan_file, ("plan-file",), False), (rule_git_plans, ("git-plans",), False),
     (rule_plan_sanity, ("plan-sanity",), False), (rule_queue_graph, ("queue-graph",), False),
@@ -1204,6 +1264,7 @@ CHECKS = [  # (function, rules it yields, needs the flow model)
                       "integrate-chests", "integrate-graph"), True),
     (rule_inserter_throughput, ("inserter-throughput",), True), (rule_belt_runs, ("row-feed", "belt-throughput"), True),
     (rule_defence_inside, ("defence-inside",), False), (rule_tidy, ("tidy-walk", "tidy-pocket"), False),
+    (rule_weak_tier, ("weak-tier",), False), (rule_lane_capacity, ("lane-capacity",), False),
 ]
 
 

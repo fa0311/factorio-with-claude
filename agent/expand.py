@@ -869,7 +869,7 @@ def chain(name, g, cfg, patch, cx, hub, column=0, lane=0, tier=None, dry=False, 
     iron cost against its plates a minute is the payback the scheduler ranks by."""
     ore = patch["name"]
     product = PLATE[ore]
-    tier = tier or "stone-furnace"
+    tier = tier or layout.best_tier("stone-furnace")     # the best researched furnace (layout.TIER_CHAINS)
     belt = cfg["belt"]
     p = plan or Plan(name, "")
     own = hub.get("fuel") == "chest"          # a cell: nothing of another plan is used
@@ -2588,7 +2588,7 @@ def unit(args):
         p.description = (f"Mine unit: {m['drills']} drills on {m['ore']} patch {patch['id']}, strip x={cx}; ore leaves at "
                          f"{m['out']} going {m['flow']}; power comes in at pole {m['pole']}. agent/expand.py")
     elif kind == "smelt":
-        tier = _opt(args, "--tier", default="stone-furnace", cast=str)
+        tier = _opt(args, "--tier", default=layout.best_tier("stone-furnace"), cast=str)
         s = smelt(p, g, at[0], at[1], _opt(args, "--n", default=24), _opt(args, "--rows", default=2), tier,
                   _opt(args, "--entry", default="west", cast=str), belt)
         home = nearest_pole(p, *s["pole"], reach=60)

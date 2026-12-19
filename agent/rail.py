@@ -400,6 +400,8 @@ class RailPlan(Plan):
     def save(self, folder=None, **meta):
         """Check the rail geometry, then write the plan into plans/ (or `folder`)."""
         self.problems += validate([self.entities[i] for i in sorted(range(len(self.entities)), key=lambda i: self.order[i])])
+        if self.tiers and not self.problems:
+            self.apply_tiers()            # the best researched belts, inserters, poles (layout.TIER_CHAINS)
         if self.problems:
             raise SystemExit(f"{self.name}: cannot lay this out:\n  " + "\n  ".join(self.problems))
         from .paths import write_atomic

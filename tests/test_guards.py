@@ -769,5 +769,50 @@ class Runtime(unittest.TestCase):
         self.assertEqual(found[0]["command"], "bin/lint --errors")
 
 
+class Tiers(unittest.TestCase):
+    ON = {"fast-transport-belt", "fast-inserter", "steel-furnace", "assembling-machine-2"}
+
+    def test_weak_tier_flags_machines_below_the_best_not_belts(self):
+        started = plan("started", ent("transport-belt", 0.5, 0.5, dir="east"), ent("transport-belt", 1.5, 0.5, dir="east"),
+                       ent("inserter", 3.5, 0.5, drop="east"))
+        fresh = plan("fresh", ent("assembling-machine-1", 10.5, 10.5, recipe="iron-gear-wheel"),
+                     ent("inserter", 12.5, 12.5, drop="east"), ent("long-handed-inserter", 13.5, 12.5, drop="east"))
+        d = design([started, fresh], standing=[row("transport-belt", "transport-belt", 0.5, 0.5)], enabled=self.ON)
+        found = {(f["plan"], f["level"], f["text"].split(" not ")[0]) for f in G.rule_weak_tier(d)}
+        self.assertEqual(found, {("fresh", "E", "1 x assembling-machine-1")})    # belts, inserters: by need
+        started["entities"].append(ent("stone-furnace", 20.0, 20.0))
+        d = design([started], standing=[row("transport-belt", "transport-belt", 0.5, 0.5)],
+                   enabled=self.ON)
+        self.assertEqual([(f["level"], f["text"].split(" not ")[0]) for f in G.rule_weak_tier(d)], [("W", "1 x stone-furnace")])
+
+    def test_weak_tier_needs_the_research(self):
+        p = plan("p", ent("assembling-machine-1", 1.5, 1.5, recipe="iron-gear-wheel"))
+        self.assertEqual(G.rule_weak_tier(design([p], enabled={"fast-inserter"})), [])
+        self.assertEqual(G.rule_weak_tier(design([p])), [])
+
+    @staticmethod
+    def furnaces(n, furnace="stone-furnace"):
+        """n furnaces in a column, each with an inserter dropping east onto one belt going south:
+        all of them load the belt's far lane."""
+        ents = []
+        for k in range(n):
+            y = 2 * k
+            ents += [ent(furnace, 1.0, y + 1.0), ent("inserter", 2.5, y + 0.5, drop="east")]
+        ents += [ent("transport-belt", 3.5, y + 0.5, dir="south") for y in range(2 * n)]
+        return ents
+
+    def test_lane_capacity_counts_the_furnace_that_stands(self):
+        from agent import smelting
+        cap = smelting.furnaces_per_lane("stone-furnace")
+        ok = plan("ok", *self.furnaces(cap))
+        self.assertEqual(G.rule_lane_capacity(design([ok])), [])
+        over = plan("over", *self.furnaces(cap + 1))
+        self.assertEqual(rules(G.rule_lane_capacity(design([over]))), ["lane-capacity"])
+        steel = [row("steel-furnace", "furnace", 1.0, 2 * k + 1.0, 2, 2) for k in range(cap)]
+        found = G.rule_lane_capacity(design([ok], standing=steel))
+        self.assertEqual(rules(found), ["lane-capacity"])
+        self.assertEqual(found[0]["level"], "E")
+
+
 if __name__ == "__main__":
     unittest.main()

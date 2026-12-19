@@ -2352,258 +2352,6 @@
   ]
  },
  {
-  "item": "transport-belt",
-  "chest": [
-   115.5,
-   -80.5
-  ],
-  "stand": [
-   116.5,
-   -80.5
-  ],
-  "mall": true
- },
- {
-  "item": "transport-belt",
-  "chest": [
-   118.5,
-   -80.5
-  ],
-  "stand": [
-   119.5,
-   -80.5
-  ],
-  "mall": true
- },
- {
-  "item": "transport-belt",
-  "chest": [
-   121.5,
-   -80.5
-  ],
-  "stand": [
-   122.5,
-   -80.5
-  ],
-  "mall": true
- },
- {
-  "item": "inserter",
-  "chest": [
-   124.5,
-   -80.5
-  ],
-  "stand": [
-   125.5,
-   -80.5
-  ],
-  "mall": true
- },
- {
-  "item": "inserter",
-  "chest": [
-   127.5,
-   -80.5
-  ],
-  "stand": [
-   128.5,
-   -80.5
-  ],
-  "mall": true
- },
- {
-  "item": "assembling-machine-1",
-  "chest": [
-   130.5,
-   -80.5
-  ],
-  "stand": [
-   131.5,
-   -80.5
-  ],
-  "mall": true
- },
- {
-  "item": "electric-mining-drill",
-  "chest": [
-   133.5,
-   -80.5
-  ],
-  "stand": [
-   134.5,
-   -80.5
-  ],
-  "mall": true
- },
- {
-  "item": "iron-gear-wheel",
-  "chest": [
-   136.5,
-   -80.5
-  ],
-  "stand": [
-   137.5,
-   -80.5
-  ],
-  "mall": true
- },
- {
-  "item": "pipe",
-  "chest": [
-   139.5,
-   -80.5
-  ],
-  "stand": [
-   140.5,
-   -80.5
-  ],
-  "mall": true
- },
- {
-  "item": "firearm-magazine",
-  "chest": [
-   142.5,
-   -80.5
-  ],
-  "stand": [
-   143.5,
-   -80.5
-  ],
-  "mall": true
- },
- {
-  "item": "repair-pack",
-  "chest": [
-   145.5,
-   -80.5
-  ],
-  "stand": [
-   146.5,
-   -80.5
-  ],
-  "mall": true
- },
- {
-  "item": "underground-belt",
-  "chest": [
-   128.5,
-   -107.5
-  ],
-  "stand": [
-   128.5,
-   -108.5
-  ],
-  "mall": true
- },
- {
-  "item": "long-handed-inserter",
-  "chest": [
-   137.5,
-   -107.5
-  ],
-  "stand": [
-   137.5,
-   -108.5
-  ],
-  "mall": true
- },
- {
-  "item": "pipe-to-ground",
-  "chest": [
-   146.5,
-   -107.5
-  ],
-  "stand": [
-   146.5,
-   -108.5
-  ],
-  "mall": true
- },
- {
-  "item": "gun-turret",
-  "chest": [
-   123.5,
-   -119.5
-  ],
-  "stand": [
-   123.5,
-   -120.5
-  ],
-  "mall": true
- },
- {
-  "item": "fast-inserter",
-  "chest": [
-   132.5,
-   -119.5
-  ],
-  "stand": [
-   132.5,
-   -120.5
-  ],
-  "mall": true
- },
- {
-  "item": "lab",
-  "chest": [
-   141.5,
-   -119.5
-  ],
-  "stand": [
-   141.5,
-   -120.5
-  ],
-  "mall": true
- },
- {
-  "item": "iron-chest",
-  "chest": [
-   146.5,
-   -119.5
-  ],
-  "stand": [
-   146.5,
-   -120.5
-  ],
-  "mall": true
- },
- {
-  "item": "steam-engine",
-  "chest": [
-   128.5,
-   -131.5
-  ],
-  "stand": [
-   128.5,
-   -132.5
-  ],
-  "mall": true
- },
- {
-  "item": "splitter",
-  "chest": [
-   137.5,
-   -131.5
-  ],
-  "stand": [
-   137.5,
-   -132.5
-  ],
-  "mall": true
- },
- {
-  "item": "offshore-pump",
-  "chest": [
-   146.5,
-   -131.5
-  ],
-  "stand": [
-   146.5,
-   -132.5
-  ],
-  "mall": true
- },
- {
   "item": "advanced-circuit",
   "chest": [
    89.5,
@@ -3101,5 +2849,137 @@
    -192.5
   ],
   "plan": "robots-depot"
+ },
+ {
+  "item": "fast-inserter",
+  "chest": [
+   114.5,
+   -83.5
+  ],
+  "stand": [
+   114.5,
+   -84.5
+  ],
+  "mall": true
+ },
+ {
+  "item": "transport-belt",
+  "chest": [
+   119.5,
+   -83.5
+  ],
+  "stand": [
+   119.5,
+   -84.5
+  ],
+  "mall": true
+ },
+ {
+  "item": "fast-transport-belt",
+  "chest": [
+   128.5,
+   -83.5
+  ],
+  "stand": [
+   128.5,
+   -84.5
+  ],
+  "mall": true
+ },
+ {
+  "item": "lab",
+  "chest": [
+   137.5,
+   -83.5
+  ],
+  "stand": [
+   137.5,
+   -84.5
+  ],
+  "mall": true
+ },
+ {
+  "item": "long-handed-inserter",
+  "chest": [
+   146.5,
+   -83.5
+  ],
+  "stand": [
+   146.5,
+   -84.5
+  ],
+  "mall": true
+ },
+ {
+  "item": "assembling-machine-2",
+  "chest": [
+   128.5,
+   -119.5
+  ],
+  "stand": [
+   128.5,
+   -120.5
+  ],
+  "mall": true
+ },
+ {
+  "item": "pipe-to-ground",
+  "chest": [
+   137.5,
+   -119.5
+  ],
+  "stand": [
+   137.5,
+   -120.5
+  ],
+  "mall": true
+ },
+ {
+  "item": "splitter",
+  "chest": [
+   146.5,
+   -119.5
+  ],
+  "stand": [
+   146.5,
+   -120.5
+  ],
+  "mall": true
+ },
+ {
+  "item": "piercing-rounds-magazine",
+  "chest": [
+   128.5,
+   -131.5
+  ],
+  "stand": [
+   128.5,
+   -132.5
+  ],
+  "mall": true
+ },
+ {
+  "item": "underground-belt",
+  "chest": [
+   141.5,
+   -131.5
+  ],
+  "stand": [
+   141.5,
+   -132.5
+  ],
+  "mall": true
+ },
+ {
+  "item": "pipe",
+  "chest": [
+   146.5,
+   -131.5
+  ],
+  "stand": [
+   146.5,
+   -132.5
+  ],
+  "mall": true
  }
 ]
