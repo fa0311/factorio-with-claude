@@ -4,6 +4,9 @@ product belts ending on the cell's plastic and sulfur gate tiles (docs/oil2.md, 
 
   bin/oil2 block                     the unit's numbers, the cells it serves and the interface lines
   bin/oil2 block N [N2 ...] [--save] [-q]
+  bin/oil2 block N --gates [--save]  unit N's two product lines only (from its saved full plan): the
+                                     cell's plastic and sulfur gates are fed by trunks from the main
+                                     block (agent/cellfeed.py) until the unit has crude and coal
                                      generate unit N (plans/oil-block-N.json) for CELLS[N]; print, check
 
 The cell is a saved plan of agent/scale.py with x.gates (north-facing belt tiles on its gate row
@@ -336,6 +339,49 @@ def unit(n, quiet=True):
     return p
 
 
+def gate_lines(n):
+    """Plan oil-block-N cut down to its plastic and sulfur product lines (columns U and U+1 up to the
+    gate rows, and the two rows west into the gates): what the cell feed trunks join while the unit
+    itself waits for a crude source. Reads the full design from runtime/oil-block-N.full.json (kept
+    there the first time) or from the plan file."""
+    from . import oil
+    from .paths import RUNTIME
+    from .oil import FluidPlan, footprint
+    name = f"oil-block-{n}"
+    full_path = RUNTIME / f"{name}.full.json"
+    if full_path.exists():
+        data = json.loads(full_path.read_text(encoding="utf-8"))
+    else:
+        data = json.loads((PLANS / f"{name}.json").read_text(encoding="utf-8"))
+        if data.get("x", {}).get("gates_only"):
+            raise SystemExit(f"{name} is gate-only and {full_path} is missing: regenerate the full unit (bin/oil2 block {n} --save)")
+        full_path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    x = data["x"]
+    gy = x["gate_y"]
+    px, sx = x["gates"]["plastic-bar"][0], x["gates"]["sulfur"][0]
+    U = sx + 2
+    C, R = gy + ROWS["C"], gy + ROWS["R"]
+    keep = []
+    for e in data["entities"]:
+        if e["item"] != "transport-belt":
+            continue
+        tx, ty = math.floor(e["x"]), math.floor(e["y"])
+        if (tx == U + PLASTIC_COL and gy + 2 <= ty <= R + 4) or (tx == U + SULFUR_COL and gy + 1 <= ty <= C + 1) \
+                or (ty == gy + 2 and px <= tx < U) or (ty == gy + 1 and sx <= tx < U + SULFUR_COL) \
+                or (tx == px and ty == gy + 1):
+            keep.append(e)
+    oil.register_sizes(["transport-belt"])
+    p = FluidPlan(name, "")
+    p.entities, p.order = keep, [0] * len(keep)
+    p.tiles = {t: i for i, e in enumerate(keep) for t in footprint(e)}
+    p.description = (f"Refinery unit {n}, gate lines only (agent/oil_block.py gate_lines): the plastic line up column {U} "
+                     f"(rows {gy + 2}..{R + 4}) and west into the gate ({px},{gy}), the sulfur line up column {U + 1} "
+                     f"(rows {gy + 1}..{C + 1}) and west into the gate ({sx},{gy}). The cell feed trunks from the main block "
+                     f"join them; the unit's refineries wait for a crude source (full design: {full_path.name}).")
+    p.meta = {"x": {**x, "gates_only": True}}
+    return p
+
+
 def main(args):
     if not args:
         sz = sizing()
@@ -346,7 +392,7 @@ def main(args):
         return
     nums = [int(a) for a in args if a.lstrip("-").isdigit()]
     for n in nums:
-        p = unit(n)
+        p = gate_lines(n) if "--gates" in args else unit(n)
         if p.problems:
             if "-q" not in args:
                 print(p.draw())

@@ -6,6 +6,7 @@
   bin/oil check PLAN...       check plan files: overlaps, fluid networks, power (any plan, not only oil)
   bin/oil needs PLAN...       the research each plan waits for and its electric load (asks the game, read-only)
   bin/oil protos              re-read the prototype cache from the game (read-only)
+  bin/oil taps [PLAN...]      put TAPS (splitters other plans feed from) into the plan files as they stand
 
 Everything about entities that matters for fluids and power (footprints, fluid box
 connections, which fluid box a recipe uses, pole reach) is read from the game once and
@@ -1014,8 +1015,61 @@ def _dive(p, x, y1, y2, fluid):
         p.dive[(x, y)].add("y")
 
 
+# Taps other plans take off our product belts: {plan: [(belt centre replaced, splitter top-left,
+# facing, output priority)]}. A west-facing splitter's left output is the south one, right the north.
+TAPS = {
+    # v2-feed-sulfur-1 (cellfeed) starts at (54,-133), north of the sulfur belt: the cell first.
+    "oil-advanced": [((55.5, -131.5), (55, -133), "west", "right")],
+    # v2-feed-plastic-1 (cellfeed) starts at (49,-118), south of the plastic belt: the cell first.
+    "oil2-plastic": [((50.5, -118.5), (50, -119), "west", "left")],
+}
+SPLITTER_OF = {"transport-belt": "splitter", "fast-transport-belt": "fast-splitter", "express-transport-belt": "express-splitter"}
+
+
+def apply_taps(p):
+    """Put TAPS[p.name] into plan p: each named belt becomes a splitter with output priority
+    (the builder swaps a standing belt for a splitter; crew.lua sets the priority)."""
+    for belt, (x, y), facing, prio in TAPS.get(p.name, []):
+        w, h = p.size("splitter", facing)
+        centre = (x + w / 2, y + h / 2)
+        if any(e["item"] in SPLITTER_OF.values() and (e["x"], e["y"]) == centre for e in p.entities):
+            continue
+        hit = [i for i, e in enumerate(p.entities) if e["item"] in SPLITTER_OF and (e["x"], e["y"]) == belt]
+        if not hit:
+            p.problems.append(f"tap: no belt of {p.name} at {belt}")
+            continue
+        i = hit[0]
+        item, phase = SPLITTER_OF[p.entities[i]["item"]], p.order[i]
+        del p.entities[i], p.order[i]
+        p.tiles = {t: n for n, e in enumerate(p.entities) for t in footprint(e)}
+        cells = [(x + a, y + b) for a in range(w) for b in range(h)]
+        if any(c in p.tiles for c in cells):
+            p.problems.append(f"tap: splitter at {centre} overlaps the plan")
+            continue
+        p.entities.append({"item": item, "x": centre[0], "y": centre[1], "dir": facing, "priority": prio})
+        p.order.append(phase)
+        for c in cells:
+            p.tiles[c] = len(p.entities) - 1
+
+
+def retap(name):
+    """Plan `name` as its file stands, with TAPS applied: for a plan whose generator cannot run
+    any more (its sources were built over) or whose routes would change on today's map."""
+    data = json.loads((PLANS / f"{name}.json").read_text(encoding="utf-8"))
+    p = FluidPlan(name, data.get("description", ""), replaces=data.get("replaces", []))
+    p.entities = data["entities"]
+    p.order = [0] * len(p.entities)
+    p.tiles = {t: n for n, e in enumerate(p.entities) for t in footprint(e)}
+    apply_taps(p)
+    return p
+
+
 def oil_advanced():
     """Later version of the refinery block (replaces oil-refinery and oil-chemistry): advanced oil processing, water/heavy/light headers, cracking, lubricant, solid fuel."""
+    if not all((PLANS / f"{n}.json").exists() for n in ("oil-refinery", "oil-chemistry")):
+        # oil-refinery and oil-chemistry were built over and their files removed: the plan
+        # file is its own source now; only the taps are applied to it.
+        return retap("oil-advanced")
     p = FluidPlan("oil-advanced", oil_advanced.__doc__, replaces=["oil-refinery", "oil-chemistry"])
     # Everything of oil-refinery and oil-chemistry as it is, the refineries switched to advanced processing.
     old = [e for n in ("oil-refinery", "oil-chemistry") for e in json.loads((PLANS / f"{n}.json").read_text(encoding="utf-8"))["entities"]]
@@ -1095,6 +1149,7 @@ def oil_advanced():
     p.connect((t, into), {tt: i for tt, i, _ in p.ports(tank)}, "lubricant", margin=8)
     p.add("inserter", SOLID_FUEL_X + 1, cy + 3, drop="south")
     p.add("iron-chest", SOLID_FUEL_X + 1, cy + 4)
+    apply_taps(p)
     return p
 
 
@@ -1154,6 +1209,15 @@ def main():
         return
     if args[0] == "check":
         sys.exit(1 if check(args[1:]) else 0)
+    if args[0] == "taps":
+        # bin/oil taps [PLAN...]: put TAPS into the plan files as they stand (no re-routing).
+        for name in args[1:] or list(TAPS):
+            p = retap(name)
+            if p.problems:
+                raise SystemExit(f"{name}: " + "; ".join(p.problems))
+            print(p.save(), len(p.entities), "entities")
+            check([name])
+        return
     if args[0] in ("fields", "field", "all-fields"):
         from . import oil_fields
         return oil_fields.main(args)

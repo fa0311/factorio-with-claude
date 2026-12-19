@@ -1190,21 +1190,10 @@
   },
   "oil-block-0": {
    "class": "science",
-   "needs": [
-    "v2-cell-1a"
-   ],
-   "tech": [
-    "advanced-oil-processing",
-    "plastics",
-    "sulfur-processing",
-    "fast-inserter"
-   ],
-   "gives": {
-    "plastic-bar": 315,
-    "sulfur": 52.5
-   },
-   "by": "oil-refinery",
-   "note": "100 blue/min refinery unit (bin/oil2 block 0)"
+   "needs": [],
+   "tech": [],
+   "gives": {},
+   "note": "gate lines only (bin/oil2 block 0 --gates); the unit waits for a crude source (oil-f-1298-693)"
   },
   "oil-block-1": {
    "class": "science",

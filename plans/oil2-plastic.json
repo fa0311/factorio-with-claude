@@ -71,7 +71,6 @@
   {"item": "transport-belt", "x": 53.5, "y": -118.5, "dir": "west"},
   {"item": "transport-belt", "x": 52.5, "y": -118.5, "dir": "west"},
   {"item": "transport-belt", "x": 51.5, "y": -118.5, "dir": "west"},
-  {"item": "transport-belt", "x": 50.5, "y": -118.5, "dir": "west"},
   {"item": "transport-belt", "x": 49.5, "y": -118.5, "dir": "west"},
   {"item": "underground-belt", "x": 48.5, "y": -118.5, "dir": "west", "ug": "input"},
   {"item": "underground-belt", "x": 43.5, "y": -118.5, "dir": "west", "ug": "output"},
@@ -101,6 +100,7 @@
   {"item": "transport-belt", "x": 35.5, "y": -134.5, "dir": "north"},
   {"item": "transport-belt", "x": 35.5, "y": -135.5, "dir": "north"},
   {"item": "transport-belt", "x": 35.5, "y": -136.5, "dir": "north"},
-  {"item": "transport-belt", "x": 35.5, "y": -137.5, "dir": "north"}
+  {"item": "transport-belt", "x": 35.5, "y": -137.5, "dir": "north"},
+  {"item": "splitter", "x": 50.5, "y": -118.0, "dir": "west", "priority": "left"}
  ]
 }

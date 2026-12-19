@@ -1,7 +1,7 @@
 {
  "name": "oil-advanced",
- "replaces": ["oil-refinery", "oil-chemistry"],
  "description": "Later version of the refinery block (replaces oil-refinery and oil-chemistry): advanced oil processing, water/heavy/light headers, cracking, lubricant, solid fuel.",
+ "replaces": ["oil-refinery", "oil-chemistry"],
  "entities": [
   {"item": "oil-refinery", "x": 76.5, "y": -133.5, "dir": "north", "recipe": "advanced-oil-processing"},
   {"item": "oil-refinery", "x": 82.5, "y": -133.5, "dir": "north", "recipe": "advanced-oil-processing"},
@@ -119,7 +119,6 @@
   {"item": "transport-belt", "x": 58.5, "y": -131.5, "dir": "west"},
   {"item": "transport-belt", "x": 57.5, "y": -131.5, "dir": "west"},
   {"item": "transport-belt", "x": 56.5, "y": -131.5, "dir": "west"},
-  {"item": "transport-belt", "x": 55.5, "y": -131.5, "dir": "west"},
   {"item": "transport-belt", "x": 54.5, "y": -131.5, "dir": "west"},
   {"item": "transport-belt", "x": 53.5, "y": -131.5, "dir": "west"},
   {"item": "transport-belt", "x": 52.5, "y": -131.5, "dir": "west"},
@@ -444,6 +443,7 @@
   {"item": "pipe", "x": 54.5, "y": -145.5, "fluid": "lubricant"},
   {"item": "pipe", "x": 53.5, "y": -145.5, "fluid": "lubricant"},
   {"item": "inserter", "x": 86.5, "y": -145.5, "drop": "south"},
-  {"item": "iron-chest", "x": 86.5, "y": -144.5}
+  {"item": "iron-chest", "x": 86.5, "y": -144.5},
+  {"item": "splitter", "x": 55.5, "y": -132.0, "dir": "west", "priority": "right"}
  ]
 }

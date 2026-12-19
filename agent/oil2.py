@@ -551,6 +551,7 @@ def oil2_plastic():
     p.coal_inlet = (PLASTIC2[0] - 2, y + 5)
     p.phase = 3
     p.route((PLASTIC2[0] - 1, y + 4), BUS_PLASTIC_TAIL, last="north")
+    oil.apply_taps(p)      # the v2 cell's plastic trunk (v2-feed-plastic-1) first
     return p
 
 
