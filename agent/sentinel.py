@@ -232,6 +232,12 @@ class Sentinel:
             for name in RESCUE:
                 if self.tasked.get(name) == "rebuild":
                     return name
+        if urgent == "blackout":
+            # With no power nothing else the rescue workers do helps: turrets and rebuilt pieces
+            # wait for power too (2026-12-20: "no rescue worker free" while all 41 boilers stood dry).
+            for name in RESCUE:
+                if self.tasked.get(name) != "coal":
+                    return name
         return None
 
     def send(self, name, cmds, kind, status, leaving):
@@ -280,9 +286,9 @@ class Sentinel:
             dry = [b for b in power.get("boiler_list") or [] if b["fuel"] <= LOW]
             if dry and power.get("engines"):
                 self.next_coal = now + COAL_EVERY
-                name = self.pick(list(free), urgent=True)
                 # Wood and digging by hand are for real trouble: a third of the boilers dry, or no power.
                 serious = len(dry) * 3 >= len(power["boiler_list"]) or not power.get("made_w")
+                name = self.pick(list(free), urgent="blackout" if not power.get("made_w") else True)
                 cmds, note = fuel_run(power["boiler_list"], desperate=serious) if name else (None, "")
                 if cmds:
                     self.send(name, cmds, "coal", status, leaving)
