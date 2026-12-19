@@ -270,6 +270,16 @@ def rocket_feed_tied():
     p.phase = 0
     n = tie(p, "rocket-smelt", ["oil-east", "east-iron-1"])
     p.description += f" {n} pole links so that all of rocket-smelt has power without rocket-rows."
+    # East of the cut the east plant (agent/expand.py x-east-plant) owns the ground: bands C and D
+    # and the ore belt there were replaced by it, so a regenerated rocket-feed stops at the cut.
+    from .expand import EAST
+    import math
+    cut = EAST["feed_cut"]
+    kept = [e for e in p.entities if math.floor(e["x"]) < cut]
+    if len(kept) < len(p.entities):
+        p.entities = kept
+        p.description += (f" East of x = {cut} it was replaced by the east plant (agent/expand.py east_feed: its drills and "
+                          f"its ore belt there); the ore belt west of x = {cut} is a stub until something feeds it again.")
     return p
 
 

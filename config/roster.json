@@ -1,6 +1,6 @@
 {
  "かえで": {
-  "role": "弾の補給(砲塔 123 基、bin/quartermaster)",
+  "role": "弾の補給(砲塔 117 基、bin/quartermaster)",
   "spawn": [
    -3.5,
    15.5
@@ -48,6 +48,70 @@
    },
    {
     "type": "walk",
+    "x": -110,
+    "y": -120,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -110,
+    "y": -122,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -110.0,
+    "y": -122.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -110.0,
+    "y": -122.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -118,
+    "y": -137,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -118,
+    "y": -139,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -118.0,
+    "y": -139.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -118.0,
+    "y": -139.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
     "x": -150,
     "y": -151,
     "radius": 2
@@ -56,18 +120,6 @@
     "type": "take",
     "x": -150,
     "y": -153,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -150,
-    "y": -144,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -150,
-    "y": -146,
     "item": "firearm-magazine"
    },
    {
@@ -83,6 +135,18 @@
     "item": "firearm-magazine"
    },
    {
+    "type": "walk",
+    "x": -150,
+    "y": -144,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -150,
+    "y": -146,
+    "item": "firearm-magazine"
+   },
+   {
     "type": "feed",
     "x": -150.0,
     "y": -152.3,
@@ -90,7 +154,7 @@
     "entity": "gun-turret",
     "item": "piercing-rounds-magazine",
     "give": 10,
-    "max": 44
+    "max": 20
    },
    {
     "type": "feed",
@@ -100,24 +164,196 @@
     "entity": "gun-turret",
     "item": "firearm-magazine",
     "give": 10,
-    "max": 44
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -154,
+    "y": -176,
+    "radius": 2
+   },
+   {
+    "type": "walk",
+    "x": -146,
+    "y": -176,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -146,
+    "y": -178,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -158,
+    "y": -176,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -158,
+    "y": -178,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "take",
+    "x": -154,
+    "y": -178,
+    "item": "firearm-magazine"
    },
    {
     "type": "walk",
     "x": -162,
-    "y": -151,
+    "y": -176,
     "radius": 2
    },
    {
     "type": "take",
     "x": -162,
-    "y": -153,
+    "y": -178,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -150,
+    "y": -176,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -150,
+    "y": -178,
     "item": "firearm-magazine"
    },
    {
     "type": "feed",
-    "x": -162.0,
-    "y": -153.0,
+    "x": -154.0,
+    "y": -178.0,
+    "radius": 9.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 61
+   },
+   {
+    "type": "feed",
+    "x": -154.0,
+    "y": -178.0,
+    "radius": 9.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 61
+   },
+   {
+    "type": "walk",
+    "x": -170,
+    "y": -188,
+    "radius": 2
+   },
+   {
+    "type": "walk",
+    "x": -178,
+    "y": -188,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -178,
+    "y": -190,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -174,
+    "y": -188,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -174,
+    "y": -190,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "take",
+    "x": -170,
+    "y": -190,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -166,
+    "y": -188,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -166,
+    "y": -190,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -162,
+    "y": -188,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -162,
+    "y": -190,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -158,
+    "y": -188,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -158,
+    "y": -190,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -168.0,
+    "y": -190.0,
+    "radius": 11.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -168.0,
+    "y": -190.0,
+    "radius": 11.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -122,
+    "y": -228,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -122,
+    "y": -230,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -122.0,
+    "y": -230.0,
     "radius": 1.5,
     "entity": "gun-turret",
     "item": "piercing-rounds-magazine",
@@ -126,8 +362,8 @@
    },
    {
     "type": "feed",
-    "x": -162.0,
-    "y": -153.0,
+    "x": -122.0,
+    "y": -230.0,
     "radius": 1.5,
     "entity": "gun-turret",
     "item": "firearm-magazine",
@@ -136,133 +372,1177 @@
    },
    {
     "type": "walk",
-    "x": -199,
-    "y": -152,
+    "x": -98,
+    "y": -223,
+    "radius": 2
+   },
+   {
+    "type": "walk",
+    "x": -98,
+    "y": -228,
     "radius": 2
    },
    {
     "type": "take",
-    "x": -199,
-    "y": -154,
+    "x": -98,
+    "y": -230,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "take",
+    "x": -98,
+    "y": -225,
     "item": "firearm-magazine"
    },
    {
     "type": "walk",
-    "x": -206,
-    "y": -151,
+    "x": -97,
+    "y": -219,
     "radius": 2
    },
    {
     "type": "take",
-    "x": -206,
-    "y": -153,
+    "x": -97,
+    "y": -221,
     "item": "firearm-magazine"
    },
    {
     "type": "feed",
-    "x": -202.5,
-    "y": -153.5,
-    "radius": 5.0,
+    "x": -97.7,
+    "y": -225.3,
+    "radius": 6.2,
     "entity": "gun-turret",
     "item": "piercing-rounds-magazine",
     "give": 10,
-    "max": 42
+    "max": 20
    },
    {
     "type": "feed",
-    "x": -202.5,
-    "y": -153.5,
-    "radius": 5.0,
+    "x": -97.7,
+    "y": -225.3,
+    "radius": 6.2,
     "entity": "gun-turret",
     "item": "firearm-magazine",
     "give": 10,
-    "max": 42
+    "max": 20
    },
    {
     "type": "walk",
-    "x": -230,
-    "y": -151,
+    "x": -114,
+    "y": -232,
     "radius": 2
    },
    {
     "type": "take",
-    "x": -230,
-    "y": -153,
+    "x": -114,
+    "y": -234,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -110,
+    "y": -232,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -110,
+    "y": -234,
     "item": "firearm-magazine"
    },
    {
     "type": "feed",
-    "x": -230.0,
-    "y": -153.0,
+    "x": -112.0,
+    "y": -234.0,
+    "radius": 3.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -112.0,
+    "y": -234.0,
+    "radius": 3.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -118,
+    "y": -256,
+    "radius": 2
+   },
+   {
+    "type": "walk",
+    "x": -122,
+    "y": -256,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -122,
+    "y": -258,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "take",
+    "x": -118,
+    "y": -258,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -117,
+    "y": -252,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -117,
+    "y": -254,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -119.0,
+    "y": -256.7,
+    "radius": 4.8,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -119.0,
+    "y": -256.7,
+    "radius": 4.8,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -122,
+    "y": -271,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -122,
+    "y": -273,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -122.0,
+    "y": -273.0,
     "radius": 1.5,
     "entity": "gun-turret",
     "item": "piercing-rounds-magazine",
     "give": 10,
-    "max": 26
+    "max": 41
    },
    {
     "type": "feed",
-    "x": -230.0,
-    "y": -153.0,
+    "x": -122.0,
+    "y": -273.0,
     "radius": 1.5,
     "entity": "gun-turret",
     "item": "firearm-magazine",
     "give": 10,
-    "max": 26
+    "max": 41
    },
    {
     "type": "walk",
-    "x": -251,
-    "y": -137,
-    "radius": 2
-   },
-   {
-    "type": "walk",
-    "x": -253,
-    "y": -137,
+    "x": -126,
+    "y": -264,
     "radius": 2
    },
    {
     "type": "take",
-    "x": -253,
-    "y": -139,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "take",
-    "x": -251,
-    "y": -139,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -249,
-    "y": -137,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -249,
-    "y": -139,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -247,
-    "y": -137,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -247,
-    "y": -139,
+    "x": -126,
+    "y": -266,
     "item": "firearm-magazine"
    },
    {
     "type": "feed",
-    "x": -250.0,
-    "y": -139.0,
-    "radius": 4.5,
+    "x": -126.0,
+    "y": -266.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -126.0,
+    "y": -266.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -138,
+    "y": -264,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -138,
+    "y": -266,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -138.0,
+    "y": -266.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -138.0,
+    "y": -266.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -150,
+    "y": -276,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -150,
+    "y": -278,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -150.0,
+    "y": -278.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -150.0,
+    "y": -278.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -186,
+    "y": -284,
+    "radius": 2
+   },
+   {
+    "type": "walk",
+    "x": -186,
+    "y": -291,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -186,
+    "y": -293,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "take",
+    "x": -186,
+    "y": -286,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -182,
+    "y": -276,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -182,
+    "y": -278,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -186,
+    "y": -279,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -186,
+    "y": -281,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -185.0,
+    "y": -284.5,
+    "radius": 10.1,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 112
+   },
+   {
+    "type": "feed",
+    "x": -185.0,
+    "y": -284.5,
+    "radius": 10.1,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 112
+   },
+   {
+    "type": "walk",
+    "x": -184,
+    "y": -299,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -184,
+    "y": -301,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -184.0,
+    "y": -301.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -184.0,
+    "y": -301.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -202,
+    "y": -300,
+    "radius": 2
+   },
+   {
+    "type": "walk",
+    "x": -202,
+    "y": -304,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -202,
+    "y": -306,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "take",
+    "x": -202,
+    "y": -302,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -202,
+    "y": -296,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -202,
+    "y": -298,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -202.0,
+    "y": -302.0,
+    "radius": 5.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -202.0,
+    "y": -302.0,
+    "radius": 5.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -235,
+    "y": -288,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -235,
+    "y": -290,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -235.0,
+    "y": -290.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -235.0,
+    "y": -290.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -267,
+    "y": -296,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -267,
+    "y": -298,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -267.0,
+    "y": -298.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -267.0,
+    "y": -298.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -294,
+    "y": -290,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -294,
+    "y": -292,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -294.0,
+    "y": -292.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -294.0,
+    "y": -292.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -306,
+    "y": -320,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -306,
+    "y": -322,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -306.0,
+    "y": -322.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -306.0,
+    "y": -322.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -314,
+    "y": -333,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -314,
+    "y": -335,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -314.0,
+    "y": -335.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -314.0,
+    "y": -335.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -374.5,
+    "y": -325.5,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": -374.5,
+    "y": -326.5,
+    "radius": 0.6,
+    "entity": "iron-chest",
+    "item": "piercing-rounds-magazine",
+    "give": 50,
+    "max": 100
+   },
+   {
+    "type": "walk",
+    "x": -374.5,
+    "y": -325.5,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": -374.5,
+    "y": -326.5,
+    "radius": 0.6,
+    "entity": "iron-chest",
+    "item": "piercing-rounds-magazine",
+    "give": 50,
+    "max": 100
+   },
+   {
+    "type": "walk",
+    "x": -374.5,
+    "y": -325.5,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": -374.5,
+    "y": -326.5,
+    "radius": 0.6,
+    "entity": "iron-chest",
+    "item": "piercing-rounds-magazine",
+    "give": 50,
+    "max": 100
+   },
+   {
+    "type": "walk",
+    "x": -374.5,
+    "y": -325.5,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": -374.5,
+    "y": -326.5,
+    "radius": 0.6,
+    "entity": "iron-chest",
+    "item": "piercing-rounds-magazine",
+    "give": 50,
+    "max": 100
+   },
+   {
+    "type": "walk",
+    "x": -426,
+    "y": -356,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -426,
+    "y": -358,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -426,
+    "y": -360,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -426,
+    "y": -362,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -422,
+    "y": -352,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -422,
+    "y": -354,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -424.7,
+    "y": -358.0,
+    "radius": 6.3,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -424.7,
+    "y": -358.0,
+    "radius": 6.3,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -438,
+    "y": -352,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -438,
+    "y": -354,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -438.0,
+    "y": -354.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -438.0,
+    "y": -354.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -446,
+    "y": -360,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -446,
+    "y": -362,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -446,
+    "y": -356,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -446,
+    "y": -358,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -446.0,
+    "y": -360.0,
+    "radius": 3.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -446.0,
+    "y": -360.0,
+    "radius": 3.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -446,
+    "y": -340,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -446,
+    "y": -342,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -446,
+    "y": -344,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -446,
+    "y": -346,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -446.0,
+    "y": -344.0,
+    "radius": 3.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -446.0,
+    "y": -344.0,
+    "radius": 3.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -446,
+    "y": -317,
+    "radius": 2
+   },
+   {
+    "type": "walk",
+    "x": -446,
+    "y": -324,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -446,
+    "y": -326,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -446,
+    "y": -328,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -446,
+    "y": -330,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "take",
+    "x": -446,
+    "y": -319,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -446,
+    "y": -312,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -446,
+    "y": -314,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -446,
+    "y": -308,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -446,
+    "y": -310,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -442,
+    "y": -308,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -442,
+    "y": -310,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -445.3,
+    "y": -318.2,
+    "radius": 13.4,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -445.3,
+    "y": -318.2,
+    "radius": 13.4,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -430.5,
+    "y": -325.5,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": -430.5,
+    "y": -326.5,
+    "radius": 0.6,
+    "entity": "iron-chest",
+    "item": "piercing-rounds-magazine",
+    "give": 50,
+    "max": 100
+   },
+   {
+    "type": "walk",
+    "x": -430.5,
+    "y": -325.5,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": -430.5,
+    "y": -326.5,
+    "radius": 0.6,
+    "entity": "iron-chest",
+    "item": "piercing-rounds-magazine",
+    "give": 50,
+    "max": 100
+   },
+   {
+    "type": "walk",
+    "x": -430.5,
+    "y": -325.5,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": -430.5,
+    "y": -326.5,
+    "radius": 0.6,
+    "entity": "iron-chest",
+    "item": "piercing-rounds-magazine",
+    "give": 50,
+    "max": 100
+   },
+   {
+    "type": "walk",
+    "x": -430.5,
+    "y": -325.5,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": -430.5,
+    "y": -326.5,
+    "radius": 0.6,
+    "entity": "iron-chest",
+    "item": "piercing-rounds-magazine",
+    "give": 50,
+    "max": 100
+   },
+   {
+    "type": "walk",
+    "x": -422,
+    "y": -316,
+    "radius": 2
+   },
+   {
+    "type": "walk",
+    "x": -414,
+    "y": -304,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -414,
+    "y": -306,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -415,
+    "y": -300,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -415,
+    "y": -302,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -418,
+    "y": -308,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -418,
+    "y": -310,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -418,
+    "y": -304,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -418,
+    "y": -306,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -422,
+    "y": -312,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -422,
+    "y": -314,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "take",
+    "x": -422,
+    "y": -318,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -426,
+    "y": -312,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -426,
+    "y": -314,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -426,
+    "y": -316,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -426,
+    "y": -318,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -423.6,
+    "y": -316.2,
+    "radius": 18.1,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 33
+   },
+   {
+    "type": "feed",
+    "x": -423.6,
+    "y": -316.2,
+    "radius": 18.1,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 33
+   },
+   {
+    "type": "walk",
+    "x": -290,
+    "y": -198,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -290,
+    "y": -200,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -288,
+    "y": -201,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -288,
+    "y": -203,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -289.0,
+    "y": -201.5,
+    "radius": 3.3,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 27
+   },
+   {
+    "type": "feed",
+    "x": -289.0,
+    "y": -201.5,
+    "radius": 3.3,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 27
+   },
+   {
+    "type": "walk",
+    "x": -256,
+    "y": -201,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -256,
+    "y": -203,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -256.0,
+    "y": -203.0,
+    "radius": 1.5,
     "entity": "gun-turret",
     "item": "piercing-rounds-magazine",
     "give": 10,
@@ -270,13 +1550,621 @@
    },
    {
     "type": "feed",
-    "x": -250.0,
-    "y": -139.0,
-    "radius": 4.5,
+    "x": -256.0,
+    "y": -203.0,
+    "radius": 1.5,
     "entity": "gun-turret",
     "item": "firearm-magazine",
     "give": 10,
     "max": 45
+   },
+   {
+    "type": "walk",
+    "x": -227,
+    "y": -201,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -227,
+    "y": -203,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -227.0,
+    "y": -203.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -227.0,
+    "y": -203.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -214,
+    "y": -201,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -214,
+    "y": -203,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -214.0,
+    "y": -203.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -214.0,
+    "y": -203.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -206,
+    "y": -224,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -206,
+    "y": -226,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -202,
+    "y": -223,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -202,
+    "y": -225,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -204.0,
+    "y": -225.5,
+    "radius": 3.6,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -204.0,
+    "y": -225.5,
+    "radius": 3.6,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -214,
+    "y": -236,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -214,
+    "y": -238,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -214.0,
+    "y": -238.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -214.0,
+    "y": -238.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -202,
+    "y": -240,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -202,
+    "y": -242,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -198,
+    "y": -240,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -198,
+    "y": -242,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -200.0,
+    "y": -242.0,
+    "radius": 3.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -200.0,
+    "y": -242.0,
+    "radius": 3.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -202,
+    "y": -253,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -202,
+    "y": -255,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -206,
+    "y": -252,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -206,
+    "y": -254,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -204.0,
+    "y": -254.5,
+    "radius": 3.6,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -204.0,
+    "y": -254.5,
+    "radius": 3.6,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -212,
+    "y": -262,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -212,
+    "y": -264,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -214,
+    "y": -256,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -214,
+    "y": -258,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -213.0,
+    "y": -261.0,
+    "radius": 4.7,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -213.0,
+    "y": -261.0,
+    "radius": 4.7,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -198,
+    "y": -267,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -198,
+    "y": -269,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -198,
+    "y": -263,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -198,
+    "y": -265,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -198.0,
+    "y": -267.0,
+    "radius": 3.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -198.0,
+    "y": -267.0,
+    "radius": 3.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -190,
+    "y": -260,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -190,
+    "y": -262,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -190.0,
+    "y": -262.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -190.0,
+    "y": -262.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -174,
+    "y": -264,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -174,
+    "y": -266,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -174.0,
+    "y": -266.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -174.0,
+    "y": -266.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -154,
+    "y": -265,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -154,
+    "y": -267,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -153,
+    "y": -261,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -153,
+    "y": -263,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -153.5,
+    "y": -265.0,
+    "radius": 3.6,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -153.5,
+    "y": -265.0,
+    "radius": 3.6,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -158,
+    "y": -243,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -158,
+    "y": -245,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -158.0,
+    "y": -245.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -158.0,
+    "y": -245.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -178,
+    "y": -212,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -178,
+    "y": -214,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -178.0,
+    "y": -214.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -178.0,
+    "y": -214.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -185,
+    "y": -201,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -185,
+    "y": -203,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -185.0,
+    "y": -203.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -185.0,
+    "y": -203.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -190,
+    "y": -208,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -190,
+    "y": -210,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -190.0,
+    "y": -210.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 44
+   },
+   {
+    "type": "feed",
+    "x": -190.0,
+    "y": -210.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 44
+   },
+   {
+    "type": "walk",
+    "x": -198,
+    "y": -200,
+    "radius": 2
+   },
+   {
+    "type": "walk",
+    "x": -198,
+    "y": -204,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -198,
+    "y": -206,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "take",
+    "x": -198,
+    "y": -202,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -198,
+    "y": -196,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -198,
+    "y": -198,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -198.0,
+    "y": -202.0,
+    "radius": 5.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -198.0,
+    "y": -202.0,
+    "radius": 5.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
    },
    {
     "type": "walk",
@@ -418,7 +2306,7 @@
     "entity": "gun-turret",
     "item": "piercing-rounds-magazine",
     "give": 10,
-    "max": 24
+    "max": 23
    },
    {
     "type": "feed",
@@ -428,2140 +2316,92 @@
     "entity": "gun-turret",
     "item": "firearm-magazine",
     "give": 10,
-    "max": 24
+    "max": 23
    },
    {
     "type": "walk",
-    "x": -290,
-    "y": -198,
+    "x": -251,
+    "y": -137,
     "radius": 2
    },
    {
-    "type": "take",
-    "x": -290,
-    "y": -200,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -288,
-    "y": -201,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -288,
-    "y": -203,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -289.0,
-    "y": -201.5,
-    "radius": 3.3,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 28
-   },
-   {
-    "type": "feed",
-    "x": -289.0,
-    "y": -201.5,
-    "radius": 3.3,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 28
-   },
-   {
-    "type": "walk",
-    "x": -370,
-    "y": -268,
-    "radius": 2
-   },
-   {
-    "type": "walk",
-    "x": -368,
-    "y": -263,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -368,
-    "y": -265,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -374,
-    "y": -268,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -374,
-    "y": -270,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "take",
-    "x": -370,
-    "y": -270,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -366,
-    "y": -268,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -366,
-    "y": -270,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -369.5,
-    "y": -268.8,
-    "radius": 6.2,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": -369.5,
-    "y": -268.8,
-    "radius": 6.2,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -430.5,
-    "y": -325.5,
-    "radius": 2
-   },
-   {
-    "type": "feed",
-    "x": -430.5,
-    "y": -326.5,
-    "radius": 0.6,
-    "entity": "iron-chest",
-    "item": "piercing-rounds-magazine",
-    "give": 50,
-    "max": 100
-   },
-   {
-    "type": "walk",
-    "x": -430.5,
-    "y": -325.5,
-    "radius": 2
-   },
-   {
-    "type": "feed",
-    "x": -430.5,
-    "y": -326.5,
-    "radius": 0.6,
-    "entity": "iron-chest",
-    "item": "piercing-rounds-magazine",
-    "give": 50,
-    "max": 100
-   },
-   {
-    "type": "walk",
-    "x": -430.5,
-    "y": -325.5,
-    "radius": 2
-   },
-   {
-    "type": "feed",
-    "x": -430.5,
-    "y": -326.5,
-    "radius": 0.6,
-    "entity": "iron-chest",
-    "item": "piercing-rounds-magazine",
-    "give": 50,
-    "max": 100
-   },
-   {
-    "type": "walk",
-    "x": -430.5,
-    "y": -325.5,
-    "radius": 2
-   },
-   {
-    "type": "feed",
-    "x": -430.5,
-    "y": -326.5,
-    "radius": 0.6,
-    "entity": "iron-chest",
-    "item": "piercing-rounds-magazine",
-    "give": 50,
-    "max": 100
-   },
-   {
-    "type": "walk",
-    "x": -422,
-    "y": -312,
-    "radius": 2
-   },
-   {
-    "type": "walk",
-    "x": -409,
-    "y": -304,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -409,
-    "y": -306,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -414,
-    "y": -304,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -414,
-    "y": -306,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -415,
-    "y": -300,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -415,
-    "y": -302,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -418,
-    "y": -308,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -418,
-    "y": -310,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -418,
-    "y": -304,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -418,
-    "y": -306,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "take",
-    "x": -422,
-    "y": -314,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -422,
-    "y": -316,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -422,
-    "y": -318,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -426,
-    "y": -312,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -426,
-    "y": -314,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -426,
-    "y": -316,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -426,
-    "y": -318,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -422.5,
-    "y": -315.4,
-    "radius": 17.9,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 26
-   },
-   {
-    "type": "feed",
-    "x": -422.5,
-    "y": -315.4,
-    "radius": 17.9,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 26
-   },
-   {
-    "type": "walk",
-    "x": -446,
-    "y": -317,
-    "radius": 2
-   },
-   {
-    "type": "walk",
-    "x": -446,
-    "y": -324,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -446,
-    "y": -326,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -446,
-    "y": -328,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -446,
-    "y": -330,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "take",
-    "x": -446,
-    "y": -319,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -446,
-    "y": -312,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -446,
-    "y": -314,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -446,
-    "y": -308,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -446,
-    "y": -310,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -442,
-    "y": -308,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -442,
-    "y": -310,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -445.3,
-    "y": -318.2,
-    "radius": 13.4,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": -445.3,
-    "y": -318.2,
-    "radius": 13.4,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -446,
-    "y": -340,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -446,
-    "y": -342,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -446,
-    "y": -344,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -446,
-    "y": -346,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -446.0,
-    "y": -344.0,
-    "radius": 3.5,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": -446.0,
-    "y": -344.0,
-    "radius": 3.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -438,
-    "y": -352,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -438,
-    "y": -354,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -438.0,
-    "y": -354.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": -438.0,
-    "y": -354.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -446,
-    "y": -360,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -446,
-    "y": -362,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -446,
-    "y": -356,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -446,
-    "y": -358,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -446.0,
-    "y": -360.0,
-    "radius": 3.5,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": -446.0,
-    "y": -360.0,
-    "radius": 3.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -434,
-    "y": -369,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -434,
-    "y": -371,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -438,
-    "y": -367,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -438,
-    "y": -369,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -433,
-    "y": -373,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -433,
-    "y": -375,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -427,
-    "y": -368,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -427,
-    "y": -370,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -433.0,
-    "y": -371.2,
-    "radius": 7.6,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": -433.0,
-    "y": -371.2,
-    "radius": 7.6,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -426,
-    "y": -356,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -426,
-    "y": -358,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -426,
-    "y": -360,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -426,
-    "y": -362,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -422,
-    "y": -352,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -422,
-    "y": -354,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -424.7,
-    "y": -358.0,
-    "radius": 6.3,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": -424.7,
-    "y": -358.0,
-    "radius": 6.3,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -374.5,
-    "y": -325.5,
-    "radius": 2
-   },
-   {
-    "type": "feed",
-    "x": -374.5,
-    "y": -326.5,
-    "radius": 0.6,
-    "entity": "iron-chest",
-    "item": "piercing-rounds-magazine",
-    "give": 50,
-    "max": 100
-   },
-   {
-    "type": "walk",
-    "x": -374.5,
-    "y": -325.5,
-    "radius": 2
-   },
-   {
-    "type": "feed",
-    "x": -374.5,
-    "y": -326.5,
-    "radius": 0.6,
-    "entity": "iron-chest",
-    "item": "piercing-rounds-magazine",
-    "give": 50,
-    "max": 100
-   },
-   {
-    "type": "walk",
-    "x": -374.5,
-    "y": -325.5,
-    "radius": 2
-   },
-   {
-    "type": "feed",
-    "x": -374.5,
-    "y": -326.5,
-    "radius": 0.6,
-    "entity": "iron-chest",
-    "item": "piercing-rounds-magazine",
-    "give": 50,
-    "max": 100
-   },
-   {
-    "type": "walk",
-    "x": -374.5,
-    "y": -325.5,
-    "radius": 2
-   },
-   {
-    "type": "feed",
-    "x": -374.5,
-    "y": -326.5,
-    "radius": 0.6,
-    "entity": "iron-chest",
-    "item": "piercing-rounds-magazine",
-    "give": 50,
-    "max": 100
-   },
-   {
-    "type": "walk",
-    "x": -350,
-    "y": -275,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -350,
-    "y": -277,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -350.0,
-    "y": -277.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": -350.0,
-    "y": -277.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -294,
-    "y": -290,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -294,
-    "y": -292,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -294.0,
-    "y": -292.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": -294.0,
-    "y": -292.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -267,
-    "y": -296,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -267,
-    "y": -298,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -267.0,
-    "y": -298.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": -267.0,
-    "y": -298.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -235,
-    "y": -288,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -235,
-    "y": -290,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -235.0,
-    "y": -290.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": -235.0,
-    "y": -290.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -202,
-    "y": -300,
-    "radius": 2
-   },
-   {
-    "type": "walk",
-    "x": -202,
-    "y": -304,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -202,
-    "y": -306,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "take",
-    "x": -202,
-    "y": -302,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -202,
-    "y": -296,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -202,
-    "y": -298,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -202.0,
-    "y": -302.0,
-    "radius": 5.5,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": -202.0,
-    "y": -302.0,
-    "radius": 5.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -184,
-    "y": -299,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -184,
-    "y": -301,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -184.0,
-    "y": -301.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": -184.0,
-    "y": -301.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -186,
-    "y": -284,
-    "radius": 2
-   },
-   {
-    "type": "walk",
-    "x": -186,
-    "y": -291,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -186,
-    "y": -293,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "take",
-    "x": -186,
-    "y": -286,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -182,
-    "y": -276,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -182,
-    "y": -278,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -186,
-    "y": -279,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -186,
-    "y": -281,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -185.0,
-    "y": -284.5,
-    "radius": 10.1,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 115
-   },
-   {
-    "type": "feed",
-    "x": -185.0,
-    "y": -284.5,
-    "radius": 10.1,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 115
-   },
-   {
-    "type": "walk",
-    "x": -150,
-    "y": -276,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -150,
-    "y": -278,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -150.0,
-    "y": -278.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": -150.0,
-    "y": -278.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -138,
-    "y": -264,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -138,
-    "y": -266,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -138.0,
-    "y": -266.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": -138.0,
-    "y": -266.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -126,
-    "y": -264,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -126,
-    "y": -266,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -126.0,
-    "y": -266.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": -126.0,
-    "y": -266.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -122,
-    "y": -271,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -122,
-    "y": -273,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -122.0,
-    "y": -273.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 42
-   },
-   {
-    "type": "feed",
-    "x": -122.0,
-    "y": -273.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 42
-   },
-   {
-    "type": "walk",
-    "x": -118,
-    "y": -256,
-    "radius": 2
-   },
-   {
-    "type": "walk",
-    "x": -122,
-    "y": -256,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -122,
-    "y": -258,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "take",
-    "x": -118,
-    "y": -258,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -117,
-    "y": -252,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -117,
-    "y": -254,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -119.0,
-    "y": -256.7,
-    "radius": 4.8,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": -119.0,
-    "y": -256.7,
-    "radius": 4.8,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -114,
-    "y": -232,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -114,
-    "y": -234,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -110,
-    "y": -232,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -110,
-    "y": -234,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -112.0,
-    "y": -234.0,
-    "radius": 3.5,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": -112.0,
-    "y": -234.0,
-    "radius": 3.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -98,
-    "y": -223,
-    "radius": 2
-   },
-   {
-    "type": "walk",
-    "x": -98,
-    "y": -228,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -98,
-    "y": -230,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "take",
-    "x": -98,
-    "y": -225,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -97,
-    "y": -219,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -97,
-    "y": -221,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -97.7,
-    "y": -225.3,
-    "radius": 6.2,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": -97.7,
-    "y": -225.3,
-    "radius": 6.2,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -122,
-    "y": -228,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -122,
-    "y": -230,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -122.0,
-    "y": -230.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": -122.0,
-    "y": -230.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -158,
-    "y": -243,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -158,
-    "y": -245,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -158.0,
-    "y": -245.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": -158.0,
-    "y": -245.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -154,
-    "y": -265,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -154,
-    "y": -267,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -153,
-    "y": -261,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -153,
-    "y": -263,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -153.5,
-    "y": -265.0,
-    "radius": 3.6,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": -153.5,
-    "y": -265.0,
-    "radius": 3.6,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -174,
-    "y": -264,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -174,
-    "y": -266,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -174.0,
-    "y": -266.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": -174.0,
-    "y": -266.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -190,
-    "y": -260,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -190,
-    "y": -262,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -190.0,
-    "y": -262.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": -190.0,
-    "y": -262.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -198,
-    "y": -267,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -198,
-    "y": -269,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -198,
-    "y": -263,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -198,
-    "y": -265,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -198.0,
-    "y": -267.0,
-    "radius": 3.5,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": -198.0,
-    "y": -267.0,
-    "radius": 3.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -212,
-    "y": -262,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -212,
-    "y": -264,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -214,
-    "y": -256,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -214,
-    "y": -258,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -213.0,
-    "y": -261.0,
-    "radius": 4.7,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": -213.0,
-    "y": -261.0,
-    "radius": 4.7,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -202,
-    "y": -253,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -202,
-    "y": -255,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -206,
-    "y": -252,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -206,
-    "y": -254,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -204.0,
-    "y": -254.5,
-    "radius": 3.6,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": -204.0,
-    "y": -254.5,
-    "radius": 3.6,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -202,
-    "y": -240,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -202,
-    "y": -242,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -198,
-    "y": -240,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -198,
-    "y": -242,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -200.0,
-    "y": -242.0,
-    "radius": 3.5,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": -200.0,
-    "y": -242.0,
-    "radius": 3.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -214,
-    "y": -236,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -214,
-    "y": -238,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -214.0,
-    "y": -238.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": -214.0,
-    "y": -238.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -206,
-    "y": -224,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -206,
-    "y": -226,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -202,
-    "y": -223,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -202,
-    "y": -225,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -204.0,
-    "y": -225.5,
-    "radius": 3.6,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": -204.0,
-    "y": -225.5,
-    "radius": 3.6,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -256,
-    "y": -201,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -256,
-    "y": -203,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -256.0,
-    "y": -203.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 47
-   },
-   {
-    "type": "feed",
-    "x": -256.0,
-    "y": -203.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 47
-   },
-   {
-    "type": "walk",
-    "x": -227,
-    "y": -201,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -227,
-    "y": -203,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -227.0,
-    "y": -203.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": -227.0,
-    "y": -203.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -214,
-    "y": -201,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -214,
-    "y": -203,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -214.0,
-    "y": -203.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": -214.0,
-    "y": -203.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -198,
-    "y": -200,
-    "radius": 2
-   },
-   {
-    "type": "walk",
-    "x": -198,
-    "y": -204,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -198,
-    "y": -206,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "take",
-    "x": -198,
-    "y": -202,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -198,
-    "y": -196,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -198,
-    "y": -198,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -198.0,
-    "y": -202.0,
-    "radius": 5.5,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": -198.0,
-    "y": -202.0,
-    "radius": 5.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -190,
-    "y": -208,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -190,
-    "y": -210,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -190.0,
-    "y": -210.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 45
-   },
-   {
-    "type": "feed",
-    "x": -190.0,
-    "y": -210.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 45
-   },
-   {
-    "type": "walk",
-    "x": -178,
-    "y": -212,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -178,
-    "y": -214,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -178.0,
-    "y": -214.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": -178.0,
-    "y": -214.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -185,
-    "y": -201,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -185,
-    "y": -203,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -185.0,
-    "y": -203.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": -185.0,
-    "y": -203.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -170,
-    "y": -188,
-    "radius": 2
-   },
-   {
-    "type": "walk",
-    "x": -178,
-    "y": -188,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -178,
-    "y": -190,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -174,
-    "y": -188,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -174,
-    "y": -190,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "take",
-    "x": -170,
-    "y": -190,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -166,
-    "y": -188,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -166,
-    "y": -190,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -162,
-    "y": -188,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -162,
-    "y": -190,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -158,
-    "y": -188,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -158,
-    "y": -190,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -168.0,
-    "y": -190.0,
-    "radius": 11.5,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": -168.0,
-    "y": -190.0,
-    "radius": 11.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -154,
-    "y": -176,
-    "radius": 2
-   },
-   {
-    "type": "walk",
-    "x": -146,
-    "y": -176,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -146,
-    "y": -178,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -158,
-    "y": -176,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -158,
-    "y": -178,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "take",
-    "x": -154,
-    "y": -178,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -162,
-    "y": -176,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -162,
-    "y": -178,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -150,
-    "y": -176,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -150,
-    "y": -178,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -154.0,
-    "y": -178.0,
-    "radius": 9.5,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 63
-   },
-   {
-    "type": "feed",
-    "x": -154.0,
-    "y": -178.0,
-    "radius": 9.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 63
-   },
-   {
     "type": "walk",
-    "x": -118,
+    "x": -253,
     "y": -137,
     "radius": 2
    },
    {
     "type": "take",
-    "x": -118,
+    "x": -253,
+    "y": -139,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "take",
+    "x": -251,
+    "y": -139,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -249,
+    "y": -137,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -249,
+    "y": -139,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -247,
+    "y": -137,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -247,
     "y": -139,
     "item": "firearm-magazine"
    },
    {
     "type": "feed",
-    "x": -118.0,
+    "x": -250.0,
     "y": -139.0,
+    "radius": 4.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -250.0,
+    "y": -139.0,
+    "radius": 4.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -230,
+    "y": -151,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -230,
+    "y": -153,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -230.0,
+    "y": -153.0,
     "radius": 1.5,
     "entity": "gun-turret",
     "item": "piercing-rounds-magazine",
@@ -2570,8 +2410,84 @@
    },
    {
     "type": "feed",
-    "x": -118.0,
-    "y": -139.0,
+    "x": -230.0,
+    "y": -153.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -199,
+    "y": -152,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -199,
+    "y": -154,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -206,
+    "y": -151,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -206,
+    "y": -153,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -202.5,
+    "y": -153.5,
+    "radius": 5.0,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 41
+   },
+   {
+    "type": "feed",
+    "x": -202.5,
+    "y": -153.5,
+    "radius": 5.0,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 41
+   },
+   {
+    "type": "walk",
+    "x": -162,
+    "y": -151,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -162,
+    "y": -153,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -162.0,
+    "y": -153.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -162.0,
+    "y": -153.0,
     "radius": 1.5,
     "entity": "gun-turret",
     "item": "firearm-magazine",
@@ -2581,34 +2497,46 @@
    {
     "type": "walk",
     "x": -110,
-    "y": -120,
+    "y": -100,
     "radius": 2
    },
    {
     "type": "take",
     "x": -110,
-    "y": -122,
+    "y": -102,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -110,
+    "y": -104,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -110,
+    "y": -106,
     "item": "firearm-magazine"
    },
    {
     "type": "feed",
     "x": -110.0,
-    "y": -122.0,
-    "radius": 1.5,
+    "y": -104.0,
+    "radius": 3.5,
     "entity": "gun-turret",
     "item": "piercing-rounds-magazine",
     "give": 10,
-    "max": 20
+    "max": 38
    },
    {
     "type": "feed",
     "x": -110.0,
-    "y": -122.0,
-    "radius": 1.5,
+    "y": -104.0,
+    "radius": 3.5,
     "entity": "gun-turret",
     "item": "firearm-magazine",
     "give": 10,
-    "max": 20
+    "max": 38
    },
    {
     "type": "walk",
@@ -2619,7 +2547,7 @@
   ]
  },
  "つばき": {
-  "role": "弾の補給(砲塔 74 基、bin/quartermaster)",
+  "role": "弾の補給(砲塔 78 基、bin/quartermaster)",
   "spawn": [
    -3.5,
    15.5
@@ -2643,7 +2571,7 @@
     "x": -3.5,
     "y": 14.5,
     "item": "firearm-magazine",
-    "count": 279
+    "count": 310
    },
    {
     "type": "walk",
@@ -2663,197 +2591,85 @@
     "x": 15.5,
     "y": -10.5,
     "item": "piercing-rounds-magazine",
-    "count": 279
+    "count": 310
    },
    {
     "type": "walk",
-    "x": -306,
-    "y": -320,
+    "x": -222,
+    "y": -336,
     "radius": 2
    },
    {
     "type": "take",
-    "x": -306,
-    "y": -322,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -306.0,
-    "y": -322.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": -306.0,
-    "y": -322.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -314,
-    "y": -333,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -314,
-    "y": -335,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -314.0,
-    "y": -335.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": -314.0,
-    "y": -335.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -298,
-    "y": -332,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -298,
-    "y": -334,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -298.0,
-    "y": -334.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": -298.0,
-    "y": -334.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -298,
-    "y": -348,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -298,
-    "y": -350,
+    "x": -222,
+    "y": -338,
     "item": "firearm-magazine"
    },
    {
     "type": "walk",
-    "x": -302,
+    "x": -226,
     "y": -344,
     "radius": 2
    },
    {
     "type": "take",
-    "x": -302,
+    "x": -226,
     "y": -346,
     "item": "firearm-magazine"
    },
    {
-    "type": "feed",
-    "x": -300.0,
-    "y": -348.0,
-    "radius": 4.3,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": -300.0,
-    "y": -348.0,
-    "radius": 4.3,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
     "type": "walk",
-    "x": -310,
-    "y": -348,
+    "x": -230,
+    "y": -339,
     "radius": 2
    },
    {
     "type": "take",
-    "x": -310,
-    "y": -350,
+    "x": -230,
+    "y": -341,
     "item": "firearm-magazine"
    },
    {
-    "type": "feed",
-    "x": -310.0,
-    "y": -350.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 30
-   },
-   {
-    "type": "feed",
-    "x": -310.0,
-    "y": -350.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 30
-   },
-   {
     "type": "walk",
-    "x": -311,
-    "y": -356,
+    "x": -227,
+    "y": -340,
     "radius": 2
    },
    {
     "type": "take",
-    "x": -311,
-    "y": -358,
+    "x": -227,
+    "y": -342,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -214,
+    "y": -336,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -214,
+    "y": -338,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -214,
+    "y": -328,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -214,
+    "y": -330,
     "item": "firearm-magazine"
    },
    {
     "type": "feed",
-    "x": -311.0,
-    "y": -358.0,
-    "radius": 1.5,
+    "x": -222.2,
+    "y": -339.2,
+    "radius": 13.8,
     "entity": "gun-turret",
     "item": "piercing-rounds-magazine",
     "give": 10,
@@ -2861,9 +2677,9 @@
    },
    {
     "type": "feed",
-    "x": -311.0,
-    "y": -358.0,
-    "radius": 1.5,
+    "x": -222.2,
+    "y": -339.2,
+    "radius": 13.8,
     "entity": "gun-turret",
     "item": "firearm-magazine",
     "give": 10,
@@ -2871,33 +2687,57 @@
    },
    {
     "type": "walk",
-    "x": -309,
+    "x": -243,
+    "y": -371,
+    "radius": 2
+   },
+   {
+    "type": "walk",
+    "x": -243,
+    "y": -375,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -243,
+    "y": -377,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "take",
+    "x": -243,
+    "y": -373,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -242,
     "y": -367,
     "radius": 2
    },
    {
     "type": "take",
-    "x": -309,
+    "x": -242,
     "y": -369,
     "item": "firearm-magazine"
    },
    {
     "type": "walk",
-    "x": -302,
-    "y": -365,
+    "x": -243,
+    "y": -363,
     "radius": 2
    },
    {
     "type": "take",
-    "x": -302,
-    "y": -367,
+    "x": -243,
+    "y": -365,
     "item": "firearm-magazine"
    },
    {
     "type": "feed",
-    "x": -305.5,
-    "y": -368.0,
-    "radius": 5.1,
+    "x": -242.8,
+    "y": -371.0,
+    "radius": 7.5,
     "entity": "gun-turret",
     "item": "piercing-rounds-magazine",
     "give": 10,
@@ -2905,9 +2745,369 @@
    },
    {
     "type": "feed",
-    "x": -305.5,
-    "y": -368.0,
-    "radius": 5.1,
+    "x": -242.8,
+    "y": -371.0,
+    "radius": 7.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -257,
+    "y": -376,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -257,
+    "y": -378,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -257.0,
+    "y": -378.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -257.0,
+    "y": -378.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -243,
+    "y": -395,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -243,
+    "y": -397,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -243.0,
+    "y": -397.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -243.0,
+    "y": -397.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -246,
+    "y": -403,
+    "radius": 2
+   },
+   {
+    "type": "walk",
+    "x": -254,
+    "y": -404,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -254,
+    "y": -406,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -250,
+    "y": -404,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -250,
+    "y": -406,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "take",
+    "x": -246,
+    "y": -405,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -242,
+    "y": -404,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -242,
+    "y": -406,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -238,
+    "y": -404,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -238,
+    "y": -406,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -246.0,
+    "y": -405.8,
+    "radius": 9.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -246.0,
+    "y": -405.8,
+    "radius": 9.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -265,
+    "y": -414,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -265,
+    "y": -416,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -265.0,
+    "y": -416.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -265.0,
+    "y": -416.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -297,
+    "y": -418,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -297,
+    "y": -420,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -297.0,
+    "y": -420.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -297.0,
+    "y": -420.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -298,
+    "y": -427,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -298,
+    "y": -429,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -298.0,
+    "y": -429.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -298.0,
+    "y": -429.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -310,
+    "y": -420,
+    "radius": 2
+   },
+   {
+    "type": "walk",
+    "x": -306,
+    "y": -423,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -306,
+    "y": -425,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "take",
+    "x": -310,
+    "y": -422,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -310,
+    "y": -416,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -310,
+    "y": -418,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -308.7,
+    "y": -421.7,
+    "radius": 5.8,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -308.7,
+    "y": -421.7,
+    "radius": 5.8,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -310,
+    "y": -396,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -310,
+    "y": -398,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -310.0,
+    "y": -398.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -310.0,
+    "y": -398.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -297,
+    "y": -395,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -297,
+    "y": -397,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -297.0,
+    "y": -397.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -297.0,
+    "y": -397.0,
+    "radius": 1.5,
     "entity": "gun-turret",
     "item": "firearm-magazine",
     "give": 10,
@@ -2959,20 +3159,108 @@
    },
    {
     "type": "walk",
-    "x": -297,
-    "y": -395,
+    "x": -309,
+    "y": -367,
     "radius": 2
    },
    {
     "type": "take",
-    "x": -297,
-    "y": -397,
+    "x": -309,
+    "y": -369,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -302,
+    "y": -365,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -302,
+    "y": -367,
     "item": "firearm-magazine"
    },
    {
     "type": "feed",
-    "x": -297.0,
-    "y": -397.0,
+    "x": -305.5,
+    "y": -368.0,
+    "radius": 5.1,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -305.5,
+    "y": -368.0,
+    "radius": 5.1,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -298,
+    "y": -348,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -298,
+    "y": -350,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -302,
+    "y": -344,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -302,
+    "y": -346,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -300.0,
+    "y": -348.0,
+    "radius": 4.3,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -300.0,
+    "y": -348.0,
+    "radius": 4.3,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -298,
+    "y": -332,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -298,
+    "y": -334,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -298.0,
+    "y": -334.0,
     "radius": 1.5,
     "entity": "gun-turret",
     "item": "piercing-rounds-magazine",
@@ -2981,8 +3269,8 @@
    },
    {
     "type": "feed",
-    "x": -297.0,
-    "y": -397.0,
+    "x": -298.0,
+    "y": -334.0,
     "radius": 1.5,
     "entity": "gun-turret",
     "item": "firearm-magazine",
@@ -2992,19 +3280,51 @@
    {
     "type": "walk",
     "x": -310,
-    "y": -396,
+    "y": -348,
     "radius": 2
    },
    {
     "type": "take",
     "x": -310,
-    "y": -398,
+    "y": -350,
     "item": "firearm-magazine"
    },
    {
     "type": "feed",
     "x": -310.0,
-    "y": -398.0,
+    "y": -350.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 31
+   },
+   {
+    "type": "feed",
+    "x": -310.0,
+    "y": -350.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 31
+   },
+   {
+    "type": "walk",
+    "x": -311,
+    "y": -356,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -311,
+    "y": -358,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -311.0,
+    "y": -358.0,
     "radius": 1.5,
     "entity": "gun-turret",
     "item": "piercing-rounds-magazine",
@@ -3013,8 +3333,8 @@
    },
    {
     "type": "feed",
-    "x": -310.0,
-    "y": -398.0,
+    "x": -311.0,
+    "y": -358.0,
     "radius": 1.5,
     "entity": "gun-turret",
     "item": "firearm-magazine",
@@ -3172,6 +3492,74 @@
     "x": -352.8,
     "y": -396.0,
     "radius": 8.1,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -434,
+    "y": -369,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -434,
+    "y": -371,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -438,
+    "y": -367,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -438,
+    "y": -369,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -433,
+    "y": -373,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -433,
+    "y": -375,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -427,
+    "y": -368,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -427,
+    "y": -370,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -433.0,
+    "y": -371.2,
+    "radius": 7.6,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -433.0,
+    "y": -371.2,
+    "radius": 7.6,
     "entity": "gun-turret",
     "item": "firearm-magazine",
     "give": 10,
@@ -3373,7 +3761,7 @@
     "entity": "gun-turret",
     "item": "piercing-rounds-magazine",
     "give": 10,
-    "max": 33
+    "max": 35
    },
    {
     "type": "feed",
@@ -3383,7 +3771,7 @@
     "entity": "gun-turret",
     "item": "firearm-magazine",
     "give": 10,
-    "max": 33
+    "max": 35
    },
    {
     "type": "walk",
@@ -3657,7 +4045,7 @@
     "entity": "gun-turret",
     "item": "piercing-rounds-magazine",
     "give": 10,
-    "max": 28
+    "max": 29
    },
    {
     "type": "feed",
@@ -3667,7 +4055,7 @@
     "entity": "gun-turret",
     "item": "firearm-magazine",
     "give": 10,
-    "max": 28
+    "max": 29
    },
    {
     "type": "walk",
@@ -3769,7 +4157,7 @@
     "entity": "gun-turret",
     "item": "piercing-rounds-magazine",
     "give": 10,
-    "max": 50
+    "max": 51
    },
    {
     "type": "feed",
@@ -3779,459 +4167,14 @@
     "entity": "gun-turret",
     "item": "firearm-magazine",
     "give": 10,
-    "max": 50
+    "max": 51
    },
    {
     "type": "walk",
-    "x": -205,
-    "y": -420,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -205,
-    "y": -422,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -205,
-    "y": -413,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -205,
-    "y": -415,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -205.0,
-    "y": -418.5,
-    "radius": 5.0,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": -205.0,
-    "y": -418.5,
-    "radius": 5.0,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -222,
-    "y": -404,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -222,
-    "y": -406,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -222.0,
-    "y": -406.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": -222.0,
-    "y": -406.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -243,
-    "y": -395,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -243,
-    "y": -397,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -243.0,
-    "y": -397.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": -243.0,
-    "y": -397.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -257,
-    "y": -376,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -257,
-    "y": -378,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -257.0,
-    "y": -378.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": -257.0,
-    "y": -378.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -243,
-    "y": -371,
-    "radius": 2
-   },
-   {
-    "type": "walk",
-    "x": -243,
-    "y": -375,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -243,
-    "y": -377,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "take",
-    "x": -243,
-    "y": -373,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -242,
-    "y": -367,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -242,
-    "y": -369,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -243,
-    "y": -363,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -243,
-    "y": -365,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -242.8,
-    "y": -371.0,
-    "radius": 7.5,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": -242.8,
-    "y": -371.0,
-    "radius": 7.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -202,
-    "y": -396,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -202,
-    "y": -398,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -202.0,
-    "y": -398.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": -202.0,
-    "y": -398.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -206,
-    "y": -388,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -206,
-    "y": -390,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -206.0,
-    "y": -390.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": -206.0,
-    "y": -390.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -210,
-    "y": -380,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -210,
-    "y": -382,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -209,
-    "y": -376,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -209,
-    "y": -378,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -209.5,
-    "y": -380.0,
-    "radius": 3.6,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": -209.5,
-    "y": -380.0,
-    "radius": 3.6,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -213,
-    "y": -363,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -213,
-    "y": -365,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -213,
-    "y": -359,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -213,
-    "y": -361,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -213.0,
-    "y": -363.0,
-    "radius": 3.5,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": -213.0,
-    "y": -363.0,
-    "radius": 3.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -222,
-    "y": -336,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -222,
-    "y": -338,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -226,
-    "y": -344,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -226,
-    "y": -346,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -230,
-    "y": -339,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -230,
-    "y": -341,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -227,
-    "y": -340,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -227,
-    "y": -342,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -214,
-    "y": -336,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -214,
-    "y": -338,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -214,
-    "y": -328,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -214,
-    "y": -330,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -222.2,
-    "y": -339.2,
-    "radius": 13.8,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": -222.2,
-    "y": -339.2,
-    "radius": 13.8,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
+    "x": -174.6,
+    "y": -445.6,
+    "radius": 6,
+    "via": true
    },
    {
     "type": "walk",
@@ -4242,7 +4185,7 @@
   ]
  },
  "すみれ": {
-  "role": "弾の補給(砲塔 74 基、bin/quartermaster)",
+  "role": "弾の補給(砲塔 72 基、bin/quartermaster)",
   "spawn": [
    -3.5,
    15.5
@@ -4266,7 +4209,7 @@
     "x": -3.5,
     "y": 14.5,
     "item": "firearm-magazine",
-    "count": 161
+    "count": 132
    },
    {
     "type": "walk",
@@ -4286,7 +4229,7 @@
     "x": 15.5,
     "y": -10.5,
     "item": "piercing-rounds-magazine",
-    "count": 161
+    "count": 132
    },
    {
     "type": "walk",
@@ -4320,7 +4263,7 @@
     "entity": "gun-turret",
     "item": "piercing-rounds-magazine",
     "give": 10,
-    "max": 33
+    "max": 32
    },
    {
     "type": "feed",
@@ -4330,29 +4273,29 @@
     "entity": "gun-turret",
     "item": "firearm-magazine",
     "give": 10,
-    "max": 33
+    "max": 32
    },
    {
     "type": "walk",
-    "x": -98,
+    "x": -105,
     "y": 105,
     "radius": 2
    },
    {
     "type": "take",
-    "x": -98,
+    "x": -105,
     "y": 103,
     "item": "firearm-magazine"
    },
    {
     "type": "walk",
-    "x": -105,
+    "x": -98,
     "y": 105,
     "radius": 2
    },
    {
     "type": "take",
-    "x": -105,
+    "x": -98,
     "y": 103,
     "item": "firearm-magazine"
    },
@@ -4364,7 +4307,7 @@
     "entity": "gun-turret",
     "item": "piercing-rounds-magazine",
     "give": 10,
-    "max": 20
+    "max": 22
    },
    {
     "type": "feed",
@@ -4374,7 +4317,7 @@
     "entity": "gun-turret",
     "item": "firearm-magazine",
     "give": 10,
-    "max": 20
+    "max": 22
    },
    {
     "type": "walk",
@@ -4428,7 +4371,7 @@
     "entity": "gun-turret",
     "item": "piercing-rounds-magazine",
     "give": 10,
-    "max": 28
+    "max": 27
    },
    {
     "type": "feed",
@@ -4438,7 +4381,7 @@
     "entity": "gun-turret",
     "item": "firearm-magazine",
     "give": 10,
-    "max": 28
+    "max": 27
    },
    {
     "type": "walk",
@@ -5650,47 +5593,67 @@
    },
    {
     "type": "walk",
-    "x": -110,
-    "y": -100,
+    "x": -112,
+    "y": -4,
     "radius": 2
    },
    {
     "type": "take",
-    "x": -110,
-    "y": -102,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -110,
-    "y": -104,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -110,
-    "y": -106,
+    "x": -112,
+    "y": -6,
     "item": "firearm-magazine"
    },
    {
     "type": "feed",
-    "x": -110.0,
-    "y": -104.0,
-    "radius": 3.5,
+    "x": -112.0,
+    "y": -6.0,
+    "radius": 1.5,
     "entity": "gun-turret",
     "item": "piercing-rounds-magazine",
     "give": 10,
-    "max": 30
+    "max": 20
    },
    {
     "type": "feed",
-    "x": -110.0,
-    "y": -104.0,
-    "radius": 3.5,
+    "x": -112.0,
+    "y": -6.0,
+    "radius": 1.5,
     "entity": "gun-turret",
     "item": "firearm-magazine",
     "give": 10,
-    "max": 30
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -112,
+    "y": -13,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -112,
+    "y": -15,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -112.0,
+    "y": -15.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -112.0,
+    "y": -15.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
    },
    {
     "type": "walk",
@@ -5774,70 +5737,6 @@
    },
    {
     "type": "walk",
-    "x": -112,
-    "y": -13,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -112,
-    "y": -15,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -112.0,
-    "y": -15.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": -112.0,
-    "y": -15.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -112,
-    "y": -4,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -112,
-    "y": -6,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -112.0,
-    "y": -6.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": -112.0,
-    "y": -6.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
     "x": -3.5,
     "y": 15.5,
     "radius": 1
@@ -5845,7 +5744,7 @@
   ]
  },
  "ぼたん": {
-  "role": "弾の補給(砲塔 50 基、bin/quartermaster)",
+  "role": "弾の補給(砲塔 62 基、bin/quartermaster)",
   "spawn": [
    -3.5,
    15.5
@@ -5869,7 +5768,7 @@
     "x": -3.5,
     "y": 14.5,
     "item": "firearm-magazine",
-    "count": 139
+    "count": 449
    },
    {
     "type": "walk",
@@ -5889,237 +5788,229 @@
     "x": 15.5,
     "y": -10.5,
     "item": "piercing-rounds-magazine",
-    "count": 139
+    "count": 449
    },
    {
     "type": "walk",
-    "x": -150,
-    "y": -385,
+    "x": -182,
+    "y": -352,
     "radius": 2
    },
    {
     "type": "walk",
-    "x": -158,
-    "y": -384,
+    "x": -166,
+    "y": -356,
     "radius": 2
    },
    {
     "type": "take",
-    "x": -158,
-    "y": -386,
+    "x": -166,
+    "y": -358,
     "item": "firearm-magazine"
    },
    {
     "type": "walk",
-    "x": -154,
-    "y": -384,
+    "x": -194,
+    "y": -352,
     "radius": 2
    },
    {
     "type": "take",
-    "x": -154,
-    "y": -386,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "take",
-    "x": -150,
-    "y": -387,
+    "x": -194,
+    "y": -354,
     "item": "firearm-magazine"
    },
    {
     "type": "walk",
-    "x": -146,
+    "x": -194,
+    "y": -348,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -194,
+    "y": -350,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -186,
+    "y": -352,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -186,
+    "y": -354,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "take",
+    "x": -182,
+    "y": -354,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -174,
+    "y": -352,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -174,
+    "y": -354,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -170,
+    "y": -352,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -170,
+    "y": -354,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -170,
+    "y": -348,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -170,
+    "y": -350,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -179.5,
+    "y": -353.5,
+    "radius": 16.4,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 36
+   },
+   {
+    "type": "feed",
+    "x": -179.5,
+    "y": -353.5,
+    "radius": 16.4,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 36
+   },
+   {
+    "type": "walk",
+    "x": -213,
+    "y": -363,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -213,
+    "y": -365,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -213,
+    "y": -359,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -213,
+    "y": -361,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -213.0,
+    "y": -363.0,
+    "radius": 3.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -213.0,
+    "y": -363.0,
+    "radius": 3.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -210,
+    "y": -380,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -210,
+    "y": -382,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -209,
+    "y": -376,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -209,
+    "y": -378,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -209.5,
+    "y": -380.0,
+    "radius": 3.6,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -209.5,
+    "y": -380.0,
+    "radius": 3.6,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -206,
     "y": -388,
     "radius": 2
    },
    {
     "type": "take",
-    "x": -146,
+    "x": -206,
     "y": -390,
     "item": "firearm-magazine"
    },
    {
-    "type": "walk",
-    "x": -146,
-    "y": -392,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -146,
-    "y": -394,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -145,
-    "y": -381,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -145,
-    "y": -383,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -141,
-    "y": -375,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -141,
-    "y": -377,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -146,
-    "y": -371,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -146,
-    "y": -373,
-    "item": "firearm-magazine"
-   },
-   {
     "type": "feed",
-    "x": -148.2,
-    "y": -384.5,
-    "radius": 13.2,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 35
-   },
-   {
-    "type": "feed",
-    "x": -148.2,
-    "y": -384.5,
-    "radius": 13.2,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 35
-   },
-   {
-    "type": "walk",
-    "x": -174,
-    "y": -420,
-    "radius": 2
-   },
-   {
-    "type": "walk",
-    "x": -186,
-    "y": -410,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -186,
-    "y": -412,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -186,
-    "y": -420,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -186,
-    "y": -422,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -158,
-    "y": -420,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -158,
-    "y": -422,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -162,
-    "y": -420,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -162,
-    "y": -422,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -170,
-    "y": -420,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -170,
-    "y": -422,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -166,
-    "y": -420,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -166,
-    "y": -422,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -178,
-    "y": -420,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -178,
-    "y": -422,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "take",
-    "x": -174,
-    "y": -422,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -186,
-    "y": -416,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -186,
-    "y": -418,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -174.0,
-    "y": -420.4,
-    "radius": 17.6,
+    "x": -206.0,
+    "y": -390.0,
+    "radius": 1.5,
     "entity": "gun-turret",
     "item": "piercing-rounds-magazine",
     "give": 10,
@@ -6127,9 +6018,9 @@
    },
    {
     "type": "feed",
-    "x": -174.0,
-    "y": -420.4,
-    "radius": 17.6,
+    "x": -206.0,
+    "y": -390.0,
+    "radius": 1.5,
     "entity": "gun-turret",
     "item": "firearm-magazine",
     "give": 10,
@@ -6137,33 +6028,21 @@
    },
    {
     "type": "walk",
-    "x": -210,
-    "y": -440,
+    "x": -222,
+    "y": -404,
     "radius": 2
    },
    {
     "type": "take",
-    "x": -210,
-    "y": -442,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -210,
-    "y": -436,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -210,
-    "y": -438,
+    "x": -222,
+    "y": -406,
     "item": "firearm-magazine"
    },
    {
     "type": "feed",
-    "x": -210.0,
-    "y": -440.0,
-    "radius": 3.5,
+    "x": -222.0,
+    "y": -406.0,
+    "radius": 1.5,
     "entity": "gun-turret",
     "item": "piercing-rounds-magazine",
     "give": 10,
@@ -6171,9 +6050,9 @@
    },
    {
     "type": "feed",
-    "x": -210.0,
-    "y": -440.0,
-    "radius": 3.5,
+    "x": -222.0,
+    "y": -406.0,
+    "radius": 1.5,
     "entity": "gun-turret",
     "item": "firearm-magazine",
     "give": 10,
@@ -6293,6 +6172,62 @@
    },
    {
     "type": "walk",
+    "x": -254,
+    "y": -432,
+    "radius": 2
+   },
+   {
+    "type": "walk",
+    "x": -262,
+    "y": -432,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -262,
+    "y": -434,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "take",
+    "x": -254,
+    "y": -434,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -250,
+    "y": -432,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -250,
+    "y": -434,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -255.3,
+    "y": -434.0,
+    "radius": 8.2,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -255.3,
+    "y": -434.0,
+    "radius": 8.2,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
     "x": -245,
     "y": -440,
     "radius": 2
@@ -6325,45 +6260,57 @@
    },
    {
     "type": "walk",
-    "x": -254,
-    "y": -432,
+    "x": -154,
+    "y": -684,
     "radius": 2
    },
    {
     "type": "walk",
-    "x": -262,
-    "y": -432,
+    "x": -146,
+    "y": -684,
     "radius": 2
    },
    {
     "type": "take",
-    "x": -262,
-    "y": -434,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "take",
-    "x": -254,
-    "y": -434,
+    "x": -146,
+    "y": -686,
     "item": "firearm-magazine"
    },
    {
     "type": "walk",
-    "x": -250,
-    "y": -432,
+    "x": -142,
+    "y": -685,
     "radius": 2
    },
    {
     "type": "take",
-    "x": -250,
-    "y": -434,
+    "x": -142,
+    "y": -687,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -162,
+    "y": -684,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -162,
+    "y": -686,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "take",
+    "x": -154,
+    "y": -686,
     "item": "firearm-magazine"
    },
    {
     "type": "feed",
-    "x": -255.3,
-    "y": -434.0,
-    "radius": 8.2,
+    "x": -151.0,
+    "y": -686.2,
+    "radius": 12.5,
     "entity": "gun-turret",
     "item": "piercing-rounds-magazine",
     "give": 10,
@@ -6371,241 +6318,9 @@
    },
    {
     "type": "feed",
-    "x": -255.3,
-    "y": -434.0,
-    "radius": 8.2,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -246,
-    "y": -403,
-    "radius": 2
-   },
-   {
-    "type": "walk",
-    "x": -254,
-    "y": -404,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -254,
-    "y": -406,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -250,
-    "y": -404,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -250,
-    "y": -406,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "take",
-    "x": -246,
-    "y": -405,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -242,
-    "y": -404,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -242,
-    "y": -406,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -238,
-    "y": -404,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -238,
-    "y": -406,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -246.0,
-    "y": -405.8,
-    "radius": 9.5,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": -246.0,
-    "y": -405.8,
-    "radius": 9.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -265,
-    "y": -414,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -265,
-    "y": -416,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -265.0,
-    "y": -416.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": -265.0,
-    "y": -416.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -297,
-    "y": -418,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -297,
-    "y": -420,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -297.0,
-    "y": -420.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": -297.0,
-    "y": -420.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -310,
-    "y": -420,
-    "radius": 2
-   },
-   {
-    "type": "walk",
-    "x": -306,
-    "y": -423,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -306,
-    "y": -425,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "take",
-    "x": -310,
-    "y": -422,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -310,
-    "y": -416,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -310,
-    "y": -418,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -308.7,
-    "y": -421.7,
-    "radius": 5.8,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": -308.7,
-    "y": -421.7,
-    "radius": 5.8,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -298,
-    "y": -427,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -298,
-    "y": -429,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -298.0,
-    "y": -429.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": -298.0,
-    "y": -429.0,
-    "radius": 1.5,
+    "x": -151.0,
+    "y": -686.2,
+    "radius": 12.5,
     "entity": "gun-turret",
     "item": "firearm-magazine",
     "give": 10,
@@ -6701,57 +6416,33 @@
    },
    {
     "type": "walk",
-    "x": -154,
-    "y": -684,
-    "radius": 2
-   },
-   {
-    "type": "walk",
-    "x": -146,
-    "y": -684,
+    "x": -210,
+    "y": -440,
     "radius": 2
    },
    {
     "type": "take",
-    "x": -146,
-    "y": -686,
+    "x": -210,
+    "y": -442,
     "item": "firearm-magazine"
    },
    {
     "type": "walk",
-    "x": -142,
-    "y": -685,
+    "x": -210,
+    "y": -436,
     "radius": 2
    },
    {
     "type": "take",
-    "x": -142,
-    "y": -687,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -162,
-    "y": -684,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -162,
-    "y": -686,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "take",
-    "x": -154,
-    "y": -686,
+    "x": -210,
+    "y": -438,
     "item": "firearm-magazine"
    },
    {
     "type": "feed",
-    "x": -151.0,
-    "y": -686.2,
-    "radius": 12.5,
+    "x": -210.0,
+    "y": -440.0,
+    "radius": 3.5,
     "entity": "gun-turret",
     "item": "piercing-rounds-magazine",
     "give": 10,
@@ -6759,9 +6450,305 @@
    },
    {
     "type": "feed",
-    "x": -151.0,
-    "y": -686.2,
-    "radius": 12.5,
+    "x": -210.0,
+    "y": -440.0,
+    "radius": 3.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -205,
+    "y": -420,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -205,
+    "y": -422,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -205,
+    "y": -413,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -205,
+    "y": -415,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -205.0,
+    "y": -418.5,
+    "radius": 5.0,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -205.0,
+    "y": -418.5,
+    "radius": 5.0,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -202,
+    "y": -396,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -202,
+    "y": -398,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -202.0,
+    "y": -398.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -202.0,
+    "y": -398.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -181,
+    "y": -387,
+    "radius": 2
+   },
+   {
+    "type": "walk",
+    "x": -186,
+    "y": -381,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -186,
+    "y": -383,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -186,
+    "y": -396,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -186,
+    "y": -398,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -186,
+    "y": -392,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -186,
+    "y": -394,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "take",
+    "x": -181,
+    "y": -389,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -177,
+    "y": -384,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -177,
+    "y": -386,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -189,
+    "y": -379,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -189,
+    "y": -381,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -184.2,
+    "y": -388.5,
+    "radius": 11.2,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -184.2,
+    "y": -388.5,
+    "radius": 11.2,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -174,
+    "y": -420,
+    "radius": 2
+   },
+   {
+    "type": "walk",
+    "x": -186,
+    "y": -410,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -186,
+    "y": -412,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -186,
+    "y": -420,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -186,
+    "y": -422,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -158,
+    "y": -420,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -158,
+    "y": -422,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -162,
+    "y": -420,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -162,
+    "y": -422,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -170,
+    "y": -420,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -170,
+    "y": -422,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -166,
+    "y": -420,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -166,
+    "y": -422,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -178,
+    "y": -420,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -178,
+    "y": -422,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "take",
+    "x": -174,
+    "y": -422,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -186,
+    "y": -416,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -186,
+    "y": -418,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -174.0,
+    "y": -420.4,
+    "radius": 17.6,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -174.0,
+    "y": -420.4,
+    "radius": 17.6,
     "entity": "gun-turret",
     "item": "firearm-magazine",
     "give": 10,
@@ -6799,7 +6786,7 @@
     "entity": "gun-turret",
     "item": "piercing-rounds-magazine",
     "give": 10,
-    "max": 28
+    "max": 25
    },
    {
     "type": "feed",
@@ -6809,7 +6796,123 @@
     "entity": "gun-turret",
     "item": "firearm-magazine",
     "give": 10,
-    "max": 28
+    "max": 25
+   },
+   {
+    "type": "walk",
+    "x": -150,
+    "y": -385,
+    "radius": 2
+   },
+   {
+    "type": "walk",
+    "x": -158,
+    "y": -384,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -158,
+    "y": -386,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -154,
+    "y": -384,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -154,
+    "y": -386,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "take",
+    "x": -150,
+    "y": -387,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -146,
+    "y": -388,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -146,
+    "y": -390,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -146,
+    "y": -392,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -146,
+    "y": -394,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -145,
+    "y": -381,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -145,
+    "y": -383,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -141,
+    "y": -375,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -141,
+    "y": -377,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -146,
+    "y": -371,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -146,
+    "y": -373,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -148.2,
+    "y": -384.5,
+    "radius": 13.2,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 36
+   },
+   {
+    "type": "feed",
+    "x": -148.2,
+    "y": -384.5,
+    "radius": 13.2,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 36
    },
    {
     "type": "walk",
@@ -6820,7 +6923,7 @@
   ]
  },
  "ききょう": {
-  "role": "弾の補給(砲塔 116 基、bin/quartermaster)",
+  "role": "弾の補給(砲塔 106 基、bin/quartermaster)",
   "spawn": [
    -3.5,
    15.5
@@ -6844,7 +6947,7 @@
     "x": -3.5,
     "y": 14.5,
     "item": "firearm-magazine",
-    "count": 600
+    "count": 500
    },
    {
     "type": "walk",
@@ -6864,7 +6967,7 @@
     "x": 15.5,
     "y": -10.5,
     "item": "piercing-rounds-magazine",
-    "count": 600
+    "count": 500
    },
    {
     "type": "walk",
@@ -6966,7 +7069,7 @@
     "entity": "gun-turret",
     "item": "piercing-rounds-magazine",
     "give": 10,
-    "max": 45
+    "max": 44
    },
    {
     "type": "feed",
@@ -6976,7 +7079,7 @@
     "entity": "gun-turret",
     "item": "firearm-magazine",
     "give": 10,
-    "max": 45
+    "max": 44
    },
    {
     "type": "walk",
@@ -7034,7 +7137,7 @@
     "entity": "gun-turret",
     "item": "piercing-rounds-magazine",
     "give": 10,
-    "max": 28
+    "max": 27
    },
    {
     "type": "feed",
@@ -7044,7 +7147,7 @@
     "entity": "gun-turret",
     "item": "firearm-magazine",
     "give": 10,
-    "max": 28
+    "max": 27
    },
    {
     "type": "walk",
@@ -7244,214 +7347,6 @@
    },
    {
     "type": "walk",
-    "x": -182,
-    "y": -352,
-    "radius": 2
-   },
-   {
-    "type": "walk",
-    "x": -166,
-    "y": -356,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -166,
-    "y": -358,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -194,
-    "y": -352,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -194,
-    "y": -354,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -194,
-    "y": -348,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -194,
-    "y": -350,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -186,
-    "y": -352,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -186,
-    "y": -354,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "take",
-    "x": -182,
-    "y": -354,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -174,
-    "y": -352,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -174,
-    "y": -354,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -170,
-    "y": -352,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -170,
-    "y": -354,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -170,
-    "y": -348,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -170,
-    "y": -350,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -179.5,
-    "y": -353.5,
-    "radius": 16.4,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 45
-   },
-   {
-    "type": "feed",
-    "x": -179.5,
-    "y": -353.5,
-    "radius": 16.4,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 45
-   },
-   {
-    "type": "walk",
-    "x": -181,
-    "y": -387,
-    "radius": 2
-   },
-   {
-    "type": "walk",
-    "x": -186,
-    "y": -381,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -186,
-    "y": -383,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -186,
-    "y": -396,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -186,
-    "y": -398,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -186,
-    "y": -392,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -186,
-    "y": -394,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "take",
-    "x": -181,
-    "y": -389,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -177,
-    "y": -384,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -177,
-    "y": -386,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": -189,
-    "y": -379,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": -189,
-    "y": -381,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": -184.2,
-    "y": -388.5,
-    "radius": 11.2,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": -184.2,
-    "y": -388.5,
-    "radius": 11.2,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
     "x": -142,
     "y": -356,
     "radius": 2
@@ -7494,7 +7389,7 @@
     "entity": "gun-turret",
     "item": "piercing-rounds-magazine",
     "give": 10,
-    "max": 45
+    "max": 44
    },
    {
     "type": "feed",
@@ -7504,7 +7399,7 @@
     "entity": "gun-turret",
     "item": "firearm-magazine",
     "give": 10,
-    "max": 45
+    "max": 44
    },
    {
     "type": "walk",
@@ -7526,7 +7421,7 @@
     "entity": "gun-turret",
     "item": "piercing-rounds-magazine",
     "give": 10,
-    "max": 28
+    "max": 27
    },
    {
     "type": "feed",
@@ -7536,7 +7431,7 @@
     "entity": "gun-turret",
     "item": "firearm-magazine",
     "give": 10,
-    "max": 28
+    "max": 27
    },
    {
     "type": "walk",
@@ -7570,7 +7465,7 @@
     "entity": "gun-turret",
     "item": "piercing-rounds-magazine",
     "give": 10,
-    "max": 42
+    "max": 40
    },
    {
     "type": "feed",
@@ -7580,7 +7475,7 @@
     "entity": "gun-turret",
     "item": "firearm-magazine",
     "give": 10,
-    "max": 42
+    "max": 40
    },
    {
     "type": "walk",
@@ -8173,38 +8068,6 @@
    {
     "type": "walk",
     "x": 110,
-    "y": -245,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": 110,
-    "y": -247,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": 110.0,
-    "y": -247.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": 110.0,
-    "y": -247.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": 110,
     "y": -260,
     "radius": 2
    },
@@ -8324,6 +8187,38 @@
    },
    {
     "type": "walk",
+    "x": 154,
+    "y": -263,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": 154,
+    "y": -265,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": 154.0,
+    "y": -265.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": 154.0,
+    "y": -265.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
     "x": 146,
     "y": -276,
     "radius": 2
@@ -8361,114 +8256,6 @@
     "x": 148.0,
     "y": -276.0,
     "radius": 4.3,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": 154,
-    "y": -263,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": 154,
-    "y": -265,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": 154.0,
-    "y": -265.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": 154.0,
-    "y": -265.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": 166,
-    "y": -268,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": 166,
-    "y": -270,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": 166.0,
-    "y": -270.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": 166.0,
-    "y": -270.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": 239,
-    "y": -354,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": 239,
-    "y": -356,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": 234,
-    "y": -352,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": 234,
-    "y": -354,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": 236.5,
-    "y": -355.0,
-    "radius": 4.2,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": 236.5,
-    "y": -355.0,
-    "radius": 4.2,
     "entity": "gun-turret",
     "item": "firearm-magazine",
     "give": 10,
@@ -8588,6 +8375,50 @@
    },
    {
     "type": "walk",
+    "x": 239,
+    "y": -354,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": 239,
+    "y": -356,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": 234,
+    "y": -352,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": 234,
+    "y": -354,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": 236.5,
+    "y": -355.0,
+    "radius": 4.2,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": 236.5,
+    "y": -355.0,
+    "radius": 4.2,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
     "x": 238,
     "y": -328,
     "radius": 2
@@ -8673,6 +8504,38 @@
     "x": 236.8,
     "y": -332.8,
     "radius": 8.1,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": 166,
+    "y": -268,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": 166,
+    "y": -270,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": 166.0,
+    "y": -270.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": 166.0,
+    "y": -270.0,
+    "radius": 1.5,
     "entity": "gun-turret",
     "item": "firearm-magazine",
     "give": 10,
@@ -8788,50 +8651,6 @@
    },
    {
     "type": "walk",
-    "x": 130,
-    "y": -224,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": 130,
-    "y": -226,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": 134,
-    "y": -224,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": 134,
-    "y": -226,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": 132.0,
-    "y": -226.0,
-    "radius": 3.5,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 150
-   },
-   {
-    "type": "feed",
-    "x": 132.0,
-    "y": -226.0,
-    "radius": 3.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 150
-   },
-   {
-    "type": "walk",
     "x": 146,
     "y": -199,
     "radius": 2
@@ -8944,6 +8763,114 @@
     "type": "feed",
     "x": 145.0,
     "y": -182.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": 162,
+    "y": -152,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": 162,
+    "y": -154,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": 162.0,
+    "y": -154.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": 162.0,
+    "y": -154.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": 150,
+    "y": -164,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": 150,
+    "y": -166,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": 150,
+    "y": -160,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": 150,
+    "y": -162,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": 150.0,
+    "y": -164.0,
+    "radius": 3.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": 150.0,
+    "y": -164.0,
+    "radius": 3.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": 138,
+    "y": -172,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": 138,
+    "y": -174,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": 138.0,
+    "y": -174.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": 138.0,
+    "y": -174.0,
     "radius": 1.5,
     "entity": "gun-turret",
     "item": "firearm-magazine",
@@ -9148,6 +9075,50 @@
    },
    {
     "type": "walk",
+    "x": 130,
+    "y": -224,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": 130,
+    "y": -226,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": 134,
+    "y": -224,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": 134,
+    "y": -226,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": 132.0,
+    "y": -226.0,
+    "radius": 3.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 143
+   },
+   {
+    "type": "feed",
+    "x": 132.0,
+    "y": -226.0,
+    "radius": 3.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 143
+   },
+   {
+    "type": "walk",
     "x": 110,
     "y": -236,
     "radius": 2
@@ -9172,6 +9143,38 @@
     "type": "feed",
     "x": 110.0,
     "y": -238.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": 110,
+    "y": -245,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": 110,
+    "y": -247,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": 110.0,
+    "y": -247.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": 110.0,
+    "y": -247.0,
     "radius": 1.5,
     "entity": "gun-turret",
     "item": "firearm-magazine",
@@ -9287,7 +9290,7 @@
   ]
  },
  "りんどう": {
-  "role": "弾の補給(砲塔 111 基、bin/quartermaster)",
+  "role": "弾の補給(砲塔 115 基、bin/quartermaster)",
   "spawn": [
    -3.5,
    15.5
@@ -9427,114 +9430,6 @@
     "type": "feed",
     "x": 178.0,
     "y": -126.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": 162,
-    "y": -152,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": 162,
-    "y": -154,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": 162.0,
-    "y": -154.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": 162.0,
-    "y": -154.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": 150,
-    "y": -164,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": 150,
-    "y": -166,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": 150,
-    "y": -160,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": 150,
-    "y": -162,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": 150.0,
-    "y": -164.0,
-    "radius": 3.5,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": 150.0,
-    "y": -164.0,
-    "radius": 3.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": 138,
-    "y": -172,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": 138,
-    "y": -174,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": 138.0,
-    "y": -174.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": 138.0,
-    "y": -174.0,
     "radius": 1.5,
     "entity": "gun-turret",
     "item": "firearm-magazine",
@@ -11023,6 +10918,162 @@
    },
    {
     "type": "walk",
+    "x": 758,
+    "y": -88,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": 758,
+    "y": -90,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": 758.0,
+    "y": -90.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": 758.0,
+    "y": -90.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": 762,
+    "y": -79,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": 762,
+    "y": -81,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": 766,
+    "y": -76,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": 766,
+    "y": -78,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": 764.0,
+    "y": -79.5,
+    "radius": 4.0,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": 764.0,
+    "y": -79.5,
+    "radius": 4.0,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": 750,
+    "y": -32,
+    "radius": 2
+   },
+   {
+    "type": "walk",
+    "x": 734,
+    "y": -32,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": 734,
+    "y": -34,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": 742,
+    "y": -32,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": 742,
+    "y": -34,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "take",
+    "x": 750,
+    "y": -34,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": 754,
+    "y": -32,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": 754,
+    "y": -34,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": 758,
+    "y": -32,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": 758,
+    "y": -34,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": 747.6,
+    "y": -34.0,
+    "radius": 15.1,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": 747.6,
+    "y": -34.0,
+    "radius": 15.1,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
     "x": 694,
     "y": -52,
     "radius": 2
@@ -11770,7 +11821,7 @@
   ]
  },
  "なでしこ": {
-  "role": "弾の補給(砲塔 81 基、bin/quartermaster)",
+  "role": "弾の補給(砲塔 73 基、bin/quartermaster)",
   "spawn": [
    -3.5,
    15.5
@@ -12290,6 +12341,62 @@
    },
    {
     "type": "walk",
+    "x": 622,
+    "y": 8,
+    "radius": 2
+   },
+   {
+    "type": "walk",
+    "x": 618,
+    "y": 8,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": 618,
+    "y": 6,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "take",
+    "x": 622,
+    "y": 6,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": 626,
+    "y": 8,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": 626,
+    "y": 6,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": 622.0,
+    "y": 6.0,
+    "radius": 5.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": 622.0,
+    "y": 6.0,
+    "radius": 5.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
     "x": 670,
     "y": 8,
     "radius": 2
@@ -12402,38 +12509,6 @@
    },
    {
     "type": "walk",
-    "x": 707,
-    "y": -33,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": 707,
-    "y": -35,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": 707.0,
-    "y": -35.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": 707.0,
-    "y": -35.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
     "x": 715,
     "y": -30,
     "radius": 2
@@ -12466,144 +12541,20 @@
    },
    {
     "type": "walk",
-    "x": 750,
-    "y": -32,
-    "radius": 2
-   },
-   {
-    "type": "walk",
-    "x": 734,
-    "y": -32,
+    "x": 707,
+    "y": -33,
     "radius": 2
    },
    {
     "type": "take",
-    "x": 734,
-    "y": -34,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": 742,
-    "y": -32,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": 742,
-    "y": -34,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "take",
-    "x": 750,
-    "y": -34,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": 754,
-    "y": -32,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": 754,
-    "y": -34,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": 758,
-    "y": -32,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": 758,
-    "y": -34,
+    "x": 707,
+    "y": -35,
     "item": "firearm-magazine"
    },
    {
     "type": "feed",
-    "x": 747.6,
-    "y": -34.0,
-    "radius": 15.1,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": 747.6,
-    "y": -34.0,
-    "radius": 15.1,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": 762,
-    "y": -79,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": 762,
-    "y": -81,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": 766,
-    "y": -76,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": 766,
-    "y": -78,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": 764.0,
-    "y": -79.5,
-    "radius": 4.0,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": 764.0,
-    "y": -79.5,
-    "radius": 4.0,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": 758,
-    "y": -88,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": 758,
-    "y": -90,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": 758.0,
-    "y": -90.0,
+    "x": 707.0,
+    "y": -35.0,
     "radius": 1.5,
     "entity": "gun-turret",
     "item": "piercing-rounds-magazine",
@@ -12612,8 +12563,8 @@
    },
    {
     "type": "feed",
-    "x": 758.0,
-    "y": -90.0,
+    "x": 707.0,
+    "y": -35.0,
     "radius": 1.5,
     "entity": "gun-turret",
     "item": "firearm-magazine",
@@ -12703,62 +12654,6 @@
     "x": 682.0,
     "y": -27.3,
     "radius": 8.2,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": 622,
-    "y": 8,
-    "radius": 2
-   },
-   {
-    "type": "walk",
-    "x": 618,
-    "y": 8,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": 618,
-    "y": 6,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "take",
-    "x": 622,
-    "y": 6,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": 626,
-    "y": 8,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": 626,
-    "y": 6,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": 622.0,
-    "y": 6.0,
-    "radius": 5.5,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": 622.0,
-    "y": 6.0,
-    "radius": 5.5,
     "entity": "gun-turret",
     "item": "firearm-magazine",
     "give": 10,
@@ -13553,7 +13448,7 @@
   ]
  },
  "ひまわり": {
-  "role": "弾の補給(砲塔 107 基、bin/quartermaster)",
+  "role": "弾の補給(砲塔 109 基、bin/quartermaster)",
   "spawn": [
    -3.5,
    15.5
@@ -15825,6 +15720,50 @@
    },
    {
     "type": "walk",
+    "x": 290,
+    "y": 20,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": 290,
+    "y": 18,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": 294,
+    "y": 20,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": 294,
+    "y": 18,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": 292.0,
+    "y": 18.0,
+    "radius": 3.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": 292.0,
+    "y": 18.0,
+    "radius": 3.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
     "x": -3.5,
     "y": 15.5,
     "radius": 1
@@ -15832,7 +15771,7 @@
   ]
  },
  "あざみ": {
-  "role": "弾の補給(砲塔 87 基、bin/quartermaster)",
+  "role": "弾の補給(砲塔 85 基、bin/quartermaster)",
   "spawn": [
    -3.5,
    15.5
@@ -15856,7 +15795,7 @@
     "x": -3.5,
     "y": 14.5,
     "item": "firearm-magazine",
-    "count": 181
+    "count": 177
    },
    {
     "type": "walk",
@@ -15876,7 +15815,7 @@
     "x": 15.5,
     "y": -10.5,
     "item": "piercing-rounds-magazine",
-    "count": 181
+    "count": 177
    },
    {
     "type": "walk",
@@ -16010,7 +15949,7 @@
     "entity": "gun-turret",
     "item": "piercing-rounds-magazine",
     "give": 10,
-    "max": 35
+    "max": 34
    },
    {
     "type": "feed",
@@ -16020,7 +15959,7 @@
     "entity": "gun-turret",
     "item": "firearm-magazine",
     "give": 10,
-    "max": 35
+    "max": 34
    },
    {
     "type": "walk",
@@ -16426,7 +16365,7 @@
     "entity": "gun-turret",
     "item": "piercing-rounds-magazine",
     "give": 10,
-    "max": 32
+    "max": 31
    },
    {
     "type": "feed",
@@ -16436,7 +16375,7 @@
     "entity": "gun-turret",
     "item": "firearm-magazine",
     "give": 10,
-    "max": 32
+    "max": 31
    },
    {
     "type": "walk",
@@ -16621,50 +16560,6 @@
     "x": 302.0,
     "y": 14.0,
     "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": 290,
-    "y": 20,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": 290,
-    "y": 18,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "walk",
-    "x": 294,
-    "y": 20,
-    "radius": 2
-   },
-   {
-    "type": "take",
-    "x": 294,
-    "y": 18,
-    "item": "firearm-magazine"
-   },
-   {
-    "type": "feed",
-    "x": 292.0,
-    "y": 18.0,
-    "radius": 3.5,
-    "entity": "gun-turret",
-    "item": "piercing-rounds-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "feed",
-    "x": 292.0,
-    "y": 18.0,
-    "radius": 3.5,
     "entity": "gun-turret",
     "item": "firearm-magazine",
     "give": 10,
@@ -17530,7 +17425,7 @@
     "entity": "gun-turret",
     "item": "piercing-rounds-magazine",
     "give": 10,
-    "max": 35
+    "max": 34
    },
    {
     "type": "feed",
@@ -17540,7 +17435,7 @@
     "entity": "gun-turret",
     "item": "firearm-magazine",
     "give": 10,
-    "max": 35
+    "max": 34
    },
    {
     "type": "walk",
@@ -17877,6 +17772,2165 @@
     "x": -10.0,
     "y": 32.0,
     "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -3.5,
+    "y": 15.5,
+    "radius": 1
+   }
+  ]
+ },
+ "あやめ": {
+  "role": "弾の補給(砲塔 99 基、bin/quartermaster)",
+  "spawn": [
+   -3.5,
+   15.5
+  ],
+  "job": [
+   {
+    "type": "walk",
+    "x": -3.5,
+    "y": 15.5,
+    "radius": 1
+   },
+   {
+    "type": "store",
+    "x": -3.5,
+    "y": 14.5,
+    "item": "firearm-magazine",
+    "skip": true
+   },
+   {
+    "type": "take",
+    "x": -3.5,
+    "y": 14.5,
+    "item": "firearm-magazine",
+    "count": 600
+   },
+   {
+    "type": "walk",
+    "x": 15.5,
+    "y": -9.5,
+    "radius": 1
+   },
+   {
+    "type": "store",
+    "x": 15.5,
+    "y": -10.5,
+    "item": "piercing-rounds-magazine",
+    "skip": true
+   },
+   {
+    "type": "take",
+    "x": 15.5,
+    "y": -10.5,
+    "item": "piercing-rounds-magazine",
+    "count": 600
+   },
+   {
+    "type": "walk",
+    "x": -61,
+    "y": 9,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -61,
+    "y": 7,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -61.0,
+    "y": 7.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 36
+   },
+   {
+    "type": "feed",
+    "x": -61.0,
+    "y": 7.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 36
+   },
+   {
+    "type": "walk",
+    "x": -70,
+    "y": 0,
+    "radius": 2
+   },
+   {
+    "type": "walk",
+    "x": -69,
+    "y": -5,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -69,
+    "y": -7,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "take",
+    "x": -70,
+    "y": -2,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -70,
+    "y": 6,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -70,
+    "y": 4,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -69.7,
+    "y": -1.7,
+    "radius": 7.2,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 96
+   },
+   {
+    "type": "feed",
+    "x": -69.7,
+    "y": -1.7,
+    "radius": 7.2,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 96
+   },
+   {
+    "type": "walk",
+    "x": -86,
+    "y": 13,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -86,
+    "y": 11,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -79,
+    "y": 13,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -79,
+    "y": 11,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -82.5,
+    "y": 11.0,
+    "radius": 5.0,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -82.5,
+    "y": 11.0,
+    "radius": 5.0,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -86,
+    "y": 27,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -86,
+    "y": 25,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -86,
+    "y": 31,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -86,
+    "y": 29,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -86.0,
+    "y": 27.0,
+    "radius": 3.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 36
+   },
+   {
+    "type": "feed",
+    "x": -86.0,
+    "y": 27.0,
+    "radius": 3.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 36
+   },
+   {
+    "type": "walk",
+    "x": -112,
+    "y": 62,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -112,
+    "y": 60,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -112.0,
+    "y": 60.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -112.0,
+    "y": 60.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -126,
+    "y": 80,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -126,
+    "y": 78,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -129,
+    "y": 84,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -129,
+    "y": 82,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -127.5,
+    "y": 80.0,
+    "radius": 4.0,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -127.5,
+    "y": 80.0,
+    "radius": 4.0,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -112,
+    "y": 32,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -112,
+    "y": 30,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -112.0,
+    "y": 30.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -112.0,
+    "y": 30.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -104.5,
+    "y": 24.5,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": -104.5,
+    "y": 23.5,
+    "radius": 0.6,
+    "entity": "iron-chest",
+    "item": "piercing-rounds-magazine",
+    "give": 50,
+    "max": 100
+   },
+   {
+    "type": "walk",
+    "x": -104.5,
+    "y": 24.5,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": -104.5,
+    "y": 23.5,
+    "radius": 0.6,
+    "entity": "iron-chest",
+    "item": "piercing-rounds-magazine",
+    "give": 50,
+    "max": 100
+   },
+   {
+    "type": "walk",
+    "x": -104.5,
+    "y": 24.5,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": -104.5,
+    "y": 23.5,
+    "radius": 0.6,
+    "entity": "iron-chest",
+    "item": "piercing-rounds-magazine",
+    "give": 50,
+    "max": 100
+   },
+   {
+    "type": "walk",
+    "x": -104.5,
+    "y": 24.5,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": -104.5,
+    "y": 23.5,
+    "radius": 0.6,
+    "entity": "iron-chest",
+    "item": "piercing-rounds-magazine",
+    "give": 50,
+    "max": 100
+   },
+   {
+    "type": "walk",
+    "x": -86,
+    "y": -20,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -86,
+    "y": -22,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -86.0,
+    "y": -22.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -86.0,
+    "y": -22.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -90,
+    "y": -32,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -90,
+    "y": -34,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -94,
+    "y": -32,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -94,
+    "y": -34,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -92.0,
+    "y": -34.0,
+    "radius": 3.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -92.0,
+    "y": -34.0,
+    "radius": 3.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -82,
+    "y": -48,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -82,
+    "y": -50,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -82.0,
+    "y": -50.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -82.0,
+    "y": -50.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -70,
+    "y": -48,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -70,
+    "y": -50,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -66,
+    "y": -48,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -66,
+    "y": -50,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -68.0,
+    "y": -50.0,
+    "radius": 3.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -68.0,
+    "y": -50.0,
+    "radius": 3.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -53,
+    "y": -49,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -53,
+    "y": -51,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -53.0,
+    "y": -51.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -53.0,
+    "y": -51.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -46,
+    "y": -53,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -46,
+    "y": -55,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -46.0,
+    "y": -55.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -46.0,
+    "y": -55.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -42,
+    "y": -60,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -42,
+    "y": -62,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -42.0,
+    "y": -62.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -42.0,
+    "y": -62.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -54,
+    "y": -84,
+    "radius": 2
+   },
+   {
+    "type": "walk",
+    "x": -54,
+    "y": -88,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -54,
+    "y": -90,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "take",
+    "x": -54,
+    "y": -86,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -54,
+    "y": -80,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -54,
+    "y": -82,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -54.0,
+    "y": -86.0,
+    "radius": 5.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -54.0,
+    "y": -86.0,
+    "radius": 5.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -46,
+    "y": -112,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -46,
+    "y": -114,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -46.0,
+    "y": -114.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -46.0,
+    "y": -114.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": 16,
+    "y": -181,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": 16,
+    "y": -183,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": 16.0,
+    "y": -183.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": 16.0,
+    "y": -183.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": 22,
+    "y": -204,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": 22,
+    "y": -206,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": 22,
+    "y": -200,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": 22,
+    "y": -202,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": 14,
+    "y": -204,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": 14,
+    "y": -206,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": 26,
+    "y": -204,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": 26,
+    "y": -206,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": 21.0,
+    "y": -205.0,
+    "radius": 8.6,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": 21.0,
+    "y": -205.0,
+    "radius": 8.6,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": 2,
+    "y": -208,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": 2,
+    "y": -210,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": 2,
+    "y": -204,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": 2,
+    "y": -206,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": 2.0,
+    "y": -208.0,
+    "radius": 3.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": 2.0,
+    "y": -208.0,
+    "radius": 3.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -14,
+    "y": -204,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -14,
+    "y": -206,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -10,
+    "y": -204,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -10,
+    "y": -206,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -12.0,
+    "y": -206.0,
+    "radius": 3.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 67
+   },
+   {
+    "type": "feed",
+    "x": -12.0,
+    "y": -206.0,
+    "radius": 3.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 67
+   },
+   {
+    "type": "walk",
+    "x": -18,
+    "y": -180,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -18,
+    "y": -182,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -18.0,
+    "y": -182.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -18.0,
+    "y": -182.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -23,
+    "y": -171,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -23,
+    "y": -173,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -23.0,
+    "y": -173.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -23.0,
+    "y": -173.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -94,
+    "y": -144,
+    "radius": 2
+   },
+   {
+    "type": "walk",
+    "x": -92,
+    "y": -136,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -92,
+    "y": -138,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -94,
+    "y": -151,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -94,
+    "y": -153,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "take",
+    "x": -94,
+    "y": -146,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -94,
+    "y": -140,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -94,
+    "y": -142,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -93.5,
+    "y": -144.8,
+    "radius": 9.8,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 39
+   },
+   {
+    "type": "feed",
+    "x": -93.5,
+    "y": -144.8,
+    "radius": 9.8,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 39
+   },
+   {
+    "type": "walk",
+    "x": -78,
+    "y": -120,
+    "radius": 2
+   },
+   {
+    "type": "walk",
+    "x": -82,
+    "y": -124,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -82,
+    "y": -126,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -78,
+    "y": -116,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -78,
+    "y": -118,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "take",
+    "x": -78,
+    "y": -122,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -74,
+    "y": -116,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -74,
+    "y": -118,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -78.0,
+    "y": -121.0,
+    "radius": 7.9,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -78.0,
+    "y": -121.0,
+    "radius": 7.9,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -94,
+    "y": -119,
+    "radius": 2
+   },
+   {
+    "type": "walk",
+    "x": -94,
+    "y": -123,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -94,
+    "y": -125,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "take",
+    "x": -94,
+    "y": -121,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -94,
+    "y": -115,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -94,
+    "y": -117,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -94.0,
+    "y": -121.0,
+    "radius": 5.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 110
+   },
+   {
+    "type": "feed",
+    "x": -94.0,
+    "y": -121.0,
+    "radius": 5.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 110
+   },
+   {
+    "type": "walk",
+    "x": -102,
+    "y": -112,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -102,
+    "y": -114,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -102.0,
+    "y": -114.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -102.0,
+    "y": -114.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -122,
+    "y": -152,
+    "radius": 2
+   },
+   {
+    "type": "walk",
+    "x": -129,
+    "y": -151,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -129,
+    "y": -153,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -116,
+    "y": -152,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -116,
+    "y": -154,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -122,
+    "y": -149,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -122,
+    "y": -151,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "take",
+    "x": -122,
+    "y": -154,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -122,
+    "y": -156,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -122,
+    "y": -158,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -122.2,
+    "y": -154.0,
+    "radius": 8.4,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -122.2,
+    "y": -154.0,
+    "radius": 8.4,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -130,
+    "y": -187,
+    "radius": 2
+   },
+   {
+    "type": "walk",
+    "x": -130,
+    "y": -191,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -130,
+    "y": -193,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "take",
+    "x": -130,
+    "y": -189,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -127,
+    "y": -180,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -127,
+    "y": -182,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -129.0,
+    "y": -188.0,
+    "radius": 7.8,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -129.0,
+    "y": -188.0,
+    "radius": 7.8,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -106,
+    "y": -172,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -106,
+    "y": -174,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -106.0,
+    "y": -174.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -106.0,
+    "y": -174.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -82,
+    "y": -204,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -82,
+    "y": -206,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -82.0,
+    "y": -206.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -82.0,
+    "y": -206.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -62,
+    "y": -196,
+    "radius": 2
+   },
+   {
+    "type": "walk",
+    "x": -66,
+    "y": -196,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -66,
+    "y": -198,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -58,
+    "y": -196,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -58,
+    "y": -198,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "take",
+    "x": -62,
+    "y": -198,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -62.0,
+    "y": -198.0,
+    "radius": 5.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -62.0,
+    "y": -198.0,
+    "radius": 5.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -66,
+    "y": -232,
+    "radius": 2
+   },
+   {
+    "type": "walk",
+    "x": -64,
+    "y": -243,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -64,
+    "y": -245,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -65,
+    "y": -239,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -65,
+    "y": -241,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -61,
+    "y": -239,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -61,
+    "y": -241,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -54,
+    "y": -240,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -54,
+    "y": -242,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -69,
+    "y": -237,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -69,
+    "y": -239,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "take",
+    "x": -66,
+    "y": -234,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -66,
+    "y": -228,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -66,
+    "y": -230,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -66,
+    "y": -220,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -66,
+    "y": -222,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -66,
+    "y": -216,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -66,
+    "y": -218,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -66,
+    "y": -208,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -66,
+    "y": -210,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -64.3,
+    "y": -232.2,
+    "radius": 23.8,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -64.3,
+    "y": -232.2,
+    "radius": 23.8,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -46,
+    "y": -224,
+    "radius": 2
+   },
+   {
+    "type": "walk",
+    "x": -50,
+    "y": -224,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -50,
+    "y": -226,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "take",
+    "x": -46,
+    "y": -226,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": -42,
+    "y": -224,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -42,
+    "y": -226,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -46.0,
+    "y": -226.0,
+    "radius": 5.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -46.0,
+    "y": -226.0,
+    "radius": 5.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -24,
+    "y": -228,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": -24,
+    "y": -230,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": -24.0,
+    "y": -230.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": -24.0,
+    "y": -230.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": 6,
+    "y": -228,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": 6,
+    "y": -230,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": 6.0,
+    "y": -230.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": 6.0,
+    "y": -230.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": 42,
+    "y": -204,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": 42,
+    "y": -206,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": 42.0,
+    "y": -206.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": 42.0,
+    "y": -206.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": 58,
+    "y": -212,
+    "radius": 2
+   },
+   {
+    "type": "walk",
+    "x": 54,
+    "y": -212,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": 54,
+    "y": -214,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "take",
+    "x": 58,
+    "y": -214,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": 62,
+    "y": -212,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": 62,
+    "y": -214,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": 58.0,
+    "y": -214.0,
+    "radius": 5.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": 58.0,
+    "y": -214.0,
+    "radius": 5.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": 102,
+    "y": -88,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": 102,
+    "y": -90,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": 106,
+    "y": -92,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": 106,
+    "y": -94,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": 104.0,
+    "y": -92.0,
+    "radius": 4.3,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": 104.0,
+    "y": -92.0,
+    "radius": 4.3,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": 57,
+    "y": -31,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": 57,
+    "y": -33,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": 57.0,
+    "y": -33.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": 57.0,
+    "y": -33.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": 94,
+    "y": -16,
+    "radius": 2
+   },
+   {
+    "type": "walk",
+    "x": 98,
+    "y": -17,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": 98,
+    "y": -19,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": 86,
+    "y": -16,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": 86,
+    "y": -18,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "take",
+    "x": 94,
+    "y": -18,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": 92.7,
+    "y": -18.3,
+    "radius": 8.2,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": 92.7,
+    "y": -18.3,
+    "radius": 8.2,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": 78,
+    "y": -4,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": 78,
+    "y": -6,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": 82,
+    "y": -4,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": 82,
+    "y": -6,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": 74,
+    "y": -8,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": 74,
+    "y": -10,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": 70,
+    "y": -4,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": 70,
+    "y": -6,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": 76.0,
+    "y": -7.0,
+    "radius": 7.6,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": 76.0,
+    "y": -7.0,
+    "radius": 7.6,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": 70,
+    "y": 8,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": 70,
+    "y": 6,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": 70.0,
+    "y": 6.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": 70.0,
+    "y": 6.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": 31,
+    "y": 59,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": 31,
+    "y": 57,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": 31.0,
+    "y": 57.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": 31.0,
+    "y": 57.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": 23,
+    "y": 47,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": 23,
+    "y": 45,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": 23.0,
+    "y": 45.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": 23.0,
+    "y": 45.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": 16,
+    "y": 56,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": 16,
+    "y": 54,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "walk",
+    "x": 12,
+    "y": 54,
+    "radius": 2
+   },
+   {
+    "type": "take",
+    "x": 12,
+    "y": 52,
+    "item": "firearm-magazine"
+   },
+   {
+    "type": "feed",
+    "x": 14.0,
+    "y": 53.0,
+    "radius": 3.7,
+    "entity": "gun-turret",
+    "item": "piercing-rounds-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "feed",
+    "x": 14.0,
+    "y": 53.0,
+    "radius": 3.7,
     "entity": "gun-turret",
     "item": "firearm-magazine",
     "give": 10,
