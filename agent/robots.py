@@ -247,30 +247,59 @@ def network(name, names, bots=50, hub_near=None, extra_points=(), description=No
     def nearest_pole(t):
         return min(world_poles, key=lambda q: abs(q[0] - t[0]) + abs(q[1] - t[1])) if world_poles else None
 
+    def site(key, cx, cy):
+        """Best free 4x4 near the grid point: (score, x, y, pole tile or None)."""
+        best = None
+        for reach in (SNAP, 2 * SNAP):
+            for dx in range(-reach, reach + 1):
+                for dy in range(-reach, reach + 1):
+                    x, y = cx - 2 + dx, cy - 2 + dy        # top-left tile; the centre is x+2, y+2
+                    c = (x + 2, y + 2)
+                    cells = [(x + i, y + j) for i in range(size) for j in range(size)]
+                    if not all(p._can(*t) for t in cells):
+                        continue
+                    links = [placed[k][0] for k in placed if abs(k[0] - key[0]) <= 1 and abs(k[1] - key[1]) <= 1]
+                    if any(abs(c[0] - o[0]) > LINK or abs(c[1] - o[1]) > LINK for o in links):
+                        continue
+                    if any(world.solid.get(t) in POLES for t in ring(x, y)):
+                        pole, far = None, 0
+                    else:
+                        pole = next((t for t in ring(x, y) if p._can(*t)), None)
+                        if pole is None:
+                            continue
+                        q = nearest_pole(pole)
+                        far = abs(q[0] - pole[0]) + abs(q[1] - pole[1]) if q else 99
+                    score = math.hypot(dx, dy) + 0.5 * sum(1 for t in cells if t in ore) + 0.15 * far
+                    if best is None or score < best[0]:
+                        best = (score, x, y, pole)
+            if best:
+                return best
+        return None
+
+    def chests(x, y, n, phase_of):
+        """Storage chests on the roboport's ring, each with a free tile to stand on."""
+        made = 0
+        for t in ring(x, y):
+            if made >= n or not p._can(*t):
+                continue
+            stand = next((s for s in ((t[0] + 1, t[1]), (t[0] - 1, t[1]), (t[0], t[1] + 1), (t[0], t[1] - 1))
+                          if p._can(*s) and not (x <= s[0] < x + size and y <= s[1] < y + size)), None)
+            if not stand:
+                continue
+            p.phase, extra = phase_of(made)
+            p.add("storage-chest", *t, role="hub", stand=[stand[0] + 0.5, stand[1] + 0.5], **extra)
+            p.held.add(stand)   # keep the courier's standing tile free
+            made += 1
+        return made
+
     # Row by row, so that every roboport can check its link to the ones placed before it.
+    # Saved order: the other roboports with their poles, their storage chests, then the hub's
+    # pole and chests, the hub roboport with the robots, last the repair packs.
     for key in sorted(nodes, key=lambda k: (k[1], k[0])):
         cx, cy = nodes[key]
-        best = None
-        for dx in range(-SNAP, SNAP + 1):
-            for dy in range(-SNAP, SNAP + 1):
-                x, y = cx - 2 + dx, cy - 2 + dy        # top-left tile; centre is x+2, y+2
-                c = (x + 2, y + 2)
-                cells = [(x + i, y + j) for i in range(size) for j in range(size)]
-                if not all(p._can(*t) for t in cells):
-                    continue
-                links = [placed[k] for k in placed if abs(k[0] - key[0]) <= 1 and abs(k[1] - key[1]) <= 1]
-                if any(abs(c[0] - o[0]) > LINK or abs(c[1] - o[1]) > LINK for o, _ in links):
-                    continue
-                spots = [t for t in ring(x, y) if world.solid.get(t) in POLES]
-                pole = None if spots else next((t for t in ring(x, y) if p._can(*t)), "none")
-                if pole == "none":
-                    continue
-                far = 0 if spots else (lambda q: abs(q[0] - pole[0]) + abs(q[1] - pole[1]) if q else 99)(nearest_pole(pole))
-                score = math.hypot(dx, dy) + 0.5 * sum(1 for t in cells if t in ore) + 0.15 * far
-                if best is None or score < best[0]:
-                    best = (score, x, y, pole)
+        best = site(key, cx, cy)
         if best is None:
-            problems.append(f"no free 4x4 ground within {SNAP} tiles of ({cx}, {cy})")
+            problems.append(f"no free 4x4 ground within {2 * SNAP} tiles of ({cx}, {cy})")
             continue
         _, x, y, pole = best
         hub = key == hub_key
@@ -283,29 +312,17 @@ def network(name, names, bots=50, hub_near=None, extra_points=(), description=No
                 p.wire(pole, q)
             report["wire_poles"] += len(p.entities) - before
         p.phase = 3 if hub else 0
-        extra = {"put": {"construction-robot": bots}} if hub and bots else {}
-        p.add("roboport", x, y, **extra)
+        p.add("roboport", x, y, **({"put": {"construction-robot": bots}} if hub and bots else {}))
         placed[key] = ((x + 2, y + 2), hub)
         report["roboports"].append((x + 2, y + 2))
         if hub:
             report["hub"] = (x + 2, y + 2)
-            # Storage chests on the ring: couriers put materials in, deconstruction comes back here.
-            p.phase = 2
-            chests = 0
-            for t in ring(x, y):
-                if chests >= 3 or not p._can(*t):
-                    continue
-                stand = next((s for s in ((t[0] + 1, t[1]), (t[0] - 1, t[1]), (t[0], t[1] + 1), (t[0], t[1] - 1))
-                              if p._can(*s) and not (x <= s[0] < x + size and y <= s[1] < y + size)), None)
-                if not stand:
-                    continue
-                last = chests == 2
-                p.add("storage-chest", *t, role="hub", stand=[stand[0] + 0.5, stand[1] + 0.5],
-                      **({"put": {"repair-pack": 100}} if last else {}))
-                p.held.add(stand)   # keep the courier's standing tile free
-                chests += 1
-            if chests < 3:
-                problems.append(f"hub at ({x + 2}, {y + 2}): room for only {chests} storage chests")
+            got = chests(x, y, 3, lambda k: (4, {"put": {"repair-pack": 100}}) if k == 2 else (2, {}))
+            if got < 3:
+                problems.append(f"hub at ({x + 2}, {y + 2}): room for only {got} storage chests")
+        elif not chests(x, y, 1, lambda k: (1, {})):
+            problems.append(f"roboport at ({x + 2}, {y + 2}): no room for a storage chest")
+    report["chests"] = [(e["x"], e["y"]) for e in p.entities if e["item"] == "storage-chest"]
     p.problems += problems
     covered = [pt for pt in points if any(abs(pt[0] - c[0]) <= REACH and abs(pt[1] - c[1]) <= REACH
                                           for c in report["roboports"])]
@@ -336,7 +353,7 @@ def _connected(centres):
 
 ROBOTS_1 = ["factory", "steel-1", "brick-1", "blue-pipe", "blue-cable", "blue-engine", "blue-labs",
             "blue-circuit", "blue-pack"]
-ROBOTS_1_BOTS = 50
+ROBOTS_1_BOTS = 100
 
 
 def robots_1(quiet=False):
@@ -355,11 +372,11 @@ def trip_seconds(mean_tiles, speed_bonus=0.0):
     return 3 * mean_tiles / (ROBOT["speed"] * (1 + speed_bonus))
 
 
-def mean_distance(points, centres, hub):
-    """Mean tile distance from the hub (where materials are) to the entities, and from each entity
-    to its nearest roboport."""
+def mean_distance(points, centres, stores):
+    """Mean tile distance from the nearest storage chest (where the courier left the materials)
+    to the entities, and from each entity to its nearest roboport."""
     pts = list(points)
-    to_hub = sum(math.dist(p, hub) for p in pts) / len(pts)
+    to_hub = sum(min(math.dist(p, s) for s in stores) for p in pts) / len(pts)
     home = sum(min(math.dist(p, c) for c in centres) for p in pts) / len(pts)
     return to_hub, home
 
@@ -414,9 +431,9 @@ def print_cost():
     print("\n== Networks (layout from today's plans; not saved)")
     rows = [("(a) bus + depots = robots-1", robots_1),
             ("(b) a v2 block: slot A (v2-red + v2-green)",
-             lambda: network("robots-v2a", ["v2-red", "v2-green"], bots=100)),
+             lambda: network("robots-v2a", ["v2-red", "v2-green"], bots=100, hub_near=(205, -40))),
             ("(b') v2 labs (v2-labs + v2-labs-2)",
-             lambda: network("robots-v2labs", ["v2-labs", "v2-labs-2"], bots=100))]
+             lambda: network("robots-v2labs", ["v2-labs", "v2-labs-2"], bots=100, hub_near=(165, -200)))]
     port_raw, _ = rec.raw({"roboport": 1})
     bot_raw, _ = rec.raw({"construction-robot": 1})
     for label, fn in rows:
@@ -436,15 +453,16 @@ def print_cost():
         ents = rep["points"]
         to_hub, home = mean_distance(plan_points(ROBOTS_1) if "robots-1" in p.name else
                                      plan_points(["v2-red", "v2-green"]) if "v2a" in p.name else
-                                     plan_points(["v2-labs", "v2-labs-2"]), rep["roboports"], rep["hub"] or rep["roboports"][0])
-        trip = (to_hub * 2 + home) / ROBOT["speed"]
+                                     plan_points(["v2-labs", "v2-labs-2"]), rep["roboports"],
+                                     rep["chests"] or rep["roboports"])
+        trip = (to_hub * 2 + home) / ROBOT["speed"]   # roboport -> storage -> entity -> nearest roboport
         rate = bots / trip
         watts = n * ROBOPORT["idle_w"] + rate * (to_hub * 2 + home) * ROBOT["per_tile_j"] + bots * 3e3
         print(f"  {label}: {n} roboports, {bill.get('small-electric-pole', 0)} poles, {bill.get('storage-chest', 0)} "
               f"storage chests, {bots} robots; covers {rep['covered']}/{ents} entity tiles"
               + ("" if not p.problems else f"; PROBLEMS: {'; '.join(p.problems)[:300]}"))
         print(f"      cost: {_fmt(total)} (iron-eq {iron_equivalent(total):,.0f})")
-        print(f"      trip: hub->entity {to_hub:.0f} tiles, entity->roboport {home:.0f}: {trip:.0f} s a job; "
+        print(f"      trip: storage->entity {to_hub:.0f} tiles, entity->roboport {home:.0f}: {trip:.0f} s a job; "
               f"{bots} robots build {rate:.1f}/s ({rate / WALKER_RATE:.1f}x the six walkers), "
               f"{rate * 1.35:.1f}/s with speed-1; power ~{watts / 1e6:.1f} MW while building")
     print("\n  walkers today: ~1 entity/s for six builders, trips and hand-crafting included; they die in fights.")

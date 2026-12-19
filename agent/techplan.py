@@ -37,7 +37,7 @@ OPTIONAL = {
     "fast-inserter": (True, "single inserters limit every bus row (bin/doctor); also fast enough for steel furnaces and electric-furnace lines"),
     "mining-productivity-1": (False, "+10% ore from every drill; pays back on the ~100k+ ore the rocket needs"),
     "research-speed-1": (False, "+20% lab speed; only if labs, not packs, are the bottleneck"),
-    "construction-robotics": (False, "blue-stage; robots build blueprints with one command instead of worker walk-and-place"),
+    "construction-robotics": (True, "blue-stage; robots build blueprints with one command instead of worker walk-and-place"),
 }
 
 LEAVES = {"iron-ore", "copper-ore", "stone", "coal", "crude-oil", "water"}

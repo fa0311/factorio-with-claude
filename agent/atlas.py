@@ -37,6 +37,7 @@ RADAR_SECONDS = 33.3                   # 10 MJ per sector at 300 kW
 NEST_KNOWN = 700                       # bin/threat lists spawners within this box around spawn
 SCOUT_SPEED = 8.0                      # tiles/s (agent/scout.py)
 CLEARANCE = 72
+HOP = 260                              # a tour goes on to a block at most this far away
 COMPASS16 = ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"]
 GLYPH = {"iron-ore": "i", "copper-ore": "c", "coal": "k", "stone": "s", "crude-oil": "O", "uranium-ore": "u"}
 SCOUT_PLAN = RUNTIME / "scout-plan.txt"
@@ -659,7 +660,7 @@ def draw_map(db):
 
 # --- scout walks -----------------------------------------------------------------------------
 
-def scout_plan(db, count=40, block=3, tour=5):
+def scout_plan(db, count=40, block=4, tour=4):
     """Blocks of block x block chunks outside what is charted and what the standing radars will
     chart, inside the box where bin/threat knows every nest; ordered as tours of `tour` walks
     that start and end at the base, each walk ending inside its block (where the next starts)."""
@@ -669,14 +670,22 @@ def scout_plan(db, count=40, block=3, tour=5):
     expected = ch | cover
     ns = nests(db)
     nxy = [(n["x"], n["y"]) for n in ns]
-    lim = NEST_KNOWN // CHUNK - 1      # chunk centres stay inside the known-nest box
+    # Nests are known inside bin/threat's box around spawn and on charted ground (world.db). A chunk
+    # is walked only if every chunk within 3 (96 tiles) of it is known: no nest can hide nearby.
+    lim = NEST_KNOWN // CHUNK
+    def known(c):
+        return c in ch or (-lim <= c[0] < lim and -lim <= c[1] < lim)
+    def eligible(c):
+        return all(known((c[0] + i, c[1] + j)) for i in range(-3, 4) for j in range(-3, 4))
     leads = [(r["cx"], r["cy"], r["name"], r["amount"]) for r in rows(db, "ore") + rows(db, "oil") if r["partial"]]
     blocks = []
-    for bx in range(-lim - 1, lim + 1, block):
-        for by in range(-lim - 1, lim + 1, block):
-            cells = [(bx + i, by + j) for i in range(block) for j in range(block)
-                     if -lim - 1 <= bx + i <= lim and -lim - 1 <= by + j <= lim]
-            todo = [c for c in cells if c not in expected
+    lo = min([c[0] for c in ch] + [c[1] for c in ch] + [-lim]) - 6
+    hi = max([c[0] for c in ch] + [c[1] for c in ch] + [lim]) + 6
+    lo -= lo % block
+    for bx in range(lo, hi, block):
+        for by in range(lo, hi, block):
+            cells = [(bx + i, by + j) for i in range(block) for j in range(block)]
+            todo = [c for c in cells if c not in expected and eligible(c)
                     and all(math.dist(scout.centre(c), n) >= CLEARANCE + 8 for n in nxy)]
             if len(todo) < 3:
                 continue
@@ -684,24 +693,27 @@ def scout_plan(db, count=40, block=3, tour=5):
             mid = ((area[0] + area[2]) / 2, (area[1] + area[3]) / 2)
             lead = [l for l in leads if math.dist(l[:2], mid) < 200]
             blocks.append({"area": area, "mid": mid, "todo": todo, "lead": lead})
-    detours = scout.ring(nxy, CLEARANCE)
-    out, here, left = [], HOME, list(blocks)
+    out, left = [], list(blocks)
     while left and len(out) < count:
-        trip = []
-        here = HOME
+        trip, here = [], HOME
         while left and len(trip) < tour:
             def cost(b):
-                d = math.dist(here, b["mid"]) + (0 if trip else 0)
-                return d / (1 + 0.5 * len(b["lead"])) / len(b["todo"]) ** 0.5
-            b = min(left, key=cost)
+                # the first walk of a tour: nearest to home, leads (patches cut by the chart) first
+                return math.dist(here, b["mid"]) / (1 + 0.5 * len(b["lead"])) / len(b["todo"]) ** 0.5
+            b = min(left, key=cost) if not trip else min(left, key=lambda b: math.dist(here, b["mid"]))
             left.remove(b)
             targets = [scout.centre(c) for c in b["todo"]]
-            last = len(trip) == tour - 1 or not left
-            end = HOME if last else min(targets, key=lambda t: math.dist(t, b["mid"]))
+            end = min(targets, key=lambda t: math.dist(t, b["mid"]))
+            near = [o for o in left if math.dist(end, o["mid"]) < HOP]
+            last = len(trip) == tour - 1 or not near
+            if last:
+                end = HOME
             line, length, lost = scout.plan_route(here, targets, end, nxy, CLEARANCE)
             b.update(home=end, start=here, length=length, lost=lost)
             trip.append(b)
             here = end
+            if last:
+                break
         out.extend(trip)
     return out, nxy
 
@@ -722,7 +734,7 @@ def scout_lines(plan):
 def write_scout(db, count):
     plan, _ = scout_plan(db, count)
     head = ["# Scout walks for the megabase survey (bin/atlas scout). Run in order: each walk starts where the",
-            "# previous one ended (its --home); every 5th returns to the base (-40,-150). Clearance 72 from every",
+            "# previous one ended (its --home); a tour of up to 4 ends back at the base (-40,-150). Clearance 72 from every",
             "# nest bin/threat knows (spawners within 700 of spawn). Areas the standing radars will chart are skipped.",
             f"# generated {time.strftime('%Y-%m-%d %H:%M')}, {len(plan)} walks", ""]
     text = "\n".join(head + scout_lines(plan)) + "\n"

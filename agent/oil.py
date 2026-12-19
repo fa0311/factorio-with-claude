@@ -128,7 +128,7 @@ def register_sizes(items):
 
 OIL_ITEMS = ["pumpjack", "oil-refinery", "chemical-plant", "storage-tank", "pump", "offshore-pump",
              "pipe", "pipe-to-ground", "small-electric-pole", "medium-electric-pole",
-             "electric-mining-drill", "inserter", "long-handed-inserter", "transport-belt",
+             "electric-mining-drill", "inserter", "long-handed-inserter", "fast-inserter", "transport-belt",
              "underground-belt", "splitter"]
 
 
@@ -366,14 +366,16 @@ def world_poles(world):
 
 
 def context(skip):
-    """Plan files to check or plan against, except `skip`. A plan that replaces another one
-    (a later version of a stage, e.g. oil-advanced for oil-refinery) is left out while the
-    plan it replaces is there: the context is what stands or is about to."""
+    """Plan files to check or plan against, except `skip`. Of a plan and the plans it replaces
+    (a later version of a stage, e.g. oil-advanced for oil-refinery) the later version is the
+    context: every plan north and east of the refinery block connects to the pipes and poles
+    of oil-advanced. The plans being checked and their own later versions are never context."""
     out = {}
     for q in sorted(PLANS.glob("*.json")):
-        if q.stem not in skip:
-            out[q.stem] = json.loads(q.read_text(encoding="utf-8")).get("replaces", [])
-    return [q for q, rep in out.items() if not any(r in out or r in skip for r in rep)]
+        out[q.stem] = json.loads(q.read_text(encoding="utf-8")).get("replaces", [])
+    later = {q for q, rep in out.items() if any(r in skip for r in rep)}
+    gone = {r for q, rep in out.items() if q not in skip and q not in later for r in rep}
+    return [q for q in out if q not in skip and q not in later and q not in gone]
 
 
 def check(names, verbose=True, exclude=()):
@@ -865,7 +867,7 @@ def stage(name, fn):
     return FluidPlan(name, fn.__doc__)
 
 
-CHEMISTRY = ("chemical-plant", "inserter", "long-handed-inserter", "transport-belt", "underground-belt",
+CHEMISTRY = ("chemical-plant", "inserter", "long-handed-inserter", "fast-inserter", "transport-belt", "underground-belt",
              "splitter", "electric-mining-drill")
 
 
@@ -902,7 +904,8 @@ def oil_refinery():
     for x in PLASTIC:
         p.add("inserter", x + 1, y + 3, drop="north")              # coal from the near belt
         p.add("long-handed-inserter", x, y + 3, drop="south")      # plastic to the far belt
-    p.add("inserter", SULFUR + 1, y + 3, drop="south")            # sulfur to the near belt
+    # Sulfur: blue 0.25/s + the sulfuric acid of yellow 0.54/s is all a plain inserter moves.
+    p.add("fast-inserter", SULFUR + 1, y + 3, drop="south")       # sulfur to the near belt
     coal_turn = (PLASTIC[0] + 3, y + 4)
     p.belt([(coal_turn[0] - 1, y + 4), (PLASTIC[-1], y + 4)])       # coal runs west along the plants
     p.belt([(PLASTIC[0] + 2, y + 5), (SULFUR, y + 5)])              # plastic runs west
