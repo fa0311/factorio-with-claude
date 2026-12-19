@@ -1,0 +1,22 @@
+{
+ "_doc": "Operator's hand on the build queue (docs/autopilot.md). The director rewrites config/build-queue.json from agent/schedule.py every few minutes; edit THIS file instead of the queue. first: built before everything, in this order. after: {anchor plan: [plans]} placed right behind the anchor. hold: never queued. manual: true stops the director from writing the queue at all (then edit build-queue.json by hand). builder: walk | robots (agent/robots.py ghosts where a roboport network covers the plan).",
+ "manual": false,
+ "builder": "walk",
+ "first": [
+  "power-link"
+ ],
+ "after": {
+  "steel-1": [
+   "defense-ring-n",
+   "defense-ring-s",
+   "defense-ring-nw",
+   "defense-ring-w",
+   "defense-ring-se",
+   "defense-ring-ne",
+   "defense-ring-sw",
+   "defense-ring-e",
+   "defense-ring-link"
+  ]
+ },
+ "hold": []
+}

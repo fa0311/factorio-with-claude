@@ -437,8 +437,10 @@ def radar_report(db, write=False):
           f"{RADAR_NEARBY} chunks; one sector per {RADAR_SECONDS:.0f} s at full power (10 MJ, 300 kW)")
     print(f"standing radars {len(standing)}: union of their ranges {len(cover)} chunks, charted {len(ch & cover)}, "
           f"backlog {len(backlog)} chunks")
-    lo, hi = len(backlog) * RADAR_SECONDS / 3600 / max(1, len(standing)), len(backlog) * RADAR_SECONDS / 3600
-    print(f"  backlog takes {lo:.1f} h (radars split the work) to {hi:.1f} h (they all scan the same chunk)")
+    # Measured 2026-12-19: the 9 radars charted 41 new chunks in 161 s = one per radar per 33 s,
+    # so radars with overlapping ranges split the uncharted chunks between them.
+    print(f"  backlog takes about {len(backlog) * RADAR_SECONDS / 60 / max(1, len(standing)):.0f} min "
+          f"(each radar charts its own next chunk every {RADAR_SECONDS:.0f} s; measured)")
     print(f"charted chunks outside every radar's range: {len(ch - cover)} (walks); total charted {len(ch)}")
     return ch, standing, cover
 
@@ -689,7 +691,28 @@ def scout_plan(db, count=40, block=4, tour=4):
                     and all(math.dist(scout.centre(c), n) >= CLEARANCE + 8 for n in nxy)]
             if len(todo) < 3:
                 continue
-            area = (bx * CHUNK, by * CHUNK, (bx + block) * CHUNK, (by + block) * CHUNK)
+            # bin/scout go visits every uncharted chunk of its AREA: cut the rectangle down to the
+            # todo chunks' box, then drop edge rows/columns holding a chunk that is not safe to walk.
+            x1, x2 = min(c[0] for c in todo), max(c[0] for c in todo)
+            y1, y2 = min(c[1] for c in todo), max(c[1] for c in todo)
+            bad = lambda c: c not in ch and not eligible(c)
+            while x1 <= x2 and y1 <= y2:
+                edges = {"x1": [(x1, y) for y in range(y1, y2 + 1)], "x2": [(x2, y) for y in range(y1, y2 + 1)],
+                         "y1": [(x, y1) for x in range(x1, x2 + 1)], "y2": [(x, y2) for x in range(x1, x2 + 1)]}
+                worst = max(edges, key=lambda k: sum(map(bad, edges[k])))
+                if not any(bad((x, y)) for x in range(x1, x2 + 1) for y in range(y1, y2 + 1)):
+                    break
+                if not sum(map(bad, edges[worst])):
+                    x1 += 1     # a bad chunk inside: should not happen with eligible() being monotone
+                    continue
+                if worst == "x1": x1 += 1
+                elif worst == "x2": x2 -= 1
+                elif worst == "y1": y1 += 1
+                else: y2 -= 1
+            todo = [c for c in todo if x1 <= c[0] <= x2 and y1 <= c[1] <= y2]
+            if len(todo) < 3:
+                continue
+            area = (x1 * CHUNK, y1 * CHUNK, (x2 + 1) * CHUNK, (y2 + 1) * CHUNK)
             mid = ((area[0] + area[2]) / 2, (area[1] + area[3]) / 2)
             lead = [l for l in leads if math.dist(l[:2], mid) < 200]
             blocks.append({"area": area, "mid": mid, "todo": todo, "lead": lead})
@@ -779,15 +802,18 @@ def need_report(db):
         h[0] += r["amount"]
         h[1] += r["per_min"]
         h[2] += 1
-    print("per minute; 'charted' = every charted patch fully mined (drills at 1 per 18 tiles, 30/min each; oil at today's yield)")
-    print(f"{'':11} {'charted':>10} {'max/min':>9} {'patches':>7} | {'90 SPM':>8} {'300 SPM':>9} {'1000 SPM':>10} | "
-          f"{'1000: x charted rate':>20} {'charted lasts at 1000':>21}")
+    print("ore/min; 'charted max' = every charted patch mined at once (1 drill per 18 tiles, 30/min each, no productivity);")
+    print("crude = today's yield of every charted well (it falls to 20%). 'x' = how many times the charted maximum the need is.")
+    print(f"{'':11} {'charted':>11} {'max/min':>8} | {'90 SPM':>8} {'300 SPM':>8} {'1000 SPM':>9} | {'x90':>4} {'x300':>5} {'x1000':>6} | "
+          f"{'drills@1000':>11} | charted lasts at 300 / 1000")
     for name, n90 in NEED90.items():
         a, m, k = have[name]
         n300, n1000 = n90 * 300 / 90, n90 * 1000 / 90
-        last = a / n1000 / 60 if n1000 else 0
-        print(f"{name:11} {a:10,} {m:9,.0f} {k:7} | {n90:8,.0f} {n300:9,.0f} {n1000:10,.0f} | {n1000 / max(m, 1):19.0f}x "
-              f"{last:19.1f} h")
+        oil = name == "crude-oil"
+        unit = 600 if oil else DRILL_RATE   # a pumpjack at 100% = 600/min
+        lasts = "yield, not stock" if oil else f"{a / n300 / 60:.1f} h / {a / n1000 / 60:.1f} h"
+        print(f"{name:11} {a:11,} {m:8,.0f} | {n90:8,.0f} {n300:8,.0f} {n1000:9,.0f} | {n90 / m:4.0f} {n300 / m:5.0f} {n1000 / m:6.0f} | "
+              f"{n1000 / unit:7,.0f} {'pumpjacks' if oil else 'drills':9} | {lasts}")
     print(f"{'uranium':11} {have['uranium-ore'][0]:10,} {'':9} {have['uranium-ore'][2]:7} | none charted: nuclear power needs a find")
     print(f"power        90 SPM {POWER90} MW, 300 SPM {POWER90 * 300 / 90:,.0f} MW, 1000 SPM {POWER90 * 1000 / 90:,.0f} MW "
           f"(= {POWER90 * 1000 / 90 / 1.8:,.0f} boilers or {POWER90 * 1000 / 90 / 0.042:,.0f} solar panels by day-average)")

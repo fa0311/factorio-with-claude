@@ -57,7 +57,7 @@
   {"item": "long-handed-inserter", "x": 70.5, "y": -132.5, "drop": "south"},
   {"item": "inserter", "x": 67.5, "y": -132.5, "drop": "north"},
   {"item": "long-handed-inserter", "x": 66.5, "y": -132.5, "drop": "south"},
-  {"item": "inserter", "x": 63.5, "y": -132.5, "drop": "south"},
+  {"item": "fast-inserter", "x": 63.5, "y": -132.5, "drop": "south"},
   {"item": "transport-belt", "x": 72.5, "y": -131.5, "dir": "west"},
   {"item": "transport-belt", "x": 71.5, "y": -131.5, "dir": "west"},
   {"item": "transport-belt", "x": 70.5, "y": -131.5, "dir": "west"},

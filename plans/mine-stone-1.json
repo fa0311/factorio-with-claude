@@ -34,7 +34,7 @@
   {"item": "transport-belt", "x": -80.5, "y": 16.5, "dir": "east"},
   {"item": "transport-belt", "x": -79.5, "y": 16.5, "dir": "east"},
   {"item": "transport-belt", "x": -78.5, "y": 16.5, "dir": "east"},
-  {"item": "transport-belt", "x": -77.5, "y": 16.5, "dir": "east"},
+  {"item": "splitter", "x": -77.5, "y": 16.0, "dir": "east"},
   {"item": "transport-belt", "x": -76.5, "y": 16.5, "dir": "east"},
   {"item": "transport-belt", "x": -75.5, "y": 16.5, "dir": "east"},
   {"item": "transport-belt", "x": -74.5, "y": 16.5, "dir": "east"},

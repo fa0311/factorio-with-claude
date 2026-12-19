@@ -38,6 +38,9 @@ LIMIT = 300                                # what we allow a segment, to leave r
 NESTS = [((-249.75, -55.25), 80), ((-104.2, -271.8), 100), ((-311.25, -272.5), 90)]  # centre, keep-out radius
 GROWTH = (-64, -260, 44, -138)            # where the factory's future bands and bus lanes go
 TURRETS = 4
+# Tiles under the labs' rows where late.py (purple-labs) stands a long inserter for every lab: a
+# pipe-to-ground end on one of them leaves that lab without purple and yellow packs.
+LAB_SPOTS = {(x, y) for x in range(-30, 6) for y in (-129, -117)}
 AMMO = ("firearm-magazine", 20)
 # The wells as the game listed them on 2026-12-19 (docs/oil.md), for --assume only.
 ASSUMED_WELLS = {(-257, -151): 398591, (-253, -159): 401558, (-252, -143): 306885,
@@ -85,6 +88,18 @@ class WestPlan(FluidPlan):
         # Never on a line where another pair passes below, whatever its axis (bin/oil check
         # takes the first pipe-to-ground on the line as the partner).
         return not self.dive.get(t) and super().can_ptg(t, fluid, facing, avoid)
+
+    def _under_clear(self, a, b, axis):
+        # Not under a pipe-to-ground of either axis: bin/oil check (and maybe the game) takes
+        # the first one on the line as the partner. This kept the trunk off the water riser of
+        # oil-advanced at (60,-129), which the pair (52,-129)-(62,-129) used to pass under.
+        dx, dy = (b[0] > a[0]) - (b[0] < a[0]), (b[1] > a[1]) - (b[1] < a[1])
+        t = (a[0] + dx, a[1] + dy)
+        while t != b:
+            if self.pipe.get(t, ("", ""))[1] == "pipe-to-ground":
+                return False
+            t = (t[0] + dx, t[1] + dy)
+        return super()._under_clear(a, b, axis)
 
     def _foreign(self):
         """Also keep off the pipes of later versions of other plans (oil-advanced: its water
@@ -217,7 +232,7 @@ def oil_west(world=None):
     n, total = oil.pumpjack_field(p, FIELD, {inlet: "east"}, phase_power=1, phase_pipes=2, penalty=penalty)
     # From the pump to the refinery block (phase 3).
     p.phase = 3
-    p.connect((outlet, "west"), goals, "crude-oil", margin=40, penalty=penalty)
+    p.connect((outlet, "west"), goals, "crude-oil", margin=40, penalty=penalty, avoid=LAB_SPOTS)
     # Turrets (phase 4).
     p.phase = 4
     jacks = [footprint(e)[4] for e in p.entities if e["item"] == "pumpjack"]

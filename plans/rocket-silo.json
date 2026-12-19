@@ -13,6 +13,6 @@
   {"item": "fast-inserter", "x": 123.5, "y": 41.5, "drop": "west"},
   {"item": "medium-electric-pole", "x": 125.5, "y": 35.5},
   {"item": "medium-electric-pole", "x": 125.5, "y": 42.5},
-  {"item": "rocket-silo", "x": 118.5, "y": 37.5}
+  {"item": "rocket-silo", "x": 118.5, "y": 37.5, "modules": {"productivity-module": 4}}
  ]
 }

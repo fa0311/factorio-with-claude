@@ -1,0 +1,31 @@
+{
+ "name": "power2-nw-line",
+ "description": "A second line from the north-west plant to the base, big poles (EED-1): about 18 poles\ninstead of 108 small ones, 8..20 tiles inside the coal-nw line, so one fallen pole or a\ncut line does not black out the plant.",
+ "entities": [
+  {"item": "big-electric-pole", "x": -349.0, "y": -380.0},
+  {"item": "big-electric-pole", "x": -349.0, "y": -404.0},
+  {"item": "big-electric-pole", "x": -323.0, "y": -404.0},
+  {"item": "big-electric-pole", "x": -298.0, "y": -404.0},
+  {"item": "big-electric-pole", "x": -272.0, "y": -404.0},
+  {"item": "big-electric-pole", "x": -246.0, "y": -404.0},
+  {"item": "big-electric-pole", "x": -221.0, "y": -404.0},
+  {"item": "big-electric-pole", "x": -195.0, "y": -404.0},
+  {"item": "big-electric-pole", "x": -195.0, "y": -380.0},
+  {"item": "big-electric-pole", "x": -195.0, "y": -356.0},
+  {"item": "big-electric-pole", "x": -195.0, "y": -332.0},
+  {"item": "big-electric-pole", "x": -195.0, "y": -307.0},
+  {"item": "big-electric-pole", "x": -195.0, "y": -283.0},
+  {"item": "big-electric-pole", "x": -195.0, "y": -259.0},
+  {"item": "big-electric-pole", "x": -195.0, "y": -235.0},
+  {"item": "big-electric-pole", "x": -195.0, "y": -211.0},
+  {"item": "big-electric-pole", "x": -170.0, "y": -211.0},
+  {"item": "big-electric-pole", "x": -144.0, "y": -211.0},
+  {"item": "big-electric-pole", "x": -119.0, "y": -211.0},
+  {"item": "big-electric-pole", "x": -119.0, "y": -187.0},
+  {"item": "big-electric-pole", "x": -119.0, "y": -162.0},
+  {"item": "big-electric-pole", "x": -119.0, "y": -138.0},
+  {"item": "big-electric-pole", "x": -95.0, "y": -138.0},
+  {"item": "big-electric-pole", "x": -71.0, "y": -139.0},
+  {"item": "big-electric-pole", "x": -46.0, "y": -138.0}
+ ]
+}

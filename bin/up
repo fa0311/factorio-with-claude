@@ -31,4 +31,8 @@ sleep 8 # let the server open its port before the client connects
 window client 'x64/factorio --mp-connect' 'bin/client'
 window narrator 'bin/narrator' 'bin/narrator'
 window chatter 'bin/chatter' 'bin/chatter'
+# The director writes its own log (runtime/logs/director.log); the watchdog restarts the four
+# windows above it when they die or hang (never the server, OBS or VOICEVOX).
+window director 'bin/director' 'bin/director'
+window watchdog 'agent.watchdog import main' 'bin/watchdog'
 tmux list-windows -t "$session" -F '#I #W'

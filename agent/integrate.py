@@ -43,12 +43,17 @@ def ledger():
     return json.loads(LEDGER.read_text(encoding="utf-8")) if LEDGER.exists() else {}
 
 
+def ignored(name, led=None):
+    """Drafts and families of other generators the ledger leaves out (prefixes or names)."""
+    led = ledger() if led is None else led
+    return any(name == i or (i.endswith("-") and name.startswith(i)) for i in led.get("ignore", []))
+
+
 def scope(extra=()):
-    """The plans that count: everything in plan-graph.json that has a file, later versions
-    in place of the plans they replace, drafts (`ignore` in the ledger) left out."""
-    graph = json.loads(GRAPH.read_text(encoding="utf-8"))["plans"]
-    skip = set(ledger().get("ignore", []))
-    names = [n for n in graph if (PLANS / f"{n}.json").exists() and n not in skip]
+    """The plans that count: every plan file the ledger does not ignore, later versions in
+    place of the plans they replace."""
+    led = ledger()
+    names = [q.stem for q in sorted(PLANS.glob("*.json")) if not ignored(q.stem, led)]
     names += [n for n in extra if n not in names]
     gone = set()
     for n in names:
@@ -664,9 +669,13 @@ def check_lanes(led):
 
 
 def check_graph(m, graph):
-    """plan-graph.json against the plans: a plan that takes belts, power or fluid from another
-    must need it (directly or through its needs). [(plan, text)]"""
+    """plan-graph.json against the plans: every plan file has an entry (or belongs to a family,
+    or is ignored by the ledger), every need exists, and a plan that takes belt items, power
+    or a declared handover from another plan needs it, directly or through its needs.
+    [(plan, text)]"""
     plans = graph["plans"]
+    families = graph.get("families", {})
+    led = ledger()
     out = []
 
     def closure(p, seen=None):
@@ -677,41 +686,48 @@ def check_graph(m, graph):
                 closure(q, seen)
         return seen
 
-    for name in sorted(p.stem for p in PLANS.glob("*.json")):
-        if name not in plans and name not in ledger().get("ignore", []):
+    files = {q.stem: json.loads(q.read_text(encoding="utf-8")).get("replaces", []) for q in PLANS.glob("*.json")}
+    for name in sorted(files):
+        if name not in plans and not ignored(name, led) and not any(name.startswith(f) for f in families):
             out.append((name, "has a plan file but no entry in plan-graph.json"))
     for name, spec in plans.items():
-        if not (PLANS / f"{name}.json").exists():
+        if name not in files:
             out.append((name, "is in plan-graph.json but has no plan file"))
         for q in spec.get("needs", []):
             if q not in plans:
                 out.append((name, f"needs {q}, which is not in plan-graph.json"))
-    built = set(ledger().get("standing", []))
-    wanted = defaultdict(set)
+            elif plans[q].get("optional") and not spec.get("optional"):
+                out.append((name, f"needs {q}, which is optional (never queued by itself)"))
+    # Later versions stand for what they replace, both ways.
+    alias = defaultdict(set)
+    for n, rep in files.items():
+        for r in rep:
+            alias[n].add(r)
+            alias[r].add(n)
+    upgrades = {n for n in m.names if all(e.get("replace") for e in json.loads((PLANS / f"{n}.json").read_text(encoding="utf-8"))["entities"])}
+    wanted = defaultdict(dict)
     for (a, b), spots in m.feeds().items():
-        if any(items for _, items in spots):
-            wanted[b].add(a)
+        carried = sorted({i for _, items in spots for i in items})
+        if carried:
+            wanted[b].setdefault(a, f"{', '.join(carried[:3])} at {spots[0][0]}")
     _, power_needs = m.power()
     for b, needs in power_needs.items():
-        wanted[b] |= needs
-    for h in ledger().get("handovers", []):
+        for a in needs:
+            wanted[b].setdefault(a, "power")
+    for h in led.get("handovers", []):
         if h["from"] in m.names and h["to"] in m.names:
-            wanted[h["to"]].add(h["from"])
-    replaced = {}
-    for n in m.names:
-        for r in json.loads((PLANS / f"{n}.json").read_text(encoding="utf-8")).get("replaces", []):
-            replaced[r] = n
+            wanted[h["to"]].setdefault(h["from"], f"{h.get('item') or h.get('fluid')} (declared)")
     for b, froms in sorted(wanted.items()):
-        if b not in plans:
+        if b not in plans or b in upgrades:
             continue
         have = closure(b)
-        have |= {replaced[x] for x in have if x in replaced}
-        for a in sorted(froms - have - {b} - built):
-            # The later version of a need counts, and so does the plan the need replaces.
-            if any(a in json.loads((PLANS / f"{x}.json").read_text(encoding="utf-8")).get("replaces", [])
-                   for x in have if (PLANS / f"{x}.json").exists()):
+        have |= {x for h in list(have) for x in alias[h]}
+        for a, what in sorted(froms.items()):
+            if a in have or a == b or a == STANDING or a not in plans or a in upgrades:
                 continue
-            out.append((b, f"takes from {a} but does not need it in plan-graph.json"))
+            if b in closure(a) or alias[b] & closure(a):
+                continue   # the other one is built later and reaches back into this one's ground
+            out.append((b, f"takes {what} from {a} but does not need it in plan-graph.json"))
     return out
 
 

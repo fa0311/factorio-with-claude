@@ -2,22 +2,13 @@
  "name": "rocket-pad",
  "description": "Stage 2: the cargo landing pad (space science arrives there, not in the silo) beside the start of the science lanes, and a belt to the hand-off tile (101,-209) under late2-military's space lane.",
  "entities": [
-  {"item": "cargo-landing-pad", "x": 110.0, "y": -209.0},
+  {"item": "cargo-landing-pad", "x": 110.0, "y": -212.0},
   {"item": "fast-inserter", "x": 105.5, "y": -208.5, "drop": "west"},
   {"item": "transport-belt", "x": 104.5, "y": -208.5, "dir": "west"},
   {"item": "transport-belt", "x": 103.5, "y": -208.5, "dir": "west"},
   {"item": "transport-belt", "x": 102.5, "y": -208.5, "dir": "west"},
   {"item": "transport-belt", "x": 101.5, "y": -208.5, "dir": "north"},
   {"item": "small-electric-pole", "x": 105.5, "y": -207.5},
-  {"item": "small-electric-pole", "x": 62.5, "y": -192.5},
-  {"item": "small-electric-pole", "x": 69.5, "y": -192.5},
-  {"item": "small-electric-pole", "x": 76.5, "y": -192.5},
-  {"item": "small-electric-pole", "x": 83.5, "y": -192.5},
-  {"item": "small-electric-pole", "x": 90.5, "y": -192.5},
-  {"item": "small-electric-pole", "x": 97.5, "y": -192.5},
-  {"item": "small-electric-pole", "x": 102.5, "y": -192.5},
-  {"item": "small-electric-pole", "x": 105.5, "y": -192.5},
-  {"item": "small-electric-pole", "x": 105.5, "y": -198.5},
-  {"item": "small-electric-pole", "x": 105.5, "y": -204.5}
+  {"item": "small-electric-pole", "x": 111.5, "y": -207.5}
  ]
 }

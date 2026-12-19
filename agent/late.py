@@ -48,7 +48,9 @@ PURPLE, YELLOW, MIL, SPACE = ("production-science-pack", "utility-science-pack",
 ROW_EAST = 4                 # east edge of every row, as in base.factory()
 SOUTH = -210                 # our ground starts north of this row
 # Lanes of the bus we take from (x as base.py, oil.py and blue.py lay them).
-SOURCE = {FE: 8, CU: 11, RED: 29, GREEN: 32, PLASTIC: 35, SULFUR: 38, STEEL: 41, BRICK: 44}
+# Iron comes off the second iron lane x = 59 (east-iron-1 brings its plates to (59,-152)):
+# lane 8 is used up by red, green, blue and the steel furnaces (docs/roadmap.md).
+SOURCE = {FE: 59, CU: 11, RED: 29, GREEN: 32, PLASTIC: 35, SULFUR: 38, STEEL: 41, BRICK: 44}
 UNLAID = -142                # where a lane nobody has laid yet (bricks) is taken to begin
 BUS_COLUMNS = range(8, 60, 3)
 # Our lanes, x >= 62. A name with | is a pair lane: west item | east item.
@@ -569,8 +571,8 @@ def yellow_chem(p, yard, grid):
     bx = b.unit(3, gap=1)                 # batteries, facing north: acid in from the north
     b.machine(bx, "battery", CHEM)
     b.take("N1", bx + 1), b.take("S1", bx), b.give("S2", bx + 1)
-    yard.tap_w(FE, y + 1, b.reach["N1"])
-    yard.tap_w(SULFUR, y, b.reach["N2"])
+    yard.tap_w(SULFUR, y, b.reach["N2"])   # before the iron: its splitter stands on the iron branch's row
+    yard.tap_w(FE, y + 1, b.reach["N1"])   # from lane 59, under every lane west of it
     yard.tap_w(CU, y + 7, b.reach["S1"])
     # batteries east on S2; the engine lane ends in the same T: pair lane battery | engine
     row = y + 8

@@ -1,0 +1,958 @@
+"""Railways: rails, signals, stations and trains as plan entities, and the generators that lay them.
+
+  bin/rail numbers                 train sizes, loading times, trips and items a minute
+  bin/rail plans [-q]              generate the example plans (rail-test-*) on empty ground
+  bin/rail check PLAN [N]          bin/build check with rail support (read-only): geometry, then the game
+  bin/rail run PLAN [N]            bin/build run with rail support (--partial, --detach as there)
+  bin/rail verify PLAN             which entities stand; signals and stops report their rail
+  bin/rail trains PLAN             the trains that call at the plan's stations (read-only)
+  bin/rail load                    (re)load lua/modules/rail.lua into the running game
+
+Plan entities (docs/rail.md has the details):
+
+  {"item": "rail", "entity": "curved-rail-a", "x": 13, "y": -8, "dir": "northeast"}
+  {"item": "rail-chain-signal", "x": 10.5, "y": 3.5, "dir": "west"}
+  {"item": "train-stop", "x": 91, "y": 3, "dir": "east", "station": "east-iron load"}
+  {"item": "locomotive", "x": 88, "y": 1, "dir": "east", "home": "east-iron load", "put": {"coal": 20},
+   "schedule": [{"station": ..., "wait_conditions": [{"type": "full"}]}, ...]}
+
+Positions are entity centres as the game stores them; `dir` is one of the game's 16 direction
+names. The geometry tables below were read from the running game (Factorio 2.1.25) with
+LuaRailEnd.get_rail_extensions, so every piece a Track lays connects to the one before.
+
+agent/build.py does not know these entities yet: `install(build)` teaches it (survey, orders,
+verify, material count), and bin/rail runs it that way. lua/modules/rail.lua does the work in
+the game; its jobs ride in crew `wait` commands, so crew.lua needs no change.
+"""
+import json
+import math
+import sys
+
+from . import crew, rcon
+from .layout import PLANS, SIZE, Plan
+from .paths import ROOT
+
+D16 = ["north", "northnortheast", "northeast", "eastnortheast", "east", "eastsoutheast", "southeast",
+       "southsoutheast", "south", "southsouthwest", "southwest", "westsouthwest", "west", "westnorthwest",
+       "northwest", "northnorthwest"]
+NAME = {"S": "straight-rail", "A": "curved-rail-a", "B": "curved-rail-b", "H": "half-diagonal-rail"}
+SHORT = {v: k for k, v in NAME.items()}
+COST = {"S": 1, "A": 3, "B": 3, "H": 2}                    # rails each piece costs (items_to_place_this)
+LENGTH = {"S": 2.0, "A": 5.13, "B": 5.08, "H": 4.47}       # tiles of track (diagonal straight: 2.83)
+SIGNALS = {"rail-signal", "rail-chain-signal"}
+ROLLING = {"locomotive": (0.6, 2.6), "cargo-wagon": (0.6, 2.4), "fluid-wagon": (0.6, 2.4)}  # half width, half length
+ITEMS = {"rail", "train-stop"} | SIGNALS | set(ROLLING)
+PITCH = 7                    # tiles from one carriage centre to the next (joint 4 + connection 3)
+STOP_TO_FRONT = 3            # a stopped train's first carriage centre is this far behind the stop's centre
+VEC = {"north": (0, -1), "east": (1, 0), "south": (0, 1), "west": (-1, 0)}
+RIGHT = {"north": "east", "east": "south", "south": "west", "west": "north"}
+BACK = {"north": "south", "south": "north", "east": "west", "west": "east"}
+
+# Until layout.py asks this module for footprints (the patch is in docs/rail.md), plans holding
+# rail entities would stop every other generator ("unknown item"), so they are kept one
+# directory down, where Plan does not look.
+HOOKED = "rail" in SIZE
+RAIL_PLANS = PLANS if HOOKED else PLANS / "rail"
+SIZE.update({"rail": (2, 2), "locomotive": (2, 6), "cargo-wagon": (2, 6), "fluid-wagon": (2, 6)})
+
+# (direction of the rail end, move) -> (piece, piece direction, piece x, y, new end x, y), offsets from the
+# end's position. Moves: S straight on, L and R one sixteenth of a turn to the left and right.
+EXT = {
+    (0, 'S'): ('S', 0, 0, -1, 0, -2), (0, 'L'): ('A', 0, 0, -2, -1, -5), (0, 'R'): ('A', 2, 0, -2, 1, -5),
+    (1, 'S'): ('H', 2, 1, -2, 2, -4), (1, 'L'): ('A', 10, 1, -3, 1, -5), (1, 'R'): ('B', 2, 1, -2, 3, -4),
+    (2, 'S'): ('S', 2, 1, -1, 2, -2), (2, 'L'): ('B', 10, 2, -2, 3, -4), (2, 'R'): ('B', 12, 2, -2, 4, -3),
+    (3, 'S'): ('H', 4, 2, -1, 4, -2), (3, 'L'): ('B', 4, 2, -1, 4, -3), (3, 'R'): ('A', 12, 3, -1, 5, -1),
+    (4, 'S'): ('S', 4, 1, 0, 2, 0), (4, 'L'): ('A', 4, 2, 0, 5, -1), (4, 'R'): ('A', 6, 2, 0, 5, 1),
+    (5, 'S'): ('H', 6, 2, 1, 4, 2), (5, 'L'): ('A', 14, 3, 1, 5, 1), (5, 'R'): ('B', 6, 2, 1, 4, 3),
+    (6, 'S'): ('S', 6, 1, 1, 2, 2), (6, 'L'): ('B', 14, 2, 2, 4, 3), (6, 'R'): ('B', 0, 2, 2, 3, 4),
+    (7, 'S'): ('H', 0, 1, 2, 2, 4), (7, 'L'): ('B', 8, 1, 2, 3, 4), (7, 'R'): ('A', 0, 1, 3, 1, 5),
+    (8, 'S'): ('S', 0, 0, 1, 0, 2), (8, 'L'): ('A', 8, 0, 2, 1, 5), (8, 'R'): ('A', 10, 0, 2, -1, 5),
+    (9, 'S'): ('H', 2, -1, 2, -2, 4), (9, 'L'): ('A', 2, -1, 3, -1, 5), (9, 'R'): ('B', 10, -1, 2, -3, 4),
+    (10, 'S'): ('S', 2, -1, 1, -2, 2), (10, 'L'): ('B', 2, -2, 2, -3, 4), (10, 'R'): ('B', 4, -2, 2, -4, 3),
+    (11, 'S'): ('H', 4, -2, 1, -4, 2), (11, 'L'): ('B', 12, -2, 1, -4, 3), (11, 'R'): ('A', 4, -3, 1, -5, 1),
+    (12, 'S'): ('S', 4, -1, 0, -2, 0), (12, 'L'): ('A', 12, -2, 0, -5, 1), (12, 'R'): ('A', 14, -2, 0, -5, -1),
+    (13, 'S'): ('H', 6, -2, -1, -4, -2), (13, 'L'): ('A', 6, -3, -1, -5, -1), (13, 'R'): ('B', 14, -2, -1, -4, -3),
+    (14, 'S'): ('S', 6, -1, -1, -2, -2), (14, 'L'): ('B', 6, -2, -2, -4, -3), (14, 'R'): ('B', 8, -2, -2, -3, -4),
+    (15, 'S'): ('H', 0, -1, -2, -2, -4), (15, 'L'): ('B', 0, -1, -2, -3, -4), (15, 'R'): ('A', 8, -1, -3, -1, -5),
+}
+# Parity (x % 2, y % 2) of a rail end's position, by its direction.
+PARITY = [(1, 0), (0, 1), (1, 1), (1, 0), (0, 1), (1, 0), (1, 1), (0, 1), (1, 0), (0, 1), (1, 1), (1, 0), (0, 1), (1, 0), (1, 1), (0, 1)]
+# (piece, direction) -> (box, ends). box = (x1, y1, x2, y2, turn): the collision box around the piece's
+# position, turned by `turn` (a fraction of a full turn) about its own centre. Each end is
+# (x, y, d, out, in): the rail end's location, then the signal spot (x, y, direction) for trains
+# leaving through this end (on their right) and the one for trains entering through it.
+PIECES = {
+    ('A', 0): ((-1.047, -3.043, 0.352, 1.988, 0.9686), [(0, 2, 8, (-1.5, 1.5, 0), (1.5, 1.5, 8)), (-1, -3, 15, (0.5, -2.5, 7), (-1.5, -1.5, 15))]),
+    ('A', 2): ((-0.352, -3.043, 1.047, 1.988, 0.0314), [(0, 2, 8, (-1.5, 1.5, 0), (1.5, 1.5, 8)), (1, -3, 1, (1.5, -1.5, 9), (-0.5, -2.5, 1))]),
+    ('A', 4): ((-0.172, -2.863, 1.227, 2.168, 0.2186), [(-2, 0, 12, (-1.5, -1.5, 4), (-1.5, 1.5, 12)), (3, -1, 3, (2.5, 0.5, 11), (1.5, -1.5, 3))]),
+    ('A', 6): ((-0.172, -2.168, 1.227, 2.863, 0.2814), [(-2, 0, 12, (-1.5, -1.5, 4), (-1.5, 1.5, 12)), (3, 1, 5, (1.5, 1.5, 13), (2.5, -0.5, 5))]),
+    ('A', 8): ((-0.352, -1.988, 1.047, 3.043, 0.4686), [(0, -2, 0, (1.5, -1.5, 8), (-1.5, -1.5, 0)), (1, 3, 7, (-0.5, 2.5, 15), (1.5, 1.5, 7))]),
+    ('A', 10): ((-1.047, -1.988, 0.352, 3.043, 0.5314), [(0, -2, 0, (1.5, -1.5, 8), (-1.5, -1.5, 0)), (-1, 3, 9, (-1.5, 1.5, 1), (0.5, 2.5, 9))]),
+    ('A', 12): ((-1.227, -2.168, 0.172, 2.863, 0.7186), [(2, 0, 4, (1.5, 1.5, 12), (1.5, -1.5, 4)), (-3, 1, 11, (-2.5, -0.5, 3), (-1.5, 1.5, 11))]),
+    ('A', 14): ((-1.227, -2.863, 0.172, 2.168, 0.7814), [(2, 0, 4, (1.5, 1.5, 12), (1.5, -1.5, 4)), (-3, -1, 13, (-1.5, -1.5, 5), (-2.5, 0.5, 13))]),
+    ('B', 0): ((-1.145, -2.504, 0.254, 2.371, 0.8981), [(1, 2, 7, (-0.5, 1.5, 15), (1.5, 0.5, 7)), (-2, -2, 14, (-0.5, -2.5, 6), (-2.5, -0.5, 14))]),
+    ('B', 2): ((-0.254, -2.504, 1.145, 2.371, 0.1019), [(-1, 2, 9, (-1.5, 0.5, 1), (0.5, 1.5, 9)), (2, -2, 2, (2.5, -0.5, 10), (0.5, -2.5, 2))]),
+    ('B', 4): ((-0.633, -2.883, 0.766, 1.992, 0.1481), [(-2, 1, 11, (-1.5, -0.5, 3), (-0.5, 1.5, 11)), (2, -2, 2, (2.5, -0.5, 10), (0.5, -2.5, 2))]),
+    ('B', 6): ((-0.633, -1.992, 0.766, 2.883, 0.3519), [(-2, -1, 13, (-0.5, -1.5, 5), (-1.5, 0.5, 13)), (2, 2, 6, (0.5, 2.5, 14), (2.5, 0.5, 6))]),
+    ('B', 8): ((-0.254, -2.371, 1.145, 2.504, 0.3981), [(-1, -2, 15, (0.5, -1.5, 7), (-1.5, -0.5, 15)), (2, 2, 6, (0.5, 2.5, 14), (2.5, 0.5, 6))]),
+    ('B', 10): ((-1.145, -2.371, 0.254, 2.504, 0.6019), [(1, -2, 1, (1.5, -0.5, 9), (-0.5, -1.5, 1)), (-2, 2, 10, (-2.5, 0.5, 2), (-0.5, 2.5, 10))]),
+    ('B', 12): ((-0.766, -1.992, 0.633, 2.883, 0.6481), [(2, -1, 3, (1.5, 0.5, 11), (0.5, -1.5, 3)), (-2, 2, 10, (-2.5, 0.5, 2), (-0.5, 2.5, 10))]),
+    ('B', 14): ((-0.766, -2.883, 0.633, 1.992, 0.8519), [(2, 1, 5, (0.5, 1.5, 13), (1.5, -0.5, 5)), (-2, -2, 14, (-0.5, -2.5, 6), (-2.5, -0.5, 14))]),
+    ('H', 0): ((-0.75, -1.898, 0.75, 1.898, 0.9262), [(1, 2, 7, (-0.5, 1.5, 15), (1.5, 0.5, 7)), (-1, -2, 15, (0.5, -1.5, 7), (-1.5, -0.5, 15))]),
+    ('H', 2): ((-0.75, -1.898, 0.75, 1.898, 0.0738), [(-1, 2, 9, (-1.5, 0.5, 1), (0.5, 1.5, 9)), (1, -2, 1, (1.5, -0.5, 9), (-0.5, -1.5, 1))]),
+    ('H', 4): ((-0.75, -1.898, 0.75, 1.898, 0.1762), [(-2, 1, 11, (-1.5, -0.5, 3), (-0.5, 1.5, 11)), (2, -1, 3, (1.5, 0.5, 11), (0.5, -1.5, 3))]),
+    ('H', 6): ((-0.75, -1.898, 0.75, 1.898, 0.3238), [(-2, -1, 13, (-0.5, -1.5, 5), (-1.5, 0.5, 13)), (2, 1, 5, (0.5, 1.5, 13), (1.5, -0.5, 5))]),
+    ('S', 0): ((-0.699, -0.988, 0.699, 0.988, 0), [(0, -1, 0, (1.5, -0.5, 8), (-1.5, -0.5, 0)), (0, 1, 8, (-1.5, 0.5, 0), (1.5, 0.5, 8))]),
+    ('S', 2): ((-0.699, -1.348, 0.699, 1.348, 0.125), [(-1, 1, 10, (-1.5, -0.5, 2), (0.5, 1.5, 10)), (1, -1, 2, (1.5, 0.5, 10), (-0.5, -1.5, 2))]),
+    ('S', 4): ((-0.699, -0.988, 0.699, 0.988, 0.25), [(1, 0, 4, (0.5, 1.5, 12), (0.5, -1.5, 4)), (-1, 0, 12, (-0.5, -1.5, 4), (-0.5, 1.5, 12))]),
+    ('S', 6): ((-0.699, -1.348, 0.699, 1.348, 0.375), [(-1, -1, 14, (0.5, -1.5, 6), (-1.5, 0.5, 14)), (1, 1, 6, (-0.5, 1.5, 14), (1.5, -0.5, 6))]),
+}
+
+
+# --- geometry -----------------------------------------------------------------------------
+
+def number(d):
+    return D16.index(d) if isinstance(d, str) else d % 16
+
+
+def piece_of(ent):
+    """(kind, direction number) of a rail entity of a plan."""
+    return SHORT[ent.get("entity", "straight-rail")], number(ent.get("dir", "north"))
+
+
+def _box_cells(cx, cy, hw, hh, turn):
+    """Tiles touched by a box of half width hw and half height hh around cx,cy, turned clockwise
+    by `turn` of a full turn (the game's oriented bounding boxes)."""
+    a = turn * 2 * math.pi
+    ux, uy = math.sin(a), -math.cos(a)        # the box's long axis
+    vx, vy = math.cos(a), math.sin(a)         # and its short one
+    hw, hh = hw - 0.02, hh - 0.02             # touching an edge is not standing on the tile
+    rx, ry = abs(vx) * hw + abs(ux) * hh, abs(vy) * hw + abs(uy) * hh
+    out = []
+    for tx in range(math.floor(cx - rx), math.ceil(cx + rx)):
+        for ty in range(math.floor(cy - ry), math.ceil(cy + ry)):
+            mx, my = tx + 0.5 - cx, ty + 0.5 - cy
+            if (abs(mx * vx + my * vy) < hw + 0.5 * (abs(vx) + abs(vy))
+                    and abs(mx * ux + my * uy) < hh + 0.5 * (abs(ux) + abs(uy))):
+                out.append((tx, ty))
+    return out
+
+
+def cells(ent):
+    """The tiles a rail-family plan entity stands on (layout.py's hook calls this)."""
+    item, x, y = ent["item"], ent["x"], ent["y"]
+    if item == "rail":
+        x1, y1, x2, y2, turn = PIECES[piece_of(ent)][0]
+        return _box_cells(x + (x1 + x2) / 2, y + (y1 + y2) / 2, (x2 - x1) / 2, (y2 - y1) / 2, turn)
+    if item in ROLLING:
+        hw, hl = ROLLING[item]
+        return _box_cells(x, y, hw, hl, 0.25 if ent.get("dir") in ("east", "west") else 0)
+    if item == "train-stop":
+        return [(round(x) - 1 + i, round(y) - 1 + j) for i in (0, 1) for j in (0, 1)]
+    return [(math.floor(x), math.floor(y))]
+
+
+def cost(ent):
+    """How many of its item an entity takes (a curve is three rails)."""
+    return COST[piece_of(ent)[0]] if ent["item"] == "rail" else 1
+
+
+class Track:
+    """A run of rail laid piece by piece from a rail end, the way the game's rail planner does.
+
+    A rail end is a position and one of 16 directions (north = 0, clockwise): where the next
+    piece joins and which way the track leaves. Ends of straight north-south track have odd x
+    and even y, of east-west track even x and odd y (PARITY): straight rails are 2x2 with odd
+    centres. `go` takes moves: S straight on, L and R a sixteenth of a turn; four in a row are a
+    quarter turn, which moves the end 13 tiles forward and 13 sideways.
+    """
+
+    def __init__(self, x, y, d):
+        self.x, self.y, self.d = x, y, number(d)
+        if (x % 2, y % 2) != PARITY[self.d]:
+            raise ValueError(f"a rail end heading {D16[self.d]} cannot be at {x},{y}: "
+                             f"x % 2, y % 2 must be {PARITY[self.d]}")
+        self.pieces = []      # (kind, direction, x, y, index of the end the track leaves by)
+        self.length = 0.0
+
+    def go(self, moves):
+        for m in moves:
+            kind, pdir, ox, oy, gx, gy = EXT[(self.d, m)]
+            px, py = self.x + ox, self.y + oy
+            self.x, self.y = self.x + gx, self.y + gy
+            self.d = (self.d + {"S": 0, "L": -1, "R": 1}[m]) % 16
+            ends = PIECES[(kind, pdir)][1]
+            leave = next(i for i, e in enumerate(ends) if (px + e[0], py + e[1], e[2]) == (self.x, self.y, self.d))
+            self.pieces.append((kind, pdir, px, py, leave))
+            self.length += 2.83 if kind == "S" and pdir % 4 else LENGTH[kind]
+        return self
+
+    def straight(self, pieces):
+        return self.go("S" * pieces)
+
+    def until(self, x=None, y=None):
+        """Straight on until the end reaches that x (or y)."""
+        for _ in range(5000):
+            if (x is not None and self.x == x) or (y is not None and self.y == y):
+                return self
+            self.go("S")
+        raise ValueError(f"the track never reaches x={x} y={y}")
+
+    def right(self):
+        return self.go("RRRR")
+
+    def left(self):
+        return self.go("LLLL")
+
+    def fork(self):
+        """A second track from the same end: lay different moves on each for a switch."""
+        return Track(self.x, self.y, self.d)
+
+    def signal(self, item="rail-signal", piece=-1, against=False, entry=False):
+        """A signal at the far end of a piece (default: the last), for trains running the way
+        the track was laid; `against`: for trains coming the other way; `entry`: at the piece's
+        near end instead."""
+        kind, pdir, px, py, leave = self.pieces[piece]
+        end = PIECES[(kind, pdir)][1][1 - leave if entry else leave]
+        sx, sy, sd = end[4 if against != entry else 3]
+        return {"item": item, "x": px + sx, "y": py + sy, "dir": D16[sd]}
+
+    def entities(self):
+        return [{"item": "rail", "entity": NAME[kind], "x": px, "y": py, "dir": D16[pdir]}
+                for kind, pdir, px, py, _ in self.pieces]
+
+
+def rail_ends(entities):
+    """Every end of the plan's rails as {(x, y, d): number of pieces ending there}."""
+    ends = {}
+    for e in entities:
+        if e["item"] == "rail":
+            for ex, ey, ed, _, _ in PIECES[piece_of(e)][1]:
+                key = (e["x"] + ex, e["y"] + ey, ed)
+                ends[key] = ends.get(key, 0) + 1
+    return ends
+
+
+def open_ends(entities):
+    """Rail ends that no other piece continues: a line has two, a loop none."""
+    ends = rail_ends(entities)
+    return sorted(k for k in ends if (k[0], k[1], (k[2] + 8) % 16) not in ends)
+
+
+def validate(entities):
+    """What the game cannot be asked before the rails lie: every signal sits on a signal spot
+    of a rail of the plan, every stop beside a straight rail on the right of its heading, all
+    rolling stock on straight track, and rails come before what depends on them. Returns
+    problems (strings)."""
+    problems, spots, straight, covered, seen = [], {}, {}, {}, set()
+    for i, e in enumerate(entities):
+        if e["item"] != "rail":
+            continue
+        kind, pdir = piece_of(e)
+        if (kind, pdir) not in PIECES:
+            problems.append(f"no rail piece {e.get('entity')} facing {e.get('dir')}")
+            continue
+        if (e["x"] % 2, e["y"] % 2) != _CENTRE[(kind, pdir)]:
+            problems.append(f"{NAME[kind]} facing {D16[pdir]} cannot be centred at {e['x']},{e['y']}")
+        for ex, ey, ed, out, inn in PIECES[(kind, pdir)][1]:
+            for sx, sy, sd in (out, inn):
+                spots.setdefault((e["x"] + sx, e["y"] + sy, sd), i)
+        if kind == "S" and pdir in (0, 4):
+            straight.setdefault((e["x"], e["y"], pdir), i)
+            for c in cells(e):
+                covered.setdefault(c, i)
+    for i, e in enumerate(entities):
+        item, x, y = e["item"], e["x"], e["y"]
+        where = f"{item} at {x},{y}"
+        if item in SIGNALS:
+            at = spots.get((x, y, number(e.get("dir", "north"))))
+            if at is None:
+                problems.append(f"{where} facing {e.get('dir')} is on no signal spot of the plan's rails")
+            elif at > i:
+                problems.append(f"{where} comes before its rail in the plan")
+        elif item == "train-stop":
+            h = e.get("dir", "north")
+            if h not in VEC:
+                problems.append(f"{where}: a stop faces north, east, south or west")
+                continue
+            rx, ry = VEC[RIGHT[h]]
+            at = straight.get((x - 2 * rx, y - 2 * ry, 0 if h in ("north", "south") else 4))
+            if at is None:
+                problems.append(f"{where} heading {h} has no straight rail at {x - 2 * rx},{y - 2 * ry} on its left")
+            elif at > i:
+                problems.append(f"{where} comes before its rail in the plan")
+            if not e.get("station"):
+                problems.append(f"{where} has no station name")
+        elif item in ROLLING:
+            if e.get("dir", "north") not in VEC:
+                problems.append(f"{where}: rolling stock is placed heading north, east, south or west")
+                continue
+            under = [covered.get(c) for c in cells(e)]
+            if None in under:
+                problems.append(f"{where} is not on straight track of the plan")
+            elif max(under) > i:
+                problems.append(f"{where} comes before its rails in the plan")
+            if (x, y) in seen:
+                problems.append(f"{where}: two carriages on one spot")
+            seen.add((x, y))
+    return problems
+
+
+# Parity of each piece's centre, from where a Track puts it.
+_CENTRE = {}
+for (_d, _m), (_k, _pd, _ox, _oy, _gx, _gy) in EXT.items():
+    _CENTRE[(_k, _pd)] = ((PARITY[_d][0] + _ox) % 2, (PARITY[_d][1] + _oy) % 2)
+
+
+# --- plans --------------------------------------------------------------------------------
+
+GLYPH = {"rail": "#", "rail-signal": "s", "rail-chain-signal": "k", "train-stop": "T", "locomotive": "L",
+         "cargo-wagon": "W", "fluid-wagon": "F", "inserter": "i", "fast-inserter": "i", "bulk-inserter": "i",
+         "long-handed-inserter": "l", "iron-chest": "c", "wooden-chest": "c", "steel-chest": "c",
+         "medium-electric-pole": "+", "small-electric-pole": "+", "big-electric-pole": "+", "pump": "p",
+         "transport-belt": {"north": "^", "south": "v", "east": ">", "west": "<"}}
+RAILS_STANDING = set(NAME.values())
+
+
+class RailPlan(Plan):
+    """A Plan that also takes rail-family entities (`lay`). Rails may lie over rails (switches,
+    crossings); everything else keeps its tiles to itself, as in Plan."""
+
+    def __init__(self, name, description="", **kw):
+        super().__init__(name, description, **kw)
+        self.laid = set()
+        if not HOOKED and RAIL_PLANS.exists():
+            for path in sorted(RAIL_PLANS.glob("*.json")):
+                if path.stem == name:
+                    continue
+                for e in json.loads(path.read_text(encoding="utf-8"))["entities"]:
+                    for c in (cells(e) if e["item"] in ITEMS else self._plain(e)):
+                        self.reserved[c] = (path.stem, e["item"])
+
+    def _plain(self, e):
+        w, h = self.size(e["item"], e.get("dir", "north"))
+        x, y = round(e["x"] - w / 2), round(e["y"] - h / 2)
+        return [(x + i, y + j) for i in range(w) for j in range(h)]
+
+    def lay(self, what, optional=False):
+        """Add rail-family entities: one dict, a list of them, or a Track. Laying the same piece
+        twice (two routes sharing a stretch) keeps one."""
+        if isinstance(what, Track):
+            what = what.entities()
+        if isinstance(what, dict):
+            what = [what]
+        ok = True
+        for ent in what:
+            key = (ent["item"], ent.get("entity"), ent["x"], ent["y"], ent.get("dir"))
+            if key in self.laid:
+                continue
+            rail, rolls = ent["item"] == "rail", ent["item"] in ROLLING
+            where = f"{ent.get('entity', ent['item'])} at {ent['x']},{ent['y']}"
+            problem = None
+            for c in cells(ent):
+                if c in self.tiles:
+                    other = self.entities[self.tiles[c]]
+                    # Rails cross rails, carriages stand on them, and a signal's tile is shared
+                    # with the curve beside it (the game checks the real boxes).
+                    if not ((rail or rolls or ent["item"] in SIGNALS) and other["item"] == "rail"
+                            or rail and other["item"] in SIGNALS):
+                        problem = f"{where} overlaps {other['item']} in the plan"
+                elif c in self.held:
+                    problem = f"{where} is on a tile kept for a belt"
+                elif not self.world.buildable(*c) and c not in self.ignore:
+                    standing = self.world.solid.get(c, "water")
+                    if not (rail and standing in RAILS_STANDING):
+                        problem = f"{where} is blocked by {standing}"
+                elif c in self.reserved:
+                    plan, other = self.reserved[c]
+                    if not (rail and other == "rail"):
+                        problem = f"{where} is on the {other} of plan {plan}"
+                if problem:
+                    break
+            if problem:
+                ok = False
+                if not optional:
+                    self.problems.append(problem)
+                continue
+            self.laid.add(key)
+            for c in cells(ent):
+                self.tiles.setdefault(c, len(self.entities))
+            self.entities.append(dict(ent))
+            self.order.append(self.phase)
+        return ok
+
+    def save(self, **meta):
+        """Check the rail geometry, then write the plan (into plans/rail/ until layout.py knows
+        rail footprints, see HOOKED)."""
+        self.problems += validate([self.entities[i] for i in sorted(range(len(self.entities)), key=lambda i: self.order[i])])
+        if self.problems:
+            raise SystemExit(f"{self.name}: cannot lay this out:\n  " + "\n  ".join(self.problems))
+        from .paths import write_atomic
+        RAIL_PLANS.mkdir(exist_ok=True)
+        ranked = sorted(range(len(self.entities)), key=lambda i: self.order[i])
+        lines = ",\n".join("  " + json.dumps(self.entities[i], ensure_ascii=False) for i in ranked)
+        extra = "".join(' %s: %s,\n' % (json.dumps(k), json.dumps(v, ensure_ascii=False)) for k, v in meta.items())
+        return write_atomic(RAIL_PLANS / f"{self.name}.json", '{\n "name": %s,\n "description": %s,\n%s "entities": [\n%s\n ]\n}\n' % (
+            json.dumps(self.name), json.dumps(self.description, ensure_ascii=False), extra, lines))
+
+    def draw(self, margin=2):
+        marks = {}
+        for i, e in enumerate(self.entities):
+            g = GLYPH.get(e["item"], "?")
+            g = g[e.get("dir", "north")] if isinstance(g, dict) else g
+            for c in (cells(e) if e["item"] in ITEMS else self._plain(e)):
+                if e["item"] != "rail" or c not in marks:
+                    marks[c] = g
+        xs, ys = [c[0] for c in marks], [c[1] for c in marks]
+        return self.world.draw(min(xs) - margin, min(ys) - margin, max(xs) + margin + 1, max(ys) + margin + 1, marks)
+
+    def bill(self):
+        out = {}
+        for e in self.entities:
+            out[e["item"]] = out.get(e["item"], 0) + (cost(e) if e["item"] == "rail" else 1)
+            for item, n in (e.get("put") or {}).items():
+                out[item] = out.get(item, 0) + n
+        return out
+
+
+# --- stations and trains ------------------------------------------------------------------
+
+CARRIAGE = {"L": "locomotive", "l": "locomotive", "C": "cargo-wagon", "F": "fluid-wagon"}
+
+
+class Line:
+    """Coordinates along and across one straight, level track: a = along the track (x for an
+    east-west track), c = across. `heading` is the way a train runs into the station."""
+
+    def __init__(self, heading, centre):
+        self.heading, self.centre = heading, centre
+        self.horizontal = heading in ("east", "west")
+        self.sign = sum(VEC[heading])                 # +1: a grows the way the train runs
+        self.right = sum(VEC[RIGHT[heading]])         # +1: the train's right is the growing side of c
+
+    def tile(self, a, row, side):
+        """Tile `row` rows off the track (1 = touching the rails) on `side` (+1 or -1), at a."""
+        c = self.centre + row if side > 0 else self.centre - 1 - row
+        return (a, c) if self.horizontal else (c, a)
+
+    def point(self, a, c):
+        return (a, c) if self.horizontal else (c, a)
+
+    def toward(self, side):
+        """The compass name of the direction from `side` toward the track."""
+        if self.horizontal:
+            return "north" if side > 0 else "south"
+        return "west" if side > 0 else "east"
+
+    def carriages(self, stop, consist):
+        """Centres (along the track) of a train's carriages when it stands at the stop."""
+        return [stop - self.sign * (STOP_TO_FRONT + PITCH * k) for k in range(len(consist))]
+
+    def gap(self, a):
+        """The tile just behind the carriage centred at a (between it and the next one)."""
+        return a - 4 if self.sign > 0 else a + 3
+
+
+def platform(p, line, stop, consist, station, mode="load", sides=(1, -1), inserter="inserter",
+             chest="iron-chest", pole="medium-electric-pole", flow=None, fuel=None):
+    """A station on a straight track that already lies: the train stop (centre `stop` along the
+    track, on the train's right) and, for every cargo wagon of `consist` (a string of L, l, C, F:
+    locomotive, locomotive facing back, cargo wagon, fluid wagon, front first), six inserters a
+    side working through six chests, with a belt along the outside:
+
+        row 4  belt            mode "load":   belt -> inserter -> chest -> inserter -> wagon
+        row 3  inserter        mode "unload": the other way round
+        row 2  chest
+        row 1  inserter, and a pole in the gap between carriages (medium: reaches all four rows)
+        rails  (two rows)
+        ...the same again on the other side: ten rows in all
+
+    `flow` is the compass direction the belts run (default: with the train when loading, against
+    it when unloading). `fuel` = {"coal": 40}: a chest and an inserter per locomotive on the side
+    away from the stop, the chest filled once by the builder. Returns {"belts": {side: (first
+    tile, last tile) in flow order}, "poles": [...], "carriages": [...]}.
+    """
+    centres = line.carriages(stop, consist)
+    p.lay({"item": "train-stop", "x": line.point(stop, line.centre + 2 * line.right)[0],
+           "y": line.point(stop, line.centre + 2 * line.right)[1], "dir": line.heading, "station": station})
+    flow = flow or (line.heading if mode == "load" else BACK[line.heading])
+    out = {"belts": {}, "poles": [], "carriages": centres}
+    inward = {side: line.toward(side) for side in sides}
+    for side in sides:
+        drop = inward[side] if mode == "load" else BACK[inward[side]]
+        tiles = []
+        for a, kind in zip(centres, consist):
+            if kind != "C":
+                continue
+            for t in range(a - 3, a + 3):
+                tiles.append(t)
+                p.add(inserter, *line.tile(t, 1, side), drop=drop)
+                p.add(chest, *line.tile(t, 2, side))
+                p.add(inserter, *line.tile(t, 3, side), drop=drop)
+        if tiles:
+            first, last = (min(tiles), max(tiles)) if sum(VEC[flow]) > 0 else (max(tiles), min(tiles))
+            p.belt([line.tile(first, 4, side), line.tile(last, 4, side)])
+            out["belts"][side] = (line.tile(first, 4, side), line.tile(last, 4, side))
+    for k, a in enumerate(centres):
+        g = line.gap(a)
+        for side in set(sides) | ({-line.right} if fuel else set()):
+            if p.add(pole, *line.tile(g, 1, side), optional=True):
+                out["poles"].append(line.tile(g, 1, side))
+        if fuel and consist[k] in "Ll":
+            side = -line.right
+            t = g + line.sign
+            p.add(inserter, *line.tile(t, 1, side), drop=line.toward(side))
+            p.add(chest, *line.tile(t, 2, side), put=dict(fuel))
+    return out
+
+
+def train(p, line, stop, consist, home, schedule, fuel=None):
+    """The rolling stock of one train standing at the stop, front first, coupled as it is placed.
+    The last carriage carries the schedule: when it is placed the train is complete, gets its
+    schedule and leaves. `home` (a station of the schedule) lets a later survey find the train
+    wherever it is."""
+    centres = line.carriages(stop, consist)
+    for k, (a, kind) in enumerate(zip(centres, consist)):
+        x, y = line.point(a, line.centre)
+        ent = {"item": CARRIAGE[kind], "x": x, "y": y, "dir": BACK[line.heading] if kind == "l" else line.heading,
+               "home": home}
+        if kind in "Ll" and fuel:
+            ent["put"] = dict(fuel)
+        if k == len(consist) - 1:
+            ent["schedule"] = schedule
+        p.lay(ent)
+
+
+def record(station, *conditions):
+    """One stop of a schedule. Conditions are the game's WaitCondition tables, or the short
+    forms "full", "empty", ("time", seconds), ("inactivity", seconds); the train leaves when
+    any one holds."""
+    waits = []
+    for c in conditions:
+        if isinstance(c, str):
+            c = {"type": c}
+        elif isinstance(c, tuple):
+            c = {"type": c[0], "ticks": int(c[1] * 60)}
+        waits.append({"compare_type": "or", **c})
+    return {"station": station, "wait_conditions": waits}
+
+
+# --- generators ---------------------------------------------------------------------------
+
+def shuttle(p, a1, a2, c, axis="h", wagons=4, load_end="high", stations=None, inserter="inserter",
+            chest="iron-chest", fuel=None, sides=(1, -1)):
+    """(a) The shuttle line: one straight single track from a1 to a2 (even numbers; c, the
+    track's centre across, is odd), a station at each end and one double-headed train
+    (locomotive, `wagons` cargo wagons, locomotive facing back) that never turns round, so the
+    line needs no signal, no curve and no second track. axis "h": a = x, the track runs
+    east-west; "v": a = y. The train loads at the `load_end` ("high": the a2 end) until full and
+    unloads at the other until empty; it is placed at the unloading station, where the fuel
+    chests are. Returns the two platforms' ends (see platform)."""
+    fuel = fuel or {"coal": 40}
+    high, low = ("east", "west") if axis == "h" else ("south", "north")
+    track = Track(*((a1, c) if axis == "h" else (c, a1)), high)
+    track.until(**{"x" if axis == "h" else "y": a2})
+    p.lay(track)
+    consist = "L" + "C" * wagons + "l"
+    ends = {"high": (Line(high, c), a2 - 1), "low": (Line(low, c), a1 + 1)}
+    load, unload = ends[load_end], ends["low" if load_end == "high" else "high"]
+    names = stations or (f"{p.name} load", f"{p.name} unload")
+    p.phase += 1
+    out = {"load": platform(p, *load, consist, names[0], "load", sides, inserter, chest),
+           "unload": platform(p, *unload, consist, names[1], "unload", sides, inserter, chest, fuel=fuel),
+           "track": track, "consist": consist, "stations": names}
+    p.phase += 1
+    train(p, *unload, consist, names[1], [record(names[0], "full"), record(names[1], "empty")], fuel)
+    return out
+
+
+def main_line(p, a1, a2, c, axis="h", block=48):
+    """(b) A stretch of the two-track main line, right-hand running: track centres c - 2 and
+    c + 2 (c odd: the grid line; a1, a2 even), a rail signal every `block` tiles on each track.
+    With right-hand running the signals stand on the outer side of each track (rows c - 4 and
+    c + 3), never between the tracks. Returns (the track toward a2, the track toward a1)."""
+    if axis == "h":
+        there = Track(a1, c + 2, "east").until(x=a2)      # eastbound runs on the south track
+        back = Track(a2, c - 2, "west").until(x=a1)
+    else:
+        there = Track(c - 2, a1, "south").until(y=a2)     # southbound runs on the west track
+        back = Track(c + 2, a2, "north").until(y=a1)
+    p.lay(there)
+    p.lay(back)
+    for t in (there, back):
+        for i in range(block // 2 - 1, len(t.pieces) - 1, block // 2):
+            p.lay(t.signal(piece=i))
+    return there, back
+
+
+ARRIVING = {"w": "east", "e": "west", "n": "south", "s": "north"}   # heading of the traffic an arm brings
+LEAVING = {v: k for k, v in {"e": "east", "w": "west", "s": "south", "n": "north"}.items()}
+JUNCTION = 17      # a junction's tracks reach this far from its centre along every arm
+
+
+def junction(p, cx, cy, arms="nesw", extent=JUNCTION):
+    """A level junction of two-track lines at the grid node cx,cy (both odd): "nesw" is a
+    crossing, three letters a T. Every arriving track gets a right turn (leaves the straight
+    15 tiles before the centre), a left turn (11 before) and the way straight on, as far as
+    those arms exist. Signals: a chain signal on each arriving track before its first switch,
+    a rail signal on each leaving track after its last merge, nothing inside: the junction is
+    one block, a train enters only when its exit is free. The turns cut the corners of the four
+    cells: keep 15 tiles from both grid lines free there. Returns {arm: {"in": (x, y), "out":
+    (x, y)}}: the rail ends where the lines join (in: where the arriving track starts)."""
+    lead = (extent - 15) // 2
+    if extent % 2 == 0 or lead < 1:
+        raise ValueError("a junction's extent is odd and at least 17")
+    routes, chains, ends = [], [], {}
+    for arm in arms:
+        h = ARRIVING[arm]
+        (fx, fy), (rx, ry) = VEC[h], VEC[RIGHT[h]]
+        t = Track(cx - extent * fx + 2 * rx, cy - extent * fy + 2 * ry, h)
+        ends.setdefault(arm, {})["in"] = (t.x, t.y)
+        t.straight(lead)
+        targets = [LEAVING[RIGHT[h]] in arms, LEAVING[BACK[RIGHT[h]]] in arms, LEAVING[h] in arms]
+        if any(targets):
+            chains.append(t.signal("rail-chain-signal"))
+        if targets[0]:
+            routes.append((LEAVING[RIGHT[h]], t.fork().right().straight(lead)))
+        if targets[1] or targets[2]:
+            t.straight(2)
+        if targets[1]:
+            routes.append((LEAVING[BACK[RIGHT[h]]], t.fork().left().straight(lead + 2)))
+        if targets[2]:
+            t.until(x=cx + extent * fx + 2 * rx, y=cy + extent * fy + 2 * ry)
+            routes.append((LEAVING[h], t))
+        else:
+            routes.append((None, t))
+    for _, t in routes:
+        p.lay(t)
+    p.phase += 1
+    p.lay(chains)
+    for out, t in routes:
+        if out:
+            p.lay(t.signal())
+            ends.setdefault(out, {})["out"] = (t.x, t.y)
+    p.phase -= 1
+    return ends
+
+
+FIRST_TRACK = 32   # a cell's first station track lies this far north of its south grid line (centre to centre)
+
+
+def station_block(p, west, east, c, station, consist="LCCCC", mode="unload", inserter="inserter",
+                  chest="iron-chest", limit=1, sides=(1, -1)):
+    """(b) The standard station of a grid cell: a through track that leaves the northbound
+    track of the cell's west corridor (centre x = west) by a right turn, runs east along row c
+    (the track's centre, odd), holds one platform and joins the southbound track of the east
+    corridor (centre x = east) by another right turn. Right turns only: no track is crossed.
+    The switch on the west line is at y = c + 13 and the merge on the east line at y = c + 13,
+    so c must be at least FIRST_TRACK north of the cell's south grid line to stay clear of the
+    junction there. Lays its own stubs of the two main tracks (the main line plan lays the same
+    rails; the builder skips what stands). Signals: chain before the switch, rail after it on
+    both branches, chain at the platform's end, rail on the main track before and after the
+    merge. `limit` is the stop's train limit. Returns the platform (see platform) with
+    "in"/"out": where the stubs join the main tracks."""
+    main_w = Track(west, c + 15, "north")            # one piece, then the switch at y = c + 13
+    main_w.straight(1)
+    side = main_w.fork().right()                     # now heading east on row c, at x = west + 13
+    main_w.straight(7)                               # 14 tiles on: clear of the curve
+    side.straight(1)
+    side.until(x=east - 13)
+    leave = side.fork().right().straight(1)          # heading south on the east line, at y = c + 13
+    main_e = Track(east, c - 1, "south").until(y=leave.y)
+    p.lay([main_w, side, leave, main_e])
+    line = Line("east", c)
+    stop = east - 16
+    if line.carriages(stop, consist)[-1] - 3 < west + 15:
+        raise ValueError("the cell is too narrow for this train")
+    p.phase += 1
+    p.lay(main_w.signal("rail-chain-signal", piece=0))
+    p.lay(main_w.signal())
+    p.lay(side.signal(piece=4))                      # after the curve, before the platform
+    p.lay(side.signal("rail-chain-signal"))
+    p.lay(main_e.signal(piece=0))
+    p.lay(leave.signal())
+    out = platform(p, line, stop, consist, station, mode, sides, inserter, chest)
+    for e in p.entities:
+        if e["item"] == "train-stop" and e.get("station") == station and limit:
+            e["limit"] = limit
+    p.phase -= 1
+    out.update({"in": (west, c + 15), "out": (leave.x, leave.y), "main_w": (main_w.x, main_w.y), "main_e": (east, c - 1)})
+    return out
+
+
+def free_site(p, width, height, far=160, step=16):
+    """Top-left corner (even x, even y) of charted ground with nothing on it, no water, no ore
+    and no plan, at least `far` tiles from every building, nearest first. For test plans."""
+    w = p.world
+    charted = {(cx, cy) for cx, cy in w.db.execute("select cx, cy from charted")}
+    busy, ours = set(), set()
+    for src in (w.solid, w.water, w.ore, p.reserved):
+        for x, y in src:
+            busy.add((x // step, y // step))
+    for x, y in w.db.execute("select x, y from entity where force = 'player'"):
+        ours.add((int(x) // 32, int(y) // 32))
+    best = None
+    for cx, cy in charted:
+        x, y = cx * 32, cy * 32
+        gx, gy = range(x // step, (x + width - 1) // step + 1), range(y // step, (y + height - 1) // step + 1)
+        if any((i, j) in busy for i in gx for j in gy):
+            continue
+        if any((i, j) not in charted for i in range(cx, (x + width - 1) // 32 + 1) for j in range(cy, (y + height - 1) // 32 + 1)):
+            continue
+        near = min((math.hypot(cx - ox, cy - oy) * 32 for ox, oy in ours), default=1e9)
+        if near >= far and (best is None or near < best[0]):
+            best = (near, x, y)
+    if not best:
+        raise SystemExit(f"no free charted ground of {width}x{height} at least {far} tiles from the base")
+    return best[1], best[2]
+
+
+def test_plans(quiet=False, at=None):
+    """The example plans, each on its own empty ground: a shuttle with a 1-2-1 train, a stretch
+    of main line with a T junction, and a station block between two main-line stubs with a
+    single-headed 1-4 train going round."""
+    made = []
+
+    def done(p, note):
+        path = p.save()
+        made.append(path)
+        bill = ", ".join(f"{n} {item}" for item, n in sorted(p.bill().items()))
+        print(f"{p.name}: {len(p.entities)} entities at {note} -> {path.relative_to(ROOT)}\n  {bill}")
+        if not quiet:
+            print(p.draw())
+
+    p = RailPlan("rail-test-shuttle", "線路の試験: まっすぐの単線 96 タイル、両端に駅、1-2-1 の往復列車")
+    x, y = at[0] if at else free_site(p, 112, 16)
+    shuttle(p, x + 8, x + 104, y + 7, wagons=2, stations=("試験 積み", "試験 降ろし"))
+    done(p, f"x {x}..{x + 112}, y {y}..{y + 16}")
+
+    p = RailPlan("rail-test-junction", "線路の試験: 複線(右側通行)の幹線 64 タイルと T 字の分岐、信号つき")
+    x, y = at[1] if at else free_site(p, 112, 48)
+    cx, cy = x + 91, y + 25
+    ends = junction(p, cx, cy, "wns")
+    main_line(p, cx - JUNCTION - 64, cx - JUNCTION, cy, block=32)
+    done(p, f"x {x}..{x + 112}, y {y}..{y + 48}; node {cx},{cy}; arms end at {ends}")
+
+    p = RailPlan("rail-test-block", "線路の試験: 格子のセルの駅(西の線から右折で入り、東の線へ右折で出る)と 1-4 の列車")
+    x, y = at[2] if at else free_site(p, 144, 56)
+    west, east, c = x + 9, x + 9 + 124, y + 11
+    names = ("試験 セル駅", "試験 折り返し")
+    station_block(p, west, east, c, names[0], inserter="inserter")
+    # A loop to make the block a railway of its own: the two main stubs joined round the south.
+    loop = Track(east, c + 15, "south").straight(4).right().until(x=west + 13).right().until(y=c + 15)
+    p.lay(loop)
+    p.phase += 1
+    p.lay({"item": "train-stop", "x": west + 13 + 41, "y": c + 36 - 2, "dir": "west", "station": names[1]})
+    p.phase += 1
+    train(p, Line("east", c), east - 16, "LCCCC", names[0],
+          [record(names[0], ("time", 10)), record(names[1], ("time", 5))], {"coal": 40})
+    done(p, f"x {x}..{x + 144}, y {y}..{y + 56}; station row {c}")
+    return made
+
+
+# --- the game -----------------------------------------------------------------------------
+
+def game(fn, payload):
+    """Call a function of lua/modules/rail.lua with one JSON argument and decode its reply."""
+    out = crew.call(fn, payload, module="rail")
+    try:
+        return json.loads(out)
+    except json.JSONDecodeError:
+        hint = " (is the module loaded? bin/rail load)" if "nil" in out or "rail" in out else ""
+        raise RuntimeError(f"rail.{fn}: unexpected reply from the game{hint}: {out[:300]}")
+
+
+def job(op, **fields):
+    """A rail job as a crew command: a wait that lua/modules/rail.lua ends when the job is done.
+    Without that module in the game the worker waits ten seconds and goes on."""
+    return {"type": "wait", "ticks": 600, "rail": {"op": op, **fields}}
+
+
+def install(build):
+    """Teach agent.build the rail family: survey and verify ask lua/modules/rail.lua about
+    those entities (the rest goes the usual way), orders turns their place/put commands into
+    rail jobs, and a curve is counted as the three rails it costs. Safe to call twice."""
+    if getattr(build, "_rail_installed", False):
+        return
+    base_survey, base_orders, base_verify, base_add = build.survey, build.orders, build.verify, build.Kit.add
+
+    def parts(entities):
+        mine = [i for i, e in enumerate(entities) if e["item"] in ITEMS]
+        taken = set(mine)
+        return mine, [i for i in range(len(entities)) if i not in taken]
+
+    def survey(plan, extra=()):
+        ents = plan["entities"]
+        mine, rest = parts(ents)
+        if not mine:
+            return base_survey(plan, extra)
+        more = {ents[i]["item"] for i in mine} | {item for i in mine for item in ents[i].get("put") or {}}
+        info = base_survey({**plan, "entities": [ents[i] for i in rest]}, extra=list(extra) + sorted(more))
+        got = game("survey", {"entities": [ents[i] for i in mine]})
+        if got.get("error"):
+            raise SystemExit(f"cannot build: {got['error']}")
+        merged = [None] * len(ents)
+        for i, r in zip(rest, info["entities"] if isinstance(info["entities"], list) else []):
+            merged[i] = r
+        for i, r in zip(mine, got["entities"]):
+            merged[i] = r
+        info["entities"] = merged
+        info["obstacles"] = ((info["obstacles"] if isinstance(info["obstacles"], list) else [])
+                             + (got["obstacles"] if isinstance(got["obstacles"], list) else []))
+        return info
+
+    def orders(plan, info, kit, todo, spots):
+        cmds = base_orders(plan, info, kit, todo, spots)
+        if not any(plan["entities"][i]["item"] in ITEMS for i in todo):
+            return cmds
+        out, k, ent, after = [], 0, None, None
+        for cmd in cmds:
+            if cmd["type"] in ("place", "rotate"):     # one per entity of todo, in order
+                if after:
+                    out.append(after)
+                ent, after, k = plan["entities"][todo[k]], None, k + 1
+                if ent["item"] not in ITEMS:
+                    ent = None
+                elif cmd["type"] == "rotate":          # it stands: set its name or its schedule right
+                    if ent.get("station"):
+                        out.append(job("name", x=ent["x"], y=ent["y"], station=ent["station"]))
+                    if ent.get("schedule"):
+                        out.append(job("schedule", x=ent["x"], y=ent["y"], home=ent.get("home"), records=ent["schedule"]))
+                    continue
+                else:
+                    out.append(job("place", **{f: ent[f] for f in ("item", "entity", "x", "y", "dir", "station", "limit") if f in ent}))
+                    if ent.get("schedule"):            # after the fuel is in
+                        after = job("schedule", x=ent["x"], y=ent["y"], home=ent.get("home"), records=ent["schedule"])
+                    continue
+            elif cmd["type"] == "put" and ent is not None and (cmd["x"], cmd["y"]) == (ent["x"], ent["y"]):
+                # crew's put looks for "the entity at x,y" and would find the rail under the carriage
+                out.append(job("put", x=cmd["x"], y=cmd["y"], item=cmd["item"], count=cmd["count"]))
+                continue
+            elif after:
+                out.append(after)
+                after = None
+            out.append(cmd)
+        if after:
+            out.append(after)
+        return out
+
+    def verify(plan):
+        ents = plan["entities"]
+        mine, rest = parts(ents)
+        if not mine:
+            return base_verify(plan)
+        merged = [None] * len(ents)
+        if rest:
+            for i, r in zip(rest, base_verify({**plan, "entities": [ents[i] for i in rest]})):
+                merged[i] = r
+        for i, r in zip(mine, game("verify", [ents[i] for i in mine])):
+            merged[i] = r
+        return merged
+
+    def add(self, ent):
+        more = cost(ent) - 1 if ent["item"] == "rail" and not ent.get("_adjust") else 0
+        if more:
+            ent = {**ent, "put": {**(ent.get("put") or {}), "rail": more}}
+        return base_add(self, ent)
+
+    build.survey, build.orders, build.verify, build.Kit.add = survey, orders, verify, add
+    build._rail_installed = True
+
+
+def load_plan(name):
+    """A plan by path or by name (looked for in plans/ and plans/rail/)."""
+    from pathlib import Path
+    for path in (Path(name), PLANS / f"{name}.json", PLANS / "rail" / f"{name}.json"):
+        if path.is_file():
+            return path
+    raise SystemExit(f"no such plan: {name}")
+
+
+# --- numbers ------------------------------------------------------------------------------
+
+# Measured in a sandbox game (2.1.25, no research bonuses, as in the live game today): items a
+# second one inserter moves between a chest and a cargo wagon, and train runs with coal.
+INSERTER_RATE = {"inserter": 0.83, "long-handed-inserter": 1.15, "fast-inserter": 2.31, "bulk-inserter": 4.62}
+WAGON_SLOTS = 40
+
+
+def trip_seconds(tiles, wagons=4, locos=2):
+    """Seconds from leaving one stop to standing at the next, `tiles` apart, from the runs
+    measured in the sandbox (see RUNS): interpolated, and beyond the longest run at top speed."""
+    runs = RUNS.get((locos, wagons)) or RUNS[min(RUNS, key=lambda k: abs(k[1] - wagons) + abs(k[0] - locos))]
+    runs = sorted(runs)
+    if tiles <= runs[0][0]:
+        return runs[0][1] * math.sqrt(tiles / runs[0][0])
+    for (d1, t1), (d2, t2) in zip(runs, runs[1:]):
+        if tiles <= d2:
+            return t1 + (t2 - t1) * (tiles - d1) / (d2 - d1)
+    (d1, t1), (d2, t2) = runs[-2], runs[-1]
+    return t2 + (tiles - d2) * (t2 - t1) / (d2 - d1)
+
+
+def numbers(distance=266, wagons=4, stack=100, sides=2):
+    """Print what one shuttle carries."""
+    load = wagons * WAGON_SLOTS * stack
+    print(f"train 1-{wagons}-1: {wagons} wagons x {WAGON_SLOTS} stacks x {stack} = {load} items; "
+          f"platform {PITCH * (wagons + 2) + 2} tiles; station {'10' if sides == 2 else '6'} rows")
+    run = trip_seconds(distance, wagons)
+    print(f"run of {distance} tiles: {run:.0f} s each way")
+    print(f"{'inserter':22} {'per wagon/s':>11} {'load s':>7} {'round trip s':>12} {'trips/h':>8} {'items/min':>10}")
+    for name, rate in INSERTER_RATE.items():
+        per_wagon = rate * 6 * sides
+        stand = WAGON_SLOTS * stack / per_wagon
+        cycle = 2 * stand + 2 * run
+        print(f"{name:22} {per_wagon:11.1f} {stand:7.0f} {cycle:12.0f} {3600 / cycle:8.1f} {load * 60 / cycle:10.0f}")
+    print("belts: the station's two belts (one a side) carry 2 x 900/min yellow; above that the belts, not the train, limit")
+
+
+RUNS = {}
+
+
+def main():
+    from . import build
+    args = sys.argv[1:]
+    flags = {a for a in args if a.startswith("-") and not a[1:].isdigit()}
+    args = [a for a in args if a not in flags]
+    cmd = args[0] if args else ""
+    if cmd == "numbers":
+        numbers(*(int(a) for a in args[1:3]))
+    elif cmd == "plans":
+        test_plans(quiet="-q" in flags)
+    elif cmd == "load":
+        crew.load("rail")
+        print("loaded")
+    elif cmd in ("check", "run", "verify", "trains") and len(args) > 1:
+        install(build)
+        path = load_plan(args[1])
+        plan = build.load_plan(path)
+        workers = int(args[2]) if len(args) > 2 else 1
+        if cmd == "check":
+            problems = validate(plan["entities"])
+            if problems:
+                raise SystemExit("geometry:\n  " + "\n  ".join(problems))
+            ends = open_ends(plan["entities"])
+            print(f"geometry ok: {sum(1 for e in plan['entities'] if e['item'] == 'rail')} rail pieces, "
+                  f"{len(ends)} open ends" + (": " + ", ".join(f"{x},{y} {D16[d]}" for x, y, d in ends[:8]) if ends else ""))
+            plan, info, jobs, left = build.prepare(path, workers, "--partial" in flags)
+            later = sum(1 for r in info["entities"] if r.get("later"))
+            build.describe(plan, jobs, left)
+            if later:
+                print(f"  {later} entities (signals, stops, rolling stock) can only be checked by the game once their rails lie")
+            if "-v" in flags:
+                for _, _, cmds in jobs:
+                    print(json.dumps(cmds, ensure_ascii=False))
+        elif cmd == "run":
+            sys.exit(0 if build.run(path, workers, "--partial" in flags, follow="--detach" not in flags) else 1)
+        elif cmd == "verify":
+            result = build.verify(plan)
+            for ent, r in zip(plan["entities"], result):
+                if "-v" in flags or not r["ok"] or r.get("rail") is False:
+                    print(f"{ent.get('entity', ent['item']):24} {ent['x']:7} {ent['y']:7}  " + json.dumps(r, ensure_ascii=False))
+            print(f"{sum(1 for r in result if r['ok'])} of {len(result)} entities stand")
+        else:
+            stations = sorted({e["station"] for e in plan["entities"] if e.get("station")})
+            for t in game("trains", {"stations": stations}):
+                print(json.dumps(t, ensure_ascii=False))
+    else:
+        sys.exit(__doc__)

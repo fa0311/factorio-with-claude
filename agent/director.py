@@ -5,8 +5,9 @@ Runs as a long-lived process (a tmux window started by bin/up). Every second it:
   - respawns any rostered worker that is missing and hands it its standing job;
   - re-issues a job that stopped on an error;
   - sends home any worker that is off the roster and idle, after it stores its items;
-  - builds the plans named in config/build-queue.json, round after round, as fast as the
-    depots can pay for them (see build.py);
+  - builds the plans named in config/build-queue.json, several at a time, as fast as the
+    depots can pay for them (see build.py), and writes that queue itself from the scheduler
+    (see autopilot.py, docs/autopilot.md; hand edits go in config/queue-pins.json);
   - keeps the research queue full (see techplan.py);
   - keeps the ammo haulers' loops in step with the turrets (see quartermaster.py);
   - keeps the local database of the game fresh (see world.py);
@@ -27,11 +28,15 @@ import sys
 import time
 
 from . import crew
-from .paths import ROOT, RUNTIME
+from .paths import ROOT, RUNTIME, write_atomic
 
 ROSTER = ROOT / "config" / "roster.json"
 QUEUE = ROOT / "config" / "build-queue.json"  # plan names, built in this order
-BUILDERS = 6
+BUILDERS = 8      # most builders on one plan in one round
+TEAMS = 4         # plans built at the same time
+CREW = 24         # builders out at once at most (build.NAMES holds as many names)
+HOLD = 90         # seconds a team's depot takes stay reserved (until it has fetched them)
+PINS = ROOT / "config" / "queue-pins.json"   # "builder": "robots" hands plans to agent/robots.py
 LOG = RUNTIME / "logs" / "director.log"
 RESPAWN_DELAY = 20  # seconds a worker stays gone before being replaced
 SAFE_DISTANCE = 45  # do not respawn into a fight
@@ -268,16 +273,59 @@ def failure(plan, error, state, now, round_=None):
         del fails[plan]
         state.setdefault("skip", {})[plan] = now + SKIP
         log(f"build {plan}: failed twice the same way ({sig}); skipped for {SKIP // 60} minutes")
-        return False
-    fails[plan] = {"sig": sig, "time": now, "round": round_}
-    return True
+    else:
+        fails[plan] = {"sig": sig, "time": now, "round": round_}
+    try:  # self-healing: littering inserters are taken away, a blocked plan is regenerated
+        from . import autopilot
+        autopilot.on_failure(plan, sig, bool(again), state, log)
+    except Exception as error:
+        log(f"error in heal: {error!r}"[:300])
+    return not again
+
+
+def pipeline():
+    """Who builds: "walk" (teams of workers, agent/build.py) or "robots" (agent/robots.py lays
+    ghosts where a roboport network covers the plan and walks the rest). One switch:
+    "builder" in config/queue-pins.json."""
+    try:
+        stamp = PINS.stat().st_mtime_ns
+        if cache.get("pipeline_at") != stamp:
+            cache["pipeline_at"] = stamp
+            cache["pipeline"] = json.loads(PINS.read_text(encoding="utf-8")).get("builder", "walk")
+    except (OSError, ValueError, AttributeError):
+        cache["pipeline"] = cache.get("pipeline", "walk")
+    return cache.get("pipeline", "walk")
+
+
+def team_prepare(path, workers, taken=None):
+    """(plan, info, jobs, left) for one team, from the pipeline in charge. `taken`: what the
+    teams sent a moment ago take from the depots {(chest, item): n}; this team plans without it."""
+    from . import build
+    if pipeline() == "robots":
+        from . import robots
+        return robots.prepare(path, workers=workers, partial=True)
+    if taken:
+        return build.prepare(path, workers=workers, partial=True, taken=taken)
+    return build.prepare(path, workers=workers, partial=True)
+
+
+def team_start(plan, jobs):
+    from . import build
+    if pipeline() == "robots" and isinstance(plan, dict) and ("_ghost" in plan or "_pending" in plan):
+        from . import robots
+        return robots.start(plan, jobs)
+    return build.start(jobs)
 
 
 def foreman(status, state):
-    """Work through config/build-queue.json in order: send a team to build as much of the
-    first unfinished plan as the depots can pay for. While builders are out for one plan, only
-    plans ahead of it in the queue get a round. A plan that fails twice the same way sits out
+    """Work through config/build-queue.json in order, several plans at a time: up to TEAMS
+    plans each get a team (at most BUILDERS on one plan, CREW in all), one new team every 20 s
+    so the depot stands do not jam. A team's takes stay reserved for HOLD seconds: the next
+    plan is planned on what is left, so a plan further down never takes what a plan before it
+    was promised. A plan that cannot pay for a worthwhile round holds the plans behind it back
+    for STARVED seconds (running teams go on). A plan that fails twice the same way sits out
     for ten minutes; the plans behind it go on."""
+    from collections import Counter
     from . import build
     now = time.time()
     out = state.setdefault("out", {})  # builder -> {plan, round, failed: its work has ended}
@@ -296,16 +344,20 @@ def foreman(status, state):
         return  # builders somebody else sent (bin/build, or before a restart): wait for them
     if now < state.get("next", 0) or not QUEUE.exists():
         return
-    free = sum(1 for n in build.NAMES if n not in status)
-    if not free:
+    room = min(sum(1 for n in build.NAMES if n not in status), CREW - len(busy))
+    active = {out[n]["plan"] for n in busy if not out[n]["failed"]}
+    if room <= 0 or len(active) >= TEAMS:
         return
     queue = json.loads(QUEUE.read_text(encoding="utf-8"))
-    active = {out[n]["plan"] for n in busy}
-    ahead = min([queue.index(p) for p in active if p in queue] + ([0] if active - set(queue) else []), default=len(queue))
     state["next"] = now + 20
+    held = state.setdefault("held", [])   # [(until, takes)] of the teams sent a moment ago
+    held[:] = [h for h in held if h[0] > now]
+    taken = Counter()
+    for _, takes in held:
+        taken.update(takes)
     stands, skip, starved = state.setdefault("stands", {}), state.setdefault("skip", {}), state.setdefault("starved", {})
-    for name in queue[:ahead]:
-        if skip.get(name, 0) > now:
+    for name in queue:
+        if name in active or skip.get(name, 0) > now:
             continue
         path = ROOT / "plans" / f"{name}.json"
         try:
@@ -313,13 +365,17 @@ def foreman(status, state):
             seen = stands.get(name)
             if seen and seen[0] == stamp and now - seen[1] < STANDS:
                 continue
-            plan, info, jobs, left = build.prepare(path, workers=min(BUILDERS, free), partial=True)
+            plan, info, jobs, left = team_prepare(path, min(BUILDERS, room), taken)
         except (SystemExit, OSError, ValueError, KeyError, RuntimeError) as problem:
             if failure(name, problem, state, now):
                 log(f"build {name}: {' '.join(str(problem).split())[:300]}")
             continue  # the plans behind it are not held up
         placing = sum(len(part) for part, _, _ in jobs)
         if not placing and not left:
+            if name in state.setdefault("unfinished", set()):
+                state["unfinished"].discard(name)
+                state["sched_next"] = 0   # a plan is finished: the scheduler looks at the order again
+                state.setdefault("sched_why", f"{name} stands")
             stands[name] = (stamp, now)
             starved.pop(name, None)
             continue  # this plan stands; look at the next one
@@ -333,16 +389,23 @@ def foreman(status, state):
                 log(f"build {name}: waiting for materials for {STARVED // 60} minutes; the plans behind it go on")
             continue
         starved.pop(name, None)
+        state.setdefault("unfinished", set()).add(name)
         try:
-            names = build.start(jobs)
+            names = team_start(plan, jobs)
         except SystemExit as problem:
             log(f"build {name}: {' '.join(str(problem).split())[:300]}")
             return
         state["round"] = state.get("round", 0) + 1
         for n in names:
             out[n] = {"plan": name, "round": state["round"], "failed": False}
-        log(f"build {name}: {len(jobs)} builders placing {placing}, {left} left for later")
-        return
+        takes = Counter()
+        for _, kit, _ in jobs:
+            takes.update(getattr(kit, "takes", None) or {})
+        if takes:
+            held.append((now + HOLD, takes))
+        log(f"build {name}: {len(jobs)} builders placing {placing}, {left} left for later"
+            + (f" ({len(active) + 1} plans at once)" if active else ""))
+        return  # one new team a pass: the next plan is looked at in 20 s
 
 
 def camera(status, state, threats=()):
@@ -364,6 +427,9 @@ def database(state):
     world.sync_live(db)
     current = db.execute("select value from meta where key = 'research'").fetchone()
     if current and current[0] != state.get("db_research"):
+        if "db_research" in state:
+            state["sched_next"] = 0   # research moved on: the scheduler looks at the order again
+            state.setdefault("sched_why", f"research is now {current[0]}")
         state["db_research"] = current[0]
         world.sync_static(db)
     if now >= state.get("db_map", 0):
@@ -379,7 +445,7 @@ def research(state):
     if now < state.get("research", 0):
         return
     state["research"] = now + 60
-    added, _ = techplan.fill_queue(techplan.fetch_tree())
+    added, state["research_queue"] = techplan.fill_queue(techplan.fetch_tree())
     if added:
         log("research queued: " + ", ".join(added))
 
@@ -401,7 +467,9 @@ def power(state):
         queue = json.loads(QUEUE.read_text(encoding="utf-8")) if QUEUE.exists() else []
         if w["queue"] not in queue:
             queue.insert(0 if w["urgent"] else min(1, len(queue)), w["queue"])
-            QUEUE.write_text(json.dumps(queue) + "\n", encoding="utf-8")
+            write_atomic(QUEUE, json.dumps(queue, ensure_ascii=False) + "\n")
+            if w["urgent"]:
+                forced(w["queue"], w["why"])
             log(f"power: queued {w['queue']}" + (" first" if w["urgent"] else "") + f" ({w['why']})")
 
 
@@ -418,14 +486,26 @@ def defence(state):
     queue = json.loads(QUEUE.read_text(encoding="utf-8")) if QUEUE.exists() else []
     dropped = [n for n in step["drop"] if n in queue]
     queue = [n for n in queue if n not in dropped]
+    changed = bool(dropped)
     if step["plan"] and step["plan"] not in queue:
-        queue.insert(0, step["plan"])
-        log(f"defence: queued {step['plan']} first ({step['why']})")
-    if dropped or step["plan"]:
-        QUEUE.write_text(json.dumps(queue, ensure_ascii=False) + "\n", encoding="utf-8")
+        # Not ahead of the plan it hangs off (its ammo line): right behind it.
+        from . import defense
+        after = defense.meta_of(step["plan"]).get("after", [])
+        at = max([queue.index(a) + 1 for a in after if a in queue], default=0)
+        queue.insert(at, step["plan"])
+        changed = True
+        if at == 0:
+            forced(step["plan"], step["why"])
+        log(f"defence: queued {step['plan']} {'first' if at == 0 else 'behind ' + queue[at - 1]} ({step['why']})")
+    if changed:
+        write_atomic(QUEUE, json.dumps(queue, ensure_ascii=False) + "\n")
+    for n in step["drop"]:
+        forced(n, drop=True)
     for n in dropped:
         log(f"defence: took {n} out of the build queue")
-    added = threat.queue_research(step["research"])
+    state["defence_last"] = list(step["notes"])
+    from . import techplan
+    added = threat.queue_research(step["research"], techplan.QUEUE_SIZE)  # one queue length for both (review 13)
     if added:
         log("defence research queued: " + ", ".join(added))
     for note in step["notes"]:
@@ -493,8 +573,16 @@ def guard_spot(x, y, why, state, least=4):
                   if p.stem.rsplit("-", 1)[1].isdigit()] + [0]) + 1
     if number > GUARDS:
         return None
+    try:  # unbuilt posts of the perimeter ring near the spot go first (they are where turrets belong)
+        from . import perimeter
+        posts = perimeter.claim_posts(x, y, 2)
+    except (Exception, SystemExit):
+        posts = []
     plan = Plan(f"defense-auto-{number:02d}", f"Automatic guard at ({x},{y}): {why}.")
     placed = 0
+    for tx, ty in posts:
+        if placed < 2 and plan.add("gun-turret", tx, ty, optional=True, put={"firearm-magazine": 20}):
+            placed += 1
     for r in range(2, 9):
         for dx, dy in ((r, 0), (-r, 0), (0, r), (0, -r), (r, r), (-r, -r), (r, -r), (-r, r)):
             if placed < 2 and plan.add("gun-turret", x + dx, y + dy, optional=True, put={"firearm-magazine": 20}):
@@ -504,7 +592,8 @@ def guard_spot(x, y, why, state, least=4):
     path = plan.save()
     queue = json.loads(QUEUE.read_text(encoding="utf-8")) if QUEUE.exists() else []
     queue.insert(0, plan.name)
-    QUEUE.write_text(json.dumps(queue) + "\n", encoding="utf-8")
+    write_atomic(QUEUE, json.dumps(queue, ensure_ascii=False) + "\n")
+    forced(plan.name, why)
     log(f"guard: {placed} turrets ordered at {x},{y} ({why}, no turret in reach)")
     return path
 
@@ -521,6 +610,48 @@ def guard(threats, state):
     for t in sorted(threats, key=lambda t: -t["count"]):
         if guard_spot(t["x"], t["y"], f"{t['count']} enemies", state):
             return
+
+
+def forced(name, why="", drop=False):
+    """Tell the scheduler (agent/autopilot.py) that a plan was put first, or taken out, on
+    purpose: its next pass keeps it so."""
+    try:
+        from . import autopilot
+        autopilot.drop(name) if drop else autopilot.force(name, why)
+    except Exception as error:
+        log(f"error in forced: {error!r}"[:300])
+
+
+def perimeter(state):
+    """Every 5 minutes: the turret ring around the factory outline (agent/perimeter.py). Ring
+    sectors that face a hot nest go second in the queue. Outgrown turrets are never picked up
+    from here: they are listed in runtime/attention.json for the operator."""
+    from . import attention, perimeter as ring
+    now = time.time()
+    if now < state.get("perimeter", 0):
+        return
+    state["perimeter"] = now + 300
+    out = ring.tick(state, act=False)
+    for note in out.get("notes") or []:
+        log("perimeter: " + note)
+    hot = out.get("hot") or []
+    if hot:
+        queue = json.loads(QUEUE.read_text(encoding="utf-8")) if QUEUE.exists() else []
+        new = [p for p in hot if p not in queue]
+        if new:
+            queue[1:1] = new
+            write_atomic(QUEUE, json.dumps(queue, ensure_ascii=False) + "\n")
+            for p in new:
+                forced(p, "faces a hot nest")
+            log("perimeter: queued second (hot nest): " + ", ".join(new))
+    picks = out.get("pickup") or []
+    if picks:
+        attention.note("director", "perimeter-pickup", f"{len(picks)} turrets inside the ring are no longer needed: "
+                       + ", ".join(f"({x:g},{y:g})" for x, y in picks[:6]), "bin/perimeter pickup --dry   # then: bin/perimeter pickup",
+                       level="info")
+    else:
+        attention.clear("director", "perimeter-pickup")
+    state["perimeter_out"] = {"queue": out.get("queue"), "hot": hot, "pickup": len(picks), "line": state.get("perimeter_line")}
 
 
 def watch(status, state):
@@ -540,6 +671,13 @@ def watch(status, state):
     # A fuel run changes the boilers: the next look is fresh, not half a minute old.
     if "coal" in guard_.tasked.values():
         state["power"] = min(state.get("power", 0), time.time() + 10)
+
+
+def autopilot_pass(status, state):
+    """Scheduler, self-healing, the assault campaign, milestones, state for bin/status
+    (agent/autopilot.py); also the heartbeat bin/watchdog looks at."""
+    from . import autopilot
+    autopilot.tick(status, state, log, leaving)
 
 
 def part(name, fn, *args):
@@ -581,9 +719,11 @@ def main():
             part("foreman", foreman, status, building)
         part("research", research, building)
         part("power", power, building)
+        part("perimeter", perimeter, building)
         if ok:
             part("camera", camera, status, building, threats)
         part("database", database, building)
+        part("autopilot", autopilot_pass, status if ok else None, building)
         if once:
             return
         time.sleep(1 if not known else 2)

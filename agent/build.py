@@ -482,16 +482,22 @@ def later_recipes(path):
     return out
 
 
-def prepare(path, workers=1, partial=False):
+def prepare(path, workers=1, partial=False, taken=None):
     """Survey the game and split the build into one job per worker.
-    Returns (plan, info, jobs, left) with jobs = [(todo, kit, commands)]."""
+    Returns (plan, info, jobs, left) with jobs = [(todo, kit, commands)].
+    `taken`: {(chest index, item): n} that teams sent a moment ago are about to take; this
+    build is planned on the stock without it."""
     plan = load_plan(path)
     info = survey(plan)
     later = later_recipes(path)
     for ent, r in zip(plan["entities"], info["entities"]):
         if (ent["x"], ent["y"]) in later:
             r.pop("recipe", None)
-    jobs, left = arrange(plan, info, Stock(info), workers, partial)
+    stock = Stock(info)
+    for (i, item), n in (taken or {}).items():
+        if i < len(stock.chests):
+            stock.chests[i][item] = max(0, stock.chests[i][item] - n)
+    jobs, left = arrange(plan, info, stock, workers, partial)
     return plan, info, jobs, left
 
 
@@ -894,7 +900,10 @@ def repair(workers=2, dry=False):
     return start(jobs) if jobs else []
 
 
-NAMES = ["つむぎ", "いろは", "ここな", "めい", "りこ", "さくら", "ほのか", "あかり"]  # builders
+# Builders: the foreman sends up to director.CREW of them, in teams on several plans at once.
+NAMES = ["つむぎ", "いろは", "ここな", "めい", "りこ", "さくら", "ほのか", "あかり",
+         "ひなた", "みお", "ゆい", "あおい", "はるか", "すず", "ことね", "まひろ",
+         "なぎさ", "しずく", "ちはる", "わかな", "のどか", "みつき", "かんな", "ゆずは"]
 HELPERS = ["もも", "くるみ", "ちよ"]  # sweeping, lumber: the foreman does not wait for these
 
 

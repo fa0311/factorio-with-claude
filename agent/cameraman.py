@@ -53,7 +53,7 @@ LINGER = 10          # seconds a subject may vanish before the camera gives up o
 FOLLOW = 12          # tiles a subject must move before the camera follows it
 BASE = (0.0, -60.0)
 FAR = 130            # tiles from the base where a party counts as "far away"
-BUILDERS = ["つむぎ", "いろは", "ここな", "めい", "りこ", "さくら", "ほのか", "あかり"]  # agent/build.py NAMES
+from .build import NAMES as BUILDERS  # noqa: E402  the foreman's builders
 RESCUE = ["まもり", "たすけ"]  # agent/sentinel.py
 ASSAULT = ["たける", "はやと", "りく", "げん"] + [f"隊員{i}" for i in range(1, 21)]  # agent/assault.py
 

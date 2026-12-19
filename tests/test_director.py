@@ -10,6 +10,19 @@ from agent import build, director, power, rcon, threat
 from .fakes import FakeWorld, Sandbox
 
 
+def sandbox_autopilot(root):
+    """Patches that keep agent/autopilot.py and agent/attention.py inside the temporary root."""
+    from agent import attention, autopilot
+    rt = root / "runtime"
+    return [mock.patch.object(autopilot, name, value) for name, value in (
+        ("PINS", root / "config" / "queue-pins.json"), ("QUEUE", root / "config" / "build-queue.json"),
+        ("PLANS", root / "plans"), ("STATE", rt / "autopilot.json"), ("FORCED", rt / "queue-forced.json"),
+        ("MILESTONES", rt / "milestones.json"), ("HEARTBEAT", rt / "director-heartbeat"),
+        ("HEAL_DIR", rt / "heal"), ("HEAL_LOG", rt / "logs" / "heal.log"), ("NESTS", rt / "threat-nests.json"),
+        ("ASSAULT_LOG", rt / "logs" / "assault.log"), ("ASSAULT_OUT", rt / "logs" / "assault-campaign.out"))] + [
+        mock.patch.object(attention, "FILE", rt / "attention.json"), mock.patch.object(attention, "LOCK", rt / "attention.lock")]
+
+
 class QueueTest(unittest.TestCase):
     def setUp(self):
         self.box = Sandbox(FakeWorld()).__enter__()
@@ -20,7 +33,9 @@ class QueueTest(unittest.TestCase):
             mock.patch.object(director, "ROOT", self.box.root),
             mock.patch.object(director, "ROSTER", self.box.root / "config" / "roster.json"),
             mock.patch.object(director, "print", lambda *a, **k: None, create=True),
-        ]
+            mock.patch.object(director, "PINS", self.box.root / "config" / "queue-pins.json"),
+            mock.patch("agent.perimeter.claim_posts", lambda *a, **k: []),
+        ] + sandbox_autopilot(self.box.root)
         for p in self.patches:
             p.start()
         self.state = {}
@@ -83,7 +98,7 @@ class Defence(QueueTest):
         self.set_queue(["iron-1", "defense-gone", "factory"])
         q = self.run_defence(self.step("defense-a", drop=["defense-gone"], research=["laser"]))
         self.assertEqual(self.read_queue(), ["defense-a", "iron-1", "factory"])
-        q.assert_called_once_with(["laser"])
+        q.assert_called_once_with(["laser"], 7)
 
     def test_nothing_to_do_leaves_the_file_alone(self):
         self.set_queue(["iron-1"])
@@ -96,10 +111,9 @@ class Defence(QueueTest):
         self.run_defence(self.step("defense-a"))
         self.assertEqual(self.read_queue(), ["iron-1", "defense-a"])
 
-    @unittest.expectedFailure
     def test_a_plan_does_not_jump_ahead_of_the_plan_it_needs(self):
-        """Known bug (docs/review.md): escalate counts a queued `after` plan as done, and the
-        director puts the new plan at index 0, in front of the plan it hangs off."""
+        """docs/review.md finding 11: escalate counts a queued `after` plan as done; the
+        director must not put the new plan in front of the plan it hangs off."""
         self.set_queue(["defense-1-ne", "iron-1"])
         self.run_defence(self.step("defense-2-factory"))   # META: defense-2-factory after defense-1-ne
         q = self.read_queue()
@@ -170,7 +184,8 @@ class Loop(QueueTest):
     """director.main() with `once`: every part runs even when another fails."""
 
     def run_once(self, **parts):
-        names = ["step", "watch", "guard", "defence", "foreman", "research", "power", "camera", "database"]
+        names = ["step", "watch", "guard", "defence", "ammo", "foreman", "research", "power", "perimeter", "camera",
+                 "database", "autopilot_pass"]
         mocks = {n: mock.Mock(return_value=({}, [])) if n == "step" else mock.Mock() for n in names}
         mocks.update(parts)
         (self.box.root / "config" / "roster.json").write_text("{}")

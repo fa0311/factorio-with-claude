@@ -1,0 +1,25 @@
+{
+ "name": "power-link",
+ "entities": [
+  {
+   "item": "small-electric-pole",
+   "x": -60.5,
+   "y": 8.5
+  },
+  {
+   "item": "small-electric-pole",
+   "x": -71.5,
+   "y": -38.5
+  },
+  {
+   "item": "small-electric-pole",
+   "x": -56.5,
+   "y": -46.5
+  },
+  {
+   "item": "small-electric-pole",
+   "x": 28.5,
+   "y": -41.5
+  }
+ ]
+}

@@ -13,6 +13,12 @@
                                       coverage only; lower tiers get upgrade orders, trees and rocks in
                                       the way deconstruction orders. --dry changes nothing (and
                                       --assume-covered pretends every entity is covered, for testing)
+  bin/robots verify PLAN              build.verify, and how many of the missing are ghosts waiting for robots
+  bin/robots mall [--logistic] [--dry] [-q]
+                                      plans/mall-1.json: the builder-supply mall (stage 1, today's research),
+                                      the demand table from every plan, the depot entries for its chests
+  bin/robots cover PLAN... [--save=NAME] [--bots=N] [--hub=X,Y]   cover(): a network over any plans
+  bin/robots grid I J ...             roboport sites of v2 grid cells (docs/scale.md lattice)
   bin/robots status                   roboports, robots (free, charging), ghosts and missing materials
 
 The rule of the run holds: robots build only with items that are in the logistic network, and
@@ -303,6 +309,10 @@ def network(name, names, bots=50, hub_near=None, extra_points=(), description=No
             continue
         _, x, y, pole = best
         hub = key == hub_key
+        # The roboport first: a partial build stops at it until construction-robotics is done,
+        # instead of laying poles to nowhere. The hub's own roboport comes after its chests.
+        p.phase = 3 if hub else 0
+        p.add("roboport", x, y, **({"put": {"construction-robot": bots}} if hub and bots else {}))
         p.phase = 2 if hub else 0
         if pole:
             q = nearest_pole(pole)
@@ -311,8 +321,6 @@ def network(name, names, bots=50, hub_near=None, extra_points=(), description=No
             if q:
                 p.wire(pole, q)
             report["wire_poles"] += len(p.entities) - before
-        p.phase = 3 if hub else 0
-        p.add("roboport", x, y, **({"put": {"construction-robot": bots}} if hub and bots else {}))
         placed[key] = ((x + 2, y + 2), hub)
         report["roboports"].append((x + 2, y + 2))
         if hub:
@@ -389,8 +397,6 @@ def print_cost():
                  "worker-robots-speed-1", "worker-robots-storage-1", "repair-pack"):
         path = sorted(n for n in closure(tree, [goal]) if not tree[n]["done"])
         extra = [n for n in path if n not in rocket]
-        units = lambda ns: Counter({pk: tree[n]["units"] for n in ns for pk in tree[n]["packs"]})
-
         def packs(ns):
             c = Counter()
             for n in ns:
@@ -470,6 +476,186 @@ def print_cost():
           " the network (see docs/robots.md).")
 
 
+# --- coverage for any plan, and the v2 grid -------------------------------------------------
+
+def cover(plan, bots=0, name=None, hub_near=None):
+    """A roboport network over one plan (a name, a path, or a list of names): the generator any
+    plan can call. Returns (layout.Plan, report); save it as plans/robots-<plan>.json."""
+    names = plan if isinstance(plan, (list, tuple)) else [Path(str(plan)).stem]
+    return network(name or f"robots-{names[0]}", names, bots=bots, hub_near=hub_near)
+
+
+# docs/scale.md: grid lines x = 256 + 128 i, y = -32 + 128 j; a cell's inside is 120 x 120 from
+# line + 4; its southern 30 rows are the station band. Three roboports a side at these offsets from
+# the grid line: 42-44 tiles apart inside a cell and 44 / 48 across a line (a network joins at 50),
+# the construction squares (110) cover the whole cell and the corridors, the station band included.
+GRID_X0, GRID_Y0, CELL = 256, -32, 128
+GRID_DX = (20, 62, 104)
+GRID_DY = (12, 52, 92)     # centres; the roboport at 92 (rows 90..93) stays north of the station band (94..)
+
+
+def grid_sites(i, j):
+    """Roboport centres for cell (i, j) of the v2 grid."""
+    return [(GRID_X0 + CELL * i + dx, GRID_Y0 + CELL * j + dy) for dy in GRID_DY for dx in GRID_DX]
+
+
+def check_grid():
+    """The lattice joins up: neighbours within LINK, across cell lines too."""
+    xs = sorted(x for i in range(2) for x in [GRID_X0 + CELL * i + d for d in GRID_DX])
+    ys = sorted(y for j in range(2) for y in [GRID_Y0 + CELL * j + d for d in GRID_DY])
+    gaps = [b - a for a, b in zip(xs, xs[1:])] + [b - a for a, b in zip(ys, ys[1:])]
+    return max(gaps) <= LINK, gaps
+
+
+# --- the mall: building items for the build-out ------------------------------------------------
+
+AM1, AM2 = "assembling-machine-1", "assembling-machine-2"
+FE, CU, GEAR, CABLE, CHIP, STEEL = ("iron-plate", "copper-plate", "iron-gear-wheel", "copper-cable",
+                                    "electronic-circuit", "steel-plate")
+# Stage 1 (today's research): its own little bus in the south of slot W (docs/scale.md: x 104..156,
+# the military block takes the north part, beyond the stone patch at 141..152, -103..-91). Iron and
+# copper come to the gates at y = GATE_Y like slot A's. Every machine of a chest row makes one item
+# into its own chest; the chests are depots for the walking builders today and become passive
+# provider chests the day robots come (bin/robots mall --logistic).
+MALL_X, MALL_WEST = 150, 104
+MALL_ROWS = [  # (items, inputs: lane -> item); one machine per item, three inputs at most
+    # Sized from plans_demand() on 2026-12-19 (transport belts 9,851, inserters 838, pipes 611,
+    # magazines 1,000; assembler 1 for the 197 assembler 2 the couriers hand-craft): one chest
+    # takes about 50 items a minute (one inserter), so belts get three machines.
+    (["transport-belt", "transport-belt", "transport-belt", "inserter", "inserter", "assembling-machine-1",
+      "electric-mining-drill", "iron-gear-wheel", "pipe", "firearm-magazine", "lab"], None),
+]
+MALL_CHEST_INPUTS = {"N1": FE, "N2": GEAR, "S2": CHIP}
+MALL_BAR = 4   # stacks each chest takes before its inserter stops
+
+
+def mall_row(bus, items, inputs, chest="iron-chest", bar=MALL_BAR, machine=AM2):
+    """One band of machines, each making its own item into a chest on the S1 row:
+
+        y      N2  far belt (long-handed inserters)
+        y+1    N1  near belt
+        y+2    inserters, pole
+        y+3..5 machines, one recipe each
+        y+6    long-handed inserter from S2 (into the machine), inserter into the chest, pole
+        y+7    the chests
+        y+8    S2  belt
+    Returns (top row, [(item, chest centre, stand centre)])."""
+    from .layout import Row
+    p = bus.p
+    y = bus.top - bus.BAND * bus.bands
+    bus.bands += 1
+    p.phase = bus.bands
+    n = len(items)
+    x = bus.row_east - 3 * n + 1
+    rows = {"N2": y, "N1": y + 1, "S2": y + 8}
+    for lane in inputs:
+        p.held.update((x + i, rows[lane]) for i in range(3 * n))
+    depots = []
+    for k, item in enumerate(items):
+        mx = x + 3 * k
+        p.add(machine, mx, y + 3, recipe=item)
+        if "N1" in inputs:
+            p.add("inserter", mx, y + 2, drop="south")
+        if "N2" in inputs:
+            p.add("long-handed-inserter", mx + 1, y + 2, drop="south")
+        p.add("small-electric-pole", mx + 2, y + 2)
+        if "S2" in inputs:
+            p.add("long-handed-inserter", mx, y + 6, drop="north")
+        p.add("inserter", mx + 1, y + 6, drop="south")
+        p.add("small-electric-pole", mx + 2, y + 6)
+        p.add(chest, mx + 1, y + 7, bar=bar, role="mall")
+        depots.append((item, (mx + 1.5, y + 7.5), (mx + 2.5, y + 7.5)))
+    row = Row(p, x, 3 * n, {lane: (rows[lane], "in", item) for lane, item in inputs.items()})
+    for lane, item in inputs.items():
+        bus.tap(item, rows[lane], row, band=y)
+    bus._poles(y)
+    return y, depots
+
+
+def mall(logistic=False):
+    """plans/mall-1.json: gears 3, cable>circuit 3 pairs, and a chest row of ten building items.
+    Returns (Plan, depots [(item, chest, stand)])."""
+    from . import scale
+    from .layout import Bus, Plan
+    chest = "passive-provider-chest" if logistic else "iron-chest"
+    p = Plan("mall-1", "Builder-supply mall, stage 1 (today's research), south part of v2 slot W: own bus "
+             f"(iron x={MALL_X}, copper x={MALL_X + 3}, gates at y={scale.GATE_Y}), 3 gear and 3 cable>circuit "
+             "assembler 2, then one band of ten machines each filling its own chest: belt, inserter, "
+             "assembler 1, electric drill, repair pack, pipe, iron chest, magazine, radar, lab. "
+             "The chests are builder depots now and passive providers once construction-robotics is done "
+             "(bin/robots mall --logistic).", reserve=[q.stem for q in PLANS.glob("*.json") if q.stem != "mall-1"])
+    bus = Bus(p, MALL_X, top=scale.GATE_Y - 15, row_east=MALL_X - 4)
+    bus.lane(FE, scale.GATE_Y)
+    bus.lane(CU, scale.GATE_Y)
+    bus.row(GEAR, 3, {"N1": FE}, GEAR, AM2, stock=0, double=("N1",))
+    bus.row(CHIP, 3, {"S1": FE}, CHIP, AM2, stock=0, feeder={"recipe": CABLE, "inputs": {"N1": CU}})
+    depots = []
+    for items, inputs in MALL_ROWS:
+        _, got = mall_row(bus, items, inputs or MALL_CHEST_INPUTS, chest=chest)
+        depots += got
+    if logistic:
+        for e in p.entities:
+            if e.get("role") == "mall":
+                e["replace"] = True
+                e.pop("bar", None)
+    p.phase = 0
+    # Power from the trunk's pole row (east-iron-1), 7 tiles at most between poles; y = -33 is
+    # the corridor's middle row (docs/scale.md: poles and signals), clear of the rails at -35..-34.
+    for y in (scale.GATE_Y - 6, scale.GATE_Y, scale.GATE_Y + 4, scale.TRUNK_POLE_Y):
+        p.add("small-electric-pole", MALL_X - 1, y)
+    return p, depots
+
+
+def plans_demand(hours=3.0):
+    """Building items the plans still need: every plan in config/plan-graph.json that is not
+    optional, the v2 plans and the robots plans, less what the map (world.db) shows standing
+    there. Returns {item: count}."""
+    from .world import World
+    graph = json.loads((ROOT / "config" / "plan-graph.json").read_text(encoding="utf-8"))["plans"]
+    names = [n for n, g in graph.items() if not g.get("optional")]
+    names += [q.stem for q in PLANS.glob("v2-*.json")] + [q.stem for q in PLANS.glob("robots-*.json")]
+    world = World()
+    need = Counter()
+    for n in dict.fromkeys(names):
+        path = PLANS / f"{n}.json"
+        if not path.exists():
+            continue
+        for e in json.loads(path.read_text(encoding="utf-8"))["entities"]:
+            if world.solid.get((math.floor(e["x"]), math.floor(e["y"]))) != e["item"]:
+                need[e["item"]] += 1
+                need.update(e.get("put") or {})
+    return need
+
+
+def print_mall(logistic=False, quiet=False, save=True):
+    rec = Recipes()
+    p, depots = mall(logistic)
+    if not quiet:
+        print(p.draw(margin=1))
+    need = plans_demand()
+    made = {item for item, _, _ in depots} | {GEAR, CHIP}
+    print("Building items the plans still need (plan-graph + v2 + robots, less what stands), and who makes them:")
+    for item, n in need.most_common(40):
+        r = rec.recipe_for(item)
+        rate = 60 * 0.75 / rec.seconds[r] * sum(a for q, a in rec.products.get(r, []) if q == item) if r in rec.seconds else 0
+        per_min = min(rate, 50)          # one inserter into the chest: about 50 a minute
+        how = (f"mall-1, {per_min:.0f}/min: {n / per_min:.0f} min" if item in made
+               else "hand-crafted by couriers from mall items" if r else "not craftable")
+        print(f"  {item:28} {n:6}  {how}")
+    print(f"{p.name}: {len(p.entities)} entities: {p.bill()}")
+    if p.problems:
+        print("problems:\n  " + "\n  ".join(p.problems))
+        return p, depots
+    if save:
+        print(p.save())
+        from . import oil
+        oil.check([p.name])
+        print("config/depots.json entries for the mall chests (the owner adds them):")
+        for item, chest, stand in depots:
+            print("  " + json.dumps({"item": item, "chest": list(chest), "stand": list(stand), "mall": True}))
+    return p, depots
+
+
 # --- the game: coverage, ghosts, status ---------------------------------------------------
 
 def roboport_sites():
@@ -509,7 +695,8 @@ GHOST_LUA = r'''
 local p = helpers.json_to_table([==[%s]==])
 local s, f = game.surfaces[1], game.forces.player
 local out = {exists = {}, ghost = {}, place = {}, upgrade = {}, uncovered = {}, blocked = {}, waiting = {},
-             walker = {}, wild = 0, ports = 0, stock = {}, researched = f.technologies["construction-robotics"].researched}
+             walker = {}, adjust = {}, clearing = {}, set = 0, wild = 0, ports = 0, stock = {},
+             researched = f.technologies["construction-robotics"].researched}
 local ports = {}
 for _, q in ipairs(p.sites) do
   local r = s.find_entity("roboport", q)
@@ -525,15 +712,74 @@ local function covered(x, y)
   return false
 end
 local real = not p.dry and out.researched
+local I = defines.inventory
+-- Which inventory of the entity a `put` item goes to (insert plans name it).
+local function inventory_for(proto, name)
+  local it = prototypes.item[name]
+  if not it then return nil end
+  if proto.type == "roboport" then
+    return it.type == "repair-tool" and I.roboport_material or I.roboport_robot
+  end
+  if proto.type == "ammo-turret" then return I.turret_ammo end
+  if it.type == "module" then
+    if proto.type == "lab" then return I.lab_modules end
+    if proto.type == "mining-drill" then return I.mining_drill_modules end
+    if proto.type == "beacon" then return I.beacon_modules end
+    return I.crafter_modules or I.assembling_machine_modules
+  end
+  if proto.burner_prototype and it.fuel_value and it.fuel_value > 0 then return I.fuel end
+  if proto.type == "container" or proto.type == "logistic-container" then return I.chest end
+  if proto.type == "lab" then return I.lab_input end
+  return nil
+end
+local function insert_plan(proto, put)
+  local plan = {}
+  for name, count in pairs(put) do
+    local inv = inventory_for(proto, name)
+    if not inv then return nil end
+    local size, positions, stack, left = prototypes.item[name].stack_size, {}, 0, count
+    while left > 0 do
+      local c = math.min(size, left)
+      positions[#positions + 1] = {inventory = inv, stack = stack, count = c}
+      stack, left = stack + 1, left - c
+    end
+    plan[#plan + 1] = {id = {name = name}, items = {in_inventory = positions}}
+  end
+  return plan
+end
+-- Settings a player makes by hand on a standing entity: chest bar, splitter priority.
+local function settle(e, ent)
+  local changed = false
+  if ent.bar and (e.type == "container" or e.type == "logistic-container") then
+    local inv = e.get_inventory(I.chest)
+    if inv and inv.get_bar() > #inv then
+      if real then inv.set_bar(ent.bar + 1) end
+      changed = true
+    end
+  end
+  if ent.priority and e.type == "splitter" and e.splitter_output_priority ~= ent.priority then
+    if real then e.splitter_output_priority = ent.priority end
+    changed = true
+  end
+  return changed
+end
 for _, ent in ipairs(p.entities) do
   local item = prototypes.item[ent.item]
   local proto = item and item.place_result
   if not proto then
     out.blocked[#out.blocked + 1] = {ent.i, "not placeable: " .. ent.item}
   else
+    local dir = defines.direction[ent.dir or "north"]
     local here, lower = standing(s, proto, ent.x, ent.y)
     if here and not lower then
       out.exists[#out.exists + 1] = ent.i
+      if settle(here, ent) then out.set = out.set + 1 end
+      -- A belt the wrong way or a machine with another recipe: the walkers set it right.
+      if (ent.dir and here.direction ~= dir and (here.type == "transport-belt" or here.type == "splitter"
+          or here.type == "underground-belt")) or (ent.recipe and here.type == "assembling-machine"
+          and (not here.get_recipe() or here.get_recipe().name ~= ent.recipe)) then
+        out.adjust[#out.adjust + 1] = ent.i
+      end
     elseif not covered(ent.x, ent.y) then
       out.uncovered[#out.uncovered + 1] = ent.i
     elseif lower then
@@ -546,7 +792,6 @@ for _, ent in ipairs(p.entities) do
     elseif s.find_entities_filtered{ghost_name = proto.name, position = {ent.x, ent.y}, force = f, limit = 1}[1] then
       out.ghost[#out.ghost + 1] = ent.i
     else
-      local dir = defines.direction[ent.dir or "north"]
       local b = proto.collision_box
       local r = math.max(-b.left_top.x, -b.left_top.y, b.right_bottom.x, b.right_bottom.y)
       local area = {{ent.x - r, ent.y - r}, {ent.x + r, ent.y + r}}
@@ -555,37 +800,69 @@ for _, ent in ipairs(p.entities) do
         if real and not w.to_be_deconstructed() then w.order_deconstruction(f) end
       end
       out.wild = out.wild + #wild
+      -- `replace`: our own buildings in the way are deconstructed first (robots take them home).
+      local ours = 0
+      if ent.replace then
+        for _, o in pairs(s.find_entities_filtered{area = area, force = f}) do
+          if o.type ~= "character" and o.type ~= "entity-ghost" and o.minable then
+            ours = ours + 1
+            if real and not o.to_be_deconstructed() then o.order_deconstruction(f) end
+          end
+        end
+      end
       local ok = s.can_place_entity{name = proto.name, position = {ent.x, ent.y}, direction = dir, force = f,
                                     build_check_type = defines.build_check_type.manual_ghost}
-      if not ok and #wild > 0 then
-        out.waiting[#out.waiting + 1] = ent.i         -- the trees go first; the next pass places it
+      if not ok and ours > 0 then
+        out.clearing[#out.clearing + 1] = ent.i         -- the old building goes first
+      elseif not ok and #wild > 0 then
+        out.waiting[#out.waiting + 1] = ent.i           -- the trees go first; the next pass places it
       elseif not ok then
         local what = {}
         for _, o in pairs(s.find_entities_filtered{area = area}) do
           if o.type ~= "character" and o.type ~= "item-entity" and o.type ~= "corpse" then what[#what + 1] = o.name end
         end
         out.blocked[#out.blocked + 1] = {ent.i, "blocked by " .. (#what > 0 and table.concat(what, ",", 1, math.min(#what, 3)) or "terrain")}
+      elseif ent.put and not insert_plan(proto, ent.put) then
+        out.walker[#out.walker + 1] = ent.i             -- no inventory for that item: a character puts it
       elseif not real then
         out.place[#out.place + 1] = ent.i
       else
         local g = s.create_entity{name = "entity-ghost", inner_name = proto.name, position = {ent.x, ent.y},
                                   direction = dir, force = f, type = ent.ug,
                                   build_check_type = defines.build_check_type.manual_ghost}
+        local fine = g ~= nil
+        if fine and ent.recipe then
+          pcall(function() g.set_recipe(ent.recipe) end)
+          local ok2, got = pcall(function() local rc = g.get_recipe() return rc and rc.name end)
+          fine = ok2 and got == ent.recipe
+        end
+        if fine and ent.put then
+          fine = pcall(function() g.insert_plan = insert_plan(proto, ent.put) end)
+        end
+        if fine and ent.priority then
+          fine = pcall(function() g.splitter_output_priority = ent.priority end)
+        end
         if not g then
           out.blocked[#out.blocked + 1] = {ent.i, "the game refused the ghost"}
-        elseif ent.recipe then
-          local set = pcall(function() g.set_recipe(ent.recipe) end)
-          local got = set and select(2, pcall(function() local r = g.get_recipe() return r and r.name end))
-          if got ~= ent.recipe then
-            g.destroy()                                    -- a machine without its recipe: leave it to the walkers
-            out.walker[#out.walker + 1] = ent.i
-          else
-            out.place[#out.place + 1] = ent.i
-          end
+        elseif not fine then
+          g.destroy()                                     -- a ghost that would come out wrong: walkers
+          out.walker[#out.walker + 1] = ent.i
         else
           out.place[#out.place + 1] = ent.i
         end
       end
+    end
+  end
+end
+-- Tile ghosts (landfill and the like) where a plan lists tiles.
+out.tiles = 0
+for _, t in ipairs(p.tiles or {}) do
+  local here = s.get_tile(t.x, t.y)
+  if here.name ~= t.name and covered(t.x, t.y) then
+    local ok = s.can_place_entity{name = "tile-ghost", inner_name = t.name, position = {t.x, t.y}, force = f}
+    if ok then
+      if real then s.create_entity{name = "tile-ghost", inner_name = t.name, position = {t.x, t.y}, force = f} end
+      out.tiles = out.tiles + 1
     end
   end
 end
@@ -597,21 +874,21 @@ end
 rcon.print(helpers.table_to_json(out))
 '''
 
-CHUNK = 250   # entities per RCON call
+CHUNK = 250   # entities per RCON call: every call stays short
+KEYS = ("exists", "ghost", "place", "upgrade", "uncovered", "blocked", "waiting", "walker", "adjust", "clearing")
 
 
 def robot_entities(plan):
-    """Indices of the plan entities robots may build: no `put`, `bar` or `replace` (those need a
-    character), and an inserter's `drop` turned into its direction."""
-    out = []
-    for i, e in enumerate(plan["entities"]):
-        if e.get("put") or e.get("bar") or e.get("replace"):
-            continue
-        out.append(i)
-    return out
+    """Indices of the plan entities robots may build: all of them. What a robot cannot do (a
+    recipe ghost the game refuses, a `put` with no inventory to name) falls back to the walkers
+    when the ghost is tried; a standing entity to turn or re-recipe goes to them too."""
+    return list(range(len(plan["entities"])))
 
 
 def ghost_payload(plan, indices):
+    """The fields the walking builder handles (build.orders / survey), in the form the ghost
+    code takes: dir (an inserter's `drop` turned into its direction), ug, recipe, put, bar,
+    priority (splitters), replace."""
     ents = []
     for i in indices:
         e = plan["entities"][i]
@@ -620,7 +897,7 @@ def ghost_payload(plan, indices):
             d["dir"] = DROP_DIR[e["drop"]]
         elif e.get("dir"):
             d["dir"] = e["dir"]
-        for k in ("ug", "recipe"):
+        for k in ("ug", "recipe", "put", "bar", "priority", "replace"):
             if e.get(k):
                 d[k] = e[k]
         ents.append(d)
@@ -628,28 +905,32 @@ def ghost_payload(plan, indices):
 
 
 def ghost(plan, indices=None, dry=True, assume=False, sites=None):
-    """Ghosts (and upgrade and tree orders) for the plan entities `indices` (default: every one
-    robots may build). Real only when construction-robotics is researched and not `dry`; only
-    inside the construction area of a roboport that stands. Returns the merged Lua report
-    (lists of entity indices per outcome)."""
+    """Ghosts (with recipes, directions, underground types, insert plans for `put`, splitter
+    priorities), upgrade orders for lower tiers, deconstruction orders for trees, rocks and
+    (with `replace`) our buildings in the way, chest bars on what stands, tile ghosts for a
+    plan's `tiles`. Real only when construction-robotics is researched and not `dry`; only
+    inside the construction area of a roboport that stands. In batches of CHUNK entities.
+    Returns the merged report (lists of entity indices per outcome)."""
     from .build import STANDING, lua_json
     indices = robot_entities(plan) if indices is None else list(indices)
     sites = roboport_sites() if sites is None else sites
-    items = sorted({plan["entities"][i]["item"] for i in indices})
-    merged = {"exists": [], "ghost": [], "place": [], "upgrade": [], "uncovered": [], "blocked": [], "waiting": [],
-              "walker": [], "wild": 0, "ports": 0, "stock": {}, "researched": False}
-    if not indices:
-        return merged
+    items = sorted({plan["entities"][i]["item"] for i in indices}
+                   | {k for i in indices for k in (plan["entities"][i].get("put") or {})})
+    merged = {k: [] for k in KEYS}
+    merged.update({"wild": 0, "ports": 0, "stock": {}, "researched": False, "set": 0, "tiles": 0})
     order = sorted(indices, key=lambda i: (plan["entities"][i]["x"], plan["entities"][i]["y"]))
-    for k in range(0, len(order), CHUNK):
+    tiles = plan.get("tiles") or []
+    for k in range(0, max(len(order), 1), CHUNK):
         part = order[k:k + CHUNK]
         payload = {"entities": ghost_payload(plan, part), "sites": [list(s) for s in sites], "reach": REACH,
-                   "dry": dry, "assume": assume, "items": items if k == 0 else []}
+                   "dry": dry, "assume": assume, "items": items if k == 0 else [],
+                   "tiles": tiles if k == 0 else []}
         got = lua_json(STANDING + GHOST_LUA % json.dumps(payload))
-        for key in ("exists", "ghost", "place", "upgrade", "uncovered", "blocked", "waiting", "walker"):
+        for key in KEYS:
             v = got.get(key)
             merged[key] += v if isinstance(v, list) else []
-        merged["wild"] += got.get("wild", 0)
+        for key in ("wild", "set", "tiles"):
+            merged[key] += got.get(key, 0)
         merged["ports"] = max(merged["ports"], got.get("ports", 0))
         merged["researched"] = got.get("researched", False)
         if isinstance(got.get("stock"), dict):
@@ -661,23 +942,39 @@ def print_ghost(path, dry=True, assume=False):
     from .build import load_plan
     plan = load_plan(path)
     r = ghost(plan, dry=dry, assume=assume)
-    skipped = len(plan["entities"]) - len(robot_entities(plan))
     real = not dry and r["researched"]
     verb = "placed" if real else "would place"
-    print(f"{plan.get('name', path)}: {len(plan['entities'])} entities; {skipped} left to walkers (put/bar/replace); "
-          f"{r['ports']} roboports standing; construction-robotics {'researched' if r['researched'] else 'NOT researched'}")
-    print(f"  stand {len(r['exists'])}, ghost already {len(r['ghost'])}, {verb} {len(r['place'])} ghosts, "
-          f"{len(r['upgrade'])} upgrade orders, {r['wild']} trees/rocks to mark, waiting on trees {len(r['waiting'])}, "
-          f"outside coverage {len(r['uncovered'])}, blocked {len(r['blocked'])}, recipe ghosts refused {len(r['walker'])}")
+    print(f"{plan.get('name', path)}: {len(plan['entities'])} entities; {r['ports']} roboports standing; "
+          f"construction-robotics {'researched' if r['researched'] else 'NOT researched'}")
+    print(f"  stand {len(r['exists'])} (settings to make {r['set']}, to turn/re-recipe by walkers {len(r['adjust'])}), "
+          f"ghost already {len(r['ghost'])}, {verb} {len(r['place'])} ghosts, {len(r['upgrade'])} upgrade orders, "
+          f"{r['wild']} trees/rocks to mark, waiting on trees {len(r['waiting'])}, our buildings to clear first "
+          f"{len(r['clearing'])}, tile ghosts {r['tiles']}, outside coverage {len(r['uncovered'])}, "
+          f"blocked {len(r['blocked'])}, left to walkers {len(r['walker'])}")
     for i, why in r["blocked"][:15]:
         e = plan["entities"][i]
         print(f"  blocked: {e['item']} at {e['x']},{e['y']}: {why}")
     need = Counter(plan["entities"][i]["item"] for i in r["place"] + r["upgrade"])
+    for i in r["place"]:
+        need.update(plan["entities"][i].get("put") or {})
     if need:
         print("  items robots will need: " + ", ".join(f"{n} {k}" for k, n in need.most_common()))
     if not dry and not r["researched"]:
         print("  nothing placed: construction-robotics is not researched")
     return r
+
+
+def print_verify(path):
+    """build.verify, plus what is still a ghost or an order (robots at work, not missing)."""
+    from .build import load_plan, verify
+    plan = load_plan(path)
+    result = verify(plan)
+    missing = [i for i, r in enumerate(result) if not r["ok"]]
+    pending = ghost(plan, missing, dry=True) if missing else {"ghost": [], "uncovered": []}
+    print(f"{sum(1 for r in result if r['ok'])} of {len(result)} entities stand; of the {len(missing)} missing, "
+          f"{len(pending['ghost'])} are ghosts or upgrade orders waiting for robots, "
+          f"{len(pending.get('uncovered', []))} are outside robot coverage")
+    return result
 
 
 STATUS_LUA = r'''
@@ -777,27 +1074,31 @@ rcon.print(tostring(n))''')
     return outside
 
 
-def prepare(path, workers=1, partial=False):
-    """build.prepare for a network: entities robots can build inside coverage are ghosted (at
-    start) and their materials carried to the hub storage chest by one courier; the rest is
-    walked as before. Without a working network this is exactly build.prepare.
+def prepare(path, workers=1, partial=False, taken=None):
+    """build.prepare when robots build: entities inside coverage are ghosted (at start) and the
+    materials they lack in the network are carried to the nearest hub storage chest by one
+    courier (taken from the depots, hand-crafted as the builders do); what robots cannot do
+    (outside coverage, turning or re-recipeing what stands, refused ghosts) is walked as before.
+    Without a working network this is exactly build.prepare.
 
     Returns (plan, info, jobs, left) like build.prepare. plan["_ghost"] lists the indices to
-    ghost when the jobs start (see start), plan["_pending"] counts ghosts already waiting for
-    robots (the plan is not finished, but it needs no builder)."""
+    ghost when the jobs start (see start), plan["_pending"] counts ghosts and orders already
+    waiting for robots (the plan is not finished, but it needs no builder)."""
     from . import build
     sites = roboport_sites()
     hubs = hub_chests()
     plan = build.load_plan(path)
     candidates = [i for i in robot_entities(plan) if covered(plan["entities"][i]["x"], plan["entities"][i]["y"], sites)]
+    fallback = lambda: build.prepare(path, workers, partial, taken=taken)
     if not (sites and hubs and candidates):
-        return build.prepare(path, workers, partial)
+        return fallback()
     r = ghost(plan, candidates, dry=True, sites=sites)
     if not r["researched"] or not r["ports"]:
-        return build.prepare(path, workers, partial)
-    robot = set(r["place"]) | set(r["upgrade"])
+        return fallback()
+    robot = sorted(set(r["place"]) | set(r["upgrade"]) | set(r["clearing"]) | set(r["waiting"]))
     waiting = set(r["ghost"])
-    walk = [i for i in range(len(plan["entities"])) if i not in robot and i not in waiting]
+    walk = [i for i in range(len(plan["entities"])) if i not in set(robot) and i not in waiting
+            and i not in set(r["exists"]) - set(r["adjust"])]
     sub = {**plan, "entities": [plan["entities"][i] for i in walk]}
     info = build.survey(sub, extra=[plan["entities"][i]["item"] for i in robot])
     later = build.later_recipes(path)
@@ -805,25 +1106,29 @@ def prepare(path, workers=1, partial=False):
         if (ent["x"], ent["y"]) in later:
             res.pop("recipe", None)
     stock = build.Stock(info)
-    jobs, left = build.arrange(sub, info, stock, workers, partial)
-    # The courier: what the ghosts need beyond what the network holds, from the depots.
-    have = Counter({k: v for k, v in r["stock"].items()})
+    for (k, item), n in (taken or {}).items():
+        if k < len(stock.chests):
+            stock.chests[k][item] = max(0, stock.chests[k][item] - n)
+    jobs, left = build.arrange(sub, info, stock, workers, partial) if walk else ([], 0)
+    # The courier: what the new ghosts need beyond what the network holds, from the depots.
+    have = Counter(r["stock"])
     kit, ghosted = build.Kit(stock), []
-    for i in sorted(robot, key=lambda i: i):
-        item = plan["entities"][i]["item"]
-        if have[item] > 0:
-            have[item] -= 1
-            ghosted.append(i)
-            continue
-        if kit.add({"item": item}):
-            if not partial:
-                raise SystemExit(f"cannot build: short of {item} for the robots")
-            left += len(robot) - len(ghosted)
-            break
+    for i in robot:
+        e = plan["entities"][i]
+        want = Counter({e["item"]: 1, **(e.get("put") or {})})
+        short = {k: n - min(n, have[k]) for k, n in want.items()}
+        have.subtract({k: min(n, have[k]) for k, n in want.items()})
+        if any(short.values()):
+            first, *rest = [(k, n) for k, n in short.items() if n]
+            if kit.add({"item": first[0], "put": dict(rest)} if first[1] == 1 else {"item": first[0], "put": {first[0]: first[1] - 1, **dict(rest)}}):
+                if not partial:
+                    raise SystemExit(f"cannot build: short of {first[0]} for the robots")
+                left += len(robot) - len(ghosted)
+                break
         ghosted.append(i)
-    if kit.need:
-        chest, stand = min(hubs, key=lambda h: math.dist(h[0], (plan["entities"][ghosted[0]]["x"],
-                                                                  plan["entities"][ghosted[0]]["y"])))
+    if kit.need and ghosted:
+        e0 = plan["entities"][ghosted[0]]
+        chest, stand = min(hubs, key=lambda h: math.dist(h[0], (e0["x"], e0["y"])))
         cmds = build.fetch(kit, stand)
         cmds.append({"type": "walk", "x": stand[0], "y": stand[1], "radius": 0.5})
         for item, n in kit.need.items():
@@ -832,7 +1137,6 @@ def prepare(path, workers=1, partial=False):
     elif ghosted:
         jobs.append((ghosted, None, []))      # everything is in the network already: ghosts only
     plan["_ghost"], plan["_pending"] = ghosted, len(waiting)
-    # Map the walker jobs' indices back onto the whole plan (build.describe counts them only).
     return plan, info, jobs, left
 
 
@@ -849,7 +1153,7 @@ def start(plan, jobs):
 
 def main():
     args = sys.argv[1:]
-    flags = {a for a in args if a.startswith("-")}
+    flags = {a for a in args if a.startswith("--") or a == "-q"}
     args = [a for a in args if a not in flags]
     opt = {a.split("=", 1)[0]: a.split("=", 1)[1] for a in flags if "=" in a}
     if not args:
@@ -880,6 +1184,21 @@ def main():
         print_ghost(args[1], dry="--dry" in flags, assume="--assume-covered" in flags)
     elif cmd == "status":
         print_status()
+    elif cmd == "mall":
+        print_mall(logistic="--logistic" in flags, quiet="-q" in flags, save="--dry" not in flags)
+    elif cmd == "cover":
+        hub = tuple(map(float, opt["--hub"].split(","))) if "--hub" in opt else None
+        p, rep = cover(args[1:], bots=int(opt.get("--bots", 0)), name=opt.get("--save"), hub_near=hub)
+        print(p.draw(margin=1) if "-q" not in flags else "", rep)
+        if "--save" in opt:
+            print(p.save())
+    elif cmd == "grid":
+        ok, gaps = check_grid()
+        print(f"lattice joins: {ok} (gaps {sorted(set(gaps))})")
+        for i, j in zip(map(int, args[1::2]), map(int, args[2::2])):
+            print(f"cell ({i},{j}): roboports at {grid_sites(i, j)}")
+    elif cmd == "verify":
+        print_verify(args[1])
     else:
         sys.exit(__doc__)
 

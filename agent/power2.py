@@ -1,0 +1,1268 @@
+"""The power roadmap past steam on the home coal: options per MW, the stage plans, and a watchdog
+that tells the director which power stage is due next (docs/power2.md).
+
+  bin/power2                     the roadmap: stages, what each needs, which plans exist / stand
+  bin/power2 options             every way to make power compared per MW (numbers from the game)
+  bin/power2 nuclear             reactor layouts, heat exchanger / turbine ratios, water, fuel, ore
+  bin/power2 forecast            demand by factory stage against the roadmap's capacity
+  bin/power2 watch [--json]      now: the coal clock, capacity, the plan to queue and the research
+                                 to ask for (world.db + power.watch's one small RCON call)
+  bin/power2 STAGE [-q]          generate plans/STAGE.json (refuses while a recipe is not researched)
+  bin/power2 STAGE --dry [-q]    generate anyway into runtime/power2-dry/STAGE.json and check it there
+  bin/power2 all                 generate every stage whose recipes are researched
+  bin/power2 check [--dry]       bin/oil check + heat check of every power2 plan (or dry plan)
+  bin/power2 protos              re-read the prototype numbers from the game (read-only)
+
+Stages (plans/power2-*.json):
+  power2-nw-3        13 more boilers / 26 engines on the north-west coal, fed by the surplus of the
+                     coal-nw-* drills (no new drills), own offshore pump: NW steam to 59.4 MW
+  power2-nw-line     a second, big-pole line from the north-west plant to the base (redundancy)
+  power2-solar-N     a field of 6 x 5 tileable solar cells (18 x 16: 24 panels, 17 accumulators,
+                     1 substation) near the base, wired by big poles to the nearest pole
+  power2-nuclear-N   a tileable 2 x N reactor block on a shore (N=2: 480 MW, N=4: 1120 MW): heat
+                     pipe spines, ribs of heat exchangers each feeding two turbines, water mains
+                     from offshore pumps, fuel chests with inserters
+
+All game numbers come from the prototypes (cached in runtime/power2-protos.json) and the recipe
+and technology tables of runtime/world.db. A stage is generated only when every item it places
+has its recipe enabled (world.db recipe table); --dry skips that test and writes outside plans/.
+"""
+import heapq
+import json
+import math
+import sys
+import time
+from collections import Counter, defaultdict
+
+from . import layout
+from .paths import ROOT, RUNTIME, write_atomic
+
+PLANS = ROOT / "plans"
+QUEUE = ROOT / "config" / "build-queue.json"   # read only: the director owns it
+CACHE = RUNTIME / "power2-protos.json"
+DRY = RUNTIME / "power2-dry"
+
+BASE_CENTRE = (10, -60)
+HOME_COAL_BOX = (20, -70, 70, -20)     # the home coal patch (32..54, -55..-31)
+NW_COAL_BOX = (-450, -400, -380, -340)
+LEAD_H = 4.0      # start the stage that replaces the home coal this many hours before it runs out
+WARN = 0.75       # same thresholds as agent/power.py
+URGENT = 0.92
+
+
+# --- numbers from the game ------------------------------------------------------------------
+
+PROTO_LUA = r'''
+local out = {e = {}, fuel = {}}
+local function try(t, k, f) local ok, v = pcall(f); if ok and v ~= nil then t[k] = v end end
+for _, n in ipairs({"nuclear-reactor", "heat-exchanger", "steam-turbine", "heat-pipe", "solar-panel",
+    "accumulator", "boiler", "steam-engine", "offshore-pump", "big-electric-pole", "medium-electric-pole",
+    "small-electric-pole", "substation", "centrifuge", "storage-tank", "electric-mining-drill", "laser-turret"}) do
+  local p = prototypes.entity[n]
+  local r = {w = p.tile_width, h = p.tile_height}
+  try(r, "use_w", function() return p.get_max_energy_usage() * 60 end)
+  try(r, "gen_w", function() return p.get_max_power_output() * 60 end)
+  try(r, "solar_w", function() return p.get_max_energy_production() * 60 end)
+  try(r, "bonus", function() return p.neighbour_bonus end)
+  try(r, "target_temp", function() return p.target_temperature end)
+  try(r, "max_temp", function() return p.maximum_temperature end)
+  try(r, "pump", function() return p.get_pumping_speed() * 60 end)
+  try(r, "supply", function() return p.get_supply_area_distance() end)
+  try(r, "wire", function() return p.get_max_wire_distance() end)
+  try(r, "tank", function() return p.fluid_capacity end)
+  try(r, "heat", function()
+    local h = p.heat_buffer_prototype or (p.heat_energy_source_prototype and p.heat_energy_source_prototype.heat_buffer_prototype)
+    return {max = h.max_temperature, sh = h.specific_heat, transfer = h.max_transfer * 60, min_work = h.min_working_temperature}
+  end)
+  try(r, "buffer", function() local e = p.electric_energy_source_prototype; return {j = e.buffer_capacity, out_w = p.get_max_energy_usage() * 60} end)
+  try(r, "pollution", function()
+    local s = p.electric_energy_source_prototype or p.burner_prototype
+    return s.emissions_per_joule.pollution * p.get_max_energy_usage() * 60 * 60
+  end)
+  out.e[n] = r
+end
+for _, n in ipairs({"coal", "wood", "solid-fuel", "rocket-fuel", "nuclear-fuel", "uranium-fuel-cell"}) do
+  out.fuel[n] = prototypes.item[n].fuel_value
+end
+local ore = prototypes.entity["uranium-ore"].mineable_properties
+out.uranium_ore = {time = ore.mining_time, fluid = ore.required_fluid, amount = ore.fluid_amount}
+local u = {}
+for _, x in pairs(prototypes.recipe["uranium-processing"].products) do
+  u[x.name] = x.amount * (x.shared_probability and (x.shared_probability.max - x.shared_probability.min) or 1) * (x.independent_probability or 1)
+end
+out.u235_share = u["uranium-235"] / (u["uranium-235"] + u["uranium-238"])
+out.steam_hc = prototypes.fluid["steam"].heat_capacity
+out.water_t = prototypes.fluid["water"].default_temperature
+local s = game.surfaces[1]
+out.day = {ticks = s.ticks_per_day, dusk = s.dusk, evening = s.evening, morning = s.morning, dawn = s.dawn, mult = s.solar_power_multiplier}
+rcon.print(helpers.table_to_json(out))
+'''
+
+
+class Numbers:
+    """Prototype numbers (one small read-only RCON call the first time, then the cache)."""
+
+    def __init__(self):
+        self.d = json.loads(CACHE.read_text()) if CACHE.exists() else None
+
+    def load(self, fresh=False):
+        if self.d is None or fresh:
+            from . import rcon
+            self.d = json.loads(rcon.lua(PROTO_LUA, timeout=30).strip())
+            write_atomic(CACHE, json.dumps(self.d, indent=0, sort_keys=True))
+        return self
+
+    def e(self, name):
+        return self.load().d["e"][name]
+
+    @property
+    def fuel(self):
+        return self.load().d["fuel"]
+
+    # steam
+    @property
+    def boiler_w(self):
+        return self.e("boiler")["use_w"]
+
+    @property
+    def engine_w(self):
+        return self.e("steam-engine")["gen_w"]
+
+    def steam_per_s(self, watts, temp):
+        """Steam (or water) per second that carries `watts` heated from water to `temp`."""
+        return watts / ((temp - self.load().d["water_t"]) * self.d["steam_hc"])
+
+    @property
+    def pump(self):
+        return self.e("offshore-pump")["pump"]
+
+    @property
+    def coal_per_mw_min(self):
+        return 1e6 / self.fuel["coal"] * 60
+
+    # nuclear
+    @property
+    def reactor_w(self):
+        return self.e("nuclear-reactor")["use_w"]
+
+    @property
+    def hx_w(self):
+        return self.e("heat-exchanger")["use_w"]
+
+    @property
+    def turbine_w(self):
+        return self.e("steam-turbine")["gen_w"]
+
+    @property
+    def hx_steam(self):
+        return self.steam_per_s(self.hx_w, self.e("heat-exchanger")["target_temp"])
+
+    @property
+    def turbine_steam(self):
+        return self.steam_per_s(self.turbine_w, self.e("steam-turbine")["max_temp"])
+
+    @property
+    def cell_s(self):
+        """Seconds one fuel cell lasts in one reactor (the neighbour bonus adds heat, not burn)."""
+        return self.fuel["uranium-fuel-cell"] / self.reactor_w
+
+    # solar
+    def solar_shape(self):
+        """(average output as a share of the peak, storage in peak-seconds per panel needed for
+        a flat load equal to the average) for this surface's day."""
+        day = self.load().d["day"]
+        dusk, evening, morning, dawn = day["dusk"], day["evening"], day["morning"], day["dawn"]
+
+        def light(x):
+            if x <= dusk or x >= dawn:
+                return 1.0
+            if x < evening:
+                return 1 - (x - dusk) / (evening - dusk)
+            if x <= morning:
+                return 0.0
+            return (x - morning) / (dawn - morning)
+        n = 20000
+        lights = [light((i + 0.5) / n) for i in range(n)]
+        avg = sum(lights) / n
+        deficit = sum(max(0.0, avg - v) for v in lights) / n
+        return avg, deficit * day["ticks"] / 60
+
+
+N = Numbers()
+
+
+# --- recipes and research (world.db) ------------------------------------------------------------
+
+def db():
+    from . import world
+    return world.connect()
+
+
+def enabled(items):
+    """{item: recipe enabled} for the recipe of the same name (what the builder can make)."""
+    con = db()
+    out = {i: bool((con.execute("select enabled from recipe where name = ?", (i,)).fetchone() or (0,))[0]) for i in items}
+    con.close()
+    return out
+
+
+RAW = {"iron-plate", "copper-plate", "steel-plate", "stone-brick", "stone", "plastic-bar", "sulfuric-acid",
+       "iron-ore", "water", "coal", "wood", "uranium-fuel-cell", "petroleum-gas"}
+
+
+def raw(counts):
+    """Counter of raw materials for {item: n}, following the recipe named like the item."""
+    con = db()
+    out = Counter()
+
+    def walk(item, n):
+        rec = con.execute("select amount from product where recipe = ? and item = ?", (item, item)).fetchone()
+        if item in RAW or not rec:
+            out[item] += n
+            return
+        for ing, a in con.execute("select item, amount from ingredient where recipe = ?", (item,)):
+            walk(ing, n * a / rec[0])
+    for item, n in counts.items():
+        walk(item, n)
+    con.close()
+    return out
+
+
+def plates(counts):
+    """Iron (steel counted as 5 iron), copper, steel, stone, petroleum gas (plastic 10 + 0.5 coal,
+    sulfuric acid 1.5 via sulfur) for {item: n}."""
+    r = raw(counts)
+    return {"iron": r["iron-plate"] + 5 * r["steel-plate"] + r["iron-ore"] + 0.02 * r["sulfuric-acid"],
+            "copper": r["copper-plate"], "steel": r["steel-plate"],
+            "stone": r["stone"] + 2 * r["stone-brick"],
+            "gas": 10 * r["plastic-bar"] + 1.5 * r["sulfuric-acid"], "wood": r["wood"]}
+
+
+def tech_cost(name, seen=None):
+    """Units x packs of a technology and every unresearched prerequisite: {pack: count}."""
+    con = db()
+    seen = set() if seen is None else seen
+    out = Counter()
+
+    def walk(t):
+        if t in seen:
+            return
+        seen.add(t)
+        row = con.execute("select researched, units, packs, requires from tech where name = ?", (t,)).fetchone()
+        if not row or row[0]:
+            return
+        for pack in (row[2] or "").split(","):
+            if pack and pack != "-":
+                out[pack] += row[1] or 0
+        for req in (row[3] or "").split(","):
+            if req and req != "-":
+                walk(req)
+    walk(name)
+    con.close()
+    return out
+
+
+def researched(names):
+    """Live research state for a few technologies (one tiny RCON call); world.db's tech table
+    is refreshed less often than its recipe table."""
+    try:
+        from . import rcon
+        code = ("local f = game.forces.player; local o = {}; for _, n in ipairs(helpers.json_to_table([==[%s]==])) do "
+                "local t = f.technologies[n]; o[n] = t and t.researched or false end; rcon.print(helpers.table_to_json(o))")
+        return json.loads(rcon.lua(code % json.dumps(list(names)), timeout=10).strip())
+    except Exception:  # offline: the table
+        con = db()
+        out = {n: bool((con.execute("select researched from tech where name = ?", (n,)).fetchone() or (0,))[0]) for n in names}
+        con.close()
+        return out
+
+
+# --- options per MW -----------------------------------------------------------------------------
+
+def nuclear_layout(n_rows):
+    """A 2 x n_rows reactor block: reactors, heat MW, heat exchangers, turbines, water."""
+    reactors = 2 * n_rows
+    links = n_rows + 2 * (n_rows - 1)          # neighbour pairs in a 2 x n ladder
+    heat = N.reactor_w * (reactors + 2 * links * N.e("nuclear-reactor")["bonus"])
+    hx = math.ceil(heat / N.hx_w)
+    turbines = math.ceil(hx * N.hx_steam / N.turbine_steam)
+    water = hx * N.hx_steam
+    return {"reactors": reactors, "heat_w": heat, "hx": hx, "turbines": turbines, "water": water,
+            "pumps": math.ceil(water / N.pump), "cells_min": reactors * 60 / N.cell_s,
+            "out_w": min(heat, turbines * N.turbine_w)}
+
+
+def uranium_per_cell():
+    """Uranium ore per fuel cell: plain processing, with Kovarex, with Kovarex and reprocessing."""
+    share = N.load().d["u235_share"]                 # U-235 out of one processing run's uranium
+    con = db()
+    cell = dict(con.execute("select item, amount from ingredient where recipe = 'uranium-fuel-cell'").fetchall())
+    made = con.execute("select amount from product where recipe = 'uranium-fuel-cell' and item = 'uranium-fuel-cell'").fetchone()[0]
+    ore_run = con.execute("select amount from ingredient where recipe = 'uranium-processing'").fetchone()[0]
+    con.close()
+    u235, u238 = cell["uranium-235"] / made, cell["uranium-238"] / made
+    plain = u235 / share * ore_run
+    # Kovarex: 40 U-235 + 5 U-238 -> 41 U-235 + 2 U-238, i.e. 3 U-238 become 1 U-235.
+    kovarex = (u238 + 3 * u235) / (1 - share + 3 * share) * ore_run
+    back = 3 / 5                                   # reprocessing: 5 spent cells -> 3 U-238
+    both = (u238 - back + 3 * u235) / (1 - share + 3 * share) * ore_run
+    return {"plain": plain, "kovarex": kovarex, "kovarex+reprocessing": both, "u235_share": share,
+            "kovarex_seed": 40 / share * ore_run}
+
+
+def options():
+    """Rows comparing ways to make one more MW of average power."""
+    mw = 1e6
+    boilers = mw / N.boiler_w
+    engines = mw / N.engine_w
+    drill_coal_min = 30.0      # electric drill, speed 0.5, coal takes 1 s
+    coal_min = N.coal_per_mw_min
+    pumps = N.steam_per_s(mw, N.e("boiler")["target_temp"]) / N.pump
+    rows = []
+    steam = {"boiler": boilers, "steam-engine": engines, "offshore-pump": pumps,
+             "electric-mining-drill": coal_min / drill_coal_min, "inserter": boilers, "small-electric-pole": 2 * boilers}
+    pol_steam = boilers * N.e("boiler")["pollution"] + coal_min / drill_coal_min * N.e("electric-mining-drill")["pollution"]
+    rows.append(("steam on coal (NW field)", steam, "none", f"coal {coal_min:.0f}/min", pol_steam,
+                 boilers * 60, "linear; the NW field (3.94M) lasts 3.94M/(15/min/MW): 73 h at 59 MW, 22 h at 200 MW"))
+    sf = mw / N.fuel["solid-fuel"] * 60
+    rows.append(("steam on solid fuel", {k: v for k, v in steam.items() if k not in ("electric-mining-drill", "transport-belt")},
+                 "oil-processing, advanced-oil-processing", f"solid fuel {sf:.1f}/min = light oil {sf * 10:.0f}/min (about crude 0.9/s)",
+                 boilers * N.e("boiler")["pollution"], boilers * 60,
+                 "no: the 12 wells fall to 24 crude/s and the rocket needs them (docs/oil2.md)"))
+    avg, store_s = N.solar_shape()
+    panels = mw / (N.e("solar-panel")["solar_w"] * avg)
+    acc = panels * N.e("solar-panel")["solar_w"] * store_s / N.e("accumulator")["buffer"]["j"]
+    rows.append(("solar + accumulators", {"solar-panel": panels, "accumulator": acc, "substation": panels / 24},
+                 "solar-energy, electric-energy-accumulators (battery, sulfur), EED-2 for substations",
+                 "none", 0.0, panels * 9 + acc * 4 + panels / 24 * 4, f"linear, {panels:.1f} panels + {acc:.1f} accumulators per MW"))
+    rows.append(("solar only (day; steam or nuclear at night)", {"solar-panel": panels, "substation": panels / 24},
+                 "solar-energy", "none", 0.0, panels * 9, "saves fuel by day only: the plant must still cover the night"))
+    lay = nuclear_layout(2)
+    per = mw / lay["out_w"]
+    nuc = {"nuclear-reactor": lay["reactors"] * per, "heat-exchanger": lay["hx"] * per, "steam-turbine": lay["turbines"] * per,
+           "heat-pipe": 140 * per, "offshore-pump": lay["pumps"] * per, "medium-electric-pole": 60 * per,
+           "iron-chest": 2 * lay["reactors"] * per, "inserter": 2 * lay["reactors"] * per}
+    ore = uranium_per_cell()
+    rows.append(("nuclear 2x2 (480 MW block)", nuc, "concrete, uranium-mining, nuclear-power (+ kovarex later)",
+                 f"fuel cells {lay['cells_min'] * per:.4f}/min = uranium ore {lay['cells_min'] * per * ore['plain']:.2f}/min "
+                 f"({lay['cells_min'] * per * ore['kovarex+reprocessing']:.3f} with Kovarex)", 0.0, 64 * 52 / lay["out_w"] * mw,
+                 "in blocks of 480 MW (2x2) or 1120 MW (2x4); ore needs a uranium patch"))
+    return rows
+
+
+def print_options():
+    rows = options()
+    print(f"{'per MW of average power':44} {'iron':>6} {'copper':>6} {'steel':>5} {'stone':>5} {'gas':>6} {'entities':>8} "
+          f"{'tiles':>6} {'pollution/min':>13}")
+    for name, counts, research, fuel, pol, tiles, scale in rows:
+        m = plates(counts)
+        print(f"{name:44} {m['iron']:6.0f} {m['copper']:6.0f} {m['steel']:5.0f} {m['stone']:5.0f} {m['gas']:6.0f} "
+              f"{sum(counts.values()):8.1f} {tiles:6.0f} {pol:13.1f}")
+        print(f"{'':6}research: {research}\n{'':6}fuel: {fuel}\n{'':6}scale: {scale}")
+    avg, store_s = N.solar_shape()
+    print(f"\nsolar: average {avg:.2f} of the peak ({N.e('solar-panel')['solar_w'] / 1e3:.0f} kW -> "
+          f"{N.e('solar-panel')['solar_w'] * avg / 1e3:.0f} kW); a flat load needs {store_s:.0f} peak-seconds of storage per panel "
+          f"= {N.e('solar-panel')['solar_w'] * store_s / N.e('accumulator')['buffer']['j']:.3f} accumulators per panel "
+          f"(day {N.d['day']['ticks']} ticks)")
+    for t in ("solar-energy", "electric-energy-accumulators", "electric-energy-distribution-2", "nuclear-power",
+              "uranium-mining", "kovarex-enrichment-process", "nuclear-fuel-reprocessing"):
+        cost = tech_cost(t)
+        print(f"research {t:32} " + (", ".join(f"{n} {p.replace('-science-pack', '')}" for p, n in cost.items()) or "done"))
+
+
+def print_nuclear():
+    ore = uranium_per_cell()
+    print(f"reactor {N.reactor_w / 1e6:.0f} MW (+{N.e('nuclear-reactor')['bonus']:.0%} per working neighbour), one fuel cell "
+          f"= {N.fuel['uranium-fuel-cell'] / 1e9:.0f} GJ = {N.cell_s:.0f} s; heat exchanger {N.hx_w / 1e6:.0f} MW = steam "
+          f"{N.hx_steam:.1f}/s at {N.e('heat-exchanger')['target_temp']:.0f} C; turbine {N.turbine_w / 1e6:.2f} MW takes "
+          f"{N.turbine_steam:.1f}/s -> {N.hx_steam / N.turbine_steam:.3f} turbines per exchanger; offshore pump "
+          f"{N.pump:.0f}/s = {N.pump / N.hx_steam:.1f} exchangers")
+    print(f"{'layout':8} {'reactors':>8} {'heat MW':>8} {'HX':>5} {'turbines':>8} {'water/s':>8} {'pumps':>5} "
+          f"{'cells/h':>7} {'ore/h plain':>11} {'ore/h kovarex+r':>15}")
+    for n in (1, 2, 3, 4, 6, 8):
+        lay = nuclear_layout(n)
+        print(f"2x{n:<6} {lay['reactors']:8} {lay['heat_w'] / 1e6:8.0f} {lay['hx']:5} {lay['turbines']:8} {lay['water']:8.0f} "
+              f"{lay['pumps']:5} {lay['cells_min'] * 60:7.0f} {lay['cells_min'] * 60 * ore['plain']:11.0f} "
+              f"{lay['cells_min'] * 60 * ore['kovarex+reprocessing']:15.0f}")
+    print(f"\nuranium ore per fuel cell: {ore['plain']:.0f} plain (U-235 is {ore['u235_share']:.1%} of processing), "
+          f"{ore['kovarex']:.1f} with Kovarex, {ore['kovarex+reprocessing']:.1f} with Kovarex and reprocessing; "
+          f"Kovarex needs 40 U-235 to start = {ore['kovarex_seed']:,.0f} ore processed first")
+    u = N.load().d["uranium_ore"]
+    print(f"uranium ore: {u['time']} s to mine -> {30 / u['time']:.0f}/min per electric drill, needs {u['fluid']} "
+          f"(fluid_amount {u['amount']} per 10 ore, i.e. 1 per ore)")
+    tank = N.e("storage-tank")["tank"]
+    print(f"buffers: steam tank {tank:.0f} at 500 C = {tank * N.d['steam_hc'] * (500 - N.d['water_t']) / 1e9:.2f} GJ "
+          f"({tank * N.d['steam_hc'] * (500 - N.d['water_t']) / N.e('accumulator')['buffer']['j']:.0f} accumulators); "
+          f"reactor heat {N.e('nuclear-reactor')['heat']['sh'] / 1e6:.0f} MJ/C x 500 C = "
+          f"{N.e('nuclear-reactor')['heat']['sh'] * 500 / 1e9:.0f} GJ; laser turret {N.e('laser-turret')['use_w'] / 1e6:.1f} MW "
+          f"while it fires = {N.e('laser-turret')['use_w'] / N.e('accumulator')['buffer']['out_w']:.0f} accumulators")
+    con = db()
+    u_tiles = con.execute("select count(*), coalesce(sum(amount), 0) from resource where name = 'uranium-ore'").fetchone()
+    con.close()
+    print(f"uranium ore on the local map: {u_tiles[0]} tiles, {u_tiles[1]:,}" +
+          ("" if u_tiles[0] else "  -> scout for it (docs/power2.md)"))
+
+
+# --- shared plan helpers ------------------------------------------------------------------------
+
+def new_plan(name, doc, dry):
+    from .oil import FluidPlan, register_sizes
+    register_sizes(["boiler", "steam-engine", "offshore-pump", "pipe", "pipe-to-ground", "nuclear-reactor",
+                    "heat-exchanger", "steam-turbine", "heat-pipe", "solar-panel", "accumulator", "substation",
+                    "big-electric-pole", "medium-electric-pole", "iron-chest"])
+    others = [q.stem for q in PLANS.glob("*.json") if q.stem != name]
+    return FluidPlan(name, doc, reserve=others)
+
+
+def save(p, dry, **meta):
+    """plans/NAME.json, or runtime/power2-dry/NAME.json for a dry run (same format)."""
+    if not dry:
+        return p.save(**meta)
+    if p.problems:
+        raise SystemExit(f"{p.name}: cannot lay this out:\n  " + "\n  ".join(p.problems))
+    DRY.mkdir(parents=True, exist_ok=True)
+    ranked = sorted(range(len(p.entities)), key=lambda i: p.order[i])
+    lines = ",\n".join("  " + json.dumps(p.entities[i], ensure_ascii=False) for i in ranked)
+    extra = "".join(' %s: %s,\n' % (json.dumps(k), json.dumps(v, ensure_ascii=False)) for k, v in meta.items())
+    return write_atomic(DRY / f"{p.name}.json", '{\n "name": %s,\n "description": %s,\n%s "entities": [\n%s\n ]\n}\n' % (
+        json.dumps(p.name), json.dumps(p.description, ensure_ascii=False), extra, lines))
+
+
+def pole_tiles(p, item=None):
+    """Pole tiles (top-left) standing on the map or reserved by other plans."""
+    out = {}
+    for t, name in p.world.solid.items():
+        if name.endswith("electric-pole") or name == "substation":
+            out.setdefault(t, name)
+    for t, (_, name) in p.reserved.items():
+        if name.endswith("electric-pole") or name == "substation":
+            out.setdefault(t, name)
+    return {t: n for t, n in out.items() if item is None or n == item}
+
+
+def free2(p, x, y):
+    return all(p._can(x + i, y + j) for i in (0, 1) for j in (0, 1))
+
+
+def big_line(p, points, reach=30, nudge=5, first=None):
+    """Big poles along a polyline of tiles (top-left tiles of the ideal spots): one at least every
+    `reach` tiles centre to centre, nudged up to `nudge` tiles around obstacles. `first`: the
+    centre of a pole that stands at points[0] already (the line goes on from it). Returns the
+    centres placed."""
+    placed = [first] if first else []
+    ideal = []
+    for a, b in zip(points, points[1:]):
+        length = max(abs(b[0] - a[0]), abs(b[1] - a[1]))
+        steps = max(1, math.ceil(length / (reach - 3)))
+        for k in range(0 if not ideal and not first else 1, steps + 1):
+            ideal.append((a[0] + (b[0] - a[0]) * k / steps, a[1] + (b[1] - a[1]) * k / steps))
+    for ix, iy in ideal:
+        best = None
+        for r in range(0, nudge + 1):
+            ring = [(dx, dy) for dx in range(-r, r + 1) for dy in range(-r, r + 1) if max(abs(dx), abs(dy)) == r]
+            for dx, dy in ring:
+                x, y = round(ix) + dx, round(iy) + dy
+                if placed and math.dist((x + 1, y + 1), placed[-1]) > reach:
+                    continue
+                if free2(p, x, y):
+                    best = (x, y)
+                    break
+            if best:
+                break
+        if not best:
+            p.problems.append(f"big pole line: no free spot near ({ix:.0f}, {iy:.0f})")
+            return placed[1:] if first else placed
+        p.add("big-electric-pole", *best)
+        placed.append((best[0] + 1, best[1] + 1))
+    return placed[1:] if first else placed
+
+
+def link_to_grid(p, start, reach=30):
+    """Big poles from `start` (the centre of a big pole of this plan) to the nearest pole that
+    stands on the map; the last one within that pole's own wire reach. Returns the anchor."""
+    from .oil import PROTOS
+    poles = {t: n for t, n in p.world.solid.items() if n.endswith("electric-pole") or n == "substation"}
+    if not poles:
+        p.problems.append("no standing pole to wire to")
+        return None
+    t, name = min(poles.items(), key=lambda kv: math.dist(kv[0], start))
+    proto = PROTOS.entity(name)
+    centre = (t[0] + 0.5, t[1] + 0.5)          # a 2x2 pole covers t and its neighbours: close enough
+    lim = min(reach, proto["wire"] if proto else 7.5) - 0.5
+    if math.dist(centre, start) <= lim:
+        return centre
+    spots = sorted(((x, y) for x in range(int(centre[0]) - 9, int(centre[0]) + 9)
+                    for y in range(int(centre[1]) - 9, int(centre[1]) + 9)
+                    if math.dist((x + 1, y + 1), centre) <= lim and free2(p, x, y)),
+                   key=lambda s: math.dist((s[0] + 1, s[1] + 1), start))
+    if not spots:
+        p.problems.append(f"no room for a big pole beside the pole at {t}")
+        return None
+    end = spots[0]
+    s0 = (round(start[0]) - 1, round(start[1]) - 1)
+    corner = (s0[0], end[1])
+    pts = [s0, corner, end] if corner not in (s0, end) else [s0, end]
+    big_line(p, pts, reach, first=start)
+    return centre
+
+
+# --- (a) north-west coal: more boilers, second line ---------------------------------------------
+
+def nw_3(dry=False):
+    """13 more boilers / 26 engines on the north-west coal (+23.4 MW, NW steam to 59.4 MW). Fed by
+    the surplus of the coal-nw drills (32 drills = 960/min on one yellow trunk: 900/min = 33
+    boilers): the trunk is extended from its south end east and north up a second column at
+    x = -368 or the first column east of it that is free (the outpost's turret ring moves out
+    after this plan exists). Own offshore pump on the lake west of the patch."""
+    for off in NW3_OFFSETS:
+        p = nw_3_at(off, dry)
+        if not p.problems:
+            break
+    return p
+
+
+NW3_OFFSETS = (18, 20, 22, 24, 26, 28, 30)
+
+
+def nw_3_at(off, dry):
+    from .oil import offshore_spots
+    from .outposts import NW_BOILERS, NW_TOP, NW_TRUNK_X
+    p = new_plan("power2-nw-3", nw_3.__doc__, dry)
+    last_top = NW_TOP + 4 * max(NW_BOILERS["coal-nw-2"])           # -335: their southmost boiler
+    end = (NW_TRUNK_X, last_top + 3)                               # their trunk's last belt (south)
+    tx = NW_TRUNK_X + off                                          # my trunk column (north-flowing)
+    n = 13
+    tops = [last_top - 4 * k for k in range(n)]                    # south to north
+    p.phase = 0
+    p.belt([(end[0], end[1] + 1), (tx, end[1] + 1), (tx, min(tops) + 1)], last="north")
+    for k, top in enumerate(tops):
+        p.phase = 1 + k
+        if p.machine("boiler", tx + 2, top, dir="east") is None:
+            continue
+        p.machine("steam-engine", tx + 4, top, dir="east")
+        p.machine("steam-engine", tx + 9, top, dir="east")
+        p.add("inserter", tx + 1, top + 1, drop="east")
+        if k:
+            p.lay_pipe((tx + 2, top + 3), "water")
+        for x in (tx + 1, tx + 8):
+            p.add("small-electric-pole", x, top + 3)
+    p.add("small-electric-pole", tx + 1, min(tops) - 1)
+    # Wire to the coal-nw poles on the row below their last boiler.
+    p.phase = 20
+    theirs = [t for t, n_ in pole_tiles(p, "small-electric-pole").items() if t[1] == end[1] and t[0] < tx]
+    if theirs:
+        p.wire((tx + 1, end[1]), max(theirs))
+    else:
+        p.problems.append("no coal-nw pole on the row below their last boiler")
+    # Water: a pump on the nearest shore, piped to the north or south end of the boiler chain.
+    p.phase = 21
+    goals = {(tx + 2, min(tops) - 1): "south", (tx + 2, last_top + 3): "north"}
+    for land, d, back in offshore_spots(p, (tx + 2, min(tops) - 1))[:4]:
+        p.problems, saved = [], p.problems
+        if p.machine("offshore-pump", *land, dir=d) is not None and p.connect((back, d), goals, "water", margin=45):
+            p.problems = saved
+            break
+        p.problems = saved
+        # undo a pump that could not be piped
+        if p.entities and p.entities[-1]["item"] == "offshore-pump":
+            drop_last(p)
+    else:
+        p.problems.append("no offshore pump could be piped to the new boilers")
+    p.mw = n * N.boiler_w / 1e6
+    p.trunk_x = tx
+    return p
+
+
+def drop_last(p):
+    e = p.entities.pop()
+    p.order.pop()
+    for c in [c for c, i in p.tiles.items() if i == len(p.entities)]:
+        del p.tiles[c]
+    p.machines = [m for m in p.machines if m < len(p.entities)]
+
+
+def nw_line(dry=False):
+    """A second line from the north-west plant to the base, big poles (EED-1): about 18 poles
+    instead of 108 small ones, 8..20 tiles inside the coal-nw line, so one fallen pole or a
+    cut line does not black out the plant."""
+    from .outposts import NW_BOILERS, NW_TOP, NW_TRUNK_X
+    p = new_plan("power2-nw-line", nw_line.__doc__, dry)
+    src = (DRY if dry else PLANS) / "power2-nw-3.json"
+    if not src.exists():
+        p.problems.append(f"generate power2-nw-3 first ({src} is missing)")
+        return p
+    belts = [e for e in json.loads(src.read_text(encoding="utf-8"))["entities"]
+             if e["item"] == "transport-belt" and e.get("dir") == "north"]
+    tx = round(belts[0]["x"] - 0.5) if belts else NW_TRUNK_X + 18
+    top = NW_TOP + 4 * max(NW_BOILERS["coal-nw-2"]) - 4 * 12      # the northmost power2-nw-3 boiler
+    pole = (tx + 8, top + 3)                                       # a power2-nw-3 pole
+    start = (tx + 14, top + 2)
+    route = [start, (tx + 14, -405), (-196, -405), (-196, -212), (-120, -212)]
+    p.phase = 0
+    centres = big_line(p, route)
+    if centres and math.dist(centres[0], (pole[0] + 0.5, pole[1] + 0.5)) > 7.5:
+        p.problems.append(f"first big pole {centres[0]} is out of reach of the power2-nw-3 pole {pole}")
+    if centres:
+        link_to_grid(p, centres[-1])
+    return p
+
+
+# --- (b) solar field ------------------------------------------------------------------------------
+
+CELL_W, CELL_H = 18, 16
+
+
+def solar_cell(p, x0, y0):
+    """One cell, top-left (x0, y0), 18 x 16: panels on rows 0..5 and 10..15 (2 x 6 each), two rows
+    of accumulators on rows 6..9 with the substation in the middle of the upper one."""
+    for row in (0, 3, 10, 13):
+        for c in range(6):
+            p.add("solar-panel", x0 + 3 * c, y0 + row)
+    for row in (6, 8):
+        for c in range(9):
+            if row == 6 and c == 4:
+                p.add("substation", x0 + 8, y0 + 6)
+                continue
+            p.add("accumulator", x0 + 2 * c, y0 + row)
+
+
+def solar(index, cols=6, rows=5, dry=False):
+    p = new_plan(f"power2-solar-{index}", "", dry)
+    w, h = cols * CELL_W, rows * CELL_H
+    site = find_site(p, w, h, margin=2, nest_r=160)
+    if not site:
+        p.problems.append(f"no free {w} x {h} site")
+        return p
+    x0, y0 = site
+    for j in range(rows):
+        for i in range(cols):
+            p.phase = j * cols + i
+            solar_cell(p, x0 + i * CELL_W, y0 + j * CELL_H)
+    p.phase = rows * cols
+    subs = [(x0 + i * CELL_W + 9, y0 + j * CELL_H + 7) for i in range(cols) for j in range(rows)]
+    near = min(subs, key=lambda s: math.dist(s, BASE_CENTRE))
+    # One big pole just outside the field edge nearest the base, within the substation's reach.
+    edge = nearest_edge_spot(p, near, (x0, y0, x0 + w, y0 + h))
+    if edge:
+        p.add("big-electric-pole", *edge)
+        link_to_grid(p, (edge[0] + 1, edge[1] + 1))
+    else:
+        p.problems.append("no spot for the field's first big pole")
+    panels, acc = 24 * cols * rows, 17 * cols * rows
+    avg, store_s = N.solar_shape()
+    peak = panels * N.e("solar-panel")["solar_w"]
+    firm = min(peak * avg, acc * N.e("accumulator")["buffer"]["j"] / store_s * avg)
+    p.description = (f"Solar field {index}: {cols} x {rows} cells of 18 x 16 (24 panels, 17 accumulators, 1 substation), "
+                     f"{panels} panels / {acc} accumulators at ({x0},{y0})..({x0 + w},{y0 + h}): peak {peak / 1e6:.1f} MW, "
+                     f"average {peak * avg / 1e6:.1f} MW, {firm / 1e6:.1f} MW day and night. Big poles to the nearest base pole.")
+    p.mw = firm / 1e6
+    return p
+
+
+def nearest_edge_spot(p, sub, box):
+    x1, y1, x2, y2 = box
+    cands = []
+    for x in range(x1 - 3, x2 + 2):
+        for y in (y1 - 3, y2 + 1):
+            cands.append((x, y))
+    for y in range(y1 - 3, y2 + 2):
+        for x in (x1 - 3, x2 + 1):
+            cands.append((x, y))
+    cands = [c for c in cands if math.dist((c[0] + 1, c[1] + 1), sub) <= 17.5 and free2(p, *c)]
+    return min(cands, key=lambda c: math.dist((c[0] + 1, c[1] + 1), BASE_CENTRE)) if cands else None
+
+
+# --- site finder --------------------------------------------------------------------------------
+
+def find_site(p, w, h, margin=2, nest_r=160, water=False, step=4, bounds=(-440, -500, 440, 350)):
+    """Top-left of a w x h rectangle (plus `margin` all round) on free land: no water, no ore,
+    nothing standing but trees and rocks, no other plan's ground, at least `nest_r` from a nest,
+    inside the charted map. With `water`, a shore within 30 tiles. Nearest the base centre wins,
+    trees cost a little (the builder cuts them)."""
+    X1, Y1, X2, Y2 = bounds
+    W, H = X2 - X1, Y2 - Y1
+    nests = [(x, y) for x, y in p.world.db.execute("select x, y from entity where type = 'unit-spawner'")]
+    blocked = [bytearray(W) for _ in range(H)]
+    trees = [bytearray(W) for _ in range(H)]
+    wet = [bytearray(W) for _ in range(H)]
+    for (x, y) in p.world.water:
+        if X1 <= x < X2 and Y1 <= y < Y2:
+            blocked[y - Y1][x - X1] = 1
+            wet[y - Y1][x - X1] = 1
+    for (x, y) in p.world.ore:
+        if X1 <= x < X2 and Y1 <= y < Y2:
+            blocked[y - Y1][x - X1] = 1
+    for (x, y), name in p.world.solid.items():
+        if X1 <= x < X2 and Y1 <= y < Y2:
+            if (x, y) in p.world.wild:
+                trees[y - Y1][x - X1] = 1
+            else:
+                blocked[y - Y1][x - X1] = 1
+    for (x, y) in list(p.reserved) + list(p.tiles):
+        if X1 <= x < X2 and Y1 <= y < Y2:
+            blocked[y - Y1][x - X1] = 1
+
+    def prefix(g):
+        s = [[0] * (W + 1) for _ in range(H + 1)]
+        for j in range(H):
+            row, acc, up, cur = g[j], 0, s[j], s[j + 1]
+            for i in range(W):
+                acc += row[i]
+                cur[i + 1] = up[i + 1] + acc
+        return s
+
+    def total(s, x, y, ww, hh):
+        x, y = max(0, x), max(0, y)
+        xe, ye = min(W, x + ww), min(H, y + hh)
+        if xe <= x or ye <= y:
+            return 0
+        return s[ye][xe] - s[y][xe] - s[ye][x] + s[y][x]
+    sb, st = prefix(blocked), prefix(trees)
+    sw = prefix(wet) if water else None
+    best = None
+    ww, hh = w + 2 * margin, h + 2 * margin
+    for y in range(0, H - hh, step):
+        for x in range(0, W - ww, step):
+            if total(sb, x, y, ww, hh):
+                continue
+            cx, cy = X1 + x + ww / 2, Y1 + y + hh / 2
+            if any(math.dist((cx, cy), n) < nest_r + max(w, h) / 2 for n in nests):
+                continue
+            if water and total(sw, x - 30, y - 30, ww + 60, hh + 60) < 40:
+                continue
+            score = math.dist((cx, cy), BASE_CENTRE) + 0.05 * total(st, x, y, ww, hh)
+            if best is None or score < best[0]:
+                best = (score, X1 + x + margin, Y1 + y + margin)
+    return best and best[1:]
+
+
+# --- (c) nuclear block --------------------------------------------------------------------------
+
+RIB = 26     # rows per rib band: 12 above (heat exchanger, 2 turbines), the rib, 12 below, 1 spacer
+
+
+def nuclear_geometry(n_rows):
+    """Units per rib and ribs per side for a 2 x n_rows block."""
+    lay = nuclear_layout(n_rows)
+    side = math.ceil(lay["hx"] / 2)
+    units = 3 if side <= 24 else 4
+    ribs = math.ceil(side / (4 * units))
+    return lay, units, ribs
+
+
+def nuclear(index, n_rows=2, dry=False):
+    from .oil import offshore_spots
+    lay, U, R = nuclear_geometry(n_rows)
+    p = new_plan(f"power2-nuclear-{index}", "", dry)
+    side_w = 7 * U + 6
+    W, H = 10 + 2 * side_w, R * RIB
+    site = find_site(p, W, H, margin=3, nest_r=200, water=True)
+    if not site:
+        p.problems.append(f"no free {W} x {H} site near water")
+        return p
+    X0, Y0 = site
+    rx0 = X0 + side_w                       # left reactor column's x
+    ry0 = Y0 + (H - 5 * n_rows) // 2        # top reactor row
+    ribs = [Y0 + 13 + RIB * j for j in range(R)]
+
+    def X(side, d):
+        """x of the tile at distance d from the reactor column on that side."""
+        return rx0 - d if side == "west" else rx0 + 9 + d
+    p.phase = 0
+    for i in range(n_rows):
+        for c in (0, 5):
+            p.add("nuclear-reactor", rx0 + c, ry0 + 5 * i)
+    hx_count = 0
+    heat_rows = {ry0 + 5 * i + k for i in range(n_rows) for k in (0, 2, 4)}
+    for side in ("west", "east"):
+        out_dir, in_dir = ("west", "east") if side == "west" else ("east", "west")
+        p.phase = 1
+        # Fuel and heat beside the reactors.
+        for i in range(n_rows):
+            y = ry0 + 5 * i
+            for k in (0, 2, 4):
+                p.add("heat-pipe", X(side, 1), y + k)
+                p.add("heat-pipe", X(side, 2), y + k)
+            p.add("inserter", X(side, 1), y + 1, drop=in_dir)      # fuel cells in
+            p.add("iron-chest", X(side, 2), y + 1)
+            p.add("inserter", X(side, 1), y + 3, drop=out_dir)     # spent cells out
+            p.add("iron-chest", X(side, 2), y + 3)
+        top, bottom = min(ribs[0], min(heat_rows)), max(ribs[-1], max(heat_rows))
+        for y in range(top, bottom + 1):
+            p.add("heat-pipe", X(side, 3), y)                      # the spine
+        main_d, pole_d = 5 + 7 * U, 6 + 7 * U
+        for j, r in enumerate(ribs):
+            p.phase = 2 + j
+            for d in range(4, 5 + 7 * U):
+                p.add("heat-pipe", X(side, d), r)                  # the rib
+            for u in range(U + 1):
+                gap = X(side, 4 + 7 * u)
+                p.lay_pipe((gap, r - 1), "water")
+                p.lay_pipe((gap, r + 1), "water")
+                p.add("medium-electric-pole", gap, r - 8)
+                p.add("medium-electric-pole", gap, r + 8)
+            for u in range(U):
+                for k in (0, 1):
+                    d0 = 5 + 7 * u + 3 * k                         # nearest tile of this exchanger
+                    x = min(X(side, d0), X(side, d0 + 2))
+                    for up in (True, False):
+                        if hx_count >= 2 * math.ceil(lay["hx"] / 2):
+                            continue
+                        if up:
+                            p.machine("heat-exchanger", x, r - 2, dir="north")
+                            p.machine("steam-turbine", x, r - 7, dir="north")
+                            p.machine("steam-turbine", x, r - 12, dir="north")
+                        else:
+                            p.machine("heat-exchanger", x, r + 1, dir="south")
+                            p.machine("steam-turbine", x, r + 3, dir="south")
+                            p.machine("steam-turbine", x, r + 8, dir="south")
+                        hx_count += 1
+        p.phase = 2 + R
+        for y in range(ribs[0] - 1, ribs[-1] + 2):
+            p.lay_pipe((X(side, main_d), y), "water")              # the water main
+        for y in list(range(ribs[0] - 8, ribs[-1] + 9, 8)):
+            p.add("medium-electric-pole", X(side, pole_d), y, optional=True)
+        for i in range(n_rows):                                    # poles for the fuel inserters
+            for y in (ry0 + 5 * i + 2, ry0 + 5 * i + 1, ry0 + 5 * i + 3):
+                if p.add("medium-electric-pole", X(side, 4), y, optional=True):
+                    break
+    # Water: offshore pumps on the nearest shore, each piped to its side's main, around the block.
+    rect = {(x, y) for x in range(X0 - 1, X0 + W + 1) for y in range(Y0 - 1, Y0 + H + 1)}
+    for side in ("west", "east"):
+        p.phase = 3 + R
+        need = math.ceil(hx_count_side(p, side, X) * N.hx_steam / N.pump)
+        mx = X(side, 5 + 7 * U)
+        avoid = {t for t in rect if t[0] != mx}
+        got, mine = 0, []
+        for land, d, back in offshore_spots(p, (mx, Y0))[:16]:
+            if got >= need:
+                break
+            goals = {}
+            for t in mine:          # beside a pipe this side's pumps laid already
+                for dd, (dx, dy) in layout.STEP.items():
+                    nb = (t[0] + dx, t[1] + dy)
+                    if nb not in rect and p.can_pipe(nb, "water"):
+                        goals[nb] = layout.OPPOSITE[dd]
+            goals[(mx, ribs[0] - 2)] = "south"
+            goals[(mx, ribs[-1] + 2)] = "north"
+            saved = p.problems
+            p.problems = []
+            laid = p.machine("offshore-pump", *land, dir=d) is not None and \
+                p.connect((back, d), goals, "water", avoid=avoid, margin=50, ug_cost=6)
+            if laid:
+                mine += [t for t in laid if p.entities[p.tiles[t]]["item"] == "pipe"]
+                got += 1
+                p.problems = saved
+            else:
+                if p.entities and p.entities[-1]["item"] == "offshore-pump":
+                    drop_last(p)
+                p.problems = saved
+        if got < need:
+            p.problems.append(f"{side}: only {got} of {need} offshore pumps could be piped")
+    p.phase = 5 + R
+    join_poles(p, "medium-electric-pole", 9)
+    # Wire the block to the grid with big poles from its north-east corner pole.
+    poles = [(e["x"], e["y"]) for e in p.entities if e["item"] == "medium-electric-pole"]
+    start = min(poles, key=lambda c: math.dist(c, BASE_CENTRE))
+    first = nearest_free_big(p, start, 8.5)
+    if first:
+        p.add("big-electric-pole", *first)
+        link_to_grid(p, (first[0] + 1, first[1] + 1))
+    else:
+        p.problems.append("no spot for the block's first big pole")
+    hx = sum(1 for e in p.entities if e["item"] == "heat-exchanger")
+    tu = sum(1 for e in p.entities if e["item"] == "steam-turbine")
+    out = min(lay["heat_w"], hx * N.hx_w, tu * N.turbine_w)
+    p.description = (f"Nuclear block {index}: 2 x {n_rows} reactors ({lay['heat_w'] / 1e6:.0f} MW of heat with the neighbour "
+                     f"bonus), {hx} heat exchangers, {tu} turbines (two per exchanger), {R} ribs a side, water from "
+                     f"offshore pumps, at ({X0},{Y0})..({X0 + W},{Y0 + H}): {out / 1e6:.0f} MW. Fuel: put uranium fuel cells "
+                     f"in the chests beside each reactor ({lay['cells_min'] * 60:.0f} cells/h in all); the other chest "
+                     f"collects the spent cells.")
+    p.mw = out / 1e6
+    return p
+
+
+def hx_count_side(p, side, X):
+    mid = X(side, 1)
+    return sum(1 for e in p.entities if e["item"] == "heat-exchanger" and ((e["x"] < mid) == (side == "west")))
+
+
+def nearest_free_big(p, c, reach):
+    spots = [(x, y) for x in range(int(c[0]) - 9, int(c[0]) + 9) for y in range(int(c[1]) - 9, int(c[1]) + 9)
+             if math.dist((x + 1, y + 1), c) <= reach and free2(p, x, y)]
+    return min(spots, key=lambda s: math.dist((s[0] + 1, s[1] + 1), BASE_CENTRE)) if spots else None
+
+
+def join_poles(p, item, reach):
+    """Wire every group of this plan's poles to the largest one (layout.Plan.wire)."""
+    for _ in range(20):
+        poles = [(round(e["x"] - 0.5), round(e["y"] - 0.5)) for e in p.entities if e["item"] == item]
+        comp = {t: t for t in poles}
+
+        def find(a):
+            while comp[a] != a:
+                comp[a] = comp[comp[a]]
+                a = comp[a]
+            return a
+        for i, a in enumerate(poles):
+            for b in poles[i + 1:]:
+                if math.dist(a, b) <= reach:
+                    comp[find(a)] = find(b)
+        groups = defaultdict(list)
+        for t in poles:
+            groups[find(t)].append(t)
+        if len(groups) <= 1:
+            return
+        main = max(groups.values(), key=len)
+        other = min((g for g in groups.values() if g is not main), key=len)
+        a, b = min(((x, y) for x in other for y in main), key=lambda ab: math.dist(*ab))
+        p.wire(a, b, reach=int(reach), item=item)
+
+
+# --- heat check -----------------------------------------------------------------------------------
+
+def heat_check(ents):
+    """Heat network of a plan's entities: each exchanger reaches a reactor, reactor neighbours,
+    the longest heat-pipe path. Returns (problems, info)."""
+    rot = {"north": 0, "east": 1, "south": 2, "west": 3}
+    D = [(0, -1), (1, 0), (0, 1), (-1, 0)]
+    tile_of, conns = {}, defaultdict(list)    # tile -> entity index; index -> [(tile, dir)]
+    for n, e in enumerate(ents):
+        item = e["item"]
+        if item not in ("nuclear-reactor", "heat-pipe", "heat-exchanger"):
+            continue
+        w, h = layout.SIZE[item]
+        if e.get("dir") in ("east", "west"):
+            w, h = h, w
+        x0, y0 = round(e["x"] - w / 2), round(e["y"] - h / 2)
+        for i in range(w):
+            for j in range(h):
+                tile_of[(x0 + i, y0 + j)] = n
+        if item == "heat-pipe":
+            conns[n] = [((x0, y0), k) for k in range(4)]
+        elif item == "nuclear-reactor":
+            for k in range(4):
+                for off in (-2, 0, 2):
+                    dx, dy = D[k]
+                    px, py = (off, -2) if k == 0 else (2, off) if k == 1 else (off, 2) if k == 2 else (-2, off)
+                    conns[n].append(((x0 + 2 + px, y0 + 2 + py), k))
+        else:   # heat exchanger: back centre, pointing backwards
+            k = (rot[e.get("dir", "north")] + 2) % 4
+            f = rot[e.get("dir", "north")]
+            back = {0: (x0 + 1, y0 + 1), 2: (x0 + 1, y0), 1: (x0, y0 + 1), 3: (x0 + 1, y0 + 1)}[f]
+            conns[n].append((back, k))
+    adj = defaultdict(set)
+    for n, cs in conns.items():
+        for (tx, ty), k in cs:
+            dx, dy = D[k]
+            m = tile_of.get((tx + dx, ty + dy))
+            if m is None or m == n:
+                continue
+            if any(t2 == (tx + dx, ty + dy) and (k2 + 2) % 4 == k for t2, k2 in conns[m]):
+                adj[n].add(m)
+    reactors = [n for n in conns if ents[n]["item"] == "nuclear-reactor"]
+    hxs = [n for n in conns if ents[n]["item"] == "heat-exchanger"]
+    dist = {r: 0 for r in reactors}
+    q = list(reactors)
+    while q:
+        nxt = []
+        for a in q:
+            for b in adj[a]:
+                if b not in dist:
+                    dist[b] = dist[a] + 1
+                    nxt.append(b)
+        q = nxt
+    problems = [f"heat exchanger at ({ents[n]['x']}, {ents[n]['y']}) gets no heat from a reactor" for n in hxs if n not in dist]
+    pairs = sum(1 for r in reactors for s in adj[r] if ents[s]["item"] == "nuclear-reactor") // 2
+    info = {"reactors": len(reactors), "neighbour_pairs": pairs, "exchangers": len(hxs),
+            "longest_path": max((dist[n] for n in hxs if n in dist), default=0)}
+    return problems, info
+
+
+def check(names, dry=False):
+    """bin/oil check (overlaps, fluids, power) and the heat check of plans or dry plans."""
+    from .oil import check as oil_check
+    bad = 0
+    for n in names:
+        path = DRY / f"{n}.json" if dry else PLANS / f"{n}.json"
+        problems = oil_check([str(path)] if dry else [n])
+        ents = json.loads(path.read_text(encoding="utf-8"))["entities"]
+        hp, info = heat_check(ents)
+        if info["reactors"] or info["exchangers"]:
+            print(f"heat {n}: {info}" + (f", {len(hp)} problems" if hp else ", ok"))
+            for x in hp[:20]:
+                print("  " + x)
+        bad += len(problems) + len(hp)
+    return bad
+
+
+# --- the roadmap ------------------------------------------------------------------------------
+
+def stages():
+    """The roadmap's plan stages in build order: (name, generator, capacity MW, what for)."""
+    return [
+        ("power2-nw-3", nw_3, 23.4, "when the home coal ends: NW steam 36 -> 59.4 MW (first rocket)"),
+        ("power2-nw-line", nw_line, 0.0, "redundant big-pole line to the NW plant"),
+        ("power2-nuclear-1", lambda dry=False: nuclear(1, 2, dry), nuclear_layout(2)["out_w"] / 1e6,
+         "90 packs/min (about 200 MW): one 2x2 block"),
+        ("power2-nuclear-2", lambda dry=False: nuclear(2, 4, dry), nuclear_layout(4)["out_w"] / 1e6,
+         "megabase: 2x4 blocks of 1.12 GW, repeat"),
+        ("power2-solar-1", lambda dry=False: solar(1, dry=dry), 25.0, "only if no uranium is found: 25 MW day and night"),
+    ]
+
+
+ROADMAP = [
+    # (stage label, plans, steady MW, factory stage it serves)
+    ("A home steam", ["power-2", "power-3", "power-4", "power-5"], 37.8, "now, until the home coal ends"),
+    ("B NW steam", ["coal-nw-1", "coal-nw-2", "power2-nw-3"], 59.4, "first rocket (44 MW design, 30-35 real)"),
+    ("C nuclear 2x2", ["power2-nuclear-1"], 480.0, "90 packs/min + rocket every 12 min (197 MW)"),
+    ("D nuclear 2x4 blocks", ["power2-nuclear-2"], 1120.0, "megabase 300-1000 packs/min (0.7-2.2 GW, more with beacons)"),
+]
+TARGETS = [("first rocket", 44.0), ("90 packs/min + rocket/12 min", 197.0), ("300 packs/min", 657.0),
+           ("1000 packs/min", 2190.0)]
+
+
+def built_share(name, keys):
+    path = PLANS / f"{name}.json"
+    if not path.exists():
+        return None
+    from .power import key
+    ents = json.loads(path.read_text(encoding="utf-8"))["entities"]
+    return sum(1 for e in ents if key(e["item"], e["x"], e["y"]) in keys) / max(1, len(ents))
+
+
+def gate(name):
+    """Items of a stage plan (or dry plan) whose recipe is not enabled yet."""
+    for path in (PLANS / f"{name}.json", DRY / f"{name}.json"):
+        if path.exists():
+            items = {e["item"] for e in json.loads(path.read_text(encoding="utf-8"))["entities"]}
+            return sorted(i for i, ok in enabled(items).items() if not ok)
+    return None
+
+
+def coal_clock(names_keys=None):
+    """Home coal left, the rate it is mined at, hours left; the same for the NW field."""
+    from .power import standing
+    con = db()
+    home = con.execute("select coalesce(sum(amount), 0) from resource where name = 'coal' and x between ? and ? and y between ? and ?",
+                       (HOME_COAL_BOX[0], HOME_COAL_BOX[2], HOME_COAL_BOX[1], HOME_COAL_BOX[3])).fetchone()[0]
+    nw = con.execute("select coalesce(sum(amount), 0) from resource where name = 'coal' and x between ? and ? and y between ? and ?",
+                     (NW_COAL_BOX[0], NW_COAL_BOX[2], NW_COAL_BOX[1], NW_COAL_BOX[3])).fetchone()[0]
+    drills = con.execute("""select d.x, d.y from entity d join resource r on r.x = cast(d.x - 0.5 as int) and r.y = cast(d.y - 0.5 as int)
+                            where d.name = 'electric-mining-drill' and d.force = 'player' and r.name = 'coal'""").fetchall()
+    t = con.execute("select max(time) from sample").fetchone()[0] or 0
+    made = [v for (v,) in con.execute("select value from sample where key = 'made:coal' and time >= ? order by time", (t - 900,))]
+    con.close()
+    home_d = sum(1 for x, y in drills if HOME_COAL_BOX[0] <= x <= HOME_COAL_BOX[2] and HOME_COAL_BOX[1] <= y <= HOME_COAL_BOX[3])
+    nw_d = sum(1 for x, y in drills if NW_COAL_BOX[0] <= x <= NW_COAL_BOX[2] and NW_COAL_BOX[1] <= y <= NW_COAL_BOX[3])
+    rate = (sum(made) / len(made)) if made else home_d * 30.0
+    home_rate = rate * home_d / max(1, home_d + nw_d) if (home_d + nw_d) else 0.0
+    full = home_d * 30.0
+    return {"home_coal": home, "home_drills": home_d, "home_rate": home_rate,
+            "home_hours": home / home_rate / 60 if home_rate else None,
+            "home_hours_full": home / full / 60 if full else None,
+            "nw_coal": nw, "nw_drills": nw_d}
+
+
+def capacity(names):
+    """Steady capacity of what stands: steam min(engines, boilers, pumps), turbines limited by
+    exchangers and reactors (bonus not counted: reactors x 40 MW is the floor), solar average."""
+    steam = min(names.get("steam-engine", 0) * N.engine_w, names.get("boiler", 0) * N.boiler_w,
+                names.get("offshore-pump", 0) * N.pump / N.steam_per_s(N.boiler_w, N.e("boiler")["target_temp"]) * N.boiler_w)
+    nuclear = min(names.get("steam-turbine", 0) * N.turbine_w, names.get("heat-exchanger", 0) * N.hx_w,
+                  names.get("nuclear-reactor", 0) * N.reactor_w * 3)
+    avg, _ = N.solar_shape()
+    solar = names.get("solar-panel", 0) * N.e("solar-panel")["solar_w"] * avg
+    return steam + nuclear + solar
+
+
+def watch(live=True):
+    """One look: power.watch() plus the coal clock and the roadmap. Returns a dict with `queue`
+    (the plan to queue now or None), `urgent`, `why`, `research` (technologies to ask for, in
+    order), `generate` (stages whose recipes are ready but have no plan file) and `line`."""
+    from . import power
+    w = power.watch(live)
+    names, keys = power.standing()
+    clock = coal_clock()
+    queue = json.loads(QUEUE.read_text(encoding="utf-8")) if QUEUE.exists() else []
+    cap = capacity(names)
+    need = max(w["peak_w"], w["committed_w"])
+    status = {}
+    for _, plans, _, _ in ROADMAP:
+        for n in plans:
+            status[n] = built_share(n, keys)
+    why, pick, urgent = [], None, False
+    home_h = clock["home_hours"]
+    home_dying = home_h is not None and home_h < LEAD_H
+    # 1. The coal clock: the NW plant before the home coal ends.
+    if home_dying or w.get("starving"):
+        for n in ROADMAP[1][1]:
+            if status.get(n) is not None and status[n] < 0.98 and not gate(n):
+                if n not in queue:
+                    pick = n
+                    why.append(f"home coal {clock['home_coal']:,} left = {home_h:.1f} h at {clock['home_rate']:.0f}/min"
+                               if home_h is not None else "boilers without coal")
+                    urgent = (home_h is not None and home_h < 1.5) or bool(w.get("starving"))
+                break
+    # 2. Capacity: the next roadmap plan that exists, is researched and does not stand.
+    if not pick and (need > WARN * max(cap, 1) or w.get("low_power")):
+        for label, plans, _, _ in ROADMAP:
+            if label.startswith("A") and home_dying:
+                continue   # no new boilers on a dying patch
+            for n in plans:
+                if status.get(n) is None or status[n] >= 0.98 or gate(n):
+                    continue
+                if n not in queue:
+                    pick = n
+                    why.append(f"need {need / 1e6:.1f} MW (peak or standing+queued) > {WARN:.0%} of {cap / 1e6:.1f} MW")
+                    urgent = need > URGENT * cap or bool(w.get("low_power"))
+                break
+            if pick or any(status.get(n) is not None and status[n] < 0.98 and n in queue for n in plans):
+                break
+    # 3. Research and scouting for the next stage the forecast will need.
+    tech = researched(["electric-energy-distribution-1", "concrete", "uranium-mining", "nuclear-power",
+                       "sulfur-processing", "kovarex-enrichment-process", "solar-energy"])
+    con = db()
+    uranium = con.execute("select count(*) from resource where name = 'uranium-ore'").fetchone()[0]
+    con.close()
+    design = forecast_design()
+    research = []
+    steam_ceiling = 59.4e6 + (37.8e6 if not home_dying else 0)
+    if design > WARN * 59.4e6 or need > 0.5 * steam_ceiling:
+        for t in ("electric-energy-distribution-1", "concrete", "sulfur-processing", "uranium-mining", "nuclear-power"):
+            if not tech.get(t):
+                research.append(t)
+    if tech.get("nuclear-power") and need > 300e6 and not tech.get("kovarex-enrichment-process"):
+        research.append("kovarex-enrichment-process")
+    scout = (not uranium) and bool(research or tech.get("nuclear-power"))
+    generate = []
+    for name, _, _, _ in stages():
+        if not (PLANS / f"{name}.json").exists() and gate_dry_ready(name):
+            generate.append(name)
+    r = dict(w)
+    r.update(coal=clock, capacity2_w=cap, need_w=need, roadmap=status, design_all_w=design,
+             queue=pick, urgent=urgent, why="; ".join(why), research=research, scout_uranium=scout, generate=generate)
+    if not pick and w.get("queue") and not (home_dying and w["queue"].startswith("power-")):
+        r["queue"], r["urgent"], r["why"] = w["queue"], w["urgent"], w["why"]
+    hh = f"{home_h:.1f} h" if home_h is not None else "?"
+    r["line"] = (f"power2: {w['now_w'] / 1e6:.1f} MW now, capacity {cap / 1e6:.1f} MW, need {need / 1e6:.1f} MW; home coal "
+                 f"{clock['home_coal']:,} = {hh}; NW coal {clock['nw_coal']:,} ({clock['nw_drills']} drills)"
+                 + (f" | queue {r['queue']}" + (" FIRST" if r["urgent"] else "") + f" ({r['why']})" if r["queue"] else " | nothing to queue")
+                 + (f" | research {', '.join(research)}" if research else "")
+                 + (" | scout for uranium ore" if scout else "")
+                 + (f" | generate {', '.join(generate)}" if generate else ""))
+    return r
+
+
+def gate_dry_ready(name):
+    """A stage with no plan file whose dry plan's recipes are all enabled now."""
+    path = DRY / f"{name}.json"
+    if not path.exists():
+        return False
+    items = {e["item"] for e in json.loads(path.read_text(encoding="utf-8"))["entities"]}
+    return all(enabled(items).values())
+
+
+def forecast_design():
+    """Design load of everything planned plus the estimates (agent/power.py forecast)."""
+    from . import power
+    demand, _ = power.forecast()
+    return sum(row[2] for row in demand)
+
+
+def print_forecast():
+    design = forecast_design()
+    print(f"design load of every plan in plans/ plus the estimates (bin/power forecast): {design / 1e6:.1f} MW\n")
+    print(f"{'factory stage':32} {'MW':>7}  roadmap stage that carries it (at {WARN:.0%} of capacity)")
+    caps, acc = [], 0.0
+    for st, _, cap, _ in ROADMAP:
+        acc = cap if st.startswith(("A", "B")) else acc + cap     # the home plant goes cold with its coal
+        caps.append((st, acc))
+    for label, mw in TARGETS + [("all plans now (design)", design / 1e6)]:
+        which = next((f"{st} ({c:.0f} MW)" for st, c in caps if mw <= WARN * c), "beyond the roadmap: more 2x4 blocks")
+        print(f"{label:32} {mw:7.1f}  {which}")
+    print("\n90 packs/min: bin/outposts targets (bin/ratio need); 300 and 1000/min scale that linearly (2.19 MW per pack/min),"
+          " before modules and beacons.")
+
+
+def print_roadmap():
+    from .power import standing
+    names, keys = standing()
+    print(f"{'stage':22} {'MW':>7}  {'for':58} plans")
+    for label, plans, mw, what in ROADMAP:
+        parts = []
+        for n in plans:
+            s = built_share(n, keys)
+            g = gate(n)
+            parts.append(f"{n} " + ("(no plan)" if s is None else f"{s:.0%}") + (f" waits for {', '.join(g)}" if g else ""))
+        print(f"{label:22} {mw:7.1f}  {what:58} " + "; ".join(parts))
+    print("\nplan generators (bin/power2 NAME, --dry to try one before its research):")
+    for name, fn, mw, what in stages():
+        print(f"  {name:18} +{mw:6.1f} MW  {what}")
+
+
+# --- main -------------------------------------------------------------------------------------
+
+def generate(name, dry, quiet):
+    fns = {n: fn for n, fn, _, _ in stages()}
+    p = fns[name](dry=dry)
+    if p.problems:
+        if not quiet:
+            try:
+                print(p.draw())
+            except ValueError:
+                pass
+        raise SystemExit(f"{name}: cannot lay this out:\n  " + "\n  ".join(p.problems[:30]))
+    items = {e["item"] for e in p.entities}
+    missing = sorted(i for i, ok in enabled(items).items() if not ok)
+    if missing and not dry:
+        raise SystemExit(f"{name}: not generated, these recipes are not researched yet: {', '.join(missing)} "
+                         f"(bin/power2 {name} --dry tries the layout without writing plans/)")
+    if not quiet:
+        print(p.draw())
+    path = save(p, dry)
+    print(path, len(p.entities), "entities", f"{getattr(p, 'mw', 0):.1f} MW", p.bill())
+    if missing:
+        print(f"dry: waits for the recipes of {', '.join(missing)}")
+    check([name], dry=dry)
+
+
+def main():
+    args = sys.argv[1:]
+    quiet, dry = "-q" in args, "--dry" in args
+    args = [a for a in args if a not in ("-q", "--dry", "--json")]
+    as_json = "--json" in sys.argv
+    if not args:
+        return print_roadmap()
+    cmd = args[0]
+    if cmd == "options":
+        return print_options()
+    if cmd == "nuclear":
+        return print_nuclear()
+    if cmd == "forecast":
+        return print_forecast()
+    if cmd == "protos":
+        N.load(fresh=True)
+        print(CACHE)
+        return
+    if cmd == "watch":
+        r = watch()
+        if as_json:
+            print(json.dumps({k: v for k, v in r.items() if k != "boiler_list"}, indent=1, default=str))
+        else:
+            print(r["line"])
+        return
+    if cmd == "check":
+        names = [n for n, _, _, _ in stages() if ((DRY if dry else PLANS) / f"{n}.json").exists()]
+        sys.exit(1 if check(names, dry=dry) else 0)
+    names = [n for n, _, _, _ in stages()]
+    if cmd == "all":
+        for n in names:
+            try:
+                generate(n, dry, True)
+            except SystemExit as e:
+                print(e)
+        return
+    if cmd not in names:
+        raise SystemExit(f"unknown stage {cmd}; stages: {', '.join(names)}")
+    generate(cmd, dry, quiet)

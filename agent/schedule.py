@@ -155,6 +155,8 @@ def iron_of(raw):
 class Plan:
     def __init__(self, name, data, graph, world):
         self.name, g = name, graph.get(name)
+        if g is None:   # a family of generated plans (config/plan-graph.json "families": prefix -> record)
+            g = next((dict(v) for k, v in FAMILIES.items() if name.startswith(k)), None)
         self.known = g is not None
         g = g or {"class": guess_class(name)}
         self.cls = g.get("class", "expansion")
@@ -197,6 +199,9 @@ class Plan:
         return self.gives.get(item, 0) * self.lost if isinstance(self.gives.get(item, 0), (int, float)) else 0
 
 
+FAMILIES = {}
+
+
 def guess_class(name):
     if name.startswith("defense"):
         return "defence"
@@ -210,6 +215,8 @@ def guess_class(name):
 def load(world=None):
     world = world or World()
     graph = json.loads(GRAPH.read_text(encoding="utf-8"))
+    FAMILIES.clear()
+    FAMILIES.update(graph.get("families", {}))
     plans = {}
     for path in sorted(PLANS.glob("*.json")):
         try:

@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# See agent/status.py. Runs in the project's venv when there is one.
+cd "$(dirname "$0")/.." || exit 1
+PY=runtime/venv/bin/python
+[ -x "$PY" ] || PY=python3
+exec "$PY" -c 'from agent.status import main; main()' "$@"
