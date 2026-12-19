@@ -25,9 +25,14 @@ REC = {
     "steel-plate": r([(FE, 5)], [("steel-plate", 1)], 16, categories=("smelting",)),
     "storage-tank": r([(FE, 20), ("steel-plate", 5)], [("storage-tank", 1)], 3),
     "small-electric-pole": r([("wood", 1), ("copper-cable", 2)], [("small-electric-pole", 2)]),
+    "fast-underground-belt": r([(GEAR, 40), ("underground-belt", 2)], [("fast-underground-belt", 2)], 2),
+    "fast-transport-belt": r([(GEAR, 5), ("transport-belt", 1)], [("fast-transport-belt", 1)]),
+    "iron-stick": r([(FE, 1)], [("iron-stick", 2)]),
+    "medium-electric-pole": r([("steel-plate", 2), ("iron-stick", 4), ("copper-cable", 2)], [("medium-electric-pole", 1)]),
 }
-DATA = {"machines": {mall.AM2: {"speed": 0.75}},
-        "inserters": {"inserter": {"rotation": 0.014}, "long-handed-inserter": {"rotation": 0.02}},
+DATA = {"machines": {mall.AM2: {"speed": 0.75}, mall.FURNACE: {"speed": 2}},
+        "inserters": {"inserter": {"rotation": 0.014}, "long-handed-inserter": {"rotation": 0.02},
+                      "fast-inserter": {"rotation": 0.04}},
         "force": {"inserter_stack": 0}}
 
 
@@ -56,30 +61,80 @@ class Sizing(unittest.TestCase):
 
 
 class Units(unittest.TestCase):
-    def test_single_pair_or_none(self):
+    def test_single_chain_or_none(self):
         b = mall.MALL2_BELTS
-        self.assertEqual(mall.unit_for("gun-turret", REC, b), ("gun-turret", None))
+        self.assertEqual(mall.unit_for("gun-turret", REC, b), ("gun-turret",))
         self.assertEqual(mall.unit_for("underground-belt", REC, b), ("underground-belt", "transport-belt"))
-        self.assertEqual(mall.unit_for("long-handed-inserter", REC, b), ("long-handed-inserter", "inserter"))
-        self.assertIsNone(mall.unit_for("storage-tank", REC, b))          # steel is smelted, not assembled
+        self.assertEqual(mall.unit_for("fast-underground-belt", REC, b),
+                         ("fast-underground-belt", "underground-belt", "transport-belt"))
+        self.assertIsNone(mall.unit_for("fast-underground-belt", REC, b, depth=1))
+        self.assertIsNone(mall.unit_for("storage-tank", REC, b))          # no steel belt in this band
+        self.assertEqual(mall.unit_for("storage-tank", REC, mall.B1_BELTS), ("storage-tank",))
         self.assertIsNone(mall.unit_for("small-electric-pole", REC, b))   # wood
+        self.assertEqual(mall.unit_for("medium-electric-pole", REC, mall.B2_BELTS), ("medium-electric-pole", "iron-stick"))
 
-    def test_choose_skips_what_mall1_covers_and_packs_rows(self):
-        want = {"underground-belt": 1, "gun-turret": 1, "transport-belt": 10, "storage-tank": 1}
-        rows, left = mall.choose(want, {"transport-belt": 50}, REC, DATA, mall.MALL2_BELTS, width=14, rows=2)
-        self.assertEqual(rows, [[("underground-belt", "transport-belt"), ("gun-turret", None)], []])
-        self.assertEqual([x[0] for x in left], ["storage-tank"])
+    def test_choose_places_per_band_and_reports_the_rest(self):
+        want = {"underground-belt": 1, "gun-turret": 1, "transport-belt": 10, "small-electric-pole": 1}
+        bands = [(mall.MALL2_BELTS, 14), (mall.MALL2_BELTS, 5)]
+        rows, left = mall.choose(want, REC, DATA, bands, made_elsewhere={"transport-belt": 50})
+        self.assertEqual(sorted(u for r in rows for u in r), [("gun-turret",), ("underground-belt", "transport-belt")])
+        self.assertEqual([x[0] for x in left], ["small-electric-pole"])
+
+    def test_steel_items_go_to_the_steel_band(self):
+        bands = [(mall.MALL2_BELTS, 50), (mall.B1_BELTS, 50)]
+        rows, _ = mall.choose({"storage-tank": 0.1}, REC, DATA, bands)
+        self.assertEqual(rows, [[], [("storage-tank",)]])
 
     def test_choose_adds_units_for_the_rate(self):
-        rate = mall.unit_rate(REC, DATA, "gun-turret", None)
-        rows, _ = mall.choose({"gun-turret": 2.5 * rate}, {}, REC, DATA, mall.MALL2_BELTS, width=100, rows=1)
+        rate = mall.unit_rate(REC, DATA, ("gun-turret",))
+        rows, _ = mall.choose({"gun-turret": 2.5 * rate}, REC, DATA, [(mall.MALL2_BELTS, 100)])
         self.assertEqual(len(rows[0]), 3)
 
+    def test_first_items_get_a_unit_before_bigger_ones(self):
+        rows, left = mall.choose({"gun-turret": 0.01, "underground-belt": 100}, REC, DATA, [(mall.MALL2_BELTS, 9)],
+                                 first=["gun-turret"])
+        self.assertEqual(rows, [[("gun-turret",)]])
+        self.assertEqual(left[0][0], "underground-belt")
+
+    def test_a_free_far_slot_doubles_the_near_inserter(self):
+        b = mall.MALL2_BELTS          # gear on N1, circuits on N2: a fast belt takes no circuits
+        self.assertTrue(mall.doubled(REC, "fast-transport-belt", b, "N1"))
+        self.assertFalse(mall.doubled(REC, "inserter", b, "N1"))
+        one = mall.unit_rate(REC, DATA, ("fast-transport-belt", "transport-belt"), b)
+        self.assertAlmostEqual(one, 2 * mall.inserter_rate(DATA) / 5)
+
     def test_keep_order_only_for_the_same_units(self):
-        new = [[("a", None), ("b", "c")], []]
-        self.assertEqual(mall.keep_order(new, [[["b", "c"]], [["a", None]]]), [[("b", "c")], [("a", None)]])
+        new = [[("a",), ("b", "c")], []]
+        self.assertEqual(mall.keep_order(new, [[["b", "c"]], [["a", None]]]), [[("b", "c")], [("a",)]])
         self.assertEqual(mall.keep_order(new, [[["a", None]]]), new)
-        self.assertEqual(mall.keep_order([[("a", None)]], [[["a", None]], []]), [[("a", None)]])  # more bands than room
+        self.assertEqual(mall.keep_order([[("a",)]], [[["a"]], []]), [[("a",)]])  # more bands than room
+
+    def test_only_machines_and_magazines_are_counted_as_the_better_one(self):
+        on = {"fast-transport-belt", "piercing-rounds-magazine", "medium-electric-pole", "assembling-machine-2",
+              "steel-furnace", "fast-inserter"}
+        self.assertEqual(mall.upgrade("assembling-machine-1", on), "assembling-machine-2")
+        self.assertEqual(mall.upgrade("stone-furnace", on), "steel-furnace")
+        self.assertEqual(mall.upgrade("firearm-magazine", on), "piercing-rounds-magazine")
+        for item in ("transport-belt", "inserter", "small-electric-pole"):      # by need: as the plans name them
+            self.assertEqual(mall.upgrade(item, on), item)
+
+    def test_inserters_by_need(self):
+        self.assertEqual(mall.inserter_for(40, 50), "inserter")
+        self.assertEqual(mall.inserter_for(60, 50), "fast-inserter")
+        self.assertEqual(mall.inserter_for(90, 50, times=2), "inserter")
+        self.assertEqual(mall.inserter_for(60, 50, fast=None), "inserter")      # not researched
+        flows = mall.chain_flows(REC, ("fast-underground-belt", "underground-belt", "transport-belt"), 2)
+        self.assertEqual(flows, [2, 2.0, 5.0])
+
+    def test_belt_by_need(self):
+        data = {"belts": {"transport-belt": 0.03125, "fast-transport-belt": 0.0625}}
+        self.assertEqual(mall.belt_for(800, data, {"fast-transport-belt"}), "transport-belt")
+        self.assertEqual(mall.belt_for(1000, data, {"fast-transport-belt"}), "fast-transport-belt")
+        self.assertEqual(mall.belt_for(1000, data, set()), "transport-belt")
+
+    def test_hand_seconds_follow_the_recipes(self):
+        self.assertAlmostEqual(mall.hand_seconds(REC, "transport-belt"), (0.5 + 0.5) / 2)
+        self.assertEqual(mall.hand_seconds(REC, "steel-plate"), 0)
 
 
 class Layout(unittest.TestCase):
@@ -92,12 +147,25 @@ class Layout(unittest.TestCase):
             y, depots = mall.unit_row(bus, units, mall.MALL2_BELTS, REC, bars={"gun-turret": 2})
             return p, y, depots
 
+    def test_the_steel_band_starts_two_lanes(self):
+        with Sandbox():
+            p = Plan("mall-test")
+            bus = Bus(p, 50, top=-15, row_east=46)
+            for item in (FE, CU, GEAR, CHIP):
+                bus.lane(item, 0)
+            y = mall.inter_row(bus, 3, 1)
+            self.assertEqual(p.problems, [])
+            self.assertEqual([bus.lanes[i][0] for i in (mall.STEEL, mall.CABLE)], [62, 65])
+            self.assertEqual(sum(1 for e in p.entities if e["item"] == mall.FURNACE), 3)
+            self.assertEqual([e.get("recipe") for e in p.entities if e["item"] == mall.AM2], [mall.CABLE])
+
     def test_every_machine_gets_its_ingredients_and_fills_a_chest(self):
-        units = [("underground-belt", "transport-belt"), ("gun-turret", None)]
+        units = [("underground-belt", "transport-belt"), ("gun-turret", None), ("fast-underground-belt", "underground-belt", "transport-belt")]
         p, y, depots = self.band(units)
         self.assertEqual(p.problems, [])
         tiles = tile_map(p)
-        belts = {row: item for row, item in ((y, GEAR), (y + 1, FE), (y + 7, CHIP), (y + 8, CU))}
+        row_of = {"N2": y, "N1": y + 1, "S1": y + 7, "S2": y + 8}
+        belts = {row_of[lane]: item for lane, item in mall.MALL2_BELTS.items()}
         got = {}
         for e in p.entities:
             if "drop" not in e:
@@ -113,9 +181,9 @@ class Layout(unittest.TestCase):
         for spot, recipe in machines.items():
             on_belts = {i for i, _ in REC[recipe]["ingredients"]} & set(belts.values())
             self.assertEqual(got.get(spot, set()), on_belts, recipe)
-        self.assertEqual([d[0] for d in depots], ["underground-belt", "gun-turret"])
+        self.assertEqual([d[0] for d in depots], ["underground-belt", "gun-turret", "fast-underground-belt"])
         chests = [e for e in p.entities if e["item"] == "iron-chest"]
-        self.assertEqual(sorted(e["bar"] for e in chests), [2, mall.MALL_BAR])
+        self.assertEqual(sorted(e["bar"] for e in chests), [2, mall.MALL_BAR, mall.MALL_BAR])
         for item, chest, stand in depots:
             self.assertNotIn((int(stand[0] - 0.5), int(stand[1] - 0.5)), tiles)
 

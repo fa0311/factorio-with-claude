@@ -1022,6 +1022,13 @@ def science_cell(name, x0, gate_y, d, spm=None, level=None, reserve=None, save=T
                      + "). Gates (north-facing belts, one yellow belt each): "
                      + ", ".join(f"{v['item']} {v['per_min']:g}/min at ({v['at'][0]},{v['at'][1]})" for v in info["gates"].values())
                      + ". Nothing leaves the cell. agent/scale.py (bin/scale cell)")
+    # Tier by need (operator, 2026-12-20), not blanket (Plan.save would rename every belt, pole
+    # and inserter to the best researched one: 83,500 iron a cell instead of 23,000):
+    #   belts stay yellow: cell_spm() makes every lane of the cell fit one yellow belt (cell_design
+    #   checks each against BLOCK_BELT and reports a problem otherwise);
+    #   poles stay small: the rows are dense, a medium pole saves none there;
+    #   inserters are what the level asks per row (fast on the near side where the row needs it).
+    p.tiers = False
     if save:
         p.save(x={"kind": "cell", **{k: v for k, v in info.items() if k != "depots"}}, depots=bus.depots)
     return p, info
