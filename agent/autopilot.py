@@ -501,6 +501,11 @@ def assault(state, log, start=None):
     if now < a.get("check", 0):
         return
     a["check"] = now + 30
+    # `bin/assault stop` sets "stop" in runtime/assault.json: no new campaign until the operator
+    # starts one by hand (2026-12-20: defence by equipment, not by crowds of armed workers).
+    if start is None and _json(RUNTIME / "assault.json", {}).get("stop") and not assault_pids():
+        a["state"] = "stopped by the operator (bin/assault run starts it again)"
+        return
     proc = a.get("proc")
     if proc is not None and proc.poll() is not None:
         a["proc"] = proc = None
