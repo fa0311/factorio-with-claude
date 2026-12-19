@@ -161,10 +161,13 @@ def foreman(status, state):
 
 def camera(status, state):
     """Point the streamed player's remote view at the work: the busiest group of builders,
-    or, when nobody builds, each part of the factory in turn."""
+    or, when nobody builds, each part of the factory in turn. `bin/look` overrides it."""
     from . import build
     now = time.time()
     if now < state.get("camera", 0):
+        return
+    hold = RUNTIME / "camera.json"   # bin/look: Claude is looking at something itself
+    if hold.exists() and now < json.loads(hold.read_text()).get("until", 0):
         return
     crewed = [(w["x"], w["y"]) for n, w in status.items() if n in build.NAMES and w.get("doing")]
     if crewed:

@@ -71,7 +71,8 @@ M.survey = function(x, y, r)
   out.evolution = enemy.get_evolution_factor(s)
   out.by_spawners = enemy.get_evolution_factor_by_killing_spawners(s)
   out.destroy_factor = game.map_settings.enemy_evolution.destroy_factor
-  out.ours = s.count_entities_filtered{force = "player", area = box(x, y, r), type = "character", invert = true}
+  out.ours = s.count_entities_filtered{force = "player", area = box(x, y, r)}
+    - s.count_entities_filtered{force = "player", area = box(x, y, r), type = "character"}
   return helpers.table_to_json(out)
 end
 

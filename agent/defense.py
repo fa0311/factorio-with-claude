@@ -1,37 +1,55 @@
-"""Defence plans: turret clusters on a belt of magazines, radars, walls.
+"""Defence plans: turret clusters on a belt of magazines, chest-fed turret clusters for any
+site, turret creep on nests, piercing rounds.
 
   bin/defense                  list the plans
   bin/defense NAME [-q]        generate plans/NAME.json, print a picture and the bill
-  bin/defense all              generate every defence plan in order
-  bin/defense --walls ...      also wall the clusters (needs stone bricks in the depots)
+  bin/defense all              generate every fixed defence plan (not defense-1-ne, being built)
+  bin/defense guard PLAN...    a chest-fed turret group for each exposed side of those plans'
+                               sites: plans/defense-g-*.json
+  bin/defense guards           the same for every plan that is not a defence plan, plus the
+                               bus bands up to y=-300 (defense-5-nw)
+  bin/defense --walls ...      also wall the clusters (needs stone bricks; docs/defense.md says
+                               why this run does without)
 
 The threat (see agent/threat.py, docs/defense.md): attacks come from the nests that the
 pollution cloud reaches, toward the polluting buildings nearest them. So the clusters sit on
 the side of each exposed asset that faces its nest, a few tiles out.
 
-Ammunition is automatic and needs no worker: one assembler makes firearm magazines from the
-iron plate belt south of the furnaces (one inserter takes plates, so at most ~0.8 plate/s);
-an output inserter on each side puts them onto a one-lane "ammo line", a plain belt that runs
-past the clusters and ends. Every turret has an inserter from the line; the line fills up and
-stops, and refills whatever the turrets use. Turrets are placed with 10 magazines each so they
-work before the line arrives. Only the inserters need power: one pole per cluster, wired to
-the nearest pole of the base.
+Ammunition is automatic and needs no worker near the base: one assembler makes firearm
+magazines from the iron plate belt south of the furnaces (one inserter takes plates, so at most
+~0.8 plate/s); an output inserter on each side puts them onto a one-lane "ammo line", a plain
+belt that runs past the clusters and ends. Every turret has an inserter from the line; the
+line fills up and stops, and refills whatever the turrets use. Turrets are placed with 10
+magazines each so they work before the line arrives. Only the inserters need power.
 
-Upgrades: piercing rounds need copper and steel: once steel is on the bus, a second assembler
-beside this one turns its magazines into piercing rounds (docs/defense.md); the lines and
-clusters stay. Laser turrets need no line, only poles
-(and up to 1.2 MW per firing turret): `laser_row` lays them along a pole line.
+Sites away from the lines (outposts, the oil field, the rocket block, the north bands) get a
+"pinwheel": four turrets around one iron chest of 200 magazines, an inserter from the chest
+into each turret, one pole. The chest lasts for about 8,000 bullets; nobody has to come by.
+Where no pole is within 50 tiles the group is four turrets placed with 50 magazines each.
+
+Piercing rounds: an assembler on each ammo line takes magazines off the line, adds copper and
+steel from a chest beside it and puts piercing rounds back on the line downstream
+(defense-5-piercing for the east line, part of defense-3-west for the west line).
+
+Every defence plan carries a "defense" record (order, the nests it faces, what must stand
+first, the stock it needs); agent/threat.py `escalate` uses it to say what to queue next.
 """
+import json
 import math
 import sys
 
 from . import layout
-from .layout import STEP, Plan
+from .layout import OPPOSITE, PLANS, STEP, Plan
+from .paths import RUNTIME
 
 layout.SIZE.update({"gun-turret": (2, 2), "laser-turret": (2, 2), "radar": (3, 3), "stone-wall": (1, 1)})
 
 AMMO = "firearm-magazine"
+PIERCING = "piercing-rounds-magazine"
 FILL = 10            # magazines put into each turret when it is built
+CHEST = "iron-chest"
+CHEST_AMMO = 200     # magazines in a pinwheel's chest (2 of its 32 slots)
+FAR_FILL = 50        # magazines per turret where there is no power for inserters
 POLE = "small-electric-pole"
 WALLS = "--walls" in sys.argv
 

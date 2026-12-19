@@ -13,7 +13,7 @@
   --player NAME       instead drive this connected player's character (bin/crew adopt) under the
                       player's own name; it is only unregistered at the end, never removed.
                       The director leaves alone only the names in its PLAYERS ({"Claude"}).
-  --scan X1 Y1 X2 Y2  what to copy into runtime/world.db afterwards (default -288 -192 -96 -96)
+  --scan X1 Y1 X2 Y2  what to copy into runtime/world.db afterwards (default -288 -192 -96 -128)
   --no-scan           do not scan
 
 No charting by script: the map is revealed only by the game itself around what walks there.
@@ -31,7 +31,7 @@ import time
 from . import crew, rcon
 
 FIELD_AREA = (-288, -192, -224, -128)       # chunks -9..-8 x -6..-5: the six wells and a margin
-SCAN_AREA = (-288, -192, -96, -96)          # the field and the corridor east of it
+SCAN_AREA = (-288, -192, -96, -128)          # the field and the corridor east of it
 HOME = (-40.0, -150.0)
 CLEARANCE = 72
 LEG = 40                                    # longest single walk order (tiles)
