@@ -95,6 +95,17 @@
   "feeders": 12,
   "coal_feeders": 2,
   "depot": 8,
-  "note": "per lane: ore feeder chests (a fast inserter each), coal feeder chests, depot chests"
+  "note": "per lane: ore feeder chests (a fast inserter each), coal feeder chests, depot chests",
+  "grid_reach": 300
+ },
+ "patch": {
+  "belt": "transport-belt",
+  "furnace": "steel-furnace",
+  "feeders": 6,
+  "coal_feeders": 2,
+  "depot": 4,
+  "grid_reach": 300,
+  "belt_haul_max": 400,
+  "note": "belt: the band and lane belt (a band of up to 30 drills fills a yellow belt; wider patches need fast-transport-belt); belt_haul_max: beyond this distance from the base plates go by train"
  }
 }

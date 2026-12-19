@@ -1,0 +1,35 @@
+{
+ "name": "gang-feed-home",
+ "description": "A feeder for the home iron furnace line: settlers put hand-mined ore into the chest, the fast inserter lays it on the ore lane (south) of the belt at y=-17.5 (agent/gang.py, bin/gang feed).",
+ "entities": [
+  {
+   "item": "small-electric-pole",
+   "x": -61.5,
+   "y": -18.5
+  },
+  {
+   "item": "iron-chest",
+   "x": -62.5,
+   "y": -19.5
+  },
+  {
+   "item": "fast-inserter",
+   "x": -62.5,
+   "y": -18.5,
+   "drop": "south"
+  }
+ ],
+ "feeders": [
+  {
+   "item": "iron-ore",
+   "chest": [
+    -62.5,
+    -19.5
+   ],
+   "stand": [
+    -63.5,
+    -19.5
+   ]
+  }
+ ]
+}

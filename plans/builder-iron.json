@@ -1,6 +1,6 @@
 {
  "name": "builder-iron",
- "description": "Builder supply: fast inserters from the iron lane into depot chests (agent/supply.py).",
+ "description": "Builder supply: fast inserters from the iron lane into depot chests (agent/supply.py). (inserters withdrawn 2026-12-19: they starved the science rows; depots are fed by outposts)",
  "entities": [
   {
    "item": "iron-chest",
@@ -8,21 +8,9 @@
    "y": -56.5
   },
   {
-   "item": "fast-inserter",
-   "x": 7.5,
-   "y": -56.5,
-   "drop": "west"
-  },
-  {
    "item": "iron-chest",
    "x": 6.5,
    "y": -55.5
-  },
-  {
-   "item": "fast-inserter",
-   "x": 7.5,
-   "y": -55.5,
-   "drop": "west"
   }
  ]
 }

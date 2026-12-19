@@ -1,9 +1,5 @@
 {
  "name": "iron-first",
- "description": "Emergency: inserters that fill the builders' old iron chests at the lane start, before the rows take the plates.",
- "entities": [
-  {"item": "inserter", "x": 7.5, "y": -34.5, "drop": "west"},
-  {"item": "inserter", "x": 7.5, "y": -35.5, "drop": "west"},
-  {"item": "inserter", "x": 7.5, "y": -37.5, "drop": "west"}
- ]
+ "description": "Emergency: inserters that fill the builders' old iron chests at the lane start, before the rows take the plates. (inserters withdrawn 2026-12-19: they starved the science rows; depots are fed by outposts)",
+ "entities": []
 }

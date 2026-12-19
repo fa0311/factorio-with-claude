@@ -31,5 +31,8 @@
    "defense-ring-link"
   ]
  },
- "hold": []
+ "hold": [
+  "builder-iron",
+  "iron-first"
+ ]
 }

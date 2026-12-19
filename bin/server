@@ -4,7 +4,11 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 server=runtime/server
-save="${SAVE:-$server/saves/coop.zip}"
+# The newest save wins: after a crash that is the last autosave, not coop.zip (which is only
+# written by a clean /server-save or shutdown and was 3 hours old on 2026-12-19).
+newest=$(ls -t "$server"/saves/*.zip 2>/dev/null | head -1)
+save="${SAVE:-${newest:-$server/saves/coop.zip}}"
+echo "loading $(basename "$save")"
 
 # The tracked settings hold no secrets; the game password is merged in at start.
 python3 - "$server/server-settings.json" <<'EOF'

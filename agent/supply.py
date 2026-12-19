@@ -15,8 +15,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 LANE_X = 8.5                                   # the iron lane (docs/base.md)
-ROWS = [-56.5, -55.5]     # free rows west of the lane (more rows starve the science rows north of here:
-                          # five took the whole lane on 2026-12-19; the settlers of bin/gang supply builders now)
+ROWS = []   # none: any intake ahead of the science rows starves them (twice on 2026-12-19); builders are
+            # supplied by the depot chests of the outposts (bin/expand units, east-iron). Add rows only
+            # behind a priority splitter that gives the bus first call.
 # Poles of the bus stand at (7.5,-54.5) and (7.5,-48.5): the inserters are in their supply area.
 
 

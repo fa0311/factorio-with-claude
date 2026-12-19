@@ -1,7 +1,7 @@
 """Explore: many worker scouts walking outward to find ore (script workers chart 48 tiles
 around themselves; see lua/modules/crew.lua and CLAUDE.md).
 
-  bin/explore start [N] [RANGE]   N scouts (default 256) on rays from the base, RANGE tiles out
+  bin/explore start [N] [RANGE]   N scouts (default 512) on rays from the base, RANGE tiles out
                                   (default 1600); a supervisor keeps them going: a scout stopped by a
                                   lake or cliffs ("no path") turns 25 degrees and walks on; one that
                                   died is replaced from the base; every 5 minutes the map is scanned
@@ -28,14 +28,17 @@ LEG = 32
 # Scouts carry Japanese given names like every worker (never numbers or role labels).
 A = ["あや", "ゆう", "みさ", "まり", "さち", "ちか", "なな", "りさ", "えり", "かな", "のり", "ひな", "まい", "ゆり", "さや", "みな",
      "あい", "れい", "ゆき", "まき", "とも", "ふみ", "よし", "はる", "あき", "みほ"]
-B = ["こ", "か", "な", "の", "え", "み", "ほ", "よ", "ね", "は", "さ", "せ"]
+B = ["こ", "か", "な", "の", "え", "み", "ほ", "よ", "ね", "は", "さ", "せ", "り", "ゆ", "き", "お", "と", "る", "い", "ず",
+     "ら", "め", "あ", "つ", "わ", "ろ", "も", "や", "ま", "れ", "ひ", "ふ", "て", "そ", "け", "ぬ", "む", "ち", "す", "く"]
 
 
 def names(count):
     """Given names for the scouts that no other worker or tool uses."""
     from . import assault, build, gang, quartermaster
-    taken = set(build.NAMES) | set(build.HELPERS) | set(quartermaster.HAULERS) | set(assault.NAMES) | set(crew.status())
+    own = {a + b for a in A for b in B}
+    taken = set(build.NAMES) | set(build.HELPERS) | set(quartermaster.HAULERS) | set(assault.NAMES) | set(assault.WAVE_NAMES)
     taken |= {a + b for a in gang.A for b in gang.B}
+    taken |= {n for n in crew.status() if n not in own}  # a scout of an earlier run is taken over, not doubled
     out = []
     for b in B:
         for a in A:
@@ -63,29 +66,81 @@ def legs(start, angle, reach):
     return out
 
 
+def known_nests():
+    """Nest centres the game knows now (charted spawners and worms), as the scout tool reads them."""
+    try:
+        from . import scout
+        return list(scout.nests_now())
+    except Exception as problem:  # the scouts walk on without it
+        log(f"nests: {problem}")
+        return []
+
+
+def route(start, angle, reach, nests, graves):
+    """Walk commands toward the end of the ray, around every known nest and around the places
+    where scouts died (a nest nobody has charted yet stands there): the cloud of the dead maps
+    the enemy, so each wave gets further than the last."""
+    from . import scout
+    far = max(reach - math.dist(start, BASE), LEG)
+    goal = (start[0] + math.cos(angle) * far, start[1] + math.sin(angle) * far)
+    danger = [tuple(n[:2]) for n in nests] + [tuple(g) for g in graves]
+    danger = [d for d in danger if math.dist(d, start) > 40]  # never refuse to leave a spot
+    try:
+        line = scout.plan_route(start, [goal], goal, danger, 72)[0]
+        return scout.walk_orders(scout.subdivide(line, LEG)[1:], 4)
+    except (Exception, SystemExit):  # no safe line (scout.plan_route exits): go straight, the scout flees by itself
+        return legs(start, angle, reach)
+
+
+_ups = {"tick": None, "at": 0.0, "ok": True}
+
+
+def ups_ok():
+    """False while the server runs under 57 ticks a second (measured between two passes)."""
+    tick = int(crew.rcon.lua("rcon.print(game.tick)").strip() or 0)
+    now = time.time()
+    if _ups["tick"] is not None and now - _ups["at"] > 5:
+        rate = (tick - _ups["tick"]) / (now - _ups["at"])
+        if (rate >= 57) != _ups["ok"]:
+            log(f"server at {rate:.1f} UPS: {'sending scouts again' if rate >= 57 else 'no new scouts'}")
+        _ups["ok"] = rate >= 57
+    _ups["tick"], _ups["at"] = tick, now
+    return _ups["ok"]
+
+
 def save(state):
     STATE.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
 def supervise(n, reach):
-    state = {"reach": reach, "scouts": {}, "started": time.time()}
+    state = {"reach": reach, "scouts": {}, "started": time.time(), "run": f"{time.time():.0f}"}
     for i, name in enumerate(names(n)):
         state["scouts"][name] = {"angle": 2 * math.pi * i / n, "turns": 0, "deaths": 0}
     save(state)
     scan = time.time() + 300
     while STATE.exists():
+        try:  # a newer `start` owns the state now: this supervisor ends
+            if json.loads(STATE.read_text(encoding="utf-8")).get("run") != state["run"]:
+                return
+        except ValueError:
+            pass
         workers = crew.status()
+        nests = known_nests()
+        fast = ups_ok()
         for name, s in state["scouts"].items():
             w = workers.get(name)
             if w is None:
                 if s.get("done"):
                     continue
-                s["deaths"] += 1 if s.get("seen") else 0
-                if s["deaths"] > 3:
-                    s["done"] = "lost four times"
-                    continue
+                if s.get("seen"):
+                    s["deaths"] += 1
+                    if s.get("at"):
+                        state.setdefault("graves", []).append(s["at"])
+                    s["seen"] = False
+                if not fast:
+                    continue  # the server is slow: no new scouts until it recovers
                 crew.spawn(name, BASE[0], BASE[1])
-                crew.order(name, legs(BASE, s["angle"], reach), replace=True)
+                crew.order(name, route(BASE, s["angle"], reach, nests, state.get("graves", [])), replace=True)
                 s["seen"] = True
                 log(f"{name}: sent out at {math.degrees(s['angle']):.0f} deg")
                 continue
@@ -101,7 +156,7 @@ def supervise(n, reach):
                 s["turns"] += 1
                 # Turn away from the obstacle, alternating sides and widening: 25, -50, 75 ...
                 turn = math.radians(25) * ((s["turns"] + 1) // 2) * (1 if s["turns"] % 2 else -1)
-                crew.order(name, legs(here, s["angle"] + turn, reach), replace=True)
+                crew.order(name, route(here, s["angle"] + turn, reach, nests, state.get("graves", [])), replace=True)
                 log(f"{name}: {w.get('error') or 'idle'} at {s['at']}; turning {math.degrees(turn):.0f} deg")
         save(state)
         if time.time() >= scan:
@@ -115,7 +170,7 @@ def supervise(n, reach):
 def main(argv):
     cmd = argv[0] if argv else "status"
     if cmd == "start":
-        n = int(argv[1]) if len(argv) > 1 else 256
+        n = int(argv[1]) if len(argv) > 1 else 512
         reach = int(argv[2]) if len(argv) > 2 else 1600
         subprocess.Popen([sys.executable, "-m", "agent.explore", "_run", str(n), str(reach)], cwd=ROOT,
                          stdout=subprocess.DEVNULL, stderr=LOG.open("a"), stdin=subprocess.DEVNULL, start_new_session=True)
@@ -135,7 +190,8 @@ def main(argv):
         state = json.loads(STATE.read_text(encoding="utf-8"))
         far = [math.dist(s["at"], BASE) for s in state["scouts"].values() if s.get("at")]
         done = sum(1 for s in state["scouts"].values() if s.get("done"))
-        print(f"explore: {len(state['scouts'])} scouts, {done} finished, furthest {max(far, default=0):.0f} tiles, "
+        dead = sum(s["deaths"] for s in state["scouts"].values())
+        print(f"explore: {len(state['scouts'])} scouts, {dead} lost so far, {done} finished, furthest {max(far, default=0):.0f} tiles, "
               f"median {sorted(far)[len(far) // 2] if far else 0:.0f}")
 
 

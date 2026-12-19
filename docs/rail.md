@@ -6,19 +6,22 @@
 
 ```sh
 bin/rail numbers [タイル [貨車]]   # 列車の大きさ、積み下ろしの時間、1 時間の往復数、毎分の量
-bin/rail plans [-q]              # 試験用プラン rail-test-* を空き地に生成
+bin/rail plans [-q]              # 試験用プラン plans/rail/rail-test-* を空き地に生成
+bin/rail line east-iron [-q] [--dry]   # 最初の本番の線 plans/rail-east-iron.json を生成(下の「東の鉄の往復線」)
 bin/rail check PLAN [N]          # 形の検査 → ゲームに置けるか問い合わせ(読むだけ)。--partial、-v は bin/build と同じ
 bin/rail run PLAN [N]            # 建てる(bin/build run と同じ。--partial、--detach)
 bin/rail verify PLAN             # 建っているか。信号と駅はレールにつながっているかも
-bin/rail trains PLAN             # プランの駅に来る列車の状態(読むだけ)
-bin/rail load                    # lua/modules/rail.lua をゲームに読み込む(配信のゲームには読み込み済み)
+bin/rail trains PLAN             # プランの駅に来る列車の状態と、見張られている線(止めている列車・理由)。読むだけ
+bin/rail load                    # lua/modules/rail.lua をゲームに読み込む(踏切の決まりが入った版は読み込みが要る)
 ```
 
 | ファイル | 中身 |
 | --- | --- |
 | `agent/rail.py` | 形の表、`Track`(レールを 1 本ずつ延ばす)、`RailPlan`、駅・列車・生成器、ビルダーへのつなぎ(`install`)、数字 |
 | `lua/modules/rail.lua` | ゲーム側: 置けるかの調査(survey)、確認(verify)、列車の一覧、作業者の仕事(place / put / name / schedule) |
-| `plans/rail/rail-test-*.json` | 試験用プラン 3 つ(下の「試験用プラン」) |
+| `plans/rail-east-iron.json` | 最初の本番の線(東の鉄 → v2 種の区画の鉄の門) |
+| `plans/rail/rail-test-*.json` | 試験用プラン 3 つ(下の「試験用プラン」)。誰も使わない空き地なので `plans/` には置かない |
+| `tests/test_rail.py` | 形・予定地・ビルダーへのつなぎ・格子の決まり・東の鉄の線(オフライン) |
 
 ## 2.x のレールの決まり(ゲームから読んだもの)
 
@@ -32,7 +35,7 @@ bin/rail load                    # lua/modules/rail.lua をゲームに読み込
   | `half-diagonal-rail` | 4 通り(22.5° のまっすぐ) | 2 | 約 4.5 |
 
 - **まっすぐなレールは 2×2 で、中心は必ず奇数座標**。つまり占めるタイルの行(列)は「偶数、奇数」の組: y = -34..-33、-36..-35 など。
-  偶数の中心を指定すると、ゲームが黙って奇数へずらす(中心 -34 を頼むと -33 に建つ)。→ 下の「格子への返事」。
+  偶数の中心を指定すると、ゲームが黙って奇数へずらす(中心 -34 を頼むと -33 に建つ)。→ 下の「格子」。
 - 向きは 16 方位(`north`、`northnortheast`、`northeast`、…)。線路の端も「位置 + 16 方位」で表す。
 - 直角に曲がるには曲線 4 個(a, b, b, a = レール 12 本)。端は**前へ 13、横へ 13** 動く。複線(線の間隔 4)の外側は
   斜めの直線を 2 個はさむ(a, b, 斜め, 斜め, b, a)。
@@ -45,7 +48,8 @@ bin/rail load                    # lua/modules/rail.lua をゲームに読み込
   **`build_check_type = manual` で検査すると、レールの横の正しい向きだけが通る**。ビルダーはこれを使う。
 - 車両は長さ 6(機関車 ±2.6、貨車 ±2.4)、連結の間隔は **7 タイル**。隣に置けば自動で連結する。
   駅に止まった列車の先頭車の中心は、駅の中心から **3 タイル手前**。貨車の中心が c なら、積み下ろしのインサータは c-3 .. c+2 の 6 タイル。
-- 作業者は列車にひかれると死ぬ(試験で 1 人ひかれた)。→ 下の「注意」。
+- 作業者は列車にひかれると死ぬ(試験で 1 人ひかれた)。→ 下の「踏切の決まり」。
+- ロングアームは線路から 1 タイル離して置くと車両に届く(落とす位置は 2.2 タイル先。線路の隣に置くと車両を越える)。
 
 ## プランの書き方
 
@@ -88,15 +92,15 @@ crew が wait を始め、同じ tick に `rail.lua`(crew のあとに動く)が
 | `place` | 作業者の持ち物から払って置く(曲線はレール 3 本)。手の届く範囲。信号と駅は manual 検査、車両は向きを指定して置く。レールがまだ無い・人が立っている間は 30 秒まで待つ |
 | `put` | 車両に燃料を入れる(crew の put は「その位置のエンティティ」を探すので、車両の下のレールを見つけてしまう) |
 | `name` | 建っている駅の名前を直す |
-| `schedule` | 時刻表を渡して自動運転にする。**時刻表の駅が全部建っていて、線の周り(列車と駅を囲む箱 + 24 タイル)でほかの作業者が働いていない**ときだけ。1 秒ごとに見て 5 分待ち、だめなら失敗(次の回の調査が「時刻表の無い列車」を見つけてやり直す) |
+| `schedule` | 時刻表を渡して自動運転にする。**時刻表の駅が全部建っていて、線の周り(列車と駅を囲む箱 + 24 タイル)でほかの作業者が働いていない**ときだけ。1 秒ごとに見て 5 分待ち、だめなら失敗(次の回の調査が「時刻表の無い列車」を見つけてやり直す)。`track`(プランのレールのタイル。Python が付ける)があると、その線は「見張られる線」になり、列車は手動のまま渡されて、線が空いた tick に見張りが発車させる(下の「踏切の決まり」) |
 
-Python 側は `rail.install(build)` が `agent.build` の 4 か所を包みます。
+Python 側は `rail.install(build)` が `agent.build` の 4 か所を包みます。**`agent/build.py` が import のときに自分で呼ぶ**ので、
+現場監督(director)・`bin/build`・`bin/rail` のどれからでもレールのプランが建ちます。
 - `survey`: レールの仲間だけ `rail.lua` の survey に聞き、残りは今までどおり。結果を元の順に戻す。
 - `orders`: レールの仲間の place / put を上の wait に置き換える。
 - `verify`: 同じく分けて聞く。
 - `Kit.add`: 曲線をレール 3 本と数える。
 
-`bin/rail check / run / verify` はこれを自分で呼ぶので今すぐ使えます。**現場監督(director)と `bin/build` から使うには下のパッチが要ります。**
 
 ## 生成器
 
@@ -201,118 +205,153 @@ Python 側は `rail.install(build)` が `agent.build` の 4 か所を包みま�
 - `bin/rail check`(3 プラン): 形の検査 ok、レールは全部その場所に置ける。信号・駅・車両は「レールが建ってからでないとゲームに聞けない」。
 - 研究: railway・automated-rail-transportation・fast-inserter は済み。fluid-wagon・bulk-inserter はまだ。
 
-### 確かめていないこと
+## 東の鉄の往復線(plans/rail-east-iron.json)
 
-- **配信のゲームでは 1 つも建てていない**。資材チェストの鋼材は 200(coal-2 の鋼炉だけで 792 要る)、エンジンは 0 で機関車が作れないため。
-- 現場監督(director / foreman)からの建設。下の build.py のパッチがまだ入っていないので、今は `bin/rail run` だけが建てられる。
-- 地形のある場所(木を伐ってから置く、水をよける)。survey は木を伐る対象として返すが、試験用サーバーは平らな地面だった。
-- 複数の列車が同じ線を走るときの信号(チェーン信号の位置は決まりどおりだが、2 本以上を同時に走らせてはいない)。
-- 流体の貨車の駅。ロングアームの駅。積み込みベルトから 6 個のチェストへ均等に配る工夫(今は上流のチェストから順に埋まる)。
+`bin/rail line east-iron`。1-4-1 の列車 1 本が、通路の東行きの線(レールの中心 y = -31、行 -32..-31)を x 184..408 で往復します。
 
-## 注意
+```
+ 西 x 184..228 「東の鉄 降ろし」   行 -36 ベルト(東へ)→ (222,-36) で北へ → 鉄の門 (222,-37) = v2-red のレーンの先頭
+                                  行 -35 高速インサータ / -34 チェスト / -33 高速インサータ・中型電柱・停止標
+                                  行 -32..-31 レール                       ← 線路をまたぐベルトは無い
+ 東 x 364..408 「東の鉄 積み」     行 -32..-31 レール
+                                  行 -30 高速インサータ・中型電柱 / -29 チェスト・停止標 / -28 高速インサータ
+                                  行 -27 ベルト(東へ)。始まりは east-iron-1 の鉄板のベルト(x = 363 の列)の横の
+                                  高速インサータ 3 本 (364,-25..-23) → x = 365 を北へ → 行 -27 を東へ、石炭の列 x = 369 は地下でくぐる
+ 燃料(東の駅で自動): (369,-29) のロングアームが石炭の列 (369,-27) から後ろの機関車へ直接。
+                    前の機関車は 石炭の行 (403,-25) → インサータ → チェスト (403,-27, 1 スタックまで) → ロングアーム (403,-29)。
+                    置くときに各機関車へ石炭 50(約 20 回ぶん)。
+```
 
-- **列車は作業者をひく**。`schedule` の仕事は線の周りでほかの作業者が働いている間は列車を出さないが、走り出したあとに線路を
-  横切る作業者(別のプランの建設、修理、片付け)は守れない。走っている線のそばに行かせるなら、crew の walk が線路をよけるか、
-  踏切にあたる決まりが要る(未対応)。
+| | 値 |
+| --- | --- |
+| 線路 | 224 タイル = レール 112 本。片道 14 秒 |
+| 積み下ろし | 片側 6 本/両の高速インサータ: 1 両 15 個/秒、16,000 枚に 266 秒。列車だけなら 1,714/分 |
+| 駅のベルト | 黄 1 本 = **900/分**(これが線の上限。赤ベルトで 1,800) |
+| 実際に届く量 | **供給で決まる**: east-iron-1 が 188/分、east-iron-2 まで建って 375/分。取り口のインサータ 3 本は約 400/分まで |
+| 時刻表 | 積み: 満載 または 300 秒。降ろし: 空 または 300 秒。往復 約 10 分で、その間に作られた板を全部運ぶ |
+| バッファ | チェストは 7 スタックまで(1 駅 24 個 × 700 = 16,800 枚 = 列車 1 本分)。降ろせないときは 1 時間以内に積み側が詰まり、板は元の幹線へ流れる |
+| 資材 | レール 112、高速インサータ 99、ベルト 67、鉄のチェスト 49、中型電柱 13、貨車 4、機関車 2、停止標 2、地下ベルト 2、ロングアーム 2、インサータ 1、石炭 100 |
+| 原料 | 鉄板 1,742、**鋼材 268**、銅板 508、石 56、**エンジン 40**(機関車 1 両 20。組立機でしか作れない) |
+| 電力 | 最大 1.4 MW(高速インサータが全部動いたとき)。電柱は east-iron-1 の幹線の電柱の列と v2-red の電柱につながる |
+
+- 必要なプラン: `east-iron-1`(板・石炭・電柱の列)と `v2-red`(門)。必要な研究は全部済み(railway、automated-rail-transportation、fast-inserter、engine)。
+- 足りないのは鋼材(資材チェストに 115)とエンジン(0)。`--partial` なら機関車以外は今の在庫でほぼ建つ(`bin/rail check rail-east-iron 6 --partial`: 347 / 353)。
+- 線路の行 -32..-31 は x 184..408 の全部で何も建っていない(world.db とゲームの調査)。木は作業者が伐る。
+  外周の砲塔の予定 1 基 (274,-30) が重なっていたが、`bin/perimeter update` がほかのプランの予定地をよけるので、プランを置いた次の回に動いた。
+- 取り口をインサータにしたのは、east-iron-1 のプランを書き換えずに済むから。量を増やすなら outposts.py で
+  (363,-24) を優先つきスプリッターにして、右の出口を (364,-25) へ出すのが本筋(下のパッチ)。
+
+## 踏切の決まり(作業者と走っている線)
+
+列車は作業者をひきます(試験で 1 人ひかれた)。プレイヤーにできない止め方(速度を書き換える)はしないので、決まりは 2 つで 1 組です。
+`rail.lua` が、見張られる線(時刻表の仕事に `track` が付いた線)ごとに毎 tick 見ます。
+
+1. **駅に止まっている列車は、線に危険がある間は出ない**(手動に切り替え、空いたら自動に戻す)。危険とは:
+   線路の上(レールのタイル)に誰かいる / 線路から約 10 タイル以内に「仕事のある作業者」か「プレイヤーのキャラクター」がいる。
+   線路の外で何もせず立っている作業者は危険に数えない(命令が無ければ動かない。命令が来れば危険に数える)。
+   線路の上に立ったまま暇になった作業者は、1 秒後に 2 タイル横へ歩かせる。
+2. **列車が走っている間、線路から約 10 タイル以内の作業者は一歩も動かない**(線路の外にいる者。走行は 10 〜 30 秒)。
+   crew が毎 tick 立てる「歩く」を rail.lua が直後に打ち消し、crew の「進めない」の数え直しも止める。
+
+合わせると「作業者は止まっている列車の前だけを渡り、その列車は渡り終わるまで待つ」。crew.lua は変えていません。
+
+- 試験用サーバーで確かめた(下)。3 人が線路を横切り続けて 28,800 tick・51 回の横断、走っている列車の線路上に作業者がいた tick は 0。
+- 線のそばで誰かが働いている間、列車は出ない(安全側)。幹線(行 -29..-26)の建設や修理の間は線が止まる。`bin/rail trains PLAN` が
+  `guarded line {... "held": [列車], "hazard": "名前"}` を出す。
+- 手動に戻すと列車は今いる駅の待ち条件を最初から数え直す(「300 秒」も最初から)。
+- プレイヤー(人)は 1 だけ。走っている列車の前に歩いて出れば、普通のゲームと同じくひかれる。
+- 見張りを外す: `remote.call("claude", "call", "rail", "unguard", '{"home": "東の鉄 降ろし"}')`。
+  前から走っている線を見張らせる: `guard`(`{"home", "track"}`、`rail.track_boxes(プランの entities)`)。
 - プランを途中まで建てた状態(`--partial`)では列車は出ない(駅がそろうまで `schedule` が待つ)。
-- 駅のチェストの燃料は建てたときの 1 回だけ(`put`)。続けて走らせるには石炭のベルトか係が要る。
 
-## 格子への返事(factory v2 / docs/scale.md の担当へ)
+## 格子(決まったこと。定義は agent/scale.py の GRID、説明は docs/scale.md)
 
-1. **格子線は奇数にしてください**。レールの中心は奇数なので、通路の定義(線 -3..-2 と線 +1..+2 が線路)をそのまま使うには
-   線そのものが奇数である必要があります。**x0 = 255、y0 = -33**(今は 256 と -32)。すると横の通路は y -37..-30、
-   線路は y -36..-35(西行き)と y -32..-31(東行き)、門は y = -38。
-   - 今の定義(線路 y -35..-34 と -31..-30)の場所にはレールは建ちません(ゲームが 1 つずらす)。
-   - v2-red の通路またぎ((x,-29) で潜る → -32 → -33 → -36)は、置ける 4 通りの行(-36..-35、-34..-33、-32..-31、-30..-29)を
-     全部ふさぎます。1 行北へずらして (x,-30) で潜る → -33 で出る → -34 で潜る → -37 で出る、にすれば y0 = -33 と合います。
-   - outposts の最初の案 y = -34..-33 は置ける行でしたが、いま y = -33 には mall-1 と v2-red の電柱、防衛の砲塔の予定があります。
-2. **信号は外側の行**(線 -4 と 線 +3)。右側通行なので中央の 2 行には信号は来ません(電柱とベルトの中継だけ)。
-3. **停車線 44 タイル: 足ります**(車両 6 × 7 = 42 + 停止標 2)。セルの幅 124(線の中心から中心)から曲線 13 × 2 を引いて直線 98 タイル。
-4. **1 本 10 行: ちょうど足ります**(空きの 2 行はありません。ベルト・インサータ・チェスト・インサータ・レール 2・インサータ・チェスト・インサータ・ベルト)。
-   チェストとベルトの間にもインサータが要ります。レールの行が「偶数、奇数」なので、本数を重ねる間隔は偶数(10)で合います。
-5. **駅の帯はセルの南端には置けません**。西の線から右折で入ると、分岐は停車線の中心より 13 タイル南になり、南の格子点の分岐
-   (中心から 17 タイル)とぶつかります。**1 本目の停車線の中心は南の格子線から 32 北**(`rail.FIRST_TRACK`)、行で言うと
-   線 -37 .. 線 -28。3 本なら 線 -57 .. 線 -28。その南の 23 行(線 -27 .. 線 -5)は空きますが、西端と東端の 13 タイルは曲線が通ります。
-6. **格子点の分岐は各セルの角を切ります**。右折の曲線が格子点から両方向に 15 タイルまで来るので、セルの四隅は通路の端から
-   12 × 12 タイルを空けてください。
-7. 列車: 今は 1-4-1 の往復(信号なし)。格子を回すなら 1-4 の片頭(`station_block` と `junction` は片頭で試験済み)。
+1. **格子線は奇数**: x = 255 + 128 i、y = -33 + 128 j。レールの中心は 線 - 2 と 線 + 2(`main_line(p, a1, a2, c)` の c が格子線)。
+   y0 = -33 は、建っているもの(東の外周の砲塔の行 -39..-38、幹線の電柱の行 -29)の間に入る唯一の線。
+   種の区画の南の通路は行 -37..-30、線路は -36..-35(西行き)と -32..-31(東行き)、中央 -34..-33。
+2. **信号は外側の行**(線 -4 と 線 +3)。門(y = -37)と門の電柱もこの行にあるので、幹線の信号はその x を避けて置く。
+3. **ベルトが通路を北へ渡る行**: 線 +3 で潜る → 線 で出る → 線 -1 で潜る → 線 -4 で出る(`scale.crossing`)。線路の行には何も置かない。
+4. 停車線 44 タイル、1 本 10 行、**1 本目の停車線の中心は南の格子線から 32 北**(`rail.FIRST_TRACK` = `GRID["first_track"]`)、3 本で 線 -57 .. 線 -28。
+5. セルの四隅 12 × 12 は分岐の曲線のために空ける。ロボポート 9 基の場所も空ける(`scale.kept_free(i, j)`)。
+6. 列車: 今は 1-4-1 の往復(信号なし)。格子を回すなら 1-4 の片頭(`station_block` と `junction` は片頭で試験済み)。
 
 ## ほかのファイルへのパッチ
 
-3 つとも当ててから、`plans/rail/*.json` を `plans/` に移してください(`rail.py` は layout.SIZE に "rail" があれば自動で `plans/` に書きます)。
-**パッチの前に `plans/` へ置くと、ほかの全生成器が `unknown item 'rail'` で止まります**(だから今は `plans/rail/` にあります)。
-スクラッチの写しに当てて確かめました: `Plan()` がレールのプランを予定地として読む、`bin/build check / verify` がレールのプランを扱う、
-`bin/oil check` がレールのプランと v2-red を通す。
+**当て済み**(2026-12-19): `agent/layout.py`(RAIL_ITEMS、`Plan.footprint`)、`agent/oil.py`(footprint / connections / 重なり)、
+`agent/build.py`(`def main():` の直前で `rail.install`)。これでレールのプランは `plans/` に置けて、全部の生成器・`bin/build`・`bin/oil check`・現場監督が扱えます。
 
-### agent/build.py(現場監督と bin/build がレールを建てられるようにする)
+**まだ**(どれも落ちはしない。数え方が違うだけ):
 
-`def main():` の直前に:
+`agent/schedule.py`(`World.stands`): レールはアイテム名 `rail` と建物名(`straight-rail` など)が違うので、今はレールを「建っていない」と数える
+(rail-east-iron は全部建っても 7 割どまりで「建った」にならない)。走り去る車両も同じ。
 
 ```python
-# Rails, signals, train stops, rolling stock and schedules (agent/rail.py, lua/modules/rail.lua):
-# survey, orders, verify and Kit.add learn the rail family here, for every caller of this module.
-from . import rail as _rail  # noqa: E402
-_rail.install(sys.modules[__name__])
+    def stands(self, ent):
+        name = self.ent.get(key(ent["x"], ent["y"]))
+        if ent["item"] == "rail":
+            return name == ent.get("entity", "straight-rail")
+        if ent.get("home"):            # rolling stock leaves the spot it was placed on
+            return ent["item"] in self.names
+        return name == ent["item"] or name in HIGHER.get(ent["item"], ())
+```
+(`self.names = set(self.ent.values())` を `World.__init__` に足す。world.db の走査は種類を選ばないので、レールも車両も `entity` 表に入る。)
+
+同じ数え方をしている所(レールを「欠け」と数える。直し方は同じ 1 行: `ent.get("entity", ...)` と比べる):
+`agent/doctor.py` `load_plans`(`live.get((p["item"], x, y))`)、`agent/power.py` `standing` / `key`、`agent/threat.py` `built_fraction`、
+`agent/robots.py` `plans_demand`(mall の需要にレールを毎回数える)、`agent/narrator.py` の進み具合。
+
+`agent/robots.py`: 格子の定数を scale から取る(今は 256 / -32 と dy 12, 52, 92 のまま。92 の行は駅の帯に入る)。
+
+```python
+GRID_X0, GRID_Y0, CELL = scale.GRID["x0"], scale.GRID["y0"], scale.GRID["pitch"]
+GRID_DX, GRID_DY = scale.GRID["roboports"]
+
+def grid_sites(i, j):
+    return scale.roboport_sites(i, j)
+```
+(`from . import scale` を先頭へ。mall-1 の電柱のコメント「rails at -35..-34」は「-36..-35 と -32..-31」。)
+
+`config/plan-graph.json`(`plans` に 1 行):
+
+```json
+"rail-east-iron": {"class": "expansion", "needs": ["east-iron-1", "v2-red"], "tech": ["railway", "automated-rail-transportation", "fast-inserter", "engine"], "gives": {},
+                   "note": "1-4-1 shuttle: east-iron plates to the v2 iron gate (222,-37); up to 900/min, today what east-iron makes (188, 375 with east-iron-2); needs 268 steel and 40 engine units in the depots"},
 ```
 
-### agent/layout.py(レールの予定地を正しく読む)
+`config/interfaces.json`: `handovers` に east-iron-1 → rail-east-iron(iron-plate、at (363,-24)、rate 188 / need 188、石炭は (369,-27) と (403,-25))と
+rail-east-iron → v2-red(iron-plate、at (222,-37)、dir north、rate 375 / need 675)。`inlets` に `{"at": [192, -36], "item": "iron-plate"}`
+(列車から降りる板。integrate は列車を知らないので、無いと「このベルトには何も載らない」と出る)。
 
-```diff
-@@ SIZE.update({item: (1, 1) for item in ( ... )})
-+# The rail family (agent/rail.py). Curves, signals and rolling stock are not w x h boxes:
-+# footprint() asks rail.cells for their tiles; the sizes here only keep Plan.size from raising.
-+RAIL_ITEMS = {"rail", "rail-signal", "rail-chain-signal", "train-stop", "locomotive", "cargo-wagon", "fluid-wagon"}
-+SIZE.update({"rail": (2, 2), "locomotive": (2, 6), "cargo-wagon": (2, 6), "fluid-wagon": (2, 6)})
- BELTS = {"transport-belt", "underground-belt", "splitter"}
-@@ class Plan / __init__ (自分の前の版を読むところ)
-             for e in json.loads(mine.read_text(encoding="utf-8"))["entities"]:
--                w, h = self.size(e["item"], e.get("dir", "north"))
--                x, y = round(e["x"] - w / 2), round(e["y"] - h / 2)
--                cells = [(x + i, y + j) for i in range(w) for j in range(h)]
-+                cells = self.footprint(e)
-@@ class Plan / __init__ (ほかのプランの予定地を読むところ)
-             for e in json.loads(path.read_text(encoding="utf-8"))["entities"]:
--                w, h = self.size(e["item"], e.get("dir", "north"))
--                x, y = round(e["x"] - w / 2), round(e["y"] - h / 2)
--                for i in range(w):
--                    for j in range(h):
--                        self.reserved[(x + i, y + j)] = (path.stem, e["item"])
--                        if e["item"] in BELTS:
--                            self.reserved_dir[(x + i, y + j)] = (e.get("dir", "north"), e.get("ug"))
-+                for c in self.footprint(e):
-+                    self.reserved[c] = (path.stem, e["item"])
-+                    if e["item"] in BELTS:
-+                        self.reserved_dir[c] = (e.get("dir", "north"), e.get("ug"))
-+
-+    def footprint(self, e):
-+        """The tiles a saved plan entity stands on."""
-+        if e["item"] in RAIL_ITEMS:
-+            from . import rail
-+            return rail.cells(e)
-+        w, h = self.size(e["item"], e.get("dir", "north"))
-+        x, y = round(e["x"] - w / 2), round(e["y"] - h / 2)
-+        return [(x + i, y + j) for i in range(w) for j in range(h)]
-```
+`agent/outposts.py`(量を増やすとき): east-iron-1 の (363,-24) を北向きのスプリッター(優先 右)にして右の出口を (364,-25) へ。
+そのとき rail.py の取り口のインサータ 3 本は外す(`EAST_IRON["tap"] = ()`)。
 
-### agent/oil.py(bin/oil check。今はレールの向きの名前で落ちる)
+## 確かめたこと(2026-12-19 の統合)
 
-```diff
- def footprint(ent):
-     """Tiles an entity of a plan covers (plan entities store centres)."""
-+    if ent["item"] in layout.RAIL_ITEMS:      # curves, signals, rolling stock: agent/rail.py knows
-+        from . import rail
-+        return rail.cells(ent)
-@@ def connections(ent):
-     p = PROTOS.entity(ent["item"])
--    if not p:
-+    if not p or not p["fluidboxes"]:
-         return []
-@@ def check(...):
-                 same = (same and not turned) or e.get("replace") or ents[m].get("replace")  # built over the other on purpose
-+                if not same and layout.RAIL_ITEMS & {e["item"], ents[m]["item"]}:
-+                    from . import rail
-+                    same = rail.shares(e, ents[m])      # rails cross rails, carriages stand on them
-```
+- 一時的な写しの `plans/` に試験用プラン 3 つと rail-east-iron を置いて、各ツールのオフラインの入口を流した(下の表)。
+- 試験用サーバー(配信とは別の、スクラッチのサーバー): rail-east-iron を x だけずらした写しを **`bin/build run`(現場監督と同じ道)** で 3 人が建てた。
+  353 / 353。列車は連結され、時刻表が渡り、線が見張りに入り、暇な作業者が離れた tick に発車した。板は チェスト → 貨車 へ流れた。
+  **ロングアーム(線路から 1 タイル離す)は機関車に燃料を入れた**(ベルトから直接と、チェストからの両方)。踏切の決まりは上のとおり。
+- 配信のゲーム(読むだけ): `bin/rail check rail-east-iron 6 --partial`(形 ok、置けない場所なし)、`bin/build check plans/rail-east-iron.json --partial`、
+  `bin/oil check rail-east-iron`(全プランと照合: ok)。
 
-`plans/*.json` を読むコードはほかに 40 か所以上あります(防衛、片付け、見張り、doctor など)。位置だけを使うものは
-そのまま動きますが、全部は確かめていません。レールのプランを `plans/` に移した直後に各 `bin/* check` を 1 回ずつ流してください。
+| ツール | 結果 |
+| --- | --- |
+| 生成器の `Plan()`(blue / late / links / mining / oil / oil2 / oil-west / outposts / power2 / robots / rocket / scale / smelting / supply) | ok(`Plan.footprint`) |
+| `bin/build check / verify / run`、現場監督、sentinel、autopilot の heal | ok(`install`) |
+| `bin/oil check`、`bin/scale check`、`bin/outposts check` | ok |
+| `bin/schedule`(一覧 / queue / sim / budget / bottleneck) | 動く。レールと車両を「建っていない」と数える → 上のパッチ |
+| `bin/integrate check / graph / ends / at` | 動く。列車を知らない → interfaces.json の inlets |
+| `bin/perimeter`(一覧 / map / update)| ok。レールの予定地をよけて砲塔を置き直す |
+| `bin/tidy walk / pockets / stuck` | ok(レールは歩ける、とゲームの prototype から読む。オフラインで prototype の無い品目は壁と数える) |
+| `bin/robots cost / frontier / mall / cover / grid` | ok。格子の定数が古い → 上のパッチ |
+| `bin/atlas build --offline / sites / radar / need`、`bin/defense`、`bin/links`、`bin/mining`、`bin/outposts coal`、`bin/power2`、`bin/status`、`bin/streamfacts`、`bin/sentinel owner` | ok |
+| `bin/doctor`、`bin/power forecast`、`bin/threat next`、`bin/quartermaster plan` | RCON が要るので流していない。読んだ限り落ちない(位置と品目名だけ)。doctor・power・threat はレールを「欠け」と数える |
+
+## 確かめていないこと
+
+- **配信のゲームでは 1 つも建てていない**(鋼材 115 / 268、エンジン 0 / 40)。配信のゲームの rail.lua は古い版のまま(`bin/rail load` が要る)。
+- 東の駅の取り口と燃料は、east-iron-1 のベルトが予定どおり建って流れていること(今 185 / 1,803)が前提。
+- 木のある地面での建設(survey は伐る対象を返す。試験用サーバーは平ら)。
+- 複数の列車が同じ線を走るときの信号。見張りは列車が何本でも同じ決まりで動くが、2 本以上では試していない。
+- 逃げている(flee)作業者も、列車が走っている間は線路のそばで止まる。敵のそばに線があるときは考え直す。
+- 流体の貨車の駅。積み込みベルトから 6 個のチェストへ均等に配る工夫(今は上流のチェストから順に埋まる)。
