@@ -619,7 +619,7 @@ def junction(p, cx, cy, arms="nesw", extent=JUNCTION):
         if targets[1]:
             routes.append((LEAVING[BACK[RIGHT[h]]], t.fork().left().straight(lead + 2)))
         if targets[2]:
-            t.until(x=cx + extent * fx + 2 * rx, y=cy + extent * fy + 2 * ry)
+            t.until(**({"x": cx + extent * fx} if fx else {"y": cy + extent * fy}))
             routes.append((LEAVING[h], t))
         else:
             routes.append((None, t))

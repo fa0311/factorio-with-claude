@@ -41,6 +41,7 @@ OPTIONAL = {
     "automated-rail-transportation": (True, "trains for the outposts the megabase needs (docs/rail.md)"),
     "gate": (True, "walls that workers and trains pass"),
     "research-speed-2": (True, "+30% lab speed"),
+    "worker-robots-speed-1": (True, "+35% robot speed, 50 blue units"),
     "construction-robotics": (True, "blue-stage; robots build blueprints with one command instead of worker walk-and-place"),
 }
 
@@ -139,9 +140,11 @@ class Plan:
         for n in list(wanted):  # an auto optional tech drags its own missing prerequisites in
             wanted |= {a for a in self._closure([n]) if not self.techs[a]["researched"]}
 
+        early = self._closure(["construction-robotics"])   # robots first in their stage (docs/robots.md)
+
         def key(n):
             t = self.techs[n]
-            g = 0 if n in self.optional and self.optional[n][0] else gate.get(n, 99)
+            g = -1 if n in early else 0 if n in self.optional and self.optional[n][0] else gate.get(n, 99)
             return (self.stage(n), g, t["count"] * t["seconds"] * max(1, len(t["ingredients"])), n)
 
         done = {n for n, t in self.techs.items() if t["researched"]}
