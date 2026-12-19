@@ -25,6 +25,11 @@
   bin/robots extend PLAN... [--save=NAME] [--max=N]   rings toward any plans
   bin/robots grid I J ...             roboport sites of v2 grid cells (docs/scale.md lattice)
   bin/robots status                   roboports, robots (free, charging), ghosts and missing materials
+  bin/robots fab [--dry] [-q]         plans/robots-fab.json: the robot factory (frames, electric engines,
+                                      batteries, circuits, advanced circuits for roboports) east of the
+                                      bus; robots go by inserter into its roboport
+  bin/robots link [--dry]             plans/robots-link.json: roboports joining every planned network to
+                                      the fab's, so one network's robots build all of them
 
 The rule of the run holds: robots build only with items that are in the logistic network, and
 those come from our own stock (the builders carry them from the depots, or chests fed from the
@@ -1685,7 +1690,29 @@ rcon.print(tostring(n))''')
     return outside
 
 
-def prepare(path, workers=1, partial=False, taken=None):
+def _cut_stock(stock, taken=None, floor=None, budget=None):
+    """What build.prepare leaves out of the depot stock: `taken` (other teams' reservations),
+    `floor` (stays for repairs and ammunition), `budget` (this plan's share), the same rules."""
+    order = list(getattr(stock, "order", range(len(stock.chests))))
+    for (k, item), n in (taken or {}).items():
+        if k < len(stock.chests):
+            stock.chests[k][item] = max(0, stock.chests[k][item] - n)
+    for item, keep in (floor or {}).items():
+        for i in reversed(order):
+            cut = min(keep, stock.chests[i][item])
+            stock.chests[i][item] -= cut
+            keep -= cut
+    for item, allow in (budget or {}).items():
+        cut = max(0, sum(stock.chests[i][item] for i in order) - max(0, int(allow)))
+        for i in reversed(order):
+            if cut <= 0:
+                break
+            k = min(cut, stock.chests[i][item])
+            stock.chests[i][item] -= k
+            cut -= k
+
+
+def prepare(path, workers=1, partial=False, taken=None, floor=None, budget=None):
     """build.prepare when robots build: entities inside coverage are ghosted (at start) and the
     materials they lack in the network are carried to the nearest hub storage chest by one
     courier (taken from the depots, hand-crafted as the builders do); what robots cannot do
@@ -1700,7 +1727,7 @@ def prepare(path, workers=1, partial=False, taken=None):
     hubs = hub_chests()
     plan = build.load_plan(path)
     candidates = [i for i in robot_entities(plan) if covered(plan["entities"][i]["x"], plan["entities"][i]["y"], sites)]
-    fallback = lambda: build.prepare(path, workers, partial, taken=taken)
+    fallback = lambda: build.prepare(path, workers, partial, taken=taken, floor=floor, budget=budget)
     if not (sites and hubs and candidates):
         return fallback()
     r = ghost(plan, candidates, dry=True, sites=sites)
@@ -1717,9 +1744,7 @@ def prepare(path, workers=1, partial=False, taken=None):
         if (ent["x"], ent["y"]) in later:
             res.pop("recipe", None)
     stock = build.Stock(info)
-    for (k, item), n in (taken or {}).items():
-        if k < len(stock.chests):
-            stock.chests[k][item] = max(0, stock.chests[k][item] - n)
+    _cut_stock(stock, taken, floor, budget)
     jobs, left = build.arrange(sub, info, stock, workers, partial) if walk else ([], 0)
     # The courier: what the new ghosts need beyond what the network holds, from the depots.
     have = Counter(r["stock"])
@@ -1819,6 +1844,17 @@ def main():
             print(p.save())
     elif cmd == "verify":
         print_verify(args[1])
+    elif cmd == "fab":
+        p, rates = fab(save="--dry" not in flags)
+        if "-q" not in flags:
+            print(p.draw(margin=1))
+        print(f"{p.name}: {len(p.entities)} entities; " + ", ".join(f"{k} {v:g}" for k, v in rates.items()))
+        if "--dry" not in flags:
+            from . import late, oil
+            oil.check([p.name], exclude=late.NAMES)
+    elif cmd == "link":
+        p, rep = link(save="--dry" not in flags)
+        print(f"{p.name}: roboports {rep['added']}; joins {rep['joined']}" + (f"; problems {p.problems}" if p.problems else ""))
     else:
         sys.exit(__doc__)
 

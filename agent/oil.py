@@ -534,8 +534,8 @@ class FluidPlan(Plan):
         return self._free(t, avoid) and not self.dive.get(t) and all(self._touch_ok(t, fluid, d) for d in DIRS)
 
     def can_ptg(self, t, fluid, facing, avoid=()):
-        axis = "y" if facing in ("north", "south") else "x"
-        return self._free(t, avoid) and axis not in self.dive.get(t, ()) and self._touch_ok(t, fluid, facing)
+        # never on a line another pair dives along, whichever axis (the game may pair across it)
+        return self._free(t, avoid) and not self.dive.get(t) and self._touch_ok(t, fluid, facing)
 
     def _under_clear(self, a, b, axis):
         """No pipe-to-ground on the line strictly between a and b, and not already dived along this axis."""
@@ -544,9 +544,8 @@ class FluidPlan(Plan):
         t = (a[0] + dx, a[1] + dy)
         while t != b:
             if t in self.pipe and self.pipe[t][1] == "pipe-to-ground":
-                ax = "y" if self.pipe[t][2] in ("north", "south") else "x"
-                if ax == axis:
-                    return False
+                return False      # any pipe-to-ground on the line: whether the game pairs across a
+                                  # crossing one is not known, and `check` counts it as a problem
             if axis in self.dive.get(t, ()):
                 return False
             if self.world.solid.get(t) == "pipe-to-ground":
@@ -661,6 +660,17 @@ class FluidPlan(Plan):
         seen, again = set(), set()
         for _, t, _ in chain:
             (again if t in seen else seen).add(t)
+        # ...or dives under a pipe-to-ground of its own on the same line.
+        ptg = {t: ("y" if d in ("north", "south") else "x") for i, t, d in chain if i == "pipe-to-ground"}
+        for (i1, t1, d1), (i2, t2, d2) in zip(chain, chain[1:]):
+            if i1 == i2 == "pipe-to-ground" and d1 == OPPOSITE[d2] and t1 != t2:
+                axis = "y" if t1[0] == t2[0] else "x"
+                dx, dy = (t2[0] > t1[0]) - (t2[0] < t1[0]), (t2[1] > t1[1]) - (t2[1] < t1[1])
+                t = (t1[0] + dx, t1[1] + dy)
+                while t != t2:
+                    if t in ptg:
+                        again.add(t)
+                    t = (t[0] + dx, t[1] + dy)
         if again and getattr(self, "_retry", 0) < 4:
             self._retry = getattr(self, "_retry", 0) + 1
             try:

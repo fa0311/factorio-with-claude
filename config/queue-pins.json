@@ -3,12 +3,20 @@
  "manual": false,
  "builder": "walk",
  "first": [
+  "power2-nw-line",
+  "power-tie-m384-m400",
+  "coal-nw-1",
+  "coal-nw-2",
+  "power2-nw-3",
+  "power-tie-472-12",
   "builder-iron",
   "builder-copper",
   "steel-tap",
   "mall-feed",
   "mall-2",
-  "mine-stone-1"
+  "mine-stone-1",
+  "robots-fab",
+  "oil-advanced"
  ],
  "after": {
   "fix-engine-depot": [
@@ -19,6 +27,14 @@
   ],
   "x-patch-01": [
    "brick-west"
+  ],
+  "robots-fab": [
+   "robots-link",
+   "robots-1",
+   "robots-mall",
+   "robots-ring-01",
+   "robots-ring-03",
+   "robots-ring-02"
   ]
  },
  "hold": [

@@ -369,6 +369,34 @@ def judge_health(status):
     return out
 
 
+def judge_rollback(state, tick, crash_text, watchdog_lines, now):
+    """The game tick went back (a server restart from an autosave), the last server log ended in a
+    script error, the watchdog restarted the director during the last hour."""
+    out = []
+    last = state.get("tick")
+    if tick is not None:
+        if last and tick < last:
+            lost = (last - tick) / 60
+            m = re.search(r"Error while running event (\S+).*?\n(\S+:\d+: [^\n]+)", crash_text or "", re.S)
+            out.append(finding(f"rollback:{last}", "serious", f"the game went back {lost / 60:.0f} min (tick {last} -> {tick}): the server restarted from an autosave",
+                               (f"previous server log: {m[1]} {m[2]}" if m else "runtime/server/factorio-previous.log")[:300],
+                               "owner of the module in the error (lua/modules/)", "fix the error, reload the module (bin/crew load NAME), check nothing else depends on the lost minutes"))
+        state["tick"] = max(tick, 0)
+    recent = []
+    for line in watchdog_lines:
+        mm = re.match(r"(\d\d):(\d\d):(\d\d) restarted director", line)
+        if mm:
+            t = time.localtime(now)
+            age = ((t.tm_hour * 3600 + t.tm_min * 60 + t.tm_sec) - (int(mm[1]) * 3600 + int(mm[2]) * 60 + int(mm[3]))) % 86400
+            if age <= 3600:
+                recent.append(line[:8])
+    if len(recent) >= 2:
+        out.append(finding("director-hangs", "warn", f"the watchdog restarted the director {len(recent)} times in the last hour ({', '.join(recent)})",
+                           "runtime/logs/watchdog.log: no heartbeat for over 2 min", "builders (director)",
+                           "find the part that blocks: py-spy dump on the director, or the last lines of director.log before each restart"))
+    return out
+
+
 def judge_lint(report):
     out = []
     for f in report.get("findings", []):
@@ -555,7 +583,14 @@ def run_round(now=None):
         except Exception as e:  # one failed check does not stop the others
             errors.append(f"{name}: {e}"[:200])
 
-    st = status.gather()
+    st = None
+    for attempt in range(3):   # another agent may be rewriting a file status reads (plan-graph, a plan)
+        try:
+            st = status.gather()
+            break
+        except Exception as e:
+            errors.append(f"status attempt {attempt + 1}: {type(e).__name__} {e}"[:200])
+            time.sleep(5)
     census = _json(RUNTIME / "census.json", None)
     game = {}
     try:
@@ -570,16 +605,20 @@ def run_round(now=None):
     except Exception as e:
         errors.append(f"ups: {e}"[:200])
     step("ups", lambda: judge_ups(ups_value))
-    if game:
+    if game and st:
         step("power", lambda: judge_power(st, game))
         step("science", lambda: judge_science(st, game))
         step("income", lambda: judge_income(st, game))
+    if game:
         step("depots", lambda: judge_depots(_world_depot(), game["depot"]))
+    step("rollback", lambda: judge_rollback(state, game.get("tick"), _tail(ROOT / "runtime" / "server" / "factorio-previous.log", 60000),
+                                            _tail(RUNTIME / "logs" / "watchdog.log", 8000).splitlines(), now))
     step("census", lambda: judge_census(census, now))
     step("attention", lambda: judge_attention(attention.items(), census, now))
     step("workers", lambda: judge_workers(crew.status(), state, now))
-    step("building", lambda: judge_building(st, state, now))
-    step("health", lambda: judge_health(st))
+    if st:
+        step("building", lambda: judge_building(st, state, now))
+        step("health", lambda: judge_health(st))
     step("lint", lambda: judge_lint(_lint()))
     step("privacy", lambda: judge_privacy(_stream_texts(), [n for n in connected_names() if n != "Claude"]))
     found = merge(found, prev.get("findings", []), now)
@@ -602,6 +641,16 @@ def _world_depot():
         return dict(world.depot)
     finally:
         world.db.close()
+
+
+def _tail(path, size):
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - size))
+            return f.read().decode("utf-8", "replace")
+    except OSError:
+        return ""
 
 
 def _lint():

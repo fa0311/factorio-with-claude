@@ -162,18 +162,70 @@ local handlers = {}
 -- stricter elsewhere (rails, pipe-to-ground count as walls), so it is only the second opinion.
 local LOOSE = {layers = {is_lower_object = true, doodad = true}, consider_tile_transitions = true}
 
+local FAR_PATH = 64      -- tiles: beyond this a path is first asked at a coarser resolution
+local COARSEST = -6      -- path_resolution_modifier: the coarsest asked before a walk gives up
+local STRAIGHT = 10      -- tiles: only this close does a worker with no route head straight for the goal
+
+-- Walking in file: a worker going from near where another worker started to near where that one
+-- is going takes the other's route (from the point of it nearest to itself) instead of asking
+-- the pathfinder again. Only the first of a group pays for the search, so the pathfinder's time
+-- goes to finding good routes, not to the same route many times.
+local SHARE_START = 12  -- tiles: starts this close count as the same place
+local SHARE_GOAL = 6    -- tiles: goals this close count as the same place
+
+local function shared_route(w, cmd)
+  local here, goal = w.entity.position, {x = cmd.x, y = cmd.y}
+  for name, other in pairs(state().workers) do
+    local o = other.cmd
+    if other ~= w and o and o.type == "walk" and o.route and o.from
+        and dist(o.from, here) <= SHARE_START and dist(goal, {x = o.x, y = o.y}) <= SHARE_GOAL then
+      local best, best_d = 1, math.huge
+      for i, p in ipairs(o.route) do
+        local d = dist(p, here)
+        if d < best_d then best, best_d = i, d end
+      end
+      if best_d <= SHARE_START then
+        local route = {}
+        for i = best, #o.route do route[#route + 1] = o.route[i] end
+        route[#route + 1] = goal
+        return route
+      end
+    end
+  end
+end
+
 local function request_path(w, cmd)
   local e = w.entity
   cmd.waypoints, cmd.index = nil, 1
   cmd.requests = (cmd.requests or 0) + 1
+  if not cmd.shared_tried and not cmd.loose then
+    cmd.shared_tried = true   -- once per walk: a re-plan after getting stuck asks the pathfinder
+    local route = shared_route(w, cmd)
+    if route then
+      cmd.waypoints, cmd.route, cmd.from = route, route, e.position
+      cmd.path_id = -1
+      local st = state().path_stats
+      if st then st.shared = (st.shared or 0) + 1 end
+      return
+    end
+  end
+  -- Far goals (across cliffs, lakes) run out of the pathfinder's steps at full resolution and
+  -- come back "no path": they are asked at a coarser resolution (cmd.res, made coarser after
+  -- each "no path"), with a wider body so the coarse route keeps off cliff corners.
+  if cmd.res == nil then
+    cmd.res = dist(e.position, {x = cmd.x, y = cmd.y}) > FAR_PATH and -2 or 0
+  end
+  local box = e.prototype.collision_box
+  if cmd.res < 0 then box = {{-0.45, -0.45}, {0.45, 0.45}} end
   cmd.path_id = e.surface.request_path{
-    bounding_box = e.prototype.collision_box,
+    bounding_box = box,
     collision_mask = cmd.loose and LOOSE or e.prototype.collision_mask,
     start = e.position,
     goal = {x = cmd.x, y = cmd.y},
     force = e.force,
     radius = cmd.radius or 0.5,
     entity_to_ignore = e,
+    path_resolution_modifier = cmd.res,
     pathfind_flags = {prefer_straight_paths = true, cache = false},
   }
   local s = state()
@@ -225,12 +277,12 @@ handlers.walk = function(w, cmd)
     cmd.clearing, cmd.needed = nil, nil
     return request_path(w, cmd)
   end
-  if not cmd.path_id then request_path(w, cmd) end
-  if not cmd.waypoints then return end -- the pathfinder has not answered yet
   if (cmd.nopath or 0) >= 3 then
     stop(w)
     return fail(w, string.format("no path to %.0f,%.0f", cmd.x, cmd.y))
   end
+  if not cmd.path_id then stop(w) request_path(w, cmd) end
+  if not cmd.waypoints then return end -- the pathfinder has not answered yet
 
   local target = cmd.waypoints[cmd.index]
   while target and dist(pos, target) < 0.4 do
@@ -239,6 +291,12 @@ handlers.walk = function(w, cmd)
   end
   if not target then
     stop(w)
+    -- The last waypoint of a coarse route can lie tiles short of the goal: not there yet, so
+    -- ask again from here (a store or take after this walk would fail "too far").
+    if dist(e.position, goal) > (cmd.radius or 0.5) + 0.4 and (cmd.requests or 0) < 15 then
+      cmd.res = math.min(0, (cmd.res or 0) + 2)
+      return request_path(w, cmd)
+    end
     return done(w)
   end
 
@@ -259,7 +317,7 @@ handlers.walk = function(w, cmd)
         cmd.clearing, cmd.progress, cmd.mark, cmd.needed = wild, 0, nil, nil
         return
       end
-      if cmd.requests >= 15 then
+      if (cmd.requests or 0) >= 15 then
         stop(w)
         return fail(w, "blocked")
       end
@@ -832,7 +890,19 @@ M.on_tick = function()
     perf.ticks = perf.ticks + 1
     perf.sp.reset()
   end
-  for name, w in pairs(s.workers) do step(s, name, w, tick) end
+  for name, w in pairs(s.workers) do
+    -- A script error in one worker's command must never take the server down (it did at
+    -- 23:29 on 2026-12-19 and lost 19 minutes): that worker's work ends with the error, the
+    -- rest go on, and the error is kept for the director's log (s.lua_errors).
+    local ok, err = pcall(step, s, name, w, tick)
+    if not ok then
+      w.cmd, w.queue, w.loop = nil, {}, nil
+      w.error = "lua: " .. tostring(err)
+      if w.entity and w.entity.valid then w.entity.walking_state = {walking = false, direction = defines.direction.north} end
+      s.lua_errors = s.lua_errors or {}
+      if #s.lua_errors < 20 then table.insert(s.lua_errors, {tick = tick, name = name, error = tostring(err)}) end
+    end
+  end
   if perf then lap("loop") end
 end
 
@@ -862,6 +932,21 @@ M.events = {
       local kind = event.path and "path" or (event.try_again_later and "busy" or "none")
       stats[kind] = stats[kind] + 1
     end
+    if not event.path and not event.try_again_later and (cmd.res or 0) > COARSEST and w.entity.valid then
+      -- Cliffs or a lake between here and there: the search ran out of steps. Ask coarser.
+      cmd.res = (cmd.res or 0) - 2
+      return request_path(w, cmd)
+    end
+    if not event.path and not event.try_again_later and w.entity.valid and not cmd.fine then
+      -- A worker that walked straight at a goal (no route yet) can slip through the 0.6-tile gap
+      -- between two furnaces into a pocket closed by inserters (2026-12-19: workers stood for
+      -- good inside furnace rows and between return chests). At whole-tile resolution there is
+      -- no way out of such a pocket; at a quarter tile there is the way it came in. Asked once.
+      cmd.fine = true
+      cmd.res = 2
+      w.path_note = string.format("no path to %.1f,%.1f, asking at a finer resolution", cmd.x, cmd.y)
+      return request_path(w, cmd)
+    end
     if not event.path and not event.try_again_later and not cmd.loose and w.entity.valid then
       -- Perhaps only other workers are in the way (see LOOSE): ask again without them.
       cmd.loose = true
@@ -875,14 +960,28 @@ M.events = {
     if event.path then
       cmd.nopath = 0
       for _, point in ipairs(event.path) do table.insert(cmd.waypoints, point.position) end
+      cmd.route, cmd.from = {}, w.entity.position   -- for workers who walk the same way (shared_route)
+      for i, p in ipairs(cmd.waypoints) do cmd.route[i] = p end
     elseif not event.try_again_later then
       -- The pathfinder says there is no way (the goal lies in a lake, behind cliffs, inside a
       -- wall of buildings). Walking straight at it only presses the worker against the shore
       -- for good, so the walk fails after a third such answer and the caller decides.
       cmd.nopath = (cmd.nopath or 0) + 1
     end
-    -- No route yet (the pathfinder is busy, or a first "no path"): head straight for the goal.
-    table.insert(cmd.waypoints, {x = cmd.x, y = cmd.y})
+    if event.path then
+      cmd.res = math.min(0, (cmd.res or 0) + 2)   -- the next re-plan (from nearer) asks finer again
+    end
+    -- No route (busy, or "no path" even at the coarsest): only a goal a few steps away is walked
+    -- at straight; a far one would press the worker against the cliff or shore for good, so it
+    -- asks again on the next step (busy) or counts towards giving up (no path).
+    if event.path or dist(w.entity.position, {x = cmd.x, y = cmd.y}) <= STRAIGHT then
+      table.insert(cmd.waypoints, {x = cmd.x, y = cmd.y})
+    else
+      -- No route to a far goal: ask again from the start (finest first) on the next step.
+      -- cmd.nopath counts the full rounds that came back empty; the walk fails after three.
+      if not event.try_again_later then cmd.res = nil end
+      cmd.waypoints, cmd.path_id = nil, nil
+    end
   end,
 }
 

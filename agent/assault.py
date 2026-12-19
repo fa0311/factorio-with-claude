@@ -1301,7 +1301,8 @@ G = {"join": 32.0,              # one chunk (map geometry): spawners closer than
      "rate": 13.0,              # submachine-gun bullets a second with the shooting-speed research
      "run": 8.9,                # character running speed, tiles a second
      "smg": {"iron-plate": 30, "copper-plate": 5}, "mag_iron": 4,
-     "kit_s": 15.0}             # hand-crafting seconds of a gun (gears included)
+     "kit_s": 15.0,
+     "hp": 250}                 # character health             # hand-crafting seconds of a gun (gears included)
 COLOR = (0.95, 0.55, 0.1)
 
 
@@ -1454,6 +1455,38 @@ def rally_gap(sv):
 def rally_for(nest, toward, gap):
     u = unit(toward[0] - nest[0], toward[1] - nest[1])
     return round(nest[0] + u[0] * gap, 1), round(nest[1] + u[1] * gap, 1)
+
+
+SAFE_CHUNKS = 2       # a rally point stands this many chunks from every spawner (the user's rule, 2026-12-19)
+READY_CHUNKS = 1      # a fighter within this many chunks of the rally point counts as there
+HURT = 0.8            # ratio: a fighter under this share of its health was hit
+ROUTE_FAILS = 3       # "no path" to one rally point before it is moved (a quarter turn around the nest)
+TURNS = 3             # ... and moves before the nest is skipped until the next look
+
+
+def safe_rally(nest, toward, spawners, min_gap=SAFE_CHUNKS * 32, turn=0):
+    """A rally point on the way from the nest to our nearest asset (turned by `turn` quarter
+    turns after failed routes) that is min_gap from every spawner known; the asset itself if
+    there is none on the way."""
+    a = math.atan2(toward[1] - nest[1], toward[0] - nest[0]) + turn * math.pi / 4 * (1 if turn % 2 else -1)
+    reach = max(d(nest, toward), min_gap) + min_gap
+    t = min_gap
+    while t <= reach:
+        p = (round(nest[0] + t * math.cos(a), 1), round(nest[1] + t * math.sin(a), 1))
+        if all(d(p, sp) >= min_gap for sp in spawners):
+            return p
+        t += 8
+    return (round(toward[0], 1), round(toward[1], 1))
+
+
+def under_fire(hps, max_hp, recent_deaths):
+    """A mustering wave is being hit: one of its fighters at the rally point died or is hurt."""
+    return recent_deaths > 0 or any(hp < HURT * max_hp for hp in hps)
+
+
+def overdue(sent, now, march):
+    """A member that has not reached the rally point in its march time leaves the wave."""
+    return sent is not None and now - sent > march
 
 
 def slots(structures, fighters, rally, gap=FIRE_REACH / 2):
@@ -1633,6 +1666,7 @@ local gun = prototypes.item["submachine-gun"].attack_parameters
 rcon.print(helpers.table_to_json({damage = dmg, bonus = f.get_ammo_damage_modifier("bullet"),
   speed = f.get_gun_speed_modifier("bullet"), cooldown = gun.cooldown,
   cooldown_min = x.min_expansion_cooldown, run = prototypes.entity["character"].running_speed * 60,
+  hp = prototypes.entity["character"].get_max_health(),
   recipes = {smg = ing("submachine-gun"), gear = ing("iron-gear-wheel"), mag = ing("firearm-magazine")},
   spawner_phys = res("biter-spawner"), phys = {["medium-worm-turret"] = res("medium-worm-turret"),
   ["big-worm-turret"] = res("big-worm-turret"), ["medium-biter"] = res("medium-biter")},
@@ -1673,7 +1707,7 @@ def facts():
              rate=60 / f["cooldown"] * (1 + f["speed"]), run=f["run"], mag_iron=r["mag"]["ing"].get("iron-plate", 4),
              smg={"iron-plate": r["smg"]["ing"].get("iron-plate", 0) + gear_iron * r["smg"]["ing"].get("iron-gear-wheel", 0),
                   "copper-plate": r["smg"]["ing"].get("copper-plate", 0)},
-             kit_s=r["smg"]["energy"] + r["smg"]["ing"].get("iron-gear-wheel", 0) * r["gear"]["energy"])
+             hp=f.get("hp", 250), kit_s=r["smg"]["energy"] + r["smg"]["ing"].get("iron-gear-wheel", 0) * r["gear"]["energy"])
     return f
 
 
@@ -1807,8 +1841,21 @@ def known_nests():
     return nests
 
 
-def rank_targets(nests, chunks, sites):
-    """Distance to the nearest asset (in the pollution cloud counts 50 tiles nearer), region."""
+def cloud_gap(nest, polluted, limit=99):
+    """Chunks (Chebyshev) from the nest's chunk to the nearest polluted chunk; 0 = in the cloud."""
+    cx, cy = math.floor(nest[0] / 32), math.floor(nest[1] / 32)
+    best = limit
+    for px, py in polluted:
+        g = max(abs(px - cx), abs(py - cy))
+        if g < best:
+            best = g
+    return best
+
+
+def rank_targets(nests, chunks, sites, polluted=None):
+    """The user's order (2026-12-19): nests in the pollution cloud first (they send the attacks),
+    then by chunks to the cloud, smallest first (the cloud grows toward them); the distance to
+    our assets only breaks ties. Without pollution data: by distance."""
     assets = chunks + sites
     if not assets:
         return []
@@ -1816,11 +1863,40 @@ def rank_targets(nests, chunks, sites):
     cy = sum(p[1] for p in chunks or assets) / len(chunks or assets)
     out = []
     for n in nests:
-        dist = min(d(xy(n), a) for a in assets) - 16
+        dist = max(0, min(d(xy(n), a) for a in assets) - 16)
         near = min(assets, key=lambda a: d(xy(n), a))
-        out.append({**n, "dist": round(max(0, dist)), "key": max(0, dist) / (2 if n.get("cloud") else 1),
+        gap = 0 if n.get("cloud") else (cloud_gap(xy(n), polluted) if polluted is not None else 99)
+        out.append({**n, "dist": round(dist), "cloud_gap": gap, "key": (gap, dist),
                     "region": region_of(xy(n), (cx, cy)), "toward": [round(near[0]), round(near[1])]})
     out.sort(key=lambda n: n["key"])
+    return out
+
+
+H_POLLUTED = r'''
+local s = game.surfaces[1]
+local out = {}
+for cx = %d, %d do
+  for cy = %d, %d do
+    if s.is_chunk_generated{cx, cy} and s.get_pollution{cx * 32 + 16, cy * 32 + 16} > 0 then out[#out + 1] = {cx, cy} end
+  end
+end
+rcon.print(helpers.table_to_json(out))
+'''
+
+
+def polluted_chunks(points):
+    """Polluted chunks in the box around `points` (the nests) and a margin: one bounded chunk
+    loop (no entity search), split in bands so no call is long."""
+    if not points:
+        return []
+    x1 = math.floor(min(p[0] for p in points) / 32) - 8
+    x2 = math.floor(max(p[0] for p in points) / 32) + 8
+    y1 = math.floor(min(p[1] for p in points) / 32) - 8
+    y2 = math.floor(max(p[1] for p in points) / 32) + 8
+    out = []
+    for bx in range(x1, x2 + 1, 32):
+        got = hjson(H_POLLUTED % (bx, min(x2, bx + 31), y1, y2))
+        out += [tuple(c) for c in got] if isinstance(got, list) else []
     return out
 
 
@@ -1887,13 +1963,20 @@ class Horde:
             return
         self.targets_at = now
         chunks, sites = asset_points()
-        self.targets = rank_targets(known_nests(), chunks, sites)
+        nests = known_nests()
+        try:
+            polluted = polluted_chunks([xy(n) for n in nests])
+        except Exception as e:
+            log(f"targets: pollution unreadable ({e!r}); ranked by distance")
+            polluted = None
+        self.targets = rank_targets(nests, chunks, sites, polluted)
         alive = [t for t in self.targets if self.s["nests"].get(nest_key(t), {}).get("state") not in ("cleared", "gone")]
         evo = self.facts["evo"] if self.facts else None
         self.s["history"] = (self.s["history"] + [[int(now), len(alive), len(self.s["cleared"]), evo]])[-500:]
         log(f"targets: {len(alive)} charted nests standing ({len(self.targets)} known), {len(self.s['cleared'])} cleared; "
             f"assets {len(chunks)} chunks + {len(sites)} expansion sites; evolution {evo if evo is None else round(evo, 4)}; "
-            "nearest: " + ", ".join(f"({t['x']:.0f},{t['y']:.0f}) {t['region']} {t['dist']} tiles" for t in alive[:6]))
+            "first: " + ", ".join(f"({t['x']:.0f},{t['y']:.0f}) {t['region']} cloud {t['cloud_gap']} ch, {t['dist']} tiles"
+                                  for t in alive[:6]))
 
     def free_target(self, region, now):
         taken = {w.get("target_key") for w in self.s["waves"].values() if w.get("target")}
@@ -1903,14 +1986,15 @@ class Horde:
                 return False
             if rec.get("state") in ("cleared", "gone") and now - rec.get("at", 0) < G["recheck"]:
                 return False
-            if rec.get("state") == "skip" and now - rec.get("at", 0) < 3600:
+            if rec.get("state") == "skip" and now - rec.get("at", 0) < G["recheck"]:
                 return False
             return True
         first = [t for t in self.targets if usable(t) and any(d(xy(t), f) < G["join"] for f in self.s.get("first", []))]
         if first:
             return next((t for t in first if t["region"] == region), first[0])
-        mine = [t for t in self.targets if t["region"] == region and usable(t)]
-        return mine[0] if mine else next((t for t in self.targets if usable(t)), None)
+        # the user's order (cloud first, then cloud gap, then distance) over the region: only the
+        # first waves get recruits anyway
+        return next((t for t in self.targets if usable(t)), None)
 
     def income(self):
         try:
@@ -1982,6 +2066,8 @@ class Horde:
                         wave["deaths"] = wave.get("deaths", 0) + 1
                         if wave.get("phase") == "attack":
                             wave["fight_deaths"] = wave.get("fight_deaths", 0) + 1
+                        elif wave.get("phase") == "muster":
+                            wave["muster_deaths"] = wave.get("muster_deaths", 0) + 1
                     log(f"  {name} ({rec.get('wave')}) is down")
         for name, r in rows.items():   # adopted after a restart of this process
             if name not in self.s["workers"]:
@@ -2019,6 +2105,7 @@ class Horde:
                     if d((rows[m]["x"], rows[m]["y"]), w["rally"]) > 2 * leg_length():
                         continue
                     self.s["workers"][m]["wave"] = region
+                    self.s["workers"][m]["sent"] = time.time()
                     r = rows[m]
                     moved[m] = legs((r["x"], r["y"]), spread(w["rally"], len(moved))) + hold_cmds()
             if moved:
@@ -2032,6 +2119,7 @@ class Horde:
 
     def wave(self, region, rows, now):
         w = self.s["waves"].setdefault(region, {"phase": "idle", "deaths": 0, "kills": 0})
+        self.take_pinned(region, rows, w)
         if not w.get("target"):
             t = self.free_target(region, now)
             if not t:
@@ -2047,15 +2135,14 @@ class Horde:
             need = wave_need(sv, self.s["measured"], self.facts)
             mags = magazines_for(sv, n, self.facts)
             gap = rally_gap(sv)
-            rally = rally_for(c, t["toward"], gap)
-            w.update(ready_since=None, target=[round(c[0], 1), round(c[1], 1)], target_key=nest_key(t), size=n, need=need, mags=mags, rally=list(rally), gap=gap,
+            rally = self.rally_point(c, t["toward"], sv)
+            w.update(toward=list(t["toward"]), safe_extra=0, turn=0, noroute=0, muster_deaths=0, ready_since=None, target=[round(c[0], 1), round(c[1], 1)], target_key=nest_key(t), size=n, need=need, mags=mags, rally=list(rally), gap=gap,
                      phase="muster", since=now, structures=len(sv["spawners"]) + len(sv["worms"]), last_kill=now,
                      fight_deaths=0, tries=self.s["nests"].get(nest_key(t), {}).get("tries", 0))
             log(f"[{region}] target ({c[0]:.0f},{c[1]:.0f}) {t['dist']} tiles from our assets: {len(sv['spawners'])} spawners, "
                 f"{len(sv['worms'])} worms, {units} units -> wave of {n} (needs {need}), {mags} magazines each; rally {rally}")
             # those already in the wave walk to the new rally point
-            self.send({m: legs((rows[m]["x"], rows[m]["y"]), spread(rally, i)) + hold_cmds()
-                       for i, m in enumerate(self.members(region, rows)) if self.s["workers"][m]["role"] in ("rally", "fight")})
+            self.regroup(region, rows, w, now)
             for m in self.members(region, rows):
                 if self.s["workers"][m]["role"] == "fight":
                     self.s["workers"][m]["role"] = "rally"
@@ -2063,24 +2150,95 @@ class Horde:
         self.recruit(region, rows, w, now)
         self.rearm(region, rows, w)
         if w["phase"] == "muster":
+            near = READY_CHUNKS * 32
             ready = [m for m in self.members(region, rows, "rally")
-                     if d((rows[m]["x"], rows[m]["y"]), w["rally"]) < (w.get("gap") or d(w["rally"], w["target"])) / 2 and rows[m]["gun"]
+                     if d((rows[m]["x"], rows[m]["y"]), w["rally"]) < near and rows[m]["gun"]
                      and rows[m]["mags"] >= low_mark(w["mags"])]
             w["ready"] = len(ready)
+            march = march_seconds(w["rally"], G["run"]) + G["kit_s"] + w["mags"] * 1.0
+            # members that do not arrive in their march time leave the wave (ready never sticks below members)
+            for m in self.members(region, rows, "rally"):
+                rec = self.s["workers"][m]
+                if m in ready:
+                    rec.pop("sent", None)
+                    continue
+                rec.setdefault("sent", now)
+                if overdue(rec["sent"], now, march):
+                    rec.update(role="home", dropped=True)
+                    log(f"  [{region}] {m} leaves the wave: not at the rally point after {now - rec['sent']:.0f} s "
+                        f"(march {march:.0f} s; at ({rows[m]['x']:.0f},{rows[m]['y']:.0f}), {rows[m]['doing'] or 'idle'})")
+            # never stand still under fire: go if the need is covered, else fall back to a safer rally point
+            hit = under_fire([rows[m]["hp"] for m in ready], G["hp"], w.get("muster_deaths", 0))
+            w["muster_deaths"] = 0
+            if hit and "need" in w:
+                if len(ready) >= w["need"]:
+                    log(f"[{region}] hit at the rally point: {len(ready)} ready cover the need {w['need']}: attack now")
+                    self.attack(region, rows, w, ready, now)
+                    return
+                w["safe_extra"] = w.get("safe_extra", 0) + 1
+                sv = survey(*w["target"], 1.5 * G["join"])
+                w["rally"] = list(self.rally_point(tuple(w["target"]), tuple(w.get("toward") or HOME), sv, w.get("turn", 0),
+                                                   extra=w["safe_extra"]))
+                w["ready_since"] = None
+                log(f"[{region}] hit at the rally point with {len(ready)} of the {w['need']} needed: falls back to {w['rally']}")
+                self.regroup(region, rows, w, now)
+                return
             if "need" not in w:
                 w["need"] = wave_need(survey(*w["target"], 1.5 * G["join"]), self.s["measured"], self.facts)
             # the clock runs from the first fighter at the rally point; a recruit needs its kit time and the march
             if ready and not w.get("ready_since"):
                 w["ready_since"] = now
             waited = now - w.get("ready_since", now) if ready else 0
-            march = march_seconds(w["rally"], G["run"]) + G["kit_s"] + w["mags"] * 1.0
             verdict = go_now(len(ready), w["size"], w["need"], waited, march)
             if verdict == "attack":
                 self.attack(region, rows, w, ready, now)
-            elif verdict == "retarget":
+            elif verdict == "retarget" and not self.pinned(w):   # a named nest is waited for: recruits go there first
                 self.retarget(region, rows, w, ready, now)
         elif w["phase"] == "attack":
             self.fight(region, rows, w, now)
+
+    def rally_point(self, c, toward, sv, turn=0, extra=0):
+        """SAFE_CHUNKS (+ extra) chunks from every spawner of this nest and every other nest known."""
+        spawners = [xy(s_) for s_ in sv["spawners"]] + [xy(t) for t in self.targets
+                                                        if self.s["nests"].get(nest_key(t), {}).get("state") != "cleared"]
+        return safe_rally(c, toward, spawners, (SAFE_CHUNKS + extra) * 32, turn)
+
+    def regroup(self, region, rows, w, now):
+        """Everyone of the wave not fighting walks to its (new) rally point; their march clock restarts."""
+        orders = {}
+        for i, m in enumerate(self.members(region, rows)):
+            rec = self.s["workers"][m]
+            if rec["role"] in ("rally", "fight"):
+                rec["role"] = "rally"
+                rec["sent"] = now
+                orders[m] = legs((rows[m]["x"], rows[m]["y"]), spread(w["rally"], i)) + hold_cmds()
+        self.send(orders)
+
+    def pinned(self, w):
+        return bool(w.get("target")) and any(d(tuple(w["target"]), tuple(f)) < G["join"] for f in self.s.get("first", []))
+
+    def take_pinned(self, region, rows, w):
+        """A named first nest goes to the wave with the most fighters: one that holds more than the
+        mustering wave that has it takes it over (that wave picks again)."""
+        if w.get("phase") == "attack" or not self.s.get("first"):
+            return
+        mine = len(self.members(region, rows))
+        for other, ow in self.s["waves"].items():
+            if other == region or ow.get("phase") != "muster" or not ow.get("target"):
+                continue
+            if not any(d(tuple(ow["target"]), tuple(f)) < G["join"] for f in self.s["first"]):
+                continue
+            if w.get("target") and any(d(tuple(w["target"]), tuple(f)) < G["join"] for f in self.s["first"]):
+                continue
+            if mine > len(self.members(other, rows)):
+                log(f"[{region}] takes over the named nest ({ow['target'][0]:.0f},{ow['target'][1]:.0f}) from [{other}] "
+                    f"({mine} against {len(self.members(other, rows))} workers)")
+                for k in ("target", "target_key", "size", "need", "mags", "rally", "gap", "structures", "toward", "turn", "safe_extra"):
+                    w[k] = ow.get(k)
+                w.update(phase="muster", since=time.time(), ready_since=None, last_kill=time.time(), fight_deaths=0)
+                ow.update(target=None, target_key=None, phase="idle")
+                self.regroup(region, rows, w, time.time())
+                return
 
     def retarget(self, region, rows, w, ready, now):
         """The wave waited longer than a march: the nearest nest its fighters can beat now, or disband."""
@@ -2102,10 +2260,10 @@ class Horde:
             if need <= len(ready):
                 c = centre_of(sv["spawners"] or sv["worms"])
                 gap = rally_gap(sv)
-                rally = rally_for(c, here, gap)
+                rally = self.rally_point(c, here, sv)
                 log(f"[{region}] waited {now - w.get('since', now):.0f} s with {len(ready)} of {w['size']}: "
                     f"takes ({c[0]:.0f},{c[1]:.0f}) instead (needs {need})")
-                w.update(ready_since=None, target=[round(c[0], 1), round(c[1], 1)], target_key=nest_key(t), size=len(ready), need=need,
+                w.update(toward=list(here), turn=0, safe_extra=0, noroute=0, ready_since=None, target=[round(c[0], 1), round(c[1], 1)], target_key=nest_key(t), size=len(ready), need=need,
                          mags=w["mags"], rally=list(rally), gap=gap, phase="muster", since=now, last_kill=now,
                          structures=len(sv["spawners"]) + len(sv["worms"]), fight_deaths=0)
                 self.attack(region, rows, w, ready, now)
@@ -2114,7 +2272,7 @@ class Horde:
         for other, ow in sorted(self.s["waves"].items(), key=lambda kv: d(tuple(kv[1].get("rally") or here), here)):
             if other == region or ow.get("phase") != "muster" or not ow.get("need"):
                 continue
-            if ow.get("ready", 0) + len(ready) >= ow["need"]:
+            if ow.get("ready", 0) + len(ready) >= ow["need"] and d(tuple(ow["rally"]), here) <= 2 * leg_length():
                 log(f"[{region}] waited {now - w.get('since', now):.0f} s with {len(ready)}: joins [{other}] "
                     f"({ow.get('ready', 0)} ready, needs {ow['need']})")
                 for i, m in enumerate(self.members(region, rows)):
@@ -2140,6 +2298,8 @@ class Horde:
                 rec["errors"] = rec.get("errors", 0) + (1 if r["error"] else 0)
                 if r["error"] and walk_failure(r["error"]):
                     rec["walk_errors"] = rec.get("walk_errors", 0) + 1
+                    if rec["role"] == "rally" and w.get("phase") == "muster":
+                        w["noroute"] = w.get("noroute", 0) + 1
                 if r["error"]:
                     log(f"  [{region}] {m}: {r['error'][:80]}")
                 if rec["role"] in ("kit", "kitwait") and not r["gun"]:
@@ -2150,6 +2310,20 @@ class Horde:
                 # a blocked walk: the second time a new route (bent a quarter leg), the fourth time home
                 if rec.get("walk_errors", 0) >= 4 or rec.get("errors", 0) >= 8:
                     rec["role"] = "home"
+        if w.get("phase") == "muster" and w.get("noroute", 0) >= ROUTE_FAILS:
+            # the way to this rally point fails again and again: a quarter turn around the nest, then skip it
+            w["noroute"] = 0
+            w["turn"] = w.get("turn", 0) + 1
+            if w["turn"] > TURNS:
+                log(f"[{region}] no way to a rally point of ({w['target'][0]:.0f},{w['target'][1]:.0f}) after {TURNS} moves: skipped")
+                self.s["nests"][w["target_key"]] = {"x": w["target"][0], "y": w["target"][1], "state": "skip", "at": time.time()}
+                w.update(target=None, target_key=None, phase="idle")
+                return
+            sv = survey(*w["target"], 1.5 * G["join"])
+            w["rally"] = list(self.rally_point(tuple(w["target"]), tuple(w.get("toward") or HOME), sv, w["turn"], w.get("safe_extra", 0)))
+            log(f"[{region}] repeated no path to the rally point: moved to {w['rally']} (turn {w['turn']})")
+            self.regroup(region, rows, w, time.time())
+            return
         for m in self.members(region, rows, "kitwait"):
             if m not in fix and w.get("rally") and w.get("mags"):
                 cmds = self.rekit(rows[m], w, swerve=self.s["workers"][m].get("walk_errors", 0))
@@ -2397,13 +2571,13 @@ class Horde:
             if m not in rows or rec["role"] not in ("home", "leaving"):
                 continue
             r = rows[m]
-            if rec["role"] == "leaving" and r["gun"] and not self.s.get("stop"):
+            if rec["role"] == "leaving" and r["gun"] and not self.s.get("stop") and not rec.get("dropped"):
                 # an armed worker on its way home rejoins a mustering wave rather than walk off with its gun
                 want = [(wr, ww) for wr, ww in self.s["waves"].items() if ww.get("phase") == "muster" and ww.get("rally")
                         and len(self.members(wr, rows)) < ww.get("size", 0)]
                 if want:
                     wr, ww = min(want, key=lambda kv: d((r["x"], r["y"]), kv[1]["rally"]))
-                    rec.update(role="rally", wave=wr)
+                    rec.update(role="rally", wave=wr, sent=time.time())
                     go[m] = legs((r["x"], r["y"]), spread(ww["rally"], len(go))) + hold_cmds()
                     continue
             if rec["role"] == "home":

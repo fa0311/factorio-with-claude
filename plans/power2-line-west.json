@@ -1,0 +1,14 @@
+{
+ "name": "power2-line-west",
+ "description": "Backbone: the steam site west (hub pole (-662, -341)) to the main grid. 8 big poles from (-662, -341) to the grid near (-407, -340) (237 tiles as the crow flies).",
+ "entities": [
+  {"item": "big-electric-pole", "x": -631.0, "y": -336.0},
+  {"item": "big-electric-pole", "x": -601.0, "y": -336.0},
+  {"item": "big-electric-pole", "x": -571.0, "y": -336.0},
+  {"item": "big-electric-pole", "x": -541.0, "y": -340.0},
+  {"item": "big-electric-pole", "x": -511.0, "y": -336.0},
+  {"item": "big-electric-pole", "x": -481.0, "y": -330.0},
+  {"item": "big-electric-pole", "x": -451.0, "y": -324.0},
+  {"item": "big-electric-pole", "x": -424.0, "y": -326.0}
+ ]
+}

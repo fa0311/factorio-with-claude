@@ -125,6 +125,38 @@ class Arithmetic(unittest.TestCase):
         self.assertTrue(a.walk_failure("walk: blocked") and a.walk_failure("walk: no path to 1,2"))
         self.assertFalse(a.walk_failure("take: not enough iron-plate"))
 
+    def test_cloud_first_then_cloud_gap_then_distance(self):
+        chunks = [(16, 16)]
+        polluted = [(0, 0), (1, 0), (2, 0)]
+        nests = [{"x": 600, "y": 0, "spawners": 1},     # 16 chunks from the cloud
+                 {"x": 140, "y": 10, "spawners": 1},     # 2 chunks from the cloud
+                 {"x": 80, "y": 10, "spawners": 1},      # in the cloud
+                 {"x": 40, "y": 300, "spawners": 1, "cloud": True},   # absorbing (threat says so)
+                 {"x": 170, "y": 5, "spawners": 1}]      # 3 chunks from the cloud
+        got = a.rank_targets(nests, chunks, [], polluted)
+        self.assertEqual([(t["x"], t["cloud_gap"]) for t in got], [(80, 0), (40, 0), (140, 2), (170, 3), (600, 16)])
+        self.assertEqual(a.cloud_gap((-5, -5), [(0, 0)]), 1)
+
+    def test_rally_point_is_two_chunks_from_every_spawner(self):
+        nest, toward = (0.0, 0.0), (300.0, 0.0)
+        p = a.safe_rally(nest, toward, [(0, 0), (70, 10)])
+        self.assertTrue(all(math.dist(p, s) >= 64 for s in [(0, 0), (70, 10)]))
+        self.assertLess(p[0], 300)                          # on the way, not at the asset
+        far = a.safe_rally(nest, toward, [(0, 0)], min_gap=96)
+        self.assertGreaterEqual(math.dist(far, nest), 96)   # a fall-back moves it a chunk further
+        turned = a.safe_rally(nest, toward, [(0, 0)], turn=1)
+        self.assertGreater(abs(turned[1]), 10)               # a failed route turns it around the nest
+        boxed = a.safe_rally(nest, (40, 0), [(x, y) for x in range(-400, 401, 50) for y in range(-400, 401, 50)])
+        self.assertEqual(boxed, (40, 0))                    # nothing safe on the way: the asset itself
+
+    def test_a_wave_under_fire_does_not_stand_still(self):
+        self.assertTrue(a.under_fire([250, 250], 250, 1))
+        self.assertTrue(a.under_fire([250, 150], 250, 0))
+        self.assertFalse(a.under_fire([250, 240], 250, 0))
+        self.assertTrue(a.overdue(100, 200, 60))
+        self.assertFalse(a.overdue(100, 150, 60))
+        self.assertFalse(a.overdue(None, 999, 60))
+
     def test_medium_share_from_spawn_points(self):
         spawn = {"small-biter": [[0.0, 0.3], [0.6, 0.0]], "medium-biter": [[0.2, 0.0], [0.6, 0.3]]}
         self.assertEqual(a.medium_share(spawn, 0.1), 0.0)

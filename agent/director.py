@@ -312,7 +312,7 @@ def team_prepare(path, workers, taken=None, floor=None, budget=None):
     from . import build
     if pipeline() == "robots":
         from . import robots
-        return robots.prepare(path, workers=workers, partial=True)
+        return robots.prepare(path, workers=workers, partial=True, taken=taken, floor=floor, budget=budget)
     extra = {}
     if taken:
         extra["taken"] = taken

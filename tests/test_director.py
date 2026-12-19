@@ -439,8 +439,16 @@ class HandIn(unittest.TestCase):
         from agent import handin
         turrets = [{"key": "t", "name": "gun-turret", "product": "ammo", "n": 20, "x": -300.0, "y": -340.0, "used": 0}]
         cmds, left = handin.route((-317, -347), {"firearm-magazine": 274}, self.DEPOTS, self.room((0, 0), (0, 0), (0, 0), (0, 0)), (), turrets)
-        self.assertEqual(left, {})
+        self.assertEqual(left, {"firearm-magazine": 274})   # no chest with room: kept for the next try
         self.assertEqual([(c["type"], c["entity"], c["item"]) for c in cmds if c["type"] == "feed"], [("feed", "gun-turret", "firearm-magazine")])
+        cmds, left = handin.route((-317, -347), {"firearm-magazine": 274}, self.DEPOTS, self.room((9, 0), (0, 0), (0, 0), (0, 0)), (), turrets)
+        self.assertEqual(([c["type"] for c in cmds if c["type"] in ("feed", "store")], left), (["feed", "store"], {}))   # what the turrets do not take
+
+    def test_stone_goes_to_its_own_depot_when_no_furnace_takes_it(self):
+        from agent import handin
+        depots = self.DEPOTS + [{"item": "stone", "chest": [-55.5, 16.5], "stand": [-55.5, 18.5]}]
+        cmds, left = handin.route((0, 0), {"stone": 300}, depots, self.room((9, 0), (0, 0), (0, 0), (9, 0), (0, 800)), (), [])
+        self.assertEqual(([c["x"] for c in cmds if c["type"] == "store"], left), ([-55.5], {}))
 
     def test_no_room_is_said_and_nothing_is_sent_to_a_full_chest(self):
         from agent import handin

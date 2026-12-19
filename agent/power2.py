@@ -12,6 +12,11 @@ that tells the director which power stage is due next (docs/power2.md).
   bin/power2 all                 generate every stage whose recipes are researched
   bin/power2 check [--dry]       bin/oil check + heat check of every power2 plan (or dry plan)
   bin/power2 protos              re-read the prototype numbers from the game (read-only)
+  bin/power2 steam               the 2.1 steam ratio, one block's numbers, the waves and their coal
+  bin/power2 steam N [--save]    wave N's site plans and big-pole lines (runtime/power2-dry/, or plans/)
+  bin/power2 backbone [--save]   big poles base -> east ore, and the v2 grid's corridor spine
+  bin/power2 uranium             uranium patches, the research chain, mine / centrifuge numbers
+  bin/power2 ties [--dry]        pole islands (bin/doctor) wired to the grid, solar kept for remote small loads
 
 Stages (plans/power2-*.json):
   power2-nw-3        13 more boilers / 26 engines on the north-west coal, fed by the surplus of the
@@ -582,28 +587,35 @@ def drop_last(p):
 
 
 def nw_line(dry=False):
-    """A second line from the north-west plant to the base, big poles (EED-1): about 18 poles
-    instead of 108 small ones, 8..20 tiles inside the coal-nw line, so one fallen pole or a
-    cut line does not black out the plant."""
-    from .outposts import NW_BOILERS, NW_TOP, NW_TRUNK_X
+    """A second line from the north-west plant to the base, big poles (EED-1), from a pole of the
+    plant that stands (coal-nw-1 by its boilers) to the base's poles near (-31,-139), found by
+    search: it ties the plant to the base by itself, so one fallen pole or a gap in the coal-nw-1
+    small-pole line (the blackout of 2026-12-19) does not cut the plant off."""
     p = new_plan("power2-nw-line", nw_line.__doc__, dry)
-    src = (DRY if dry else PLANS) / "power2-nw-3.json"
-    if not src.exists():
-        p.problems.append(f"generate power2-nw-3 first ({src} is missing)")
+    plant = (-383, -390)
+    src = standing_poles(p, plant, 24)
+    if not src:
+        p.problems.append(f"no standing pole of the north-west plant near {plant}")
         return p
-    belts = [e for e in json.loads(src.read_text(encoding="utf-8"))["entities"]
-             if e["item"] == "transport-belt" and e.get("dir") == "north"]
-    tx = round(belts[0]["x"] - 0.5) if belts else NW_TRUNK_X + 18
-    top = NW_TOP + 4 * max(NW_BOILERS["coal-nw-2"]) - 4 * 12      # the northmost power2-nw-3 boiler
-    pole = (tx + 8, top + 3)                                       # a power2-nw-3 pole
-    start = (tx + 14, top + 2)
-    route = [start, (tx + 14, -405), (-196, -405), (-196, -212), (-120, -212)]
+    target = LINE_TARGETS["north"]
+    (c, r) = min(src, key=lambda g: math.dist(g[0], target))
+    spots = [(x, y) for x in range(int(c[0]) - 8, int(c[0]) + 8) for y in range(int(c[1]) - 8, int(c[1]) + 8)
+             if math.dist((x + 1, y + 1), c) <= min(r, 30) - 0.5 and free2(p, x, y)]
+    if not spots:
+        p.problems.append(f"no room for a big pole beside the plant's pole at {c}")
+        return p
+    first = min(spots, key=lambda s_: math.dist((s_[0] + 1, s_[1] + 1), target))
     p.phase = 0
-    centres = big_line(p, route)
-    if centres and math.dist(centres[0], (pole[0] + 0.5, pole[1] + 0.5)) > 7.5:
-        p.problems.append(f"first big pole {centres[0]} is out of reach of the power2-nw-3 pole {pole}")
-    if centres:
-        link_to_grid(p, centres[-1])
+    p.add("big-electric-pole", *first)
+    path = big_path(p, first, standing_poles(p, target), target, cost=line_cost(p))
+    if path is None:
+        p.problems.append(f"no big-pole route from the plant to the base (got as far as {big_path.closest})")
+        return p
+    for k, s_ in enumerate(path):
+        p.phase = 1 + k // 10
+        p.add("big-electric-pole", *s_)
+    p.description = (f"Second line north-west plant -> base: {len(path) + 1} big poles from beside the plant's pole {c} "
+                     f"to the base's poles near {target}; ties the plant to the base by itself.")
     return p
 
 
@@ -1123,7 +1135,10 @@ def watch(live=True):
                 break
     # 1b. The rule (user, 2026-12-19): capacity >= 2 x the forecast of standing + queued plans;
     # when it fails, the next steam wave's first unbuilt plan goes first in the queue.
-    waves = [(n, with_needs(wave_status(n, keys), keys)) for n in sorted(STEAM_WAVES)]
+    # Wave 0: the north-west plant on its own coal field (no other taker on its belts) and its
+    # big-pole line, so the base's power never hangs on shared coal or one small-pole line.
+    nw = [(n, built_share(n, keys)) for n in NW_FIRST]
+    waves = [(0, with_needs(nw, keys))] + [(n, with_needs(wave_status(n, keys), keys)) for n in sorted(STEAM_WAVES)]
     rule_pick, rule_why = capacity_rule(cap, w["committed_w"], waves, queue, gated=lambda n: bool(gate(n)))
     if not pick and rule_pick:
         pick, urgent = rule_pick, True
@@ -1266,7 +1281,7 @@ BLOCK_W, BLOCK_H = 27, 3 + PAIR_STEP * BLOCK_PAIRS
 # wave 2 to 500 MW (docs/power2.md section 10).
 STEAM_WAVES = {
     1: [("north", (-128, -1116), 4)],
-    2: [("north", (-128, -1116), 0), ("west", (-712, -368), 2), ("far-east", (1109, -24), 2), ("wsw", (-1121, 628), 4)],
+    2: [("north", (-128, -1116), 1), ("west", (-712, -368), 1), ("far-east", (1109, -24), 2), ("wsw", (-1121, 628), 4)],
 }
 LINE_TARGETS = {   # where each site's big-pole line joins the grid: standing poles within 60 tiles of this point
     "north": (-31, -139), "west": (-407, -340), "far-east": (469, -28), "wsw": (-31, -139),
@@ -1275,6 +1290,7 @@ BACKBONE_EAST = ((104, -29), (469, -28))   # base trunk pole -> the east ore's p
 V2_SPINE_X = 254                           # the v2 grid's corridor x = 255: its middle rows are 254..255
 V2_SPINE_Y = (-33 - 4 - 13, -33 - 2 * 128 - 4)   # cells j = -1, -2: from the corridor edge + 13 (curves) north
 V2_GRID_Y = -33                            # grid lines y = -33 + 128 j (docs/scale.md)
+NW_FIRST = ["power2-nw-line", "coal-nw-1", "coal-nw-2", "power2-nw-3"]   # generators on dedicated coal first
 RULE_X = 2.0                               # capacity >= 2 x (standing + queued design load): the user's rule
 SITE_AROUND = 3.0                          # a steam site's blocks stand within 3 patch-widths of the patch
 NEST_SHARE = 0.03                          # blocks keep this share of the factory's span from a nest
@@ -1344,7 +1360,7 @@ def water_chain(p, goals, near, rect):
     for land, d, back in offshore_spots(p, near)[:16]:
         saved, p.problems = p.problems, []
         ok = p.machine("offshore-pump", *land, dir=d) is not None and \
-            p.connect((back, d), goals, "water", avoid=avoid, margin=40, ug_cost=4)
+            p.connect((back, d), goals, "water", avoid=avoid, margin=BLOCK_H + 10, ug_cost=4)
         p.problems = saved
         if ok:
             return True
@@ -1383,12 +1399,25 @@ def steam_site(name, point, blocks, wave, dry=False):
     around = SITE_AROUND * max(patch["x2"] - patch["x1"], patch["y2"] - patch["y1"])
     bounds = (int(patch["x1"] - around), int(patch["y1"] - around), int(patch["x2"] + around), int(patch["y2"] + around))
     feeds = []
+    # Blocks stay where the last version of this plan put them (the expander lays its coal belts
+    # to their feed tiles): reuse each old box while its ground is still free.
+    old = []
+    for path_ in ((DRY if dry else PLANS) / f"{pname}.json", PLANS / f"{pname}.json"):
+        if path_.exists():
+            old = [f_.get("box") for f_ in json.loads(path_.read_text(encoding="utf-8")).get("feeds", []) if f_.get("box")]
+            break
     for b in range(blocks):
-        site = find_site(p, BLOCK_W, BLOCK_H, margin=2, nest_r=frac(NEST_SHARE), water=True, step=2, bounds=bounds,
-                         centre=(cx, cy), shore=BLOCK_H // 2)
+        site = None
+        if b < len(old):
+            ox, oy = old[b][0], old[b][1]
+            if all(p._can(x, y) for x in range(ox - 2, ox + BLOCK_W + 2) for y in range(oy - 2, oy + BLOCK_H + 2)):
+                site = (ox, oy)
+        for shore in (BLOCK_H // 2, BLOCK_H):     # a longer pump pipe before giving up
+            site = site or find_site(p, BLOCK_W, BLOCK_H, margin=2, nest_r=frac(NEST_SHARE), water=True, step=2,
+                                     bounds=bounds, centre=(cx, cy), shore=shore)
         if not site:
             p.problems.append(f"block {b + 1}: no free {BLOCK_W} x {BLOCK_H} site within {around:.0f} tiles of the patch "
-                              f"and {BLOCK_H // 2} of a shore")
+                              f"and {BLOCK_H} of a shore")
             return p
         x0, y0 = site
         bx = x0 + 13
@@ -1437,7 +1466,7 @@ def steam_site(name, point, blocks, wave, dry=False):
                      f"(2.1 ratio 1 pump : 20 boilers : 40 engines) = {n['mw']:.0f} MW, coal {n['coal_min']:.0f}/min from the "
                      f"patch at ({cx:.0f},{cy:.0f}) ({patch['amount']:,} coal, {patch['drills']} drills max = "
                      f"{patch['per_min']:.0f}/min): one yellow belt of {n['coal_min'] / max(1, blocks):.0f}/min into each feed tile. "
-                     f"Hub big pole {hub}; power2-line-{name} wires it to the grid.")
+                     f"Hub big pole {hub}; {line_name(name, wave)} wires it to the grid.")
     p.mw = n["mw"]
     p.feeds = feeds
     p.hub = hub
@@ -1668,20 +1697,26 @@ def line_plan(name, start_spot, target, dry=False, start_is_new=False, doc=""):
     return p
 
 
+def line_name(name, wave):
+    """power2-line-NAME for a site's first wave, power2-line-NAME-WAVE for later waves on it."""
+    first = min(w for w, sites in STEAM_WAVES.items() if any(n == name and b for n, _, b in sites))
+    return f"power2-line-{name}" if wave == first else f"power2-line-{name}-{wave}"
+
+
 def line_for(name, wave, dry=False):
     """The big-pole line from a steam site's hub to the grid."""
     path = (DRY if dry else PLANS) / f"power2-steam-{name}-{wave}.json"
     if not path.exists():
-        p = new_plan(f"power2-line-{name}", "", dry)
+        p = new_plan(line_name(name, wave), "", dry)
         p.problems.append(f"generate power2-steam-{name}-{wave} first ({path} is missing)")
         return p
     data = json.loads(path.read_text(encoding="utf-8"))
     hub = data.get("hub")
     if not hub:
-        p = new_plan(f"power2-line-{name}", "", dry)
+        p = new_plan(line_name(name, wave), "", dry)
         p.problems.append(f"{path.name} has no hub")
         return p
-    return line_plan(f"power2-line-{name}", tuple(hub), LINE_TARGETS.get(name, BASE_CENTRE), dry,
+    return line_plan(line_name(name, wave), tuple(hub), LINE_TARGETS.get(name, BASE_CENTRE), dry,
                      doc=f"Backbone: the steam site {name} (hub pole {tuple(hub)}) to the main grid.")
 
 
@@ -1794,7 +1829,7 @@ def steam_wave(wave, save_=False, quiet=False):
         for f in p.feeds:
             print(f"  expand request: block {f['block']}: {f['coal_min']} coal/min on a yellow belt heading {f['dir']} into "
                   f"({f['feed'][0]},{f['feed'][1]})")
-        line = (DRY if dry else PLANS) / f"power2-line-{name}.json"
+        line = (DRY if dry else PLANS) / f"{line_name(name, wave)}.json"
         q = line_for(name, wave, dry)
         if q.problems:
             print(f"{q.name}: " + "; ".join(q.problems[:6]))
@@ -1812,7 +1847,7 @@ def wave_status(wave, keys=None):
     for name, _, blocks in STEAM_WAVES.get(wave, []):
         if not blocks:
             continue
-        for n in (f"power2-line-{name}", f"power2-steam-{name}-{wave}"):
+        for n in (line_name(name, wave), f"power2-steam-{name}-{wave}"):
             out.append((n, built_share(n, keys) if keys is not None else None))
     return out
 

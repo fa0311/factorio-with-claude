@@ -9,6 +9,10 @@
   "defense-site-": {
    "class": "defence",
    "note": "defence v2 of an outpost (bin/defense site); queued by perimeter.tick"
+  },
+  "robots-ring-": {
+   "class": "expansion",
+   "note": "roboport chain toward outposts (bin/robots extend/frontier)"
   }
  },
  "depots": {
@@ -198,11 +202,11 @@
   },
   "power2-nw-line": {
    "class": "power",
-   "needs": [
-    "power2-nw-3"
-   ],
-   "optional": true,
-   "note": "second line to the NW plant, 25 big poles"
+   "needs": [],
+   "gives": {
+    "mw": 0
+   },
+   "note": "big-pole line NW plant -> base (-99.5,-179.5): the NW plant is never an island"
   },
   "builder-iron": {
    "class": "supply",
@@ -1271,6 +1275,44 @@
     "stone-brick": 300
    },
    "note": "bin/bricks brick-west: coal by belt to x-patch-01's feeders, its bricks home into brick-1's brick belt"
+  },
+  "power-tie-m384-m400": {
+   "class": "power",
+   "needs": [],
+   "gives": {},
+   "note": "bin/power2 ties: joins a pole island to the main grid"
+  },
+  "power-tie-472-12": {
+   "class": "power",
+   "needs": [],
+   "gives": {},
+   "note": "bin/power2 ties: joins a pole island to the main grid"
+  },
+  "robots-fab": {
+   "class": "supply",
+   "tech": [
+    "construction-robotics",
+    "battery",
+    "lubricant",
+    "electric-engine",
+    "advanced-circuit"
+   ],
+   "gives": {},
+   "uses": {
+    "iron-plate": 108,
+    "copper-plate": 122
+   },
+   "note": "robot fab 6.75/min into its roboport (108,-194); bin/robots fab"
+  },
+  "robots-link": {
+   "class": "expansion",
+   "needs": [
+    "robots-fab"
+   ],
+   "tech": [
+    "construction-robotics"
+   ],
+   "gives": {}
   }
  }
 }

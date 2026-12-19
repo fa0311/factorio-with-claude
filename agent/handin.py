@@ -158,16 +158,8 @@ def route(pos, items, depots, room_, bad=(), ovens_=(), now=None):
             visits.append(("oven", g, item))
         return n
 
-    for item, n in sorted(items.items(), key=lambda kv: -kv[1]):
-        if item in ORES:
-            n = to_ovens(item, n, lambda g, p=ORES[item]: g["product"] == p, FILL)
-            if n > 0:
-                left[item] = n   # never into a mixed chest
-            continue
-        if item == FUEL:
-            n = to_ovens(item, n, lambda g: g["name"] == "stone-furnace" or g["name"] == "steel-furnace", BURN)
-        if item in AMMO:
-            n = to_ovens(item, n, lambda g: g["product"] == "ammo", LOAD)
+    def to_own(item, n):
+        """Into the depot chests of this item, the ones at home first. Returns what is left."""
         own = [i for i, d in enumerate(depots) if d.get("item") == item and not generic(d)
                and room_[i]["fit"] > 0 and ok(d["stand"])]
         # the chests at home first (that is where builders pay), a far detour counts a quarter
@@ -180,6 +172,22 @@ def route(pos, items, depots, room_, bad=(), ovens_=(), now=None):
             room_[i]["free"] = max(0, room_[i]["free"] - math.ceil(got / 100))
             n -= got
             visits.append(("chest", i, item))
+        return n
+
+    for item, n in sorted(items.items(), key=lambda kv: -kv[1]):
+        if item in ORES:
+            n = to_ovens(item, n, lambda g, p=ORES[item]: g["product"] == p, FILL)
+            n = to_own(item, n)   # or the depot chests of that ore (stone for the builders), never a mixed chest
+            if n > 0:
+                left[item] = n
+            continue
+        if item == FUEL:
+            n = to_ovens(item, n, lambda g: g["name"] == "stone-furnace" or g["name"] == "steel-furnace", BURN)
+        if item in AMMO:
+            # the turrets nearby take what they have room for; how much that is only the game
+            # knows, so the rest is planned into chests as well (a store finds less to put)
+            to_ovens(item, n, lambda g: g["product"] == "ammo", LOAD)
+        n = to_own(item, n)
         if n > 0:
             left[item] = n
     mixed_items = {i: n for i, n in left.items() if i not in ORES}
