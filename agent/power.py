@@ -302,10 +302,12 @@ local boxes = helpers.json_to_table([==[%s]==])
 local names = {}
 for k, v in pairs(defines.entity_status) do names[v] = k end
 local out = {boilers = {}, engines = {}, made_w = 0, pumps = 0}
+local seen = {}
 for _, b in ipairs(boxes) do
   local area = {{b[1], b[2]}, {b[3], b[4]}}
   for _, e in pairs(s.find_entities_filtered{area = area, type = {"boiler", "generator", "offshore-pump"}, force = "player"}) do
-    if e.type == "boiler" then
+    if seen[e.unit_number] then
+    elseif e.type == "boiler" then
       local inv = e.get_fuel_inventory()
       table.insert(out.boilers, {x = e.position.x, y = e.position.y, st = names[e.status] or "-",
         fuel = inv and inv.get_item_count() or 0,
@@ -316,6 +318,7 @@ for _, b in ipairs(boxes) do
     else
       out.pumps = out.pumps + 1
     end
+    seen[e.unit_number] = true
   end
 end
 out.tick = game.tick
@@ -334,6 +337,19 @@ def plant_boxes(db):
                 break
         else:
             boxes.append([x, y, x, y])
+    merged = True
+    while merged:  # clusters that grew into each other become one
+        merged = False
+        for i in range(len(boxes)):
+            for j in range(i + 1, len(boxes)):
+                a, b = boxes[i], boxes[j]
+                if a[0] - 12 <= b[2] and b[0] - 12 <= a[2] and a[1] - 12 <= b[3] and b[1] - 12 <= a[3]:
+                    boxes[i] = [min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])]
+                    del boxes[j]
+                    merged = True
+                    break
+            if merged:
+                break
     out = []
     for b in boxes:
         x1, y1, x2, y2 = b[0] - 4, b[1] - 4, b[2] + 4, b[3] + 4

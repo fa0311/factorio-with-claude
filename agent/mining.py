@@ -131,6 +131,7 @@ def mine_stone_1():
     p.belt([(-71, belt_y), (STONE_DEPOT[0] - 2, belt_y)])
     p.add("inserter", STONE_DEPOT[0] - 1, belt_y, drop="east")
     p.add("iron-chest", *STONE_DEPOT, bar=8)
+    p.add("small-electric-pole", STONE_DEPOT[0] - 1, belt_y - 1)
     # Brick furnaces north of the stone belt (stone by inserter, coal by long-handed inserter
     # from a coal belt south of it), bricks out north onto a belt to their depot.
     p.phase = 1
@@ -146,13 +147,16 @@ def mine_stone_1():
     p.belt([(-70, belt_y - 5), (BRICK_DEPOT[0] - 2, belt_y - 5)])
     p.add("inserter", BRICK_DEPOT[0] - 1, belt_y - 5, drop="east")
     p.add("iron-chest", *BRICK_DEPOT)
-    # 4 furnaces burn 5.4 coal/min: a chest of 600 lasts almost two hours.
-    p.add("iron-chest", -72, belt_y + 1, put={"coal": 600})
+    # 4 furnaces burn 5.4 coal/min: 400 coal last 74 minutes (refill by hand, see docs/mining.md).
+    p.add("iron-chest", -72, belt_y + 1, put={"coal": 400})
     p.add("inserter", -71, belt_y + 1, drop="east")
     p.belt([(-70, belt_y + 1), (-61, belt_y + 1)])
     p.phase = 2
     p.wire((-71, belt_y - 1), (end[0] - 5, belt_y - 1))   # brick furnaces -> the band
-    p.wire((-61, belt_y - 4), (-59, -5))                   # -> iron-1's band poles
+    # -> iron-1's band poles, west of the iron rows 0..8 (mine-iron-4 drills them)
+    p.wire((-71, belt_y - 4), (-69, 7))
+    p.wire((-69, 7), (-69, -2))
+    p.wire((-69, -2), (-66, -5))
     p.drills = drills
     return p
 
@@ -161,9 +165,10 @@ def mine_iron_4():
     """Drills on the iron rows 0..8; their belt joins iron-1's belt from behind, so iron-1's
     24 furnaces stay fed while its own drills run dry."""
     p = stage("mine-iron-4", mine_iron_4)
-    drills, end = p.mine_band("iron-ore", 4, -67, -38, flow="west")
-    p.route((end[0] - 1, 4), (-66, -4), last="east")
-    p.wire((end[0] - 1, 3), (-66, -5))
+    # Belt on row 5: rows 0..1 stay free between these drills and iron-1's for builders.
+    drills, end = p.mine_band("iron-ore", 5, -67, -38, flow="west")
+    p.route((end[0] - 1, 5), (-66, -4), last="east")
+    p.wire((end[0] - 1, 4), (-66, -5))
     p.drills = drills
     return p
 
@@ -172,9 +177,9 @@ def mine_coal_2():
     """Drills on the free coal rows north of the oil plan's coal drills; their belt joins
     coal-1's belt from behind (coal-1 alone has about 80k ore under it)."""
     p = stage("mine-coal-2", mine_coal_2)
-    drills, end = p.mine_band("coal", -54, 33, 48, flow="west")
-    p.route((end[0] - 1, -54), (31, -37), last="east")
-    p.wire((end[0] - 2, -55), (30, -38))
+    drills, end = p.mine_band("coal", -53, 34, 50, flow="west", min_ore=6)
+    p.route((end[0] - 1, -53), (31, -37), last="east")
+    p.wire((end[0], -54), (30, -38))
     p.drills = drills
     return p
 

@@ -56,6 +56,7 @@
   {"item": "transport-belt", "x": -57.5, "y": 16.5, "dir": "east"},
   {"item": "inserter", "x": -56.5, "y": 16.5, "drop": "east"},
   {"item": "iron-chest", "x": -55.5, "y": 16.5, "bar": 8},
+  {"item": "small-electric-pole", "x": -56.5, "y": 15.5},
   {"item": "stone-furnace", "x": -69.0, "y": 14.0},
   {"item": "inserter", "x": -69.5, "y": 15.5, "drop": "north"},
   {"item": "long-handed-inserter", "x": -68.5, "y": 15.5, "drop": "north"},
@@ -90,7 +91,7 @@
   {"item": "transport-belt", "x": -59.5, "y": 11.5, "dir": "east"},
   {"item": "inserter", "x": -58.5, "y": 11.5, "drop": "east"},
   {"item": "iron-chest", "x": -57.5, "y": 11.5},
-  {"item": "iron-chest", "x": -71.5, "y": 17.5, "put": {"coal": 600}},
+  {"item": "iron-chest", "x": -71.5, "y": 17.5, "put": {"coal": 400}},
   {"item": "inserter", "x": -70.5, "y": 17.5, "drop": "east"},
   {"item": "transport-belt", "x": -69.5, "y": 17.5, "dir": "east"},
   {"item": "transport-belt", "x": -68.5, "y": 17.5, "dir": "east"},
@@ -102,7 +103,10 @@
   {"item": "transport-belt", "x": -62.5, "y": 17.5, "dir": "east"},
   {"item": "transport-belt", "x": -61.5, "y": 17.5, "dir": "east"},
   {"item": "transport-belt", "x": -60.5, "y": 17.5, "dir": "east"},
-  {"item": "small-electric-pole", "x": -65.5, "y": 6.5},
-  {"item": "small-electric-pole", "x": -58.5, "y": -4.5}
+  {"item": "small-electric-pole", "x": -70.5, "y": 12.5},
+  {"item": "small-electric-pole", "x": -70.5, "y": 7.5},
+  {"item": "small-electric-pole", "x": -68.5, "y": 7.5},
+  {"item": "small-electric-pole", "x": -68.5, "y": 0.5},
+  {"item": "small-electric-pole", "x": -68.5, "y": -1.5}
  ]
 }
