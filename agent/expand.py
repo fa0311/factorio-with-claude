@@ -2709,11 +2709,77 @@ def upgrade(args):
         print(graph_line(name, info))
 
 
+def handover(name, at, dry=False, quiet=False):
+    """Cut a chain plan's ore trunk at the patch (2026-12-20, v2-feed-iron-2): its belt ends one
+    tile before `at`, pointing at it; another plan takes the ore there. Only the ore trunk
+    downstream of the cut leaves the plan. The trunk's poles stay (they power the mine from
+    the column's grid), and so do the furnace column, its depot chests and its coal belt: the
+    coal belt runs on through the column into x-coal-01 (x-copper-01, x-iron-01). Returns
+    (plan entities, info, scrapped entities)."""
+    q = layout.PLANS / f"{name}.json"
+    d = json.loads(q.read_text(encoding="utf-8"))
+    x = d["x"]
+    m = x["mine"]
+    out, flow = tuple(m["out"]), m["flow"]
+    dx, dy = STEP[flow]
+    at = tuple(at)
+    last = (at[0] - dx, at[1] - dy)
+    ents = d["entities"]
+    belt_at = {(math.floor(e["x"]), math.floor(e["y"])): i for i, e in enumerate(ents)
+               if layout.base(e["item"]) in layout.BELTS}
+    stop = tuple(x["smelt"]["ore_in"])       # the trunk's last tile: the column's own ore belt stays
+    trunk, t = [], out                       # the ore trunk from the mine's port to the column
+    while t in belt_at and t not in trunk:
+        trunk.append(t)
+        if t == stop:
+            break
+        e = ents[belt_at[t]]
+        sx, sy = STEP[e.get("dir", "north")]
+        if layout.base(e["item"]) == "underground-belt" and e.get("ug") == "input":
+            t = next((u for u in ((t[0] + sx * k, t[1] + sy * k) for k in range(1, 12)) if u in belt_at), None)
+        else:
+            t = (t[0] + sx, t[1] + sy)
+    if last not in trunk:
+        raise SystemExit(f"{name}: the ore trunk from {out} does not pass {last}")
+    cut = set(trunk[trunk.index(last) + 1:])
+    keep, scrap = [], []
+    for i, e in enumerate(ents):
+        t = (math.floor(e["x"]), math.floor(e["y"]))
+        if t in cut and belt_at.get(t) == i:
+            scrap.append(e)
+            continue
+        if t == last and belt_at.get(t) == i:
+            e = dict(e, dir=flow)
+        keep.append(e)
+    info = dict(x, gives={m["ore"]: m["ore_per_min"]}, handover={"at": list(at), "item": m["ore"]},
+                trunk_tiles=trunk.index(last) + 1)
+    desc = (f"{m['drills']} drills on {m['ore']} patch {x['patch']} (strip x={x['strip']}): {m['ore_per_min']} ore/min "
+            f"handed over at {at} (to v2-feed-iron-2). The ore trunk to the furnace column at "
+            f"({x['smelt']['x']},{x['smelt']['y']}) was cut on 2026-12-20; the column, its depot and its coal belt "
+            "(on to x-coal-01) stay. agent/expand.py")
+    if not dry:
+        body = ",\n".join("  " + json.dumps(e, ensure_ascii=False) for e in keep)
+        extra = "".join(' %s: %s,\n' % (json.dumps(k), json.dumps(v, ensure_ascii=False))
+                        for k, v in d.items() if k not in ("name", "description", "entities", "x"))
+        write_atomic(q, '{\n "name": %s,\n "description": %s,\n "x": %s,\n%s "entities": [\n%s\n ]\n}\n' % (
+            json.dumps(name), json.dumps(desc, ensure_ascii=False), json.dumps(info, ensure_ascii=False), extra, body))
+    if not quiet:
+        print(f"{name}: {len(keep)} entities stay, {len(scrap)} leave (the ore trunk past {last})")
+    return keep, info, scrap
+
+
 def main(argv=None):
     args = list(sys.argv[1:] if argv is None else argv)
     if not args:
         sys.exit(__doc__)
     cmd = args.pop(0)
+    if cmd == "handover":          # bin/expand handover PLAN X Y [--dry]: cut a chain's ore trunk (v2 feeds)
+        _, _, scrap = handover(args[0], (int(args[1]), int(args[2])), dry="--dry" in args)
+        if scrap:
+            xs = [e["x"] for e in scrap]
+            ys = [e["y"] for e in scrap]
+            print(f"scrap: {len(scrap)} belts, box {math.floor(min(xs))} {math.floor(min(ys))} {math.ceil(max(xs))} {math.ceil(max(ys))}")
+        return
     if cmd == "unit":
         unit(args)
     elif cmd == "upgrade":
