@@ -417,12 +417,13 @@ def plan_queue(plan, live, stock, progress=0.0, size=QUEUE_SIZE):
     if cur in rest:
         rest.remove(cur)
         rest.insert(0, cur)
-    elif cur and cur not in head and cur != demote and cur not in plan.techs:
+    foreign = [n for n in live if n not in plan.order and n != demote and n not in head]
+    if cur in foreign:
+        foreign.remove(cur)
         rest.insert(0, cur)
-    queue = head + rest
+    queue = head + rest[:1] + foreign + rest[1:]
     if demote:
         queue.insert(min(1, len(queue)), demote)
-    queue += [n for n in live if n not in queue and n not in plan.order]
     queue = queue[:size]
     return queue, [n for n in queue if n not in live]
 

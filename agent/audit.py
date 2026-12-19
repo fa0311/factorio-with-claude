@@ -376,7 +376,7 @@ def judge_lint(report):
             continue
         plan = f.get("plan") or "-"
         out.append(finding(f"lint:{f.get('rule')}:{plan}", "warn", f"lint {f.get('rule')}: {str(f.get('text'))[:160]}",
-                           f"bin/lint --errors ({plan} {f.get('at') or ''})".strip(), plan_owner(plan), str(f.get("fix") or f.get("command") or "-")[:200]))
+                           f"bin/lint --errors ({plan}" + (f" at {f['x']},{f['y']})" if f.get("x") is not None else ")"), plan_owner(plan), str(f.get("fix") or f.get("command") or "-")[:200]))
     return out
 
 
@@ -452,10 +452,28 @@ WORST = {
 }
 
 
+FINE = {  # read by hand: fixed on purpose (game physics, the server's limit, an order of the user, a bounded call)
+    "UPS_MIN": ("protocol", "the server's limit, not the factory's size"),
+    "WAVE_MIN": ("order", "the user's order: waves of 100 and more"),
+    "FIRE_REACH": ("physics", "crew.lua fire range"), "REACH": ("physics", "character / gun reach"),
+    "RALLY": ("physics", "kept out of worm range"), "RALLY_GAP": ("physics", "kept out of worm range"),
+    "INSIDE": ("physics", "turret range + margin"), "DEEP": ("physics", "turret range x 2"), "COVER": ("physics", "turret range"),
+    "OFFSHORE": ("physics", "offshore pump 1200/s"), "WELL_FLOOR": ("physics", "pumpjack minimum yield"),
+    "GUARD_IRON": ("physics", "recipe cost"), "PURPLE_YELLOW": ("layout", "a stage's design rate"),
+    "LOOP_MAX": ("timing", "seconds"), "LOOP_MIN": ("timing", "seconds"),
+    "FILL": ("physics", "slot sizes"), "BURN": ("physics", "fuel slot"), "LOAD": ("physics", "turret slot"), "FAR_FILL": ("physics", "slot sizes"),
+    "SURVEY_RADIUS": ("protocol", "bounded RCON area"), "WATCH_RADIUS": ("protocol", "bounded RCON area"),
+    "CLEARANCE": ("protocol", "pathing clearance"), "LEG": ("protocol", "walk order length"), "LEGS": ("protocol", "orders at once"),
+    "MUSTER_POINTS": ("protocol", "points on a circle"), "CYCLES": ("protocol", "rounds per order"), "FOLLOW": ("protocol", "camera hysteresis"),
+}
+
+
 def classify(stem, name, value, comment):
     c = (comment or "").lower()
     if (stem, name) in WORST:
         return "should scale", WORST[(stem, name)]
+    if name in FINE:
+        return FINE[name]
     if any(w in c for w in PHYSICS_WORDS) or name in ("CH", "CHUNK", "TICKS_PER_HOUR", "OLD"):
         return "physics", comment or "game constant"
     if any(n in name for n in DISPLAY_NAMES):

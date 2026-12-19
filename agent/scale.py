@@ -1036,16 +1036,35 @@ def feed_rows():
     return len(CELL["raw"]) + 1
 
 
+SEARCH_SHARE = 0.1      # cells are looked for in the factory's box grown by this share of its span
+
+
 def search_box():
-    """Where cells are looked for: the factory's own box (agent/extent), whole tiles."""
-    from .extent import extent
+    """Where cells are looked for: the factory's own box (agent/extent) grown on every side by
+    SEARCH_SHARE of its span, whole tiles. Uncharted ground inside it counts as taken."""
+    from .extent import extent, frac
     x1, y1, x2, y2 = extent()["box"]
-    return (math.floor(x1), math.floor(y1), math.ceil(x2), math.ceil(y2))
+    m = frac(SEARCH_SHARE)
+    return (math.floor(x1 - m), math.floor(y1 - m), math.ceil(x2 + m), math.ceil(y2 + m))
+
+
+# The oil agent's refinery unit stands south of a cell's gates, east of its sulfur gate (its
+# request of 2026-12-19): REFINERY_APRON = (width, rows) from x = sulfur gate + 2, rows gate+1...
+# It is the oil agent's number, not ours; the site search keeps that ground free.
+REFINERY_APRON = (50, 30)
+
+
+def apron(x0, gate_y):
+    """(x1, y1, x2, y2) of the refinery apron of a cell whose first gate is at x0."""
+    sx = x0 + 3 * CELL["raw"].index(SULFUR)
+    return (sx + 2, gate_y + 1, sx + 2 + REFINERY_APRON[0], gate_y + 1 + REFINERY_APRON[1])
 
 
 def pitch(d, level=None):
+    """Cells of a row stand this far apart: the body and a walkway, and far enough that a cell's
+    refinery apron ends before the next cell's feed rows start."""
     west, _, east = _cell_extent(d, level or level_now(d))
-    return west + east + WALKWAY
+    return max(west + east, apron(0, 0)[2] + west) + WALKWAY
 
 
 def science_today(d, packs=(RED, GREEN, BLUE)):
@@ -1151,9 +1170,10 @@ def sites(d, box=None, cells=1, skip=(), world=None, level=None, step=4):
     def fits(x0, gy):
         return (free(x0 - west - 1, gy - north - 1, x0 + east + 1, gy + 1)
                 and free(x0 - west, gy + 1, x0 + east, gy + 1 + FEED_ROWS)
+                and free(*apron(x0, gy))
                 and all(math.dist((x0, gy - north / 2), n) >= NEST_CLEAR for n in nests))
     out = []
-    for gy in range(y1 + north + 1, y2 - FEED_ROWS, step):
+    for gy in range(y1 + north + 1, y2 - max(FEED_ROWS, REFINERY_APRON[1]) - 1, step):
         for x0 in range(x1 + west + 1, x2 - east - 1, step):
             row = [(x0 + SITE_PITCH * k, gy) for k in range(cells)]
             if all(fits(*c) for c in row):
@@ -1192,7 +1212,8 @@ def wave_places(d, n, level=None, world=None):
         got.update(zip(todo, rows[0][1]))
         return [(x, got[x]) for x in names]
     west, north, east = _cell_extent(d, level)
-    apart = lambda a, b: abs(a[0] - b[0]) >= west + east + WALKWAY or abs(a[1] - b[1]) >= north + feed_rows() + WALKWAY
+    gap = pitch(d, level)
+    apart = lambda a, b: abs(a[0] - b[0]) >= gap or abs(a[1] - b[1]) >= north + max(feed_rows(), REFINERY_APRON[1]) + WALKWAY
     for _, [c] in sites(d, cells=1, skip=todo, world=world, level=level):
         if len(got) == count:
             break

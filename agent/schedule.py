@@ -353,31 +353,37 @@ def draw(world, plan):
 
 # --- what the log says ----------------------------------------------------------------------
 
-def read_log(minutes=60):
-    """(stuck, sightings): plans the builders keep failing on and where enemies were seen."""
-    stuck, sightings, last, run = {}, [], None, 0
+def log_lines(minutes=HOUR):
+    """(age in seconds, text) of the director.log lines of the last `minutes`."""
     try:
-        lines = LOG.read_text(encoding="utf-8", errors="replace").splitlines()[-3000:]
+        lines = LOG.read_text(encoding="utf-8", errors="replace").splitlines()[-3000:]   # physics: about an hour of log
     except OSError:
-        return stuck, sightings
+        return []
     now = time.localtime()
     now_s = now.tm_hour * 3600 + now.tm_min * 60 + now.tm_sec
+    out = []
     for line in lines:
         m = re.match(r"(\d\d):(\d\d):(\d\d) (.*)", line)
         if not m:
             continue
         age = (now_s - (int(m[1]) * 3600 + int(m[2]) * 60 + int(m[3]))) % 86400
-        if age > minutes * 60:
-            continue
-        text = m[4]
+        if age <= minutes * 60:
+            out.append((age, m[4]))
+    return out
+
+
+def read_log(minutes=HOUR):
+    """(stuck, sightings): plans the builders keep failing on and where enemies were seen."""
+    stuck, sightings, last, run = {}, [], None, 0
+    for age, text in log_lines(minutes):
         b = re.match(r"build (\S+): \d+ builders placing (\d+), (\d+) left", text)
         if b:
             same = (b[1], b[2], b[3])
             run = run + 1 if same == last else 1
             last = same
-            if age > 1800:
-                pass  # builds older than half an hour say nothing about now
-            elif run >= 3:
+            if age > minutes * 30:
+                pass  # builds older than half the window say nothing about now
+            elif run >= 3:   # physics: three rounds of the same entities is a loop, not bad luck
                 stuck[b[1]] = f"{run} rounds of the same {b[2]} entities"
             else:
                 stuck.pop(b[1], None)
@@ -389,18 +395,181 @@ def read_log(minutes=60):
     return stuck, sightings
 
 
+LOSS = re.compile(r"sentinel: lost (.+?) near (-?\d+),(-?\d+) to [^;]*; rebuilding from (.+)$")
+
+
+def read_losses(minutes=ATTACKED):
+    """Plans the sentinel rebuilt after a loss in the last `minutes`: {plan: {"lost": n, "at": [(x, y)]}}."""
+    out = {}
+    for _, text in log_lines(minutes):
+        m = LOSS.search(text)
+        if not m:
+            continue
+        lost = sum(int(n) for n in re.findall(r"(\d+) \S+", m[1]))
+        for name in (n.strip() for n in m[4].split(",")):
+            o = out.setdefault(name, {"lost": 0, "at": []})
+            o["lost"] += lost
+            o["at"].append((int(m[2]), int(m[3])))
+    return out
+
+
 def hot_plans(plans, sightings):
     """Defence plans whose protected ground (or own ground) saw enemies: name -> count."""
     hot = {}
+    total = sum(n for _, _, n in sightings)
     for p in plans.values():
         if p.cls != "defence":
             continue
         boxes = [plans[c].box for c in p.gives.get("covers", []) if c in plans and plans[c].share > 0.3]
         seen = sum(n for x, y, n in sightings
                    if any(b[0] - NEAR <= x <= b[2] + NEAR and b[1] - NEAR <= y <= b[3] + NEAR for b in boxes))
-        if seen >= ALARM:
+        if seen and seen >= ALARM * total:
             hot[p.name] = seen
     return hot
+
+
+# --- the gate: what may be built at all --------------------------------------------------------
+
+def closure(p, plans):
+    """The plans that feed p (its needs and its generator's needs), transitively."""
+    seen, todo = [], list(p.feeds_from)
+    while todo:
+        n = todo.pop(0)
+        if n in seen or n not in plans:
+            continue
+        seen.append(n)
+        todo += plans[n].feeds_from
+    return seen
+
+
+def makes_fuel(q):
+    return "self" in q.fuel or q.ores.get("coal", 0) > 0 or (isinstance(q.gives.get("coal"), (int, float)) and q.gives["coal"] > 0)
+
+
+def inputs_missing(p, plans, available):
+    """Why the plan's burners or furnaces would stand idle: [reason]. `available(name)` says
+    whether a plan stands or is wanted (open)."""
+    out = []
+    feeders = closure(p, plans)
+    if p.burners and not makes_fuel(p) and "carried" not in p.fuel:
+        carried = [f for f in p.feeders if f.get("item") in FUELS]
+        makers = [n for n in feeders if makes_fuel(plans[n])] + [n for n in p.fuel if n not in ("self", "carried")]
+        if not carried and not any(available(n) for n in makers):
+            what = ", ".join(f"{n} {i}" for i, n in p.burners.most_common())
+            if makers:
+                out.append(f"fuel for {what} comes from {', '.join(makers)}, which neither stands nor is wanted")
+            else:
+                chest = p.meta.get("fuel_chest")
+                out.append(f"no fuel source for {what}: "
+                           + (f"its fuel chest at ({chest[0]:g},{chest[1]:g}) is filled by nobody" if chest else "no plan it needs makes coal")
+                           + "; give it a coal belt (a coal plan in its generator's needs) or name the source in plan-graph `fuel`")
+    if p.furnaces and not p.drills and not any(f.get("item") in ORES for f in p.feeders):
+        makers = [n for n in feeders if plans[n].drills]
+        if not any(available(n) for n in makers):
+            out.append(f"no ore for {p.furnaces} furnaces: " + (f"{', '.join(makers)} neither stands nor is wanted" if makers
+                                                                  else "no plan it needs mines ore"))
+    return out
+
+
+class Cover:
+    """Turret coverage: standing turrets, the base ring's inside, the turrets of defence plans."""
+
+    def __init__(self, world, plans, perimeter=None):
+        self.grid = {}
+        for t in world.turret_xy:
+            self.grid.setdefault((math.floor(t[0] / COVER), math.floor(t[1] / COVER)), []).append(t)
+        self.planned = {n: p.turret_pts for n, p in plans.items() if p.cls == "defence" and p.turret_pts}
+        if perimeter is None:
+            try:
+                perimeter = json.loads(PERIMETER.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                perimeter = {}
+        rings = perimeter.get("rings") or []
+        self.edge = {(math.floor(x / CELL), math.floor(y / CELL)) for x, y in (rings[0]["edge"] if rings else [])}
+        self.rows, self.cols = {}, {}
+        for cx, cy in self.edge:
+            self.rows.setdefault(cy, []).append(cx)
+            self.cols.setdefault(cx, []).append(cy)
+
+    def inside(self, pt):
+        """Inside the base ring (its outline stands or is the perimeter's business)."""
+        cx, cy = math.floor(pt[0] / CELL), math.floor(pt[1] / CELL)
+        if (cx, cy) in self.edge:
+            return True
+        r, c = self.rows.get(cy, ()), self.cols.get(cx, ())
+        return any(a < cx for a in r) and any(a > cx for a in r) and any(a < cy for a in c) and any(a > cy for a in c)
+
+    def standing(self, pt):
+        gx, gy = math.floor(pt[0] / COVER), math.floor(pt[1] / COVER)
+        return any(math.dist(pt, t) <= COVER for dx in (-1, 0, 1) for dy in (-1, 0, 1) for t in self.grid.get((gx + dx, gy + dy), ()))
+
+    def exposed(self, p):
+        return [pt for pt in p.polluters if not self.inside(pt) and not self.standing(pt)]
+
+    def defenders(self, p, pts, plans):
+        """(defence plans that cover the points, the points none covers). The site plan named
+        after p and plans that list p in `covers` come first, then the fewest that cover the rest."""
+        out = [n for n, d in plans.items() if d.cls == "defence" and d.missing and n != p.name
+               and (n == "defense-site-" + p.name or p.name in (d.gives.get("covers") or []))]
+
+        def covered(n, q):
+            return any(math.dist(q, t) <= COVER for t in self.planned.get(n, ()))
+        left = [q for q in pts if not any(covered(n, q) for n in out)]
+        while left:
+            best = max(self.planned, key=lambda n: sum(1 for q in left if covered(n, q)), default=None)
+            if best is None or not any(covered(best, q) for q in left):
+                break
+            out.append(best)
+            left = [q for q in left if not covered(best, q)]
+        return out, left
+
+
+# --- builders' supply -------------------------------------------------------------------------
+
+def builder_supply(world, graph, plans, wanted):
+    """Iron the builders can draw in the next hour against what the wanted plans cost.
+    `wanted`: plan names in priority order."""
+    tap, taps, stranded, stranded_tap = graph["depots"]["iron-plate"]["tap"], {}, {}, 0.0
+
+    def live_iron(q):
+        v = q.gives.get("iron-plate", 0)
+        return v * max(0.0, q.live) if isinstance(v, (int, float)) else 0
+    for p in plans.values():
+        chests = [d for d in p.depots if d.get("item") == "iron-plate" and d.get("chest")]
+        if not chests or p.share <= 0.5:
+            continue
+        source = sum(live_iron(plans[n]) for n in p.feeds_from if n in plans) if p.meta.get("kind") == "tap" else live_iron(p)
+        rate = min(p.meta.get("depot_intake") or source, source)
+        if all(key(*d["chest"]) in world.registered for d in chests):
+            tap += rate
+            taps[p.name] = round(rate)
+        else:
+            held = sum(world.chests.get(key(*d["chest"]), {}).get("iron-plate", 0) for d in chests)
+            stranded[p.name] = {"chests": len(chests), "iron": held, "per_min": round(rate)}
+            stranded_tap += rate
+    need, ents = 0.0, 0
+    for n in wanted:
+        p = plans[n]
+        if not p.missing or ents > HOUR * ROUND * TEAMS:
+            continue
+        ents += len(p.missing)
+        need += p.iron
+    stock = world.depot["iron-plate"]
+    have = stock + tap * HOUR
+    return {"stock": stock, "tap": round(tap), "taps": taps, "need_hour": round(need), "have_hour": round(have),
+            "short": have < need, "minutes": round(HOUR * have / need) if need else None,
+            "stranded": stranded, "stranded_tap": round(stranded_tap)}
+
+
+def supply_plans(graph, plans):
+    """Plans that fill the builders' depots, and the plans that feed those."""
+    names = set(BUILDER_SUPPLY) | set(graph.get("budget", {}).get("builder_supply") or [])
+    names |= {n for n, p in plans.items() if any(d.get("item") == "iron-plate" for d in p.depots)}
+    names |= {n for n, p in plans.items() if p.cls == "supply" and isinstance(p.gives.get("steel-plate"), (int, float))}
+    for n in list(names):
+        if n in plans:
+            names |= set(closure(plans[n], plans))
+    return names & set(plans)
 
 
 # --- income ---------------------------------------------------------------------------------

@@ -47,7 +47,56 @@ TIER_TECH = {"stone-furnace": None, "steel-furnace": "advanced-material-processi
 
 
 def config():
-    return json.loads(CONFIG.read_text(encoding="utf-8"))
+    """config/expand.json with every distance, count and budget that should grow with the
+    factory derived from it (agent/extent.py): a key NAME_frac (a share of the factory's span)
+    or NAME_share (minutes of the factory's income of an item) wins over the fixed NAME.
+    Without either, the defaults in SCALED stand in (the fixed values of 2026-12-19 divided by
+    that day's span, 1,836 tiles, and income). Game physics (reach, wire, rates) stay fixed."""
+    cfg = json.loads(CONFIG.read_text(encoding="utf-8"))
+    return scaled(cfg)
+
+
+# where: key path -> ("frac", share of the span) | ("plans", share of the plan files) |
+#        ("income", item, minutes of income). The comment is the fixed number it replaces.
+SCALED = {
+    ("grid_reach",): ("frac", 0.044),             # 80 tiles: a standing pole this near powers a unit
+    ("site_search",): ("frac", 0.14),             # 260 tiles: free ground searched around a site
+    ("array", "grid_reach"): ("frac", 0.16),      # 300
+    ("patch", "grid_reach"): ("frac", 0.16),      # 300
+    ("patch", "belt_haul_max"): ("frac", 0.22),   # 400: beyond this plates go by train
+    ("plant", "grid_reach"): ("frac", 0.16),      # 300
+    ("link", "grid_reach"): ("frac", 0.022),      # 40
+    ("keep",): ("plans", 0.03),                   # 3 unfinished x- plans kept queued
+    ("guard_iron",): ("income", "iron-plate", 1.3),   # 1,500 iron charged for a guard
+}
+
+
+def scaled(cfg, ext=None):
+    from . import extent as ex
+    try:
+        e = ext or ex.extent()
+        span, plans = e["span"], len(e.get("plans") or ())
+        inc = ex.income() if ext is None else (ext.get("income") or {})
+    except Exception:            # no census or plans yet: the config's own numbers stand
+        return cfg
+    for path, rule in SCALED.items():
+        node = cfg
+        for k in path[:-1]:
+            node = node.setdefault(k, {}) if isinstance(node, dict) else {}
+        key = path[-1]
+        if f"{key}_frac" in node:
+            node[key] = round(node[f"{key}_frac"] * span)
+        elif f"{key}_share" in node and rule[0] == "income":
+            node[key] = round(node[f"{key}_share"] * (inc.get(rule[1]) or 0))
+        elif rule[0] == "frac":
+            node[key] = round(rule[1] * span)
+        elif rule[0] == "plans" and plans:
+            node[key] = max(1, round(rule[1] * plans))
+        elif rule[0] == "income" and inc.get(rule[1]):
+            node[key] = round(rule[2] * inc[rule[1]])
+    cfg["_span"] = span
+    cfg["_centre"] = list(e.get("centre") or (0, 0))
+    return cfg
 
 
 # ---------------------------------------------------------------- the game's numbers
@@ -165,8 +214,11 @@ def claimed(p, patch, cx, width):
                or p.world.solid.get(t) == "electric-mining-drill") // 9
 
 
-def nearest_pole(p, x, y, reach=400):
-    """The closest small pole that stands or that another plan lays."""
+def nearest_pole(p, x, y, reach=None):
+    """The closest small pole that stands or that another plan lays (within `reach`; by
+    default a fifth of the factory's span, was 400 tiles)."""
+    if reach is None:
+        reach = config().get("_span", 1836) * 0.22
     best, at = reach * reach, None
     for src in (p.world.solid, {t: v[1] for t, v in p.reserved.items()}):
         for t, name in src.items():
@@ -1495,7 +1547,10 @@ def check(names, verbose=True):
 # ---------------------------------------------------------------- the plant: a whole patch, drilled and smelted
 
 # config/expand.json "plant" overrides these
-PLANT = {"min_ore": 6, "hub": [0, -60], "furnace": "stone-furnace", "depot": 8, "bar": 16, "grid_reach": 300}
+PLANT = {"min_ore": 4, "furnace": "stone-furnace", "depot_share": 0.25, "bar": 16}
+# min_ore: ore tiles under a drill's 5x5 area for it to count (a sixth of the area: geometry, not scale);
+# depot_share: the share of the plant's plates its builders' depot row can take (chests = that / a fast inserter);
+# the hub (which way the bands flow) is the factory's centre (agent/extent.py); grid_reach from SCALED.
 
 FAST = {"transport-belt": "fast-transport-belt", "underground-belt": "fast-underground-belt", "splitter": "fast-splitter"}
 
