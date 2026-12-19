@@ -1,6 +1,6 @@
 {
  "あやめ": {
-  "role": "弾の補給(砲塔 54 基、bin/quartermaster)",
+  "role": "弾の補給(砲塔 57 基、bin/quartermaster)",
   "spawn": [
    -0.5,
    -16.5
@@ -236,6 +236,22 @@
    },
    {
     "type": "walk",
+    "x": -50,
+    "y": -144,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": -50.0,
+    "y": -146.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
     "x": -34,
     "y": -140,
     "radius": 2
@@ -341,6 +357,22 @@
     "x": 118.0,
     "y": -94.0,
     "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": 122,
+    "y": -11,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": 120.0,
+    "y": -11.5,
+    "radius": 4.0,
     "entity": "gun-turret",
     "item": "firearm-magazine",
     "give": 10,

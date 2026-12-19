@@ -35,6 +35,8 @@ class QueueTest(unittest.TestCase):
             mock.patch.object(director, "print", lambda *a, **k: None, create=True),
             mock.patch.object(director, "PINS", self.box.root / "config" / "queue-pins.json"),
             mock.patch("agent.perimeter.claim_posts", lambda *a, **k: []),
+            mock.patch("agent.power2.watch", mock.Mock(side_effect=RuntimeError("not in tests"))),
+            mock.patch.dict(director.cache, {"power2_warned": True}),
         ] + sandbox_autopilot(self.box.root)
         for p in self.patches:
             p.start()

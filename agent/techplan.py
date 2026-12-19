@@ -44,6 +44,7 @@ OPTIONAL = {
     "worker-robots-speed-1": (True, "+35% robot speed, 50 blue units"),
     "uranium-mining": (True, "nuclear is the megabase's power (docs/power2.md)"),
     "nuclear-power": (True, "480 MW per 2x2 block; steam ends at about 60 MW"),
+    "circuit-network": (True, "the light-oil cracker pump of rocket-crack is switched by wire (docs/rocket.md)"),
     "construction-robotics": (True, "blue-stage; robots build blueprints with one command instead of worker walk-and-place"),
 }
 

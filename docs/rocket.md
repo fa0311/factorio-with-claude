@@ -164,8 +164,27 @@ advanced-material-processing-2(電気炉)、electric-energy-distribution-1(中�
 | `launching` | 上昇中 | 待つ(約 30 秒で `rockets launched: 1`) |
 | `won` | 1 回以上打ち上げた | 段階 2(下) |
 
-director に下のパッチが入っていれば、`kit`、`silo`、`fit`、`launch` は 1 分ごとに自動で行われる(`rocket.tick`)。
-自動の打ち上げを止めたい時(配信で合図してから打ちたい時)は `bin/rocket hold`、戻すのは `bin/rocket release`。
+director が `rocket.tick(state)` を 1 分ごとに呼んでいれば(下のパッチ。director.log に `rocket: ` の行が出る)、
+`kit`、`silo`、`fit`、`launch` は自動で行われる。入っていなくても、打ち上げだけは agent/autopilot.py の `rocket` が 30 秒ごとに行う
+(同じ `launch_rocket()`。二重に呼んでも 2 回目は「準備ができていない」で終わる)。
+
+```python
+# agent/director.py
+def endgame(state):
+    """Every minute: the rocket's last steps (agent/rocket.py): kit, silo, modules, satellite, launch."""
+    now = time.time()
+    if now < state.get("endgame_next", 0):
+        return
+    state["endgame_next"] = now + 60
+    from . import rocket
+    for line in rocket.tick(state):
+        log("rocket: " + line)
+# main(), after part("autopilot", ...):
+        part("endgame", endgame, building)
+```
+
+自動の打ち上げを止めたい時(配信で合図してから打ちたい時)は `bin/rocket hold`、戻すのは `bin/rocket release`
+(`runtime/rocket-hold` というファイル。**autopilot の打ち上げはこのファイルをまだ見ない**ので、止めるにはそちらにもパッチが要る)。
 手で同じ 1 回分を回すのは `bin/rocket tick`。
 
 ### 「準備ができた」の見え方
@@ -260,6 +279,5 @@ READY TO LAUNCH: bin/rocket launch
 - ゲームの中でのベルトのレーンと流量。計算と流れの検査だけ。
 - 鉄鉱石と石炭を入口まで運ぶベルト(rocket-feed は別の担当)。着陸パッドの周りの防衛。
 
-いま止まっている所: `bin/rocket check` は rocket-smelt の電気炉 (157,-11) に **defense-ring-out-p12-m9 のガンタレットが重なる**と言う
-(あとから作られた防衛の計画)。そのため `bin/rocket stage1` は作り直せない(既存のファイルはそのまま使える)。
-防衛の側を動かす必要がある。
+2026-12-19 の最後に `bin/rocket all -q` で全部作り直し、`bin/rocket check` は 10 計画 2814 個で ok
+(途中で防衛の計画 defense-ring-out-p12-m9 のタレットが電気炉 (157,-11) に重なっていたが、防衛の側が直した)。

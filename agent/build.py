@@ -158,7 +158,10 @@ for i, ent in ipairs(p.entities) do
     elseif not s.can_place_entity{name = result.name, position = {ent.x, ent.y}, direction = dir, force = f} then
       local what, ours, wild = {}, {}, {}
       local b = result.collision_box
-      local area = {{ent.x + b.left_top.x, ent.y + b.left_top.y}, {ent.x + b.right_bottom.x, ent.y + b.right_bottom.y}}
+      local l, t, r_, d = b.left_top.x, b.left_top.y, b.right_bottom.x, b.right_bottom.y
+      -- The collision box is given facing north: turn it for east and west.
+      if dir == defines.direction.east or dir == defines.direction.west then l, t, r_, d = -d, l, -t, r_ end
+      local area = {{ent.x + l, ent.y + t}, {ent.x + r_, ent.y + d}}
       for _, o in pairs(s.find_entities_filtered{area = area}) do
         -- Not in the way: corpses and remnants; handled below: trees, rocks, people, litter.
         local skip = {corpse = true, tree = true, ["simple-entity"] = true, character = true, ["item-entity"] = true}

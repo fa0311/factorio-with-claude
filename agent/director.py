@@ -478,8 +478,16 @@ def power(state):
     if now < state.get("power", 0):
         return
     state["power"] = now + 30
-    w = state["power_watch"] = watchdog.watch()
-    news = (w["queue"], tuple(w["advice"]))
+    try:  # power2 knows the whole roadmap (solar, nuclear); power.watch is the fallback
+        from . import power2
+        w = power2.watch()
+    except (Exception, SystemExit) as error:
+        if not cache.get("power2_warned"):
+            cache["power2_warned"] = True
+            log(f"power: power2.watch failed ({error!r}); using power.watch"[:300])
+        w = watchdog.watch()
+    state["power_watch"] = w
+    news = (w["queue"], tuple(w["advice"]), tuple(w.get("research") or ()), w.get("scout_uranium"))
     if news != state.get("power_news"):
         state["power_news"] = news
         log(w["line"])

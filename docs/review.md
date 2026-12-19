@@ -327,6 +327,7 @@ For the transcript, pin chatter to one session: pass its id via `bin/chatter SES
 environment variable, instead of following the newest file.
 
 ### 11. Defence puts a plan ahead of the plan it depends on (wrong order)
+**Fixed 2026-12-19** in `director.defence()` (the plan goes right behind its `after` plans); the test is no longer an expected failure.
 `threat.escalate` counts a queued `after` plan as done (`missing = [... not stands(m) and m
 not in queue]`). `director.defence()` then inserts the new plan at index 0, in front of
 the plan it hangs off. For example, defense-2-factory would be built before defense-1-ne's
@@ -360,6 +361,7 @@ Patch for `layout.py` `route()`, in the dive loop:
 safe choice. Smaller issue: `route(a, a)` gives a belt with `"dir": None`.
 
 ### 13. Smaller items
+Director items **fixed 2026-12-19**: rostered jobs restart with a 30 s backoff (`RESTART_DELAY`), `cell_boxes` logs dropped boxes, and `director.defence()` passes `techplan.QUEUE_SIZE` to `threat.queue_research`. The Lua items and `Plan.wire` are open.
 - `crew.lua` `M.status` (line 752) reads `w.entity.get_main_inventory()` without a
   `w.entity.valid` check. A worker killed between `on_tick` and the RCON call makes status
   raise, which costs a whole director pass (see 2). Patch:
