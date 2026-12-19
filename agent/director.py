@@ -5,6 +5,8 @@ Runs as a long-lived process (a tmux window started by bin/up). Every second it:
   - respawns any rostered worker that is missing and hands it its standing job;
   - re-issues a job that stopped on an error;
   - sends home any worker that is off the roster and idle, after it stores its items;
+  - builds the plans named in config/build-queue.json, round after round, as fast as the
+    depots can pay for them (see build.py);
   - logs deaths and enemy sightings to runtime/logs/director.log.
 
 Per-tick reactions (shooting back, running from enemies) live in lua/modules/crew.lua;
@@ -21,6 +23,8 @@ from . import crew
 from .paths import ROOT, RUNTIME
 
 ROSTER = ROOT / "config" / "roster.json"
+QUEUE = ROOT / "config" / "build-queue.json"  # plan names, built in this order
+BUILDERS = 6
 LOG = RUNTIME / "logs" / "director.log"
 RESPAWN_DELAY = 20  # seconds a worker stays gone before being replaced
 SAFE_DISTANCE = 45  # do not respawn into a fight
@@ -94,15 +98,46 @@ def step(roster, missing_since, known):
             {"type": "store", "x": cx, "y": cy},
             {"type": "leave"},
         ])
-        log(f"{name} has nothing to do: storing items and leaving")
+        why = f" (stopped: {worker['error']})" if worker.get("error") else ""
+        log(f"{name} has nothing to do{why}: storing items and leaving")
 
     if threats:
         log("enemies near: " + ", ".join(f"{t['count']} at {t['x']},{t['y']}" for t in threats))
     return status, threats
 
 
+def foreman(status, state):
+    """Work through config/build-queue.json: whenever no builder is out, send a team to
+    build as much of the first unfinished plan as the depots can pay for."""
+    from . import build
+    now = time.time()
+    if now < state.get("next", 0) or any(n in status for n in build.NAMES):
+        return
+    state["next"] = now + 20
+    if not QUEUE.exists():
+        return
+    for name in json.loads(QUEUE.read_text(encoding="utf-8")):
+        path = ROOT / "plans" / f"{name}.json"
+        try:
+            plan, info, jobs, left = build.prepare(path, workers=BUILDERS, partial=True)
+        except SystemExit as problem:
+            if state.get("problem") != str(problem):
+                state["problem"] = str(problem)
+                log(f"build {name}: {problem}")
+            return
+        placing = sum(len(part) for part, _, _ in jobs)
+        if not placing and not left:
+            continue  # this plan stands; look at the next one
+        if placing < min(10, placing + left):
+            return  # wait until the depots can pay for a worthwhile round
+        build.start(jobs)
+        log(f"build {name}: {len(jobs)} builders placing {placing}, {left} left for later")
+        return
+
+
 def main():
     once = sys.argv[1:] == ["once"]
+    building = {}
     roster, stamp = {}, 0
     missing_since, known = {}, set()
     while True:
@@ -111,7 +146,8 @@ def main():
             if mtime != stamp:
                 roster, stamp = load_roster(), mtime
                 log(f"roster loaded: {len(roster)} workers")
-            step(roster, missing_since, known)
+            status, _ = step(roster, missing_since, known)
+            foreman(status, building)
         except Exception as error:  # the server may be restarting; keep going
             log(f"error: {error}")
         if once:

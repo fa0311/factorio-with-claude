@@ -12,10 +12,11 @@
 ## ディレクトリ構成
 
 ```
-bin/        実行するコマンド(server / client / display / up / obs / voice / crew / rcon / say / body / bake-scenario)
+bin/        実行するコマンド(server / client / display / up / obs / voice / crew / rcon / say / body / bake-scenario / techplan / build)
 agent/      Claude 側の Python パッケージ(標準ライブラリのみ)
 lua/        RCON で送る Lua スクリプト。observe/ は読み取り専用の調査
 scenario/   セーブに組み込むスクリプト(実行中に差し替えできるモジュールの土台)
+plans/      配置図(bin/build で建てるレイアウト)
 config/     サーバー設定・MOD 一覧・管理者一覧(秘密は含めない)
 docs/       設計とネットワークのメモ
 assets/     画像
@@ -58,6 +59,11 @@ bin/crew load                       # 作業者モジュールをゲームに読
 bin/crew spawn こはる 0 0            # 作業者を追加
 bin/crew order こはる '[{"type":"walk","x":10,"y":5}]'
 bin/crew status                     # 作業者の位置・持ち物・作業中の命令
+bin/build check plans/red-science.json  # 配置図を置けるか調べ、必要な材料を出す
+bin/build run plans/red-science.json    # 臨時の作業者が材料を集め、クラフトして建てる
+bin/build verify plans/red-science.json # 配置図どおりに建っているか、動いているか
+bin/techplan status                 # 研究の進み具合(計画は docs/plan.md)
+bin/techplan queue                  # 研究キューを計画順に補充(毎分呼んでよい)
 bin/obs setup                       # OBS のシーンと配信設定を作る(OBS 起動後に 1 回)
 bin/obs start                       # YouTube Live に配信開始
 bin/obs status                      # 配信の状態

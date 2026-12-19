@@ -4,7 +4,11 @@
 --   walk  {x, y, radius?}            path-find and walk there
 --   mine  {name, item?, count}       hand-mine the nearest `name` entity in reach
 --   craft {recipe, count}            hand-craft and wait for it to finish
---   place {item, x, y, dir?}         build from the inventory, within build reach
+--   place {item, x, y, dir?, recipe?, drop?, ug?}  build from the inventory, within build reach;
+--                                    recipe sets an assembler, drop turns an inserter to drop
+--                                    toward that side (north/east/south/west)
+--   unbuild {x, y, name?}            mine our own building at x,y back into the inventory
+--   pickup {x, y, radius?}           pick up items lying on the ground
 --   put   {x, y, item, count}        move items into the entity at x,y
 --   take  {x, y}                     empty the entity at x,y into the inventory
 --   wait  {ticks}
@@ -161,19 +165,71 @@ handlers.craft = function(w, cmd)
   end
 end
 
+local OPPOSITE = {north = "south", south = "north", east = "west", west = "east"}
+local VECTOR = {north = {0, -1}, south = {0, 1}, east = {1, 0}, west = {-1, 0}}
+
 handlers.place = function(w, cmd)
   local e = w.entity
   local position = {x = cmd.x, y = cmd.y}
   local direction = defines.direction[cmd.dir or "north"]
+  local result = prototypes.item[cmd.item] and prototypes.item[cmd.item].place_result
+  local name = result and result.name or cmd.item
   if e.get_item_count(cmd.item) < 1 then return fail(w, "no " .. cmd.item) end
   if dist(e.position, position) > e.build_distance then return fail(w, "too far") end
-  if not e.surface.can_place_entity{name = cmd.item, position = position, direction = direction, force = e.force} then
+  if not e.surface.can_place_entity{name = name, position = position, direction = direction, force = e.force} then
+    -- Another worker passing by may be standing on the spot: give it a few seconds.
+    local passer = e.surface.find_entities_filtered{type = "character", position = position, radius = 2.5}
+    cmd.waited = (cmd.waited or 0) + 1
+    if #passer > 0 and cmd.waited < 600 then return end
     return fail(w, "blocked at " .. cmd.x .. "," .. cmd.y)
   end
   e.remove_item{name = cmd.item, count = 1}
-  e.surface.create_entity{
-    name = cmd.item, position = position, direction = direction, force = e.force, raise_built = true,
+  local built = e.surface.create_entity{
+    name = name, position = position, direction = direction, force = e.force, raise_built = true,
+    type = cmd.ug, -- underground belts: "input" or "output"
   }
+  if cmd.recipe and built.type == "assembling-machine" then built.set_recipe(cmd.recipe) end
+  -- drop {side}: turn an inserter so that it drops toward that side, whatever the
+  -- direction convention of this game version is.
+  if cmd.drop and built.type == "inserter" then
+    local v = VECTOR[cmd.drop]
+    local function right()
+      local dx, dy = built.drop_position.x - built.position.x, built.drop_position.y - built.position.y
+      return dx * v[1] + dy * v[2] > 0
+    end
+    if not right() then built.direction = defines.direction[OPPOSITE[cmd.drop]] end
+    if not right() then built.direction = defines.direction[cmd.drop] end
+  end
+  done(w)
+end
+
+-- Mine one of our own buildings back into the inventory, taking the time a player would.
+handlers.unbuild = function(w, cmd)
+  local e = w.entity
+  local target = cmd.target
+  if not (target and target.valid) then
+    target = entity_at(w, cmd.x, cmd.y)
+    if cmd.name and target and target.name ~= cmd.name then target = nil end
+    if not target then return done(w) end -- already gone
+    if not target.minable then return fail(w, "cannot mine " .. target.name) end
+    cmd.target, cmd.progress = target, 0
+  end
+  if not e.can_reach_entity(target) then return fail(w, "too far") end
+  cmd.progress = cmd.progress + 1
+  if cmd.progress >= target.prototype.mineable_properties.mining_time / e.prototype.mining_speed * 60 then
+    if not e.mine_entity(target, false) then return fail(w, "inventory full") end
+    done(w)
+  end
+end
+
+-- Pick up items lying on the ground around x,y.
+handlers.pickup = function(w, cmd)
+  local e = w.entity
+  for _, found in pairs(e.surface.find_entities_filtered{
+    type = "item-entity", position = {cmd.x, cmd.y}, radius = cmd.radius or 1,
+  }) do
+    if e.can_reach_entity(found) then e.mine_entity(found, false) end
+  end
   done(w)
 end
 

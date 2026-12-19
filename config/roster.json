@@ -93,6 +93,20 @@
    },
    {
     "type": "walk",
+    "x": -8,
+    "y": -22.5,
+    "radius": 1
+   },
+   {
+    "type": "refuel",
+    "x": -8,
+    "y": -26,
+    "radius": 18,
+    "min": 4,
+    "give": 6
+   },
+   {
+    "type": "walk",
     "x": -8.5,
     "y": 40.5,
     "radius": 1
@@ -237,7 +251,7 @@
   ]
  },
  "みお": {
-  "role": "研究パック係",
+  "role": "研究ラインへの板の運搬",
   "spawn": [
    -32,
    -13
@@ -250,39 +264,66 @@
     "radius": 1
    },
    {
-    "type": "take",
+    "type": "store",
+    "x": -33.5,
+    "y": -17.5,
+    "item": "iron-plate"
+   },
+   {
+    "type": "store",
+    "x": -33.5,
+    "y": -17.5,
+    "item": "automation-science-pack"
+   },
+   {
+    "type": "store",
     "x": -32.5,
     "y": -17.5,
-    "item": "copper-plate",
-    "count": 10
+    "item": "copper-plate"
    },
    {
     "type": "take",
     "x": -33.5,
     "y": -17.5,
     "item": "iron-plate",
+    "count": 40
+   },
+   {
+    "type": "take",
+    "x": -32.5,
+    "y": -17.5,
+    "item": "copper-plate",
     "count": 20
    },
    {
-    "type": "craft",
-    "recipe": "automation-science-pack",
-    "count": 10
-   },
-   {
     "type": "walk",
-    "x": -11.5,
-    "y": 38.5,
+    "x": -18.5,
+    "y": 32.5,
     "radius": 1
    },
    {
     "type": "feed",
-    "x": -9.5,
+    "x": -21.5,
+    "y": 35.5,
+    "radius": 1,
+    "entity": "wooden-chest",
+    "item": "iron-plate",
+    "give": 20,
+    "max": 40
+   },
+   {
+    "type": "feed",
+    "x": -14.5,
     "y": 36,
-    "radius": 8,
-    "entity": "lab",
-    "item": "automation-science-pack",
-    "give": 5,
-    "max": 10
+    "radius": 5,
+    "entity": "wooden-chest",
+    "item": "copper-plate",
+    "give": 10,
+    "max": 30
+   },
+   {
+    "type": "wait",
+    "ticks": 1200
    }
   ]
  },
@@ -464,6 +505,56 @@
     "item": "iron-ore",
     "give": 12,
     "max": 30
+   }
+  ]
+ },
+ "つばき": {
+  "role": "緑パックの手作り",
+  "spawn": [
+   -31,
+   -13
+  ],
+  "job": [
+   {
+    "type": "walk",
+    "x": -33,
+    "y": -15.5,
+    "radius": 1
+   },
+   {
+    "type": "take",
+    "x": -33.5,
+    "y": -17.5,
+    "item": "iron-plate",
+    "count": 55
+   },
+   {
+    "type": "take",
+    "x": -32.5,
+    "y": -17.5,
+    "item": "copper-plate",
+    "count": 15
+   },
+   {
+    "type": "craft",
+    "recipe": "logistic-science-pack",
+    "count": 10
+   },
+   {
+    "type": "walk",
+    "x": -7.5,
+    "y": 33,
+    "radius": 1
+   },
+   {
+    "type": "feed",
+    "x": -9.5,
+    "y": 36,
+    "radius": 4,
+    "entity": "lab",
+    "item": "logistic-science-pack",
+    "give": 5,
+    "max": 10
    }
   ]
  }
