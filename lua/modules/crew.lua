@@ -8,6 +8,8 @@
 --   put   {x, y, item, count}        move items into the entity at x,y
 --   take  {x, y}                     empty the entity at x,y into the inventory
 --   wait  {ticks}
+--   refuel {x, y, radius?, min?, give?, item?}   top up every burner machine around x,y
+-- A queue sent with loop=true starts over whenever it runs out, so a worker can hold a job.
 -- Everything is paid for from the worker's own inventory and respects reach.
 local M = {}
 
@@ -38,6 +40,7 @@ local function fail(w, message)
   w.error = w.cmd.type .. ": " .. message
   w.cmd = nil
   w.queue = {}
+  w.loop = nil
 end
 
 local function entity_at(w, x, y)
@@ -192,6 +195,39 @@ handlers.take = function(w, cmd)
   done(w)
 end
 
+handlers.refuel = function(w, cmd)
+  local e = w.entity
+  local item = cmd.item or "coal"
+  local have = e.get_item_count(item)
+  if have == 0 then return done(w) end
+  cmd.skip = cmd.skip or {}
+  local best, best_distance
+  local machines = e.surface.find_entities_filtered{
+    force = e.force, position = {cmd.x, cmd.y}, radius = cmd.radius or 40,
+    type = {"mining-drill", "furnace", "boiler", "inserter", "lab", "assembling-machine"},
+  }
+  for _, machine in pairs(machines) do
+    local fuel = machine.burner and machine.get_fuel_inventory()
+    if fuel and not cmd.skip[machine.unit_number] and fuel.get_item_count() < (cmd.min or 5) then
+      local d = dist(machine.position, e.position)
+      if not best or d < best_distance then best, best_distance = machine, d end
+    end
+  end
+  if not best then return done(w) end
+  if e.can_reach_entity(best) then
+    local moved = best.insert{name = item, count = math.min(cmd.give or 5, have)}
+    if moved > 0 then
+      e.remove_item{name = item, count = moved}
+    else
+      cmd.skip[best.unit_number] = true
+    end
+  else
+    -- Walk over, then come back to this command.
+    table.insert(w.queue, 1, cmd)
+    w.cmd = {type = "walk", x = best.position.x, y = best.position.y, radius = 2}
+  end
+end
+
 handlers.wait = function(w, cmd)
   cmd.left = (cmd.left or cmd.ticks) - 1
   if cmd.left <= 0 then done(w) end
@@ -202,6 +238,7 @@ M.on_tick = function()
     if not (w.entity and w.entity.valid) then
       state().workers[name] = nil
     else
+      if not w.cmd and #w.queue == 0 and w.loop then w.queue = helpers.json_to_table(w.loop) end
       if not w.cmd and #w.queue > 0 then w.cmd = table.remove(w.queue, 1) end
       if w.cmd then
         handlers[w.cmd.type](w, w.cmd)
@@ -289,10 +326,11 @@ M.dismiss = function(name)
   return "ok"
 end
 
-M.order = function(name, json, replace)
+M.order = function(name, json, replace, loop)
   local w = state().workers[name]
   if not w then return "unknown" end
-  if replace then
+  w.loop = loop and json or nil
+  if replace or loop then
     w.queue, w.cmd = {}, nil
     stop(w)
   end
@@ -314,6 +352,7 @@ M.status = function()
     out[name] = {
       x = math.floor(w.entity.position.x * 10) / 10, y = math.floor(w.entity.position.y * 10) / 10,
       doing = w.cmd and w.cmd.type or nil, queued = #w.queue, error = w.error, items = items,
+      job = w.loop and true or nil,
     }
   end
   return helpers.table_to_json(out)

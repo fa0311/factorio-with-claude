@@ -6,6 +6,7 @@
   bin/crew rename OLD NEW
   bin/crew dismiss NAME
   bin/crew order NAME '[{"type":"walk","x":1,"y":2}, ...]'   append commands
+  bin/crew job NAME '[...]'           same, but repeat the commands forever
   bin/crew follow NAME LEADER
   bin/crew status
   bin/crew wait [NAME ...]           block until the named (or all) workers are idle
@@ -55,8 +56,9 @@ def spawn(name, x, y, color=None):
         f'{"nil" if color is None else "{%s, %s, %s}" % tuple(color)}))').strip()
 
 
-def order(name, commands, replace=False):
-    return call("order", name, commands, replace)
+def order(name, commands, replace=False, loop=False):
+    """Queue commands. With loop=True they become the worker's standing job."""
+    return call("order", name, commands, replace, loop)
 
 
 def status():
@@ -90,6 +92,8 @@ def main():
         print(call("dismiss", rest[0]))
     elif cmd == "order":
         print(order(rest[0], json.loads(rest[1])))
+    elif cmd == "job":
+        print(order(rest[0], json.loads(rest[1]), loop=True))
     elif cmd == "follow":
         print(call("follow", rest[0], rest[1]))
     elif cmd == "status":
