@@ -5,6 +5,7 @@
   bin/tidy run --dry       what `run` would do, as a list (always read this first)
   bin/tidy run             do what is safe, with at most two helpers: pick up ground items, fell
                            trees and rocks in the walkways, scrap orphans that nothing uses
+                           (--wrecks: the crash-site wreckage in the walkways too)
   bin/tidy walk [PLAN...]  walkability: every entity of the plans (default: the queued ones)
                            must have a standing spot that builders reach from the depots once
                            everything planned stands; lists traps (enclosed pockets)
@@ -684,13 +685,15 @@ def survey(verbose=True):
     return report
 
 
-def run(dry=True):
-    """Fix what is safe: ground items, walkway trees and rocks, orphans that nothing uses."""
+def run(dry=True, wrecks=False):
+    """Fix what is safe: ground items, walkway trees and rocks, orphans that nothing uses.
+    `wrecks` also clears the crash-site wreckage in the walkways (needs the `fell` patch for
+    lua/modules/crew.lua in docs/tidy.md; without it the helper skips them)."""
     from . import build
     report = survey(verbose=dry)
     scrap = [o for o in report["orphans"] if o["verdict"] == "scrap"]
     cells = sorted(report["litter"])
-    wild = report["wild"]
+    wild = report["wild"] + (report["wrecks"] if wrecks else [])
     print(f"\nrun: pick up {sum(report['litter'].values())} ground items in {len(cells)} places; "
           f"fell {len(wild)} trees and rocks; scrap {len(scrap)} orphans:")
     for o in scrap:
@@ -772,7 +775,7 @@ def main():
     if cmd == "survey":
         survey()
     elif cmd == "run":
-        run(dry="--dry" in flags)
+        run(dry="--dry" in flags, wrecks="--wrecks" in flags)
     elif cmd == "stuck":
         for e in stuck_log():
             where = f"at ({e['where'][0]:g},{e['where'][1]:g})" if e["where"] else f"while building {e['plan']}"

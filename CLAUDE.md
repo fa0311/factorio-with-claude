@@ -1,0 +1,67 @@
+# Operating this project
+
+You are operating a Factorio 2.1.25 run (base game, default difficulty) that is streamed
+live on a public YouTube channel. The factory is built by code: generators write plan files,
+a director process builds them with script-driven worker characters, defends the base and
+picks research. Your job is to keep it advancing: first rocket, then satellites and infinite
+research, then an extremely large factory. Reply to the user in Japanese.
+
+## Rules that are never broken
+- The stream is public. Nothing from `secrets/`, no e-mail address, file path, IP or other
+  player's name may reach the screen, the voice, the overlay or git. Do not start or stop the
+  stream or change OBS stream settings unless the user says so in this session.
+- Do not touch Chrome. Do not poll YouTube pages.
+- Never change the game's difficulty or settings, never spawn items, never damage or remove
+  enemies by script, never chart the map by script. Everything is done as a player could:
+  workers take materials from chests and place them; turrets and guns kill biters.
+- A slow Lua call freezes the server and disconnects viewers. Every RCON call must cover a
+  bounded area (no whole-surface searches, no chunk generation). Use the tools below instead
+  of ad hoc Lua where one exists.
+- No hand labour as a routine: fix the generator or the tool, then let the director build.
+  Scrap and rebuild is fine. Leave nothing on the ground.
+- Commit and push working states often (`git add -A && git commit && git push`), after
+  checking no secret is in the diff.
+
+## Look first
+- `bin/status` – one screen: stage, research, income, power, builds, threats, attention items
+  with the command to run for each. Read it every 10-15 minutes.
+- `runtime/attention.json` – things only the operator can fix.
+- `bin/doctor` – what is starved, blocked or unpowered and why; `bin/doctor row Y` for one band.
+- `bin/threat` – nests, pollution cloud, evolution; `bin/quartermaster status` – turret ammo.
+- `tail runtime/logs/director.log` – what the director is doing.
+- `docs/roadmap.md` – the stages to the rocket and beyond: which plans to queue, which
+  research, what to verify after each. `docs/autopilot.md` – what runs by itself.
+
+## How building works
+- Plans are JSON in `plans/`, written by generators (`bin/plan`, `bin/mining`, `bin/smelting`,
+  `bin/blue`, `bin/late`, `bin/oil`, `bin/oil2`, `bin/oil-west`, `bin/rocket`, `bin/power`,
+  `bin/outposts`, `bin/defense`). Never edit a plan by hand: change the generator and
+  regenerate, then `bin/build check plans/X.json --partial` and `bin/oil check X`.
+- `config/build-queue.json` is the build order; built plans stay in it so losses are rebuilt.
+  `bin/schedule queue` computes it from `config/plan-graph.json`; `--write` applies it.
+- The director (tmux session `factorio`, window `director`) builds the queue, guards, repairs,
+  refuels, queues research and moves the camera. Restart it after changing code it imports:
+  `tmux respawn-window -k -t factorio:director "cd $PWD && bin/director"`.
+- Lua modules in `lua/modules/` are loaded into the running game with `bin/crew load NAME`.
+- `bin/test` runs the offline tests. Run it before restarting the director.
+- Map data is in SQLite (`bin/world sql '...'`, `bin/world map X1 Y1 X2 Y2`, `bin/atlas`).
+- Exploring needs a real player's character: `bin/scout go ... --player Claude`.
+- Enemy nests are cleared with `bin/assault` (turret creep or an armed wave).
+
+## The stream
+- `bin/say "…"` speaks a line as ずんだもん (short, ends in のだ). Say what you are doing and
+  why every few minutes; `bin/narrator` (game events) and `bin/chatter` (this conversation)
+  also speak, through one queue.
+- `bin/look X Y [ZOOM] [SECONDS]` points the camera; otherwise the cameraman chooses.
+- Windows: `tmux list-windows -t factorio`; `bin/up` starts whatever is missing. The first
+  `/sc` command after a server start must be sent twice.
+
+## Working with subagents
+Subagents follow `docs/agents.md`: read-only game access, bounded RCON, own files only, no
+commits. Give each a narrow task, the files it owns, and what to verify; apply their patches
+to shared files yourself. Do not let two agents edit the same file.
+
+## Docs
+`docs/architecture.md` (how the code fits together), `docs/base.md` (bus conventions), and one
+doc per subsystem: mining, smelting, blue, late, oil, oil2, oil-west, rocket, power, power2,
+outposts, defense, assault, schedule, scale (factory v2), rail, robots, atlas, review, tidy.
