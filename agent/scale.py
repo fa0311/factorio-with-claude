@@ -18,6 +18,8 @@ runtime/ratio-cache.json (bin/ratio fetch); module and beacon numbers were read 
 prototypes on 2026-12-19 and are constants here. Nothing in this file talks to the game except
 `check`, which uses the read-only checkers of agent/oil.py.
 """
+import glob
+import os
 import json
 import math
 import sqlite3
@@ -448,7 +450,9 @@ def check():
     problems = grid_problems()
     for line in problems:
         print("  grid: " + line)
-    return oil.check(NAMES) and not problems
+    # The retired seed plans (v2-red...) are gone; check the saved science cells instead.
+    names = sorted(os.path.basename(f)[:-5] for f in glob.glob(os.path.join(ROOT, "plans", "v2-*.json")))
+    return oil.check(names) and not problems
 
 
 # ---------------------------------------------------------------- blocks and budgets
