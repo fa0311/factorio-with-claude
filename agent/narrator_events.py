@@ -77,12 +77,24 @@ def building(snapshot):
 
 LOG_ROUND = re.compile(r"^(\d\d:\d\d:\d\d) build (\S+): (\d+) builders placing (\d+), (\d+) left for later$")
 LOG_NEAR = re.compile(r"^(\d\d:\d\d:\d\d) enemies near: (.*)$")
+LOG_RESULT = re.compile(r"^(\d\d:\d\d:\d\d) result: (nest cleared|withdrawn)")   # runtime/logs/assault.log
+LOG_KILLS = re.compile(r"^(\d\d:\d\d:\d\d) kills: (.*)$")
 
 
 def parse_log(lines):
-    """director.log lines -> [{"type": "round", ...} | {"type": "near", "count": n}]."""
+    """director.log and assault.log lines -> [{"type": "round", ...} | {"type": "near", "count": n}
+    | {"type": "assault", "result": "cleared"/"withdrawn", "spawners": n}]."""
     out = []
     for line in lines:
+        m = LOG_RESULT.match(line.strip())
+        if m:
+            out.append({"type": "assault", "at": m[1], "result": "cleared" if m[2] == "nest cleared" else "withdrawn",
+                        "spawners": 0})
+            continue
+        m = LOG_KILLS.match(line.strip())
+        if m and out and out[-1]["type"] == "assault":
+            out[-1]["spawners"] = sum(int(n) for n in re.findall(r"spawner'?: (\d+)", m[2]))
+            continue
         m = LOG_ROUND.match(line.strip())
         if m:
             out.append({"type": "round", "at": m[1], "plan": m[2], "builders": int(m[3]),
@@ -132,6 +144,51 @@ def waiting(cur):
     return events
 
 
+def _plan_states(cur, mem):
+    """Finished, extended and rebuilt plans. A plan counts as standing only when two separate
+    counts in a row found every piece (a round that is merely sent out proves nothing). Per plan
+    `mem["plans"]` keeps: ann (the size announced as standing), full (the last count was full),
+    settled (standing confirmed), dipped (pieces went missing after it stood), lost (our losses
+    when it last stood). The first sight of a plan that already stands is not news."""
+    events = []
+    states = mem.setdefault("plans", {})
+    lost_now = _lost(cur)[0]
+    for plan in cur.get("plans") or []:
+        name, done, total = plan["name"], plan["done"], plan["total"]
+        if not total:
+            continue
+        st = states.get(name)
+        if st is None:
+            full = done >= total
+            states[name] = {"ann": total if full else None, "full": full, "settled": full, "dipped": False,
+                            "at": plan.get("at"), "n": 0, "lost": lost_now}
+            continue
+        if plan.get("at") is not None and plan.get("at") == st.get("at"):
+            continue  # the same count as last time: not a second look
+        st["at"] = plan.get("at")
+        if done >= total:
+            if st["full"] and not st["settled"]:
+                st["settled"] = True
+                data = {"plan": name, "total": total}
+                if st["ann"] is None:
+                    events.append(Event("plan_done", f"plan_done:{name}", MILESTONE, data, ttl=900))
+                elif total > st["ann"]:
+                    st["n"] += 1
+                    events.append(Event("plan_extended", f"plan_extended:{name}:{total}", WORK,
+                                        dict(data, added=total - st["ann"]), ttl=600))
+                elif st["dipped"]:
+                    st["n"] += 1
+                    events.append(Event("plan_repaired", f"plan_repaired:{name}:{st['n']}", WORK,
+                                        dict(data, biters=lost_now > st.get("lost", lost_now)), ttl=600))
+                st["ann"], st["dipped"], st["lost"] = total, False, lost_now
+            st["full"] = True
+        else:
+            if st["settled"] and total == st["ann"]:
+                st["dipped"] = True  # it stood, and now pieces are missing: damage, or taken down
+            st["full"] = st["settled"] = False
+    return events
+
+
 def detect(prev, cur, mem, log=(), notable=()):
     """Events between two snapshots. `mem` holds the baselines that outlive a snapshot pair
     (records, kill counts); a new copy is returned. `log` is parse_log() output for the lines
@@ -158,6 +215,8 @@ def detect(prev, cur, mem, log=(), notable=()):
             plan = next((p for p in cur.get("plans") or [] if p["name"] == entry["plan"]), None)
             data = dict(entry, done=plan and plan["done"], total=plan and plan["total"])
             events.append(Event("build_round", f"round:{entry['plan']}:{entry['at']}", WORK, data, ttl=75))
+        elif entry["type"] == "assault":
+            events.append(Event("assault", f"assault:{entry['at']}", MILESTONE, dict(entry), ttl=600))
     # Several sightings in one batch are one fact.
     seen = set()
     events = [e for e in events if not (e.key in seen or seen.add(e.key))]
@@ -179,16 +238,14 @@ def detect(prev, cur, mem, log=(), notable=()):
                             {"tech": now_on, "unlocks": (cur.get("unlocks") or {}).get(now_on) or []}, ttl=180))
 
     # Plans.
+    events += _plan_states(cur, mem)
     before = {p["name"]: p for p in prev.get("plans") or []}
     for plan in cur.get("plans") or []:
         old = before.get(plan["name"])
         if not old or not plan["total"] or old["total"] != plan["total"]:
             continue  # new or regenerated: nothing to compare with
         name, done, total = plan["name"], plan["done"], plan["total"]
-        if done >= total > old["done"]:
-            events.append(Event("plan_done", f"plan_done:{name}:{total}", MILESTONE,
-                                {"plan": name, "total": total}, ttl=900))
-        elif done < total:
+        if done < total and not (mem.get("plans") or {}).get(name, {}).get("dipped"):
             quarter = 4 * done // total
             if quarter > 4 * old["done"] // total and quarter in (1, 2, 3):
                 events.append(Event("plan_progress", f"plan_progress:{name}:{total}:{quarter}", MINOR,
@@ -212,6 +269,33 @@ def detect(prev, cur, mem, log=(), notable=()):
                             {"kills": max(0, fought[0]), "buildings": max(0, fought[1]),
                              "workers": max(0, fought[2])}, ttl=300))
         mem.update(kills=kills, lost=lost, workers=workers)
+
+    # Power: the whole plant down, and back.
+    power = cur.get("power") or {}
+    dark = (power.get("cap") or 0) > 0 and (power.get("used") or 0) < 50 and _status(cur, "no_power") >= 10
+    mem.setdefault("dark", dark)
+    if dark and not mem["dark"]:
+        events.append(Event("power_out", f"power_out:{cur.get('played')}", URGENT,
+                            {"machines": _status(cur, "no_power")}, ttl=120))
+    elif mem["dark"] and not dark and (power.get("used") or 0) >= 300:
+        events.append(Event("power_back", f"power_back:{cur.get('played')}", MILESTONE,
+                            {"mw": power["used"] / 1000}, ttl=300))
+    if dark or (power.get("used") or 0) >= 300:
+        mem["dark"] = dark
+
+    # Radars and rockets.
+    radars = cur.get("radars")
+    if radars is not None:
+        mem.setdefault("radars", radars)
+        if radars > mem["radars"]:
+            events.append(Event("radar_built", "radar_built", MINOR, {"radars": radars, "new": radars - mem["radars"]},
+                                ttl=300, once=False))
+            mem["radars"] = radars  # the most ever seen: a rebuilt radar is not news
+    rockets = cur.get("rockets") or 0
+    mem.setdefault("rockets", rockets)
+    if rockets > mem["rockets"]:
+        events.append(Event("rocket_launched", f"rocket:{rockets}", URGENT, {"rockets": rockets}, ttl=900))
+        mem["rockets"] = rockets
 
     if hours > mem["hours"]:
         mem["hours"] = hours

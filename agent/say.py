@@ -64,16 +64,18 @@ def redact(message):
     return re.sub(r"\b\d{1,3}(\.\d{1,3}){3}\b", "***", message)
 
 
-def say(message):
+def say(message, prio=None):
+    """Queue the line in the one speech queue (agent/narrator_speech.py): it is shown and spoken
+    when its turn comes, never over another line. bin/say lines go before chatter and narration."""
+    from . import narrator_speech
+
+    narrator_speech.say(redact(message), narrator_speech.MANUAL if prio is None else prio)
+
+
+def show(message):
+    """The subtitle and the game chat for a line being spoken now (the speech queue calls this)."""
     message = redact(message)
     write_overlay(wrap(PREFIX + message))
-    try:
-        from . import voice
-
-        if voice.running():
-            voice.speak_in_background(message)
-    except OSError:
-        pass
     escaped = message.replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ")
     try:
         rcon.lua(f'game.print("[color=1,0.6,0.2]Claude[/color] {escaped}")')

@@ -464,8 +464,10 @@ def watch(live=True):
     cap = supply({"boiler": len(fed) if plant["boilers"] else n_boilers, "steam-engine": n_engines,
                   "offshore-pump": plant.get("pumps") or names.get("offshore-pump", 0)})
     full_cap = supply({"boiler": n_boilers, "steam-engine": n_engines, "offshore-pump": names.get("offshore-pump", 0)})
-    now_w = (used[-1] * 1000) if used else (plant.get("made_w") or 0)
-    peak_w = max(used) * 1000 if used else now_w
+    # What the engines make right now is read from the engines themselves. The history sample
+    # (world.py) reads one pole's network, and a pole that is not wired to the plant yet reads 0.
+    now_w = plant.get("made_w") if plant.get("made_w") is not None else (used[-1] * 1000 if used else 0)
+    peak_w = max([u * 1000 for u in used] + [now_w])
     # Committed: what stands at design load, plus the queued plans' new entities.
     stand_d = sum(n * load_of(k) for k, n in names.items())
     plans = plan_files()
@@ -485,7 +487,7 @@ def watch(live=True):
     nxt = next((s for s, share in stages if share < 0.98), None)
     r.update(now_w=now_w, peak_w=peak_w, capacity_w=cap, full_capacity_w=full_cap, made_w=plant.get("made_w"),
              committed_w=committed, standing_w=stand_d, queued_w=queued_d, low_power=low,
-             boilers=n_boilers, engines=n_engines, pumps=plant.get("pumps"), starving=len(starving), thin=len(thin),
+             boiler_list=plant["boilers"], boilers=n_boilers, engines=n_engines, pumps=plant.get("pumps"), starving=len(starving), thin=len(thin),
              coal_made=coal_made[-1] if coal_made else None, coal_used=coal_used[-1] if coal_used else None,
              coal_boilers=PROTOS.coal_per_boiler * 60 * n_boilers, next=nxt, stages=stages)
     # Decide.

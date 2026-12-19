@@ -1,0 +1,453 @@
+"""Sentinel: answer within seconds when something of ours is hit or destroyed.
+
+lua/modules/sentinel.lua records deaths, damage, attack groups and new nests as the game
+raises them (no scans). The director calls `Sentinel.tick` every pass (1-2 s), which
+
+  - reads and acknowledges the new records in one cheap call;
+  - finds the plan that owns each destroyed entity (an index of plans/*.json by position)
+    and keeps the entity on a list until it stands again;
+  - asks the director for guard turrets where an enemy destroyed or chewed on something
+    and no turret covers the spot;
+  - sends the two reserved workers (RESCUE; never used by the foreman): first turrets, then
+    fuel for boilers that ran dry, then rebuilding and mending once the spot has been quiet
+    for QUIET seconds. Turrets and fuel take a worker off a rebuild if both are out;
+  - writes runtime/alerts.json for the narrator and the HUD, and logs one line per incident.
+
+  bin/sentinel            what is pending and the last alerts (reads runtime/alerts.json)
+  bin/sentinel peek       the records waiting in the game, without taking them
+  bin/sentinel owner NAME X Y   which plan owns an entity
+"""
+import json
+import math
+import os
+import sys
+import time
+from collections import Counter
+
+from . import crew
+from .paths import ROOT, RUNTIME
+
+PLANS = ROOT / "plans"
+ALERTS = RUNTIME / "alerts.json"
+RESCUE = ["まもり", "たすけ"]   # the rapid-response workers
+QUIET = 15        # seconds without a hit near a spot before anyone rebuilds there
+RETRY = 30        # seconds between two looks at what is still missing
+TRIES = 8         # looks before a missing entity is left to the foreman alone
+BATCH = 60        # entities per rescue round
+KEEP = 40         # alerts kept in the file
+LOW, TOP, GIVE = 1, 10, 30   # a boiler at LOW coal or less starts a run; all below TOP get GIVE
+COAL_EVERY = 90   # seconds between two fuel runs
+POWER_TYPES = {"boiler", "generator", "offshore-pump", "pipe", "pipe-to-ground"}
+
+
+def cell(x, y, size=32):
+    return math.floor(x / size), math.floor(y / size)
+
+
+class Index:
+    """Which plan owns the entity at a position. Rebuilt when a plan file changes."""
+
+    def __init__(self, folder=PLANS):
+        self.folder, self.stamp, self.at = folder, None, {}
+
+    def refresh(self):
+        stamp = tuple(sorted((p.name, p.stat().st_mtime) for p in self.folder.glob("*.json")))
+        if stamp == self.stamp:
+            return
+        at = {}
+        for name, _ in stamp:
+            try:
+                plan = json.loads((self.folder / name).read_text(encoding="utf-8"))
+                for ent in plan["entities"]:
+                    at.setdefault((round(ent["x"] * 2), round(ent["y"] * 2)), []).append((name[:-5], ent))
+            except (OSError, ValueError, KeyError, TypeError):
+                continue  # a file somebody is writing right now: next pass
+        self.stamp, self.at = stamp, at
+
+    def owner(self, name, x, y):
+        """(plan name, plan entity) for an entity of that name at x,y, or None. A plan that
+        holds exactly this item wins over one that holds another tier at the same place."""
+        self.refresh()
+        found = self.at.get((round(x * 2), round(y * 2)), [])
+        exact = [f for f in found if f[1]["item"] == name]
+        return (exact or found or [None])[0]
+
+
+class Sentinel:
+    def __init__(self, log=print, guard=None, alerts=ALERTS, index=None):
+        self.log = log
+        self.guard = guard            # guard(x, y, why) -> path of a turret plan, or None
+        self.path = alerts
+        self.index = index or Index()
+        self.ack = 0
+        self.missing = {}             # (x, y) -> {ent, plan, since, next, tries}
+        self.hot = {}                 # 32-tile cell -> when it was last hit
+        self.mend = {}                # 32-tile cell -> when damage was first seen there
+        self.spots = []               # (x, y, why): places to check for turret cover
+        self.turrets = []             # turret plans waiting for a rescue worker
+        self.tasked = {}              # rescue worker -> what it was sent to do
+        self.alerts = []
+        self.counters = {}
+        self.said = {}                # throttle for repeated alerts
+        self.next_rebuild = 0
+        self.next_coal = 0
+        self.power_check = False      # a power building was lost: look at the plant now
+        self.dirty = True
+
+    # --- reading the game -----------------------------------------------------------------
+
+    def poll(self):
+        data = json.loads(crew.call("poll", self.ack, module="sentinel"))
+        events = data.get("events") or []
+        if isinstance(events, dict):  # an empty Lua table
+            events = []
+        if events:
+            self.ack = max(e["id"] for e in events)
+        elif data.get("seq", 0) < self.ack:
+            self.ack = 0  # the module was reset: start over
+        if data.get("counters") != self.counters:
+            self.counters, self.dirty = data.get("counters") or {}, True
+        self.tick_now = data.get("tick")
+        return events
+
+    def alert(self, kind, text, now, **extra):
+        self.alerts.append({"time": int(now), "at": time.strftime("%H:%M:%S", time.localtime(now)),
+                            "kind": kind, "text": text, **extra})
+        del self.alerts[:-KEEP]
+        self.dirty = True
+
+    def digest(self, events, now):
+        """Take the records in. Returns the plans that lost something."""
+        touched = set()
+        lost = {}   # 32-tile cell -> records
+        for e in events:
+            kind = e.get("t")
+            c = cell(e.get("x", 0), e.get("y", 0))
+            x, y = round(e.get("x", 0)), round(e.get("y", 0))
+            by = e.get("by") or "?"
+            if kind == "died":
+                enemy = e.get("by_force") == "enemy"
+                owner = self.index.owner(e["name"], e["x"], e["y"])
+                if enemy:
+                    self.hot[c] = now
+                    self.mend.setdefault(c, now)
+                    self.spots.append((x, y, f"{e['name']} destroyed by {by}"))
+                if owner:
+                    plan, ent = owner
+                    touched.add(plan)
+                    self.missing.setdefault((ent["x"], ent["y"]),
+                                            {"ent": ent, "plan": plan, "since": now, "next": 0, "tries": 0})
+                    if e.get("type") in POWER_TYPES or plan.startswith(("power", "coal")):
+                        self.power_check = True
+                lost.setdefault(c, []).append((e, owner[0] if owner else None))
+            elif kind == "hurt":
+                self.hot[c] = now
+                self.mend.setdefault(c, now)
+                if e.get("hp", 1) < 0.7:
+                    self.spots.append((x, y, f"{e['name']} under attack by {by}"))
+                if now - self.said.get(("hurt", c), 0) >= 60:
+                    self.said[("hurt", c)] = now
+                    self.alert("hurt", f"{e['name']} at {x},{y} is under attack by {by}", now, x=x, y=y)
+                    self.log(f"sentinel: {e['name']} at {x},{y} under attack by {by} ({e.get('hp', 0):.0%} health left)")
+            elif kind == "worker":
+                self.hot[c] = now
+                self.alert("worker", f"a worker died at {x},{y} ({by})", now, x=x, y=y)
+                self.log(f"sentinel: a worker died at {x},{y} ({by})")
+            elif kind == "group":
+                self.alert("group", f"{e.get('count', 0)} enemies set off from {x},{y}", now, x=x, y=y, count=e.get("count", 0))
+                self.log(f"sentinel: attack group of {e.get('count', 0)} set off from {x},{y}")
+            elif kind == "nest":
+                self.alert("nest", f"enemies settled at {x},{y}", now, x=x, y=y)
+                self.log(f"sentinel: new enemy base at {x},{y} ({e.get('name')})")
+        for c, records in lost.items():
+            names = Counter(e["name"] for e, _ in records)
+            plans = sorted({p for _, p in records if p})
+            orphans = sum(1 for _, p in records if not p)
+            killers = sorted({e.get("by") or "?" for e, _ in records})
+            x = round(sum(e["x"] for e, _ in records) / len(records))
+            y = round(sum(e["y"] for e, _ in records) / len(records))
+            what = ", ".join(f"{n} {name}" for name, n in names.most_common())
+            self.alert("lost", f"lost {what} near {x},{y}", now, x=x, y=y, count=len(records), plans=plans, by=killers)
+            self.log(f"sentinel: lost {what} near {x},{y} to {', '.join(killers)}"
+                     + (f"; rebuilding from {', '.join(plans)}" if plans else "")
+                     + (f"; {orphans} in no plan" if orphans else ""))
+        return touched
+
+    # --- sending the rescue workers ----------------------------------------------------------
+
+    def free(self, status, leaving):
+        """Rescue workers that can take a job: not out, done, stopped, or on the way home."""
+        out = []
+        for name in RESCUE:
+            w = status.get(name)
+            if w is None or name in leaving or w.get("error") or not (w.get("doing") or w.get("queued")):
+                if self.tasked.pop(name, None):
+                    self.dirty = True
+                out.append(name)
+        return out
+
+    def pick(self, free, urgent=False):
+        """A free worker; for urgent work, else one that is only rebuilding."""
+        if free:
+            return free.pop(0)
+        if urgent:
+            for name in RESCUE:
+                if self.tasked.get(name) == "rebuild":
+                    return name
+        return None
+
+    def send(self, name, cmds, kind, status, leaving):
+        from . import build
+        if name in status:
+            out = crew.order(name, cmds, replace=True)
+            if out != "ok":
+                raise RuntimeError(f"could not order {name}: {out}")
+        else:
+            build.start([(None, None, cmds)], pool=[name])
+        leaving.discard(name)
+        self.tasked[name] = kind
+        self.dirty = True
+
+    def quiet(self, c, now):
+        return all(now - self.hot.get((c[0] + i, c[1] + j), 0) >= QUIET for i in (-1, 0, 1) for j in (-1, 0, 1))
+
+    def respond(self, status, leaving, now, power=None):
+        from . import build
+        free = self.free(status, leaving)
+        # 1. Turrets: the director lays the plan (and queues it); a rescue worker builds it now.
+        if self.spots and self.guard:
+            x, y, why = self.spots.pop(0)
+            self.spots = [s for s in self.spots if abs(s[0] - x) + abs(s[1] - y) >= 16]
+            path = self.guard(x, y, why)
+            if path:
+                self.turrets.append(path)
+                self.alert("guard", f"turrets ordered at {x},{y}", now, x=x, y=y)
+        if self.turrets:
+            name = self.pick(list(free), urgent=True)
+            if name:
+                path = self.turrets.pop(0)
+                try:
+                    _, _, jobs, left = build.prepare(path, workers=1, partial=True)
+                    if jobs:
+                        self.send(name, jobs[0][2], "turrets", status, leaving)
+                        if name in free:
+                            free.remove(name)
+                        self.log(f"sentinel: {name} builds {path.stem} now")
+                    elif left:
+                        self.log(f"sentinel: the depots cannot pay for {path.stem} yet (the foreman has it queued)")
+                except SystemExit as problem:
+                    self.log(f"sentinel: {path.stem}: {' '.join(str(problem).split())[:200]}")
+        # 2. Blackout: boilers without fuel while engines stand.
+        if power and now >= self.next_coal and "coal" not in self.tasked.values():
+            dry = [b for b in power.get("boiler_list") or [] if b["fuel"] <= LOW]
+            if dry and power.get("engines"):
+                self.next_coal = now + COAL_EVERY
+                name = self.pick(list(free), urgent=True)
+                # Wood and digging by hand are for real trouble: a third of the boilers dry, or no power.
+                serious = len(dry) * 3 >= len(power["boiler_list"]) or not power.get("made_w")
+                cmds, note = fuel_run(power["boiler_list"], desperate=serious) if name else (None, "")
+                if cmds:
+                    self.send(name, cmds, "coal", status, leaving)
+                    if name in free:
+                        free.remove(name)
+                dark = not power.get("made_w")
+                text = (("BLACKOUT: " if dark else "") + f"{len(dry)} of {len(power['boiler_list'])} boilers are out of coal"
+                        + (f"; {name} carries {note}" if cmds else "; no rescue worker free" if not name else f"; {note}"))
+                if cmds or now - self.said.get("coal", 0) >= 600:   # nothing to carry: say it every ten minutes
+                    self.said["coal"] = now
+                    self.alert("blackout" if dark else "coal", text, now)
+                    self.log("sentinel: " + text)
+        # 3. Rebuild and mend where the fight is over.
+        if now >= self.next_rebuild and free:
+            entries = [m for k, m in self.missing.items() if now >= m["next"] and self.quiet(cell(*k), now)]
+            cells = [c for c in self.mend if self.quiet(c, now)]
+            if entries or cells:
+                self.next_rebuild = now + RETRY
+                entries.sort(key=lambda m: m["since"])
+                jobs = self.rescue_jobs(entries[:BATCH], cells, len(free), now)
+                for kind, cmds in jobs[:len(free)]:
+                    self.send(free.pop(0), cmds, kind, status, leaving)
+        for c in [c for c, t in self.hot.items() if now - t > 600]:
+            del self.hot[c]
+
+    def rescue_jobs(self, entries, cells, workers, now):
+        """One look at the game: drop what stands again, then [(kind, commands)] to rebuild
+        the rest from the depots and to mend the damaged entities in `cells`."""
+        from . import build
+        plan = {"name": "rescue", "entities": [dict(m["ent"]) for m in entries]}
+        info = build.survey(plan, extra=["repair-pack"])
+        found = info["entities"] if isinstance(info["entities"], list) else []
+        keep, back = [], 0
+        for i, (m, r) in enumerate(zip(entries, found)):
+            key = (m["ent"]["x"], m["ent"]["y"])
+            m["tries"] += 1
+            if (r.get("exists") and not (r.get("rotate") or r.get("recipe"))) or r.get("upgrade"):
+                del self.missing[key]
+                back += 1
+            elif m["tries"] > TRIES:
+                del self.missing[key]
+                self.log(f"sentinel: {m['ent']['item']} at {key[0]},{key[1]} ({m['plan']}) is still missing"
+                         + (f" ({r['error']})" if r.get("error") else "") + "; left to the foreman")
+            elif not r.get("error"):
+                keep.append(i)
+        if back:
+            self.log(f"sentinel: {back} lost entities stand again, {len(self.missing)} still missing")
+            self.alert("rebuilt", f"{back} lost entities stand again", now)
+        plan["entities"], info["entities"] = [plan["entities"][i] for i in keep], [found[i] for i in keep]
+        stock, jobs = build.Stock(info), []
+        if plan["entities"]:
+            try:
+                rebuild, left = build.arrange(plan, info, stock, max(1, workers), partial=True)
+            except SystemExit as problem:
+                rebuild, left = [], 0
+                self.log(f"sentinel: rebuild: {' '.join(str(problem).split())[:200]}")
+            placing = sum(len(part) for part, _, _ in rebuild)
+            for part, _, _ in rebuild:
+                for i in part:
+                    e = plan["entities"][i]
+                    self.missing[(e["x"], e["y"])]["next"] = now + 60
+            if rebuild:
+                self.log(f"sentinel: rebuilding {placing} lost entities with {len(rebuild)} rescue workers"
+                         + (f", {left} wait for materials" if left else ""))
+                self.alert("rescue", f"rebuilding {placing} lost entities", now)
+            elif left and now - self.said.get("short", 0) >= 300:
+                self.said["short"] = now
+                self.log(f"sentinel: the depots cannot pay for {left} lost entities yet")
+            jobs += [("rebuild", cmds) for _, _, cmds in rebuild]
+        if cells:
+            hurt = sorted(build.damaged([{"entities": [{"x": c[0] * 32 + 1, "y": c[1] * 32 + 1} for c in cells]}]),
+                          key=lambda e: -e["lost"])
+            kit, mended, health = build.Kit(stock), [], 0
+            for e in hurt:
+                if health < e["lost"]:
+                    if kit.add({"item": "repair-pack"}):
+                        break
+                    health += build.PACK
+                health -= e["lost"]
+                mended.append(e)
+            waiting = bool(mended) and len(jobs) >= workers   # nobody free for it: keep the cells
+            if mended and not waiting:
+                route = {(e["x"], e["y"]) for e in mended}
+                cmds = build.fetch(kit)
+                for x, y in build.tour(build.SPAWN, list(route)):
+                    cmds.append({"type": "walk", "x": x, "y": y, "radius": 4})
+                    cmds.append({"type": "repair", "x": x, "y": y})
+                jobs.append(("mend", cmds))
+                self.log(f"sentinel: mending {len(mended)} of {len(hurt)} damaged entities with {kit.need['repair-pack']} repair packs")
+            if hurt and not mended and now - self.said.get("packs", 0) >= 600:
+                self.said["packs"] = now
+                self.log(f"sentinel: {len(hurt)} damaged entities, but no repair packs in the depots and none can be made")
+            if not waiting:
+                for c in cells:  # mended, nothing to mend, or nothing to mend with: look again on the next hit
+                    self.mend.pop(c, None)
+        return jobs
+
+    # --- the pass ---------------------------------------------------------------------------
+
+    def tick(self, status, leaving, power=None, now=None):
+        """One pass. Returns the plans that lost something since the last pass."""
+        now = now or time.time()
+        touched = self.digest(self.poll(), now)
+        self.respond(status, leaving, now, power)
+        if self.dirty:
+            self.write(now)
+        return touched
+
+    def write(self, now):
+        data = {"updated": int(now), "tick": getattr(self, "tick_now", None), "counters": self.counters,
+                "missing": len(self.missing), "mend_cells": len(self.mend),
+                "rescue": dict(self.tasked), "alerts": self.alerts}
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+        os.replace(tmp, self.path)
+        self.dirty = False
+
+
+# --- fuel for the boilers -------------------------------------------------------------------
+
+def fuel_sources():
+    """Chests that hold coal or wood (world.db, at most 15 s old) and a free coal tile to dig at."""
+    from . import world
+    db = world.connect()
+    chests = db.execute("select x, y, item, count from stock where item in ('coal', 'wood') and holder like '%chest' "
+                        "order by item, count desc").fetchall()
+    ore = db.execute("""select r.x, r.y from resource r where r.name = 'coal' and r.amount > 50 and not exists
+                        (select 1 from entity e where e.x1 <= r.x + 2 and e.x2 >= r.x - 1 and e.y1 <= r.y + 2 and e.y2 >= r.y - 1)
+                     """).fetchall()
+    db.close()
+    return chests, ore
+
+
+def fuel_run(boilers, sources=None, depots=None, desperate=True):
+    """Commands for one worker to bring fuel to every boiler below TOP: coal from chests,
+    else (only when `desperate`) wood from chests, else coal dug by hand next to the plant.
+    Returns (commands, note)."""
+    needy = [b for b in boilers if b["fuel"] < TOP]
+    if not needy:
+        return None, "nothing to do"
+    chests, ore = sources if sources is not None else fuel_sources()
+    if depots is None:
+        depots = json.loads((ROOT / "config" / "depots.json").read_text())
+    stands = {tuple(d["chest"]): d["stand"] for d in depots}
+    want = GIVE * len(needy)
+    cx, cy = sum(b["x"] for b in needy) / len(needy), sum(b["y"] for b in needy) / len(needy)
+    cmds, item, note = [], None, ""
+    for kind, least in (("coal", 10), ("wood", 20)):
+        if kind == "wood" and not desperate:
+            return None, "no coal in any chest (wood and digging are kept for a blackout)"
+        have = [(x, y, n) for x, y, it, n in chests if it == kind]
+        if sum(n for _, _, n in have) < least:
+            continue
+        item, left = kind, want * (2 if kind == "wood" else 1)   # wood burns half as long
+        have.sort(key=lambda c: math.dist((c[0], c[1]), (cx, cy)))
+        for x, y, n in have:
+            if left <= 0:
+                break
+            stand = stands.get((x, y))
+            cmds.append({"type": "walk", "x": stand[0], "y": stand[1], "radius": 1} if stand
+                        else {"type": "walk", "x": x, "y": y, "radius": 3})
+            cmds.append({"type": "take", "x": x, "y": y, "item": kind, "count": min(n, left)})
+            left -= min(n, left)
+        note = f"{kind} from {len(cmds) // 2} chests"
+        break
+    if not item:
+        if not ore:
+            return None, "no coal or wood in any chest and no free coal ore to dig"
+        x, y = min(ore, key=lambda t: math.dist(t, (cx, cy)))
+        item, count = "coal", min(want, 40)
+        cmds += [{"type": "walk", "x": x + 0.5, "y": y + 0.5, "radius": 1},
+                 {"type": "mine", "name": "coal", "count": count}]
+        note = f"{count} coal dug by hand at {x},{y} (no coal or wood in any chest)"
+    # One refuel per group of boilers; the worker walks to each boiler by itself.
+    groups = []
+    for b in needy:
+        for g in groups:
+            if math.dist((b["x"], b["y"]), (g[0]["x"], g[0]["y"])) <= 30:
+                g.append(b)
+                break
+        else:
+            groups.append([b])
+    for g in groups:
+        gx, gy = sum(b["x"] for b in g) / len(g), sum(b["y"] for b in g) / len(g)
+        radius = max(math.dist((b["x"], b["y"]), (gx, gy)) for b in g) + 2
+        cmds.append({"type": "refuel", "x": round(gx, 1), "y": round(gy, 1), "radius": round(radius, 1),
+                     "item": item, "min": TOP, "give": GIVE * (2 if item == "wood" else 1)})
+    return cmds, note
+
+
+def main():
+    args = sys.argv[1:]
+    if args[:1] == ["peek"]:
+        print(crew.call("peek", module="sentinel"))
+    elif args[:1] == ["owner"] and len(args) == 4:
+        print(Index().owner(args[1], float(args[2]), float(args[3])))
+    elif not args:
+        if not ALERTS.exists():
+            sys.exit("no runtime/alerts.json yet: the director writes it")
+        data = json.loads(ALERTS.read_text(encoding="utf-8"))
+        print(f"updated {time.strftime('%H:%M:%S', time.localtime(data['updated']))}; missing {data['missing']}, "
+              f"cells to mend {data['mend_cells']}, rescue {data['rescue'] or 'idle'}; counters {data['counters']}")
+        for a in data["alerts"][-15:]:
+            print(f"  {a['at']} {a['kind']:8} {a['text']}")
+    else:
+        sys.exit(__doc__)

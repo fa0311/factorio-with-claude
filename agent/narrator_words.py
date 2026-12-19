@@ -25,9 +25,55 @@ PLANS = {
     "defense-3-west": ("西の防衛線", "鉄の採掘場を西の巣から守るのだ。"),
     "defense-4-south": ("発電所の防衛線", "発電所がやられると全部止まってしまうのだ。"),
     "defense-nest-ne": ("北東の巣の攻略", "巣をなくせば襲撃が減るのだ。"),
+    "defense-0-iron": ("鉄鉱山の緊急タレット", "襲われている鉄鉱山をすぐ守るのだ。"),
+    "defense-0-power": ("発電所の緊急タレット", "発電所が止まると工場全部が止まるのだ。"),
+    "defense-5-nw": ("北西の防衛線", "北へ伸びる工場の列を守るのだ。"),
+    "defense-5-piercing": ("貫通弾の工房", "硬いバイターには貫通弾が効くのだ。"),
+    "iron-first": ("鉄板の緊急補給", "建設チームの鉄板が切れないようにするのだ。"),
+    "power-3": ("発電所の増設", "工場が大きくなって電気が足りなくなるからなのだ。"),
+    "power-4": ("発電所の増設 第3期", "これからの研究と工場には電気がもっといるのだ。"),
+    "power-5": ("第2発電所 B棟", "石炭ベルトの横に、もうひとつ発電所を建てるのだ。"),
+    "radar-1": ("レーダー網", "まわりを見張って、襲撃に早く気づけるのだ。"),
+    "steel-1": ("鋼材の炉", "鋼材は青パックや丈夫な設備の材料なのだ。"),
+    "steel-2": ("鋼材の炉 第2列", "鋼材をもっと作るのだ。"),
+    "brick-1": ("石レンガの炉", "石レンガは炉や防壁、ロケットサイロの材料なのだ。"),
+    "mine-stone-1": ("石の採掘場", "石はレンガと炉の材料なのだ。"),
+    "mine-iron-3": ("鉄の採掘場 第3区", "鉄板がもっともっといるのだ。"),
+    "mine-iron-4": ("鉄の採掘場 第4区", "鉄板がもっともっといるのだ。"),
+    "mine-copper-2": ("銅の採掘場 第2区", "基板には銅線がたくさんいるのだ。"),
+    "oil-water": ("精製所への水道", "石油の精製には水がいるのだ。"),
+    "oil-chemistry": ("化学プラント", "プラスチックと硫黄を作るのだ。"),
+    "oil-advanced": ("新しい石油精製", "原油をむだなく使えるようにするのだ。"),
+    "oil-east": ("東の油田", "原油をもっとくみ上げるのだ。"),
+    "oil-west": ("西の油田", "原油をもっとくみ上げるのだ。"),
+    "blue-labs": ("研究所の青パック用ベルト", "研究所に青パックを届けるのだ。"),
+    "blue-pipe": ("パイプ工房", "エンジンの材料のパイプを作るのだ。"),
+    "blue-cable": ("銅線工房", "発展基板には銅線がいるのだ。"),
+    "blue-engine": ("エンジン工房", "青パックにはエンジンがいるのだ。"),
+    "blue-circuit": ("発展基板の工房", "青パックとモジュールの材料なのだ。"),
+    "blue-pack": ("青パック工房", "青パックで研究がどんどん進むのだ。"),
+    "purple-circuits": ("基板の大工房", "紫パックとロケットに基板がたくさんいるのだ。"),
+    "purple-labs": ("研究所の紫パック用ベルト", "研究所に紫パックを届けるのだ。"),
+    "purple-pack": ("紫パック工房", "紫パックはロケットへの大事な一歩なのだ。"),
+    "yellow-chem": ("硫酸と電池の工房", "黄パックの材料を作るのだ。"),
+    "yellow-lds": ("軽量化素材の工房", "ロケットの外側になる素材なのだ。"),
+    "yellow-pack": ("黄パック工房", "黄パックでロケットサイロの研究ができるのだ。"),
+    "late2-labs": ("新しい研究所", "研究所を増やして研究を速くするのだ。"),
+    "late2-military": ("軍事パック工房", "軍事パックで強い武器の研究ができるのだ。"),
+    "rocket-smelt": ("ロケット用の製錬所", "ロケットの部品には板がたくさんいるのだ。"),
+    "rocket-oil": ("ロケット用の石油精製", "ロケット燃料とプラスチックを作るのだ。"),
+    "rocket-rows": ("ロケット部品の工房", "ロケットの部品を作る工場なのだ。"),
+    "rocket-kit": ("ロケットサイロの材料", "サイロそのものの材料を作るのだ。"),
+    "rocket-silo": ("ロケットサイロ", "ここからロケットを打ち上げるのだ！"),
+    "rocket-satellite": ("人工衛星の工房", "ロケットに載せる衛星を作るのだ。"),
+    "rocket-pad": ("着陸パッド", "宇宙からの荷物がここに届くのだ。"),
+    "rocket-water": ("ロケット区画の水道", "精製には水がいるのだ。"),
+    "rocket-crude": ("ロケット区画の原油パイプ", "東の油田から原油を運ぶのだ。"),
 }
-PLAN_KINDS = [("defense", "防衛線"), ("iron", "鉄のライン"), ("copper", "銅のライン"), ("coal", "石炭のライン"),
-              ("power", "発電所"), ("oil", "石油の設備"), ("science", "サイエンス工房"), ("factory", "工場")]
+PLAN_KINDS = [("defense-auto", "緊急タレット"), ("defense-g", "見張りのタレット"), ("defense", "防衛線"),
+              ("iron", "鉄のライン"), ("copper", "銅のライン"), ("coal", "石炭のライン"),
+              ("power", "発電所"), ("oil", "石油の設備"), ("rocket", "ロケットの設備"), ("radar", "レーダー"),
+              ("science", "サイエンス工房"), ("mine", "採掘場"), ("factory", "工場")]
 
 ITEMS = {
     "automation-science-pack": "赤パック", "logistic-science-pack": "緑パック",
@@ -42,6 +88,7 @@ ITEMS = {
     "solid-fuel": "固形燃料", "sulfuric-acid": "硫酸", "stone-brick": "石レンガ", "firearm-magazine": "弾薬",
     "piercing-rounds-magazine": "貫通弾", "inserter": "インサータ", "transport-belt": "ベルト",
     "productivity-module": "生産性モジュール", "speed-module": "スピードモジュール", "rocket-silo": "ロケットサイロ",
+    "satellite": "人工衛星", "space-science-pack": "宇宙サイエンスパック", "radar": "レーダー", "gun-turret": "ガンタレット",
 }
 PACK_COLOURS = {"automation-science-pack": "赤", "logistic-science-pack": "緑", "military-science-pack": "軍",
                 "chemical-science-pack": "青", "production-science-pack": "紫", "utility-science-pack": "黄"}
@@ -66,6 +113,9 @@ NOTABLE = {
     "low-density-structure": "ロケットの外側になる素材なのだ。",
     "rocket-fuel": "ロケットを飛ばす燃料なのだ。",
     "rocket-part": "ロケットの組み立てが始まったのだ。100個そろえば打ち上げなのだ！",
+    "satellite": "ロケットに載せて宇宙へ送るのだ。",
+    "space-science-pack": "宇宙から届く研究材料なのだ。",
+    "military-science-pack": "タレットや武器の研究に使うのだ。",
 }
 # What a finished technology gives, in plain words.
 TECHS = {
@@ -233,8 +283,18 @@ def _research_started(d):
             f"研究所は、いま「{tech}」に取りかかっているのだ。{goal}"]
 
 
+def _turrets(name):
+    return name.startswith(("defense-0", "defense-auto", "defense-g"))
+
+
 def _plan_done(d):
     plan = plan_name(d["plan"])
+    if _turrets(d["plan"]):
+        return [f"{plan}を置き終えたのだ。これで少しは安心なのだ。",
+                f"{plan}、配置完了なのだ！バイターが来ても撃ち返すのだ。"]
+    if d["plan"].startswith("radar"):
+        return [f"{plan}が完成したのだ！まわりの様子がよく見えるようになるのだ。",
+                f"レーダーが立ったのだ。これで襲撃に早く気づけるのだ。"]
     return [f"{plan}が完成したのだ！全部で{d['total']}個の設備が建ったのだ。",
             f"やったのだ！{plan}の建設が終わったのだ。{d['total']}個、ぜんぶ置けたのだ。",
             f"{plan}、建設完了なのだ！設備{d['total']}個が動き出すのだ。"]
@@ -246,11 +306,26 @@ def _plan_progress(d):
             f"{plan}の建設は{d['total']}個のうち{d['done']}個まで来たのだ。残りは{d['left']}個なのだ。"]
 
 
+def _plan_extended(d):
+    plan = plan_name(d["plan"])
+    return [f"{plan}の増設が終わったのだ。{d['added']}個ふえたのだ。",
+            f"{plan}を広げる工事が終わったのだ！"]
+
+
+def _plan_repaired(d):
+    plan = plan_name(d["plan"])
+    if d.get("biters"):
+        return [f"バイターにこわされた{plan}を建て直したのだ。元どおりなのだ！",
+                f"{plan}の修理が終わったのだ。バイターの被害から復活なのだ！"]
+    return [f"{plan}の欠けていたところを建て直したのだ。",
+            f"{plan}は元どおりになったのだ。"]
+
+
 def _build_round(d):
     plan, why = plan_name(d["plan"]), plan_why(d["plan"]) if d.get("first") else ""
-    if d["left"] == 0:
-        return [f"建設チーム{d['builders']}人が{plan}の最後の{d['placing']}個を置きに行ったのだ。これで完成なのだ！",
-                f"{plan}は、この{d['placing']}個で最後なのだ。作業員{d['builders']}人、もうひと息なのだ！"]
+    if d["left"] == 0:  # only sent out: whether it stands is told later (plan_done)
+        return [f"建設チーム{d['builders']}人が{plan}の残り{d['placing']}個を置きに行ったのだ。",
+                f"{plan}は、あと{d['placing']}個なのだ。作業員{d['builders']}人が向かっているのだ。"]
     return [f"建設チーム{d['builders']}人が{plan}を建てているのだ。今回は{d['placing']}個置いて、残りは{d['left']}個なのだ。{why}",
             f"いま建てているのは{plan}なのだ。作業員{d['builders']}人で{d['placing']}個置くのだ。あと{d['left']}個なのだ。{why}",
             f"{plan}の続きなのだ。{d['builders']}人がかりで{d['placing']}個、資材がたまった分から建てていくのだ。{why}"]
@@ -288,6 +363,38 @@ def _enemies_near(d):
             f"バイターが{d['count']}匹、近づいているのだ。作業員は気をつけるのだ！"]
 
 
+def _assault(d):
+    if d["result"] == "withdrawn":
+        return ["攻略部隊は巣から引き上げたのだ。準備をしなおして、また挑むのだ。",
+                "巣の攻略はいったん撤退なのだ。無理はしないのだ。"]
+    n = d.get("spawners") or 0
+    count = f"巣を{n}つ" if 1 < n < 10 else "巣を"
+    return [f"攻略部隊が{count}壊したのだ！これで襲撃が減るはずなのだ。",
+            f"やったのだ！バイターの{count}つぶしたのだ。部隊は拠点に帰るのだ。"]
+
+
+def _power_out(d):
+    return ["大変なのだ！工場の電気が止まったのだ。発電所の石炭と設備を急いで調べるのだ！",
+            f"停電なのだ！機械{d['machines']}台が止まっているのだ。まず発電所を直すのだ。"]
+
+
+def _power_back(d):
+    return [f"電気が戻ったのだ！いま{_n(d['mw'])}メガワット、工場がまた動き出したのだ。",
+            "停電から復旧したのだ。機械がまた動き出したのだ！"]
+
+
+def _radar_built(d):
+    return [f"レーダーが{d['radars']}基になったのだ。まわりを見張って、襲撃に早く気づけるのだ。",
+            "新しいレーダーが回り始めたのだ。見える範囲が広がるのだ。"]
+
+
+def _rocket_launched(d):
+    if d["rockets"] == 1:
+        return ["ロケット発射なのだ！！ついに最初のロケットが宇宙へ飛んだのだ！",
+                "打ち上げ成功なのだ！ボクたちの工場から、ロケットが宇宙へ飛んでいったのだ！"]
+    return [f"{d['rockets']}機目のロケットが飛んだのだ！宇宙への輸送が続くのだ。"]
+
+
 def _hour(d):
     return [f"プレイ時間が{d['hours']}時間になったのだ。ここまでに研究を{d['researched']}個終わらせたのだ。",
             f"始めてから{d['hours']}時間たったのだ。終わった研究は{d['researched']}個なのだ。"]
@@ -322,6 +429,9 @@ TEMPLATES = {
     "plan_done": _plan_done, "plan_progress": _plan_progress, "build_round": _build_round,
     "spm_record": _spm_record, "first_product": _first_product, "attack": _attack,
     "enemies_near": _enemies_near, "hour": _hour, "waiting": _waiting,
+    "plan_extended": _plan_extended, "plan_repaired": _plan_repaired, "assault": _assault,
+    "power_out": _power_out, "power_back": _power_back, "radar_built": _radar_built,
+    "rocket_launched": _rocket_launched,
 }
 LINK_DOWN = "ゲームサーバーの返事がないのだ。戻るまで少し待つのだ。"
 LINK_UP = "ゲームサーバーとまたつながったのだ。実況を続けるのだ。"

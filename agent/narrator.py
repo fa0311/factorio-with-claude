@@ -22,11 +22,14 @@ import unicodedata
 
 from . import narrator_words as words
 from . import rcon
-from .narrator_events import PACKS, STATUS, Event, building, detect, parse_log, waiting
+from .narrator_events import PACKS, STATUS, URGENT, Event, _lost, building, detect, parse_log, waiting
 from .paths import LUA, OVERLAY, ROOT, RUNTIME
 
 QUEUE = ROOT / "config" / "build-queue.json"
 DIRECTOR_LOG = RUNTIME / "logs" / "director.log"
+ASSAULT_LOG = RUNTIME / "logs" / "assault.log"
+FACTS = RUNTIME / "narrator-facts.json"     # the last look, for bin/streamfacts (the chatter's context)
+SUBJECT = RUNTIME / "camera-subject.json"   # what the camera shows (agent/cameraman.py)
 LOG = RUNTIME / "logs" / "narration.log"  # the lines said (narrator.log is the tmux window)
 STATE = RUNTIME / "narrator.json"   # what was already said, so a restart does not repeat it
 LOCK = RUNTIME / "narrator.lock"    # one narrator at a time
@@ -38,13 +41,16 @@ HEAVY_EVERY = 30      # machine statuses and plan progress are counted this ofte
 MIN_GAP = 40          # seconds between two spoken lines
 STATUS_GAP = 75       # "waiting for" lines only after this much silence
 STATUS_AGAIN = 900    # the same thing being waited for comes back no sooner, and only with new numbers
-COOLDOWN = {"build_round": 240, "waiting": 180, "plan_progress": 120, "spm_record": 300}  # per kind
+COOLDOWN = {"build_round": 240, "waiting": 180, "plan_progress": 120, "spm_record": 300,
+            "radar_built": 600, "plan_repaired": 120}  # per kind
+LAST_PIECES_AGAIN = 600  # "going to place the last pieces" of one plan at most this often
 YIELD = 30            # stay quiet this long after someone else used bin/say
 DOWN_AFTER = 60       # seconds without an answer before saying so
 
 # The HUD: a narrow column left of the thought panel (which starts at x=286).
 HUD_PANEL, HUD_TEXT = "HUD panel", "HUD text"
 HUD_X, HUD_Y, HUD_W, HUD_PAD, HUD_FONT, HUD_LINE_H = 12, 46, 268, 10, 18, 26
+HUD_LINES = 10
 HUD_COLUMNS = 26      # half-width columns that fit; a full-width character counts as 2
 
 
@@ -65,7 +71,7 @@ class Collector:
         self.plans = {}       # name -> (mtime, {item: [x, y, x, y, ...]})
         self.progress = {}    # name -> {"done", "total", "at"}
         self.carried = {}     # the slow parts of the last heavy snapshot
-        self.log_at = None
+        self.log_at = {}
         self.last_round, self.active = time.time(), None
         self.counters, self.moved = None, time.time()
 
@@ -91,21 +97,28 @@ class Collector:
         except (OSError, ValueError, KeyError):
             return None
 
-    def log_lines(self):
-        """Lines the director wrote since the last call (none on the first)."""
+    def log_lines(self, path=DIRECTOR_LOG):
+        """Lines written to a log since the last call (none on the first)."""
         try:
-            size = DIRECTOR_LOG.stat().st_size
-            if self.log_at is None or size < self.log_at:
-                self.log_at = size
+            size = path.stat().st_size
+            at = self.log_at.get(path)
+            if at is None or size < at:
+                self.log_at[path] = size
                 return []
-            with open(DIRECTOR_LOG, encoding="utf-8", errors="replace") as f:
-                f.seek(self.log_at)
-                text = f.read()
-            keep = text.rfind("\n") + 1  # a half-written line waits for the next call
-            self.log_at += len(text[:keep].encode("utf-8"))
-            return text[:keep].splitlines()
+            with open(path, "rb") as f:
+                f.seek(at)
+                raw = f.read(200000)
+            keep = raw.rfind(b"\n") + 1  # a half-written line waits for the next call
+            self.log_at[path] = at + keep
+            return raw[:keep].decode("utf-8", errors="replace").splitlines()
         except OSError:
             return []
+
+    def local(self):
+        """Turrets, radars and evolution from the director's database (no game call)."""
+        from . import streamfacts
+        db = streamfacts._db_facts()
+        return {k: db.get(k) for k in ("turrets", "radars", "radars_working", "evolution")}
 
     def observe(self, heavy=True, now=None):
         now = now or time.time()
@@ -133,8 +146,11 @@ class Collector:
         counters = (_dict(raw.get("kills")), _dict(raw.get("losses")))
         if counters != self.counters:
             self.counters, self.moved = counters, now
+        local = self.local() if heavy or not self.carried.get("local") else self.carried["local"]
+        self.carried["local"] = local
         return {
-            "played": raw.get("played") or 0,
+            "played": raw.get("played") or 0, "rockets": raw.get("rockets") or 0,
+            "turrets": local.get("turrets"), "radars": local.get("radars"), "evolution": local.get("evolution"),
             "research": raw.get("research") if isinstance(raw.get("research"), dict) else None,
             "queue": _list(raw.get("queue")), "researched": _list(raw.get("researched")),
             "unlocks": {k: _list(v) for k, v in _dict(raw.get("unlocks")).items()},
@@ -157,7 +173,7 @@ def _width(text):
 def fit(text, columns=HUD_COLUMNS):
     if _width(text) <= columns:
         return text
-    while text and _width(text) > columns - 1:
+    while text and _width(text) > columns - _width("…"):
         text = text[:-1]
     return text + "…"
 
@@ -167,8 +183,17 @@ def _played(ticks):
     return f"{minutes // 60}時間{minutes % 60:02d}分" if minutes >= 60 else f"{minutes}分"
 
 
-def hud_lines(snapshot, fresh=True):
-    """The HUD text for a snapshot (pure). Always six lines so the panel keeps its size."""
+def _ago(seconds):
+    if seconds < 90:
+        return "いま"
+    if seconds < 3600:
+        return f"{int(seconds // 60)}分前"
+    return f"{int(seconds // 3600)}時間前"
+
+
+def hud_lines(snapshot, fresh=True, now=None, attack_at=None, camera=None):
+    """The HUD text for a snapshot (pure). Always HUD_LINES lines so the panel keeps its size."""
+    now = now or time.time()
     research = snapshot.get("research")
     if research:
         percent = f" {int(research['progress'] * 100)}%"
@@ -182,15 +207,27 @@ def hud_lines(snapshot, fresh=True):
         line2 = f"科学パック 計{sum(n for _, n in packs):.0f} /分"
     line3 = f"鉄板 {flow.get('iron-plate', 0):.0f} 銅板 {flow.get('copper-plate', 0):.0f} /分"
     power = snapshot.get("power") or {}
-    line4 = f"電力 {power.get('used', 0) / 1000:.1f} / {power.get('cap', 0) / 1000:.1f} MW"
+    used, cap = power.get("used", 0) / 1000, power.get("cap", 0) / 1000
+    line4 = f"電力 {used:.1f} / {cap:.0f} MW"
+    if cap and used < 0.05 and (snapshot.get("status") and sum(c.get("no_power", 0) for c in snapshot["status"].values()) >= 10):
+        line4 = f"電力 停電中! / {cap:.0f} MW"
     plan = building(snapshot)
     if plan:
         count = f" {plan['done']}/{plan['total']}"
         line5 = "建設 " + fit(words.plan_name(plan["name"]), HUD_COLUMNS - 5 - len(count)) + count
     else:
         line5 = "建設 すべて完了" if snapshot.get("plans") else "建設 予定なし"
-    line6 = "時間 " + _played(snapshot.get("played") or 0) if fresh else "サーバー応答待ち…"
-    return [fit(line) for line in (line1, line2, line3, line4, line5, line6)]
+    parts = []
+    if snapshot.get("turrets") is not None:
+        parts.append(f"砲台{snapshot['turrets']}")
+    if snapshot.get("evolution") is not None:
+        parts.append(f"敵進化{snapshot['evolution'] * 100:.1f}%")
+    line6 = "防衛 " + (" ".join(parts) or "-")
+    line7 = "襲撃 " + (_ago(now - attack_at) if attack_at else "まだ記録なし")
+    line8 = "時間 " + _played(snapshot.get("played") or 0) if fresh else "サーバー応答待ち…"
+    line9 = "いま映しているもの:"
+    line10 = "▶ " + (camera or "工場の見回り")
+    return [fit(line) for line in (line1, line2, line3, line4, line5, line6, line7, line8, line9, line10)]
 
 
 def write_hud(lines):
@@ -200,7 +237,7 @@ def write_hud(lines):
     os.replace(tmp, HUD_FILE)
 
 
-def ensure_hud(lines=6):
+def ensure_hud(lines=HUD_LINES):
     """Create (or repair) the HUD's panel and text source in the OBS scene. Idempotent; touches
     no other scene item. Raises when OBS cannot be reached."""
     from . import obs
@@ -261,9 +298,9 @@ class Narrator:
         self.variant = {}         # last template used per kind
         self.pending = {}         # key -> (event, born)
         self.kind_at = {}
+        self.last_pieces = {}     # plan -> when "the last pieces" of it were last told
         self.last_line = 0.0
         self.last_observe = self.last_heavy = self.last_obs_check = self.last_save = 0.0
-        self.own_overlay = 0.0
         self.silent_since, self.told_down = None, False
         self.hud_text, self.hud_ready = None, False
         self.active = True
@@ -334,7 +371,7 @@ class Narrator:
         if snapshot is None:
             self.silent_since = self.silent_since or now
             if self.prev:
-                self._show(hud_lines(self.prev, fresh=False), now)
+                self._show(self._hud(self.prev, now, fresh=False), now)
             if not self.told_down and now - self.silent_since >= DOWN_AFTER and self.prev:
                 self.told_down = True
                 self._say(words.LINK_DOWN, "link", now)
@@ -345,15 +382,23 @@ class Narrator:
             self._say(words.LINK_UP, "link", now)
         self.silent_since, self.told_down = None, False
 
-        log = parse_log(self.collector.log_lines())
+        log = parse_log(self.collector.log_lines() + self.collector.log_lines(ASSAULT_LOG))
         for entry in log:
             if entry["type"] == "round":
                 self.collector.last_round, self.collector.active = now, entry["plan"]
                 snapshot.update(round_age=0, active=entry["plan"])
+        if any(e["type"] == "near" for e in log) or (self.prev and _lost(snapshot)[0] > _lost(self.prev)[0]):
+            self.mem["attack_at"] = now
         events, self.mem = detect(self.prev, snapshot, self.mem, log=log, notable=words.NOTABLE)
+        news = {n: v for n, v in (self.mem.get("news") or {}).items() if now - v[1] < 600}
+        for e in events:
+            if e.kind in ("plan_done", "plan_extended", "plan_repaired"):
+                news[e.data["plan"]] = [e.kind, now]  # the camera flies over it (agent/cameraman.py)
+        self.mem["news"] = news
         self.prev = snapshot
         self.offer(events, now)
-        self._show(hud_lines(snapshot), now)
+        self._show(self._hud(snapshot, now), now)
+        self._facts(snapshot, now)
         self.speak_one(now)
         if now - self.last_save > 60:
             self._save(now)
@@ -372,13 +417,63 @@ class Narrator:
             born = self.pending.get(event.key, (None, now))[1]
             self.pending[event.key] = (event, born)
 
+    def _camera(self, now):
+        try:
+            subject = json.loads(SUBJECT.read_text(encoding="utf-8"))
+            return subject.get("label") if now - subject.get("time", 0) < 120 else None
+        except (OSError, ValueError):
+            return None
+
+    def _hud(self, snapshot, now, fresh=True):
+        return hud_lines(snapshot, fresh, now=now, attack_at=self.mem.get("attack_at"), camera=self._camera(now))
+
+    def _facts(self, snapshot, now):
+        """The last look for bin/streamfacts: plain data, names still internal."""
+        if self.dry:
+            return
+        plan = building(snapshot)
+        at = None
+        if plan:
+            flat = self.collector.plans.get(plan["name"], (None, {}))[1]
+            xs = [v for coords in flat.values() for v in coords[0::2]]
+            ys = [v for coords in flat.values() for v in coords[1::2]]
+            if xs:
+                xs.sort(), ys.sort()
+                at = (xs[len(xs) // 2], ys[len(ys) // 2])
+        states = self.mem.get("plans") or {}
+        facts = {
+            "time": now, "played": snapshot.get("played"), "research": snapshot.get("research"),
+            "flow": {k: v for k, v in (snapshot.get("flow") or {}).items() if v >= 0.5},
+            "power": snapshot.get("power"),
+            "no_power": sum(c.get("no_power", 0) for c in (snapshot.get("status") or {}).values()),
+            "building": dict(name=plan["name"], done=plan["done"], total=plan["total"], at=at or (0, -60)) if plan else None,
+            "next": [p["name"] for p in snapshot.get("plans") or [] if p["done"] < p["total"]][1:4],
+            "finished": [n for n, st in states.items() if st.get("settled")][-5:],
+            "fight_at": self.mem.get("attack_at"), "rockets": snapshot.get("rockets"),
+            "news": self.mem.get("news") or {},
+        }
+        try:
+            tmp = FACTS.with_suffix(".tmp")
+            tmp.write_text(json.dumps(facts, ensure_ascii=False), encoding="utf-8")
+            os.replace(tmp, FACTS)
+        except OSError:
+            pass
+
     def speak_one(self, now):
         for key in [k for k, (e, born) in self.pending.items() if e.prio != STATUS and now - born > e.ttl]:
             del self.pending[key]
-        if not self.speaking or now - self.last_line < MIN_GAP or self._someone_else_spoke(now):
+        if not self.speaking:
+            return
+        urgent = any(e.prio == URGENT for e, _ in self.pending.values())
+        if not urgent and (now - self.last_line < MIN_GAP or self._someone_else_spoke(now)):
             return
         for key, (event, born) in sorted(self.pending.items(), key=lambda kv: (kv[1][0].prio, kv[1][1])):
+            if urgent and event.prio != URGENT:
+                break
             final = event.kind == "build_round" and event.data.get("left") == 0
+            if final and now - self.last_pieces.get(event.data["plan"], -1e9) < LAST_PIECES_AGAIN:
+                del self.pending[key]  # the same last pieces again: a round that keeps failing
+                continue
             if not final and now - self.kind_at.get(event.kind, 0) < COOLDOWN.get(event.kind, 0):
                 continue
             if event.prio == STATUS and now - self.last_line < STATUS_GAP:
@@ -391,39 +486,36 @@ class Narrator:
             self.kind_at[event.kind] = now
             if event.kind == "build_round" and event.data["first"]:
                 self.explained.append(event.data["plan"])
+            if final:
+                self.last_pieces[event.data["plan"]] = now
             if event.kind == "plan_done":  # older news about a finished plan is stale
                 for other in [k for k, (e, _) in self.pending.items() if e.data.get("plan") == event.data["plan"]]:
                     del self.pending[other]
-            self._say(text, event.kind, now)
+            self._say(text, event.kind, now, urgent=event.prio == URGENT)
             self._save(now)
             return
 
     # output
 
     def _someone_else_spoke(self, now):
+        """Routine lines wait while another line plays or waits in the speech queue, and a
+        while after someone else's line (a typed bin/say, the chatter)."""
         if self.dry:
             return False
-        try:
-            mtime = THOUGHT.stat().st_mtime
-        except OSError:
-            return False
-        return abs(mtime - self.own_overlay) > 2 and now - mtime < YIELD
+        from . import narrator_speech
+        playing, waiting = narrator_speech.busy(now)
+        if playing or waiting:
+            return True
+        other = max(narrator_speech.last_started(narrator_speech.MANUAL), narrator_speech.last_started(narrator_speech.CHATTER))
+        return now - other < YIELD
 
-    def _say(self, text, kind, now):
+    def _say(self, text, kind, now, urgent=False):
         self.last_line = now
         self._log(f"[{kind}] {text}")
         if self.dry:
             return
-        try:
-            from . import say
-
-            say.say(text)
-        except Exception as error:  # OBS, the voice engine or the server may be down
-            self._log(f"could not say it: {type(error).__name__}")
-        try:
-            self.own_overlay = THOUGHT.stat().st_mtime
-        except OSError:
-            pass
+        from . import narrator_speech, say
+        narrator_speech.say(say.redact(text), narrator_speech.ALERT if urgent else narrator_speech.ROUTINE)
 
     def _show(self, lines, now):
         if not self.hud:
@@ -500,9 +592,49 @@ def selftest():
     found, _ = step(researched=["automation", "engine"], research={"name": "fluid-handling", "progress": 0})
     assert set(found) == {"research_done"} and found["research_done"].data["next"] == "fluid-handling"
     assert set(step(research={"name": "fluid-handling", "progress": 0})[0]) == {"research_started"}
-    assert set(step(plans=[{"name": "factory", "done": 1066, "total": 1066}])[0]) == {"plan_done"}
+    # Plans: done only after two full counts in a row, once; then extended or rebuilt, never "done" again.
+    def looks(*counts, mem=None, losses=None):
+        """Feed (done, total) counts of the plan "factory" one look after another; the kinds said."""
+        said, prev = [], base
+        for i, (done, total) in enumerate(counts):
+            cur = dict(base, plans=[{"name": "factory", "done": done, "total": total}],
+                       losses=dict(base["losses"], **(losses[i] if losses else {})))
+            events, mem = detect(prev, cur, mem, notable=words.NOTABLE)
+            said += [e.kind for e in events if e.kind.startswith("plan_")]
+            prev = cur
+        return said, mem
+    assert looks((500, 1066), (1066, 1066))[0] == [], "one full count is not enough (a round only went out)"
+    said, mem = looks((500, 1066), (1066, 1066), (1066, 1066), (1066, 1066))
+    assert said == ["plan_done"], said
+    assert looks((1066, 1066), (1066, 1066))[0] == [], "standing when first seen: not news"
+    said, _ = looks((1000, 1066), (1066, 1066), mem=mem)
+    assert said == [], "damaged and repaired before a second full count"
+    said, _ = looks((1000, 1066), (1066, 1066), (1066, 1066), mem=mem, losses=[{}, {"stone-furnace": 3}, {"stone-furnace": 3}])
+    assert said == ["plan_repaired"], said
+    said, _ = looks((1066, 1200), (1150, 1200), (1200, 1200), (1200, 1200), mem=mem)
+    assert said == ["plan_extended"], "a regenerated, bigger plan is an extension, not a new plan: " + str(said)
+    rebuilt = [e for e in detect(dict(base, plans=[{"name": "factory", "done": 1066, "total": 1066}]),
+                                 dict(base, plans=[{"name": "factory", "done": 1066, "total": 1066}],
+                                      losses={"character": 17, "gun-turret": 2}), {
+                                     "plans": {"factory": {"ann": 1066, "full": True, "settled": False, "dipped": True,
+                                                           "at": None, "n": 0, "lost": 0}}})[0] if e.kind == "plan_repaired"]
+    assert rebuilt and rebuilt[0].data["biters"], "losses since it stood: biter damage"
     assert step(plans=[{"name": "factory", "done": 540, "total": 1066}])[0]["plan_progress"].data["percent"] == 50
-    assert step(plans=[{"name": "factory", "done": 1200, "total": 1200}])[0] == {}, "a regenerated plan"
+    found, _ = step(log=["20:00:00 result: nest cleared; left in the nest area: 0 spawners",
+                         "20:00:00 kills: {'small-biter': 24, 'spitter-spawner': 2, 'biter-spawner': 1}; lost: nothing"])
+    assert found["assault"].data["spawners"] == 3 and found["assault"].data["result"] == "cleared"
+    lit = {"lab": {"working": 8}, "assembling-machine-1": {"working": 20}}
+    dark = {"lab": {"no_power": 8}, "assembling-machine-1": {"no_power": 20}}
+    _, mem = step(power={"used": 2000, "made": 2000, "cap": 9000}, status=lit)
+    found, mem = step(mem=mem, power={"used": 0, "made": 0, "cap": 9000}, status=dark)
+    assert "power_out" in found, found
+    found, mem = step(prev=dict(base, power={"used": 0, "cap": 9000}, status=dark), mem=mem,
+                      power={"used": 2500, "made": 2500, "cap": 9000}, status=lit)
+    assert "power_back" in found and "power_out" not in found, found
+    _, mem = step(radars=2)
+    assert "radar_built" in step(mem=mem, radars=3)[0]
+    assert "radar_built" not in step(mem=dict(mem, radars=3), radars=2)[0], "a radar lost is not a radar built"
+    assert "rocket_launched" in step(mem={"rockets": 0}, rockets=1)[0]
     two = [{"name": "defense-1-ne", "done": 1, "total": 150}, {"name": "factory", "done": 500, "total": 1066}]
     assert building(dict(base, plans=two))["name"] == "defense-1-ne"
     assert building(dict(base, plans=two, active="factory"))["name"] == "factory", "where the builders are"
@@ -544,6 +676,19 @@ def selftest():
         Event("plan_progress", "k", 3, {"plan": "defense-9-far", "done": 540, "total": 1066, "left": 526, "percent": 50}),
         Event("build_round", "k", 2, {"plan": "factory", "builders": 6, "placing": 149, "left": 191, "first": True}),
         Event("build_round", "k", 2, {"plan": "iron-2", "builders": 2, "placing": 12, "left": 0, "first": False}),
+        Event("plan_done", "k", 1, {"plan": "defense-0-iron", "total": 5}),
+        Event("plan_done", "k", 1, {"plan": "defense-auto-03", "total": 2}),
+        Event("plan_done", "k", 1, {"plan": "radar-1", "total": 55}),
+        Event("plan_extended", "k", 2, {"plan": "factory", "total": 1421, "added": 30}),
+        Event("plan_repaired", "k", 2, {"plan": "coal-1", "total": 223, "biters": True}),
+        Event("plan_repaired", "k", 2, {"plan": "coal-1", "total": 223, "biters": False}),
+        Event("assault", "k", 1, {"result": "cleared", "spawners": 3}),
+        Event("assault", "k", 1, {"result": "cleared", "spawners": 1}),
+        Event("assault", "k", 1, {"result": "withdrawn", "spawners": 0}),
+        Event("power_out", "k", 0, {"machines": 140}), Event("power_back", "k", 1, {"mw": 2.9}),
+        Event("radar_built", "k", 3, {"radars": 8, "new": 1}),
+        Event("rocket_launched", "k", 0, {"rockets": 1}), Event("rocket_launched", "k", 0, {"rockets": 3}),
+        Event("first_product", "k", 2, {"item": "satellite"}), Event("first_product", "k", 2, {"item": "space-science-pack"}),
         Event("spm_record", "k", 2, {"spm": 22.5}), Event("first_product", "k", 2, {"item": "engine-unit"}),
         Event("attack", "k", 1, {"kills": 4, "buildings": 0, "workers": 0}),
         Event("attack", "k", 1, {"kills": 4, "buildings": 2, "workers": 1}),
@@ -561,10 +706,18 @@ def selftest():
             assert text.rstrip("！。…").endswith("のだ"), text
             assert _width(text) <= 3 * 76 - 12, text
             assert not any(bad in text for bad in ("/", "\\", "@", "None", "{", "}")), text
+            if event.kind == "build_round":
+                assert "完成" not in text, "a round going out is not a finished plan: " + text
+            if event.data.get("plan", "").startswith(("defense-0", "defense-auto")):
+                assert "緊急タレット" in text and "防衛線" not in text, text
             print(f"  {event.kind:17} {text}")
-    for line in hud_lines(base) + hud_lines(dict(base, research=None, plans=[]), fresh=False):
-        assert _width(line) <= HUD_COLUMNS, line
-    print("\n".join(hud_lines(base)))
+    full = dict(base, turrets=22, evolution=0.0689)
+    for lines in (hud_lines(full, now=5000, attack_at=4000, camera="建設中: 鉄の採掘場 第3区の北のはし"),
+                  hud_lines(dict(base, research=None, plans=[]), fresh=False)):
+        assert len(lines) == HUD_LINES, lines
+        for line in lines:
+            assert _width(line) <= HUD_COLUMNS, line
+    print("\n".join(hud_lines(full, now=5000, attack_at=4000, camera="建設中: メインバス")))
 
     # The scheduler: one line per MIN_GAP, a fact once, the important one first.
     said = []
@@ -587,6 +740,14 @@ def selftest():
     assert len(said) == 3, "the same state with the same numbers is not repeated"
     narrator.offer([], 3000)
     assert not narrator.pending
+    last = {"plan": "defense-1-ne", "builders": 1, "placing": 3, "left": 0}
+    for i, t in enumerate((4000, 4100, 4200, 4300)):
+        narrator.offer([Event("build_round", f"round:{i}", 2, dict(last))], t)
+        narrator.speak_one(t)
+    assert sum("[build_round]" in line for line in said) == 1, "the same last pieces once per 10 minutes"
+    narrator.offer([Event("build_round", "round:9", 2, dict(last))], 4000 + LAST_PIECES_AGAIN + 1)
+    narrator.speak_one(4000 + LAST_PIECES_AGAIN + 1)
+    assert sum("[build_round]" in line for line in said) == 2
     print(f"ok: detection, {count} lines, HUD, scheduling")
 
 

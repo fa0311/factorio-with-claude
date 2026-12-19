@@ -1,0 +1,11 @@
+#!/bin/sh
+# Run the offline test suite (tests/): no game, no RCON, no files outside a temporary directory.
+#   bin/test                 everything
+#   bin/test tests.test_layout.Router    one module, class or test
+cd "$(dirname "$0")/.." || exit 1
+PY=runtime/venv/bin/python
+[ -x "$PY" ] || PY=python3
+if [ $# -eq 0 ]; then
+  exec "$PY" -W ignore::ResourceWarning -m unittest discover -s tests -t . "$@"
+fi
+exec "$PY" -W ignore::ResourceWarning -m unittest "$@"

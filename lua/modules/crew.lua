@@ -250,9 +250,12 @@ handlers.place = function(w, cmd)
       {position.x + b.left_top.x, position.y + b.left_top.y}, {position.x + b.right_bottom.x, position.y + b.right_bottom.y}}}
     if #litter > 0 and cmd.waited < 600 then
       for _, item in pairs(litter) do e.mine_entity(item, true) end
-      return
+      -- Try again in this same tick: an inserter that drops onto the spot (a turret's ammo
+      -- feeder) would lay the next item down before the next tick.
+      if not e.surface.can_place_entity{name = name, position = position, direction = direction, force = e.force} then return end
+    else
+      return fail(w, "blocked at " .. cmd.x .. "," .. cmd.y)
     end
-    return fail(w, "blocked at " .. cmd.x .. "," .. cmd.y)
   end
   local built = e.surface.create_entity{
     name = name, position = position, direction = direction, force = e.force, raise_built = true,
@@ -707,15 +710,32 @@ M.follow = function(name, leader)
 end
 
 -- Enemy units close to anything we own, as {x, y, count} clusters on a 32-tile grid.
-M.threats = function()
+-- `boxes` is JSON [[x1, y1, x2, y2], ...]: the only ground that is searched (the director
+-- sends the cells around our buildings). Without it, 150 tiles around each worker and the
+-- starting area are searched. The whole surface never is: every nest on the map would count.
+M.threats = function(boxes)
   local surface = game.surfaces[1]
-  local cells = {}
-  for _, unit in pairs(surface.find_entities_filtered{force = "enemy", type = "unit"}) do
-    if surface.count_entities_filtered{force = "player", position = unit.position, radius = 40, limit = 1} > 0 then
-      local key = math.floor(unit.position.x / 32) .. ":" .. math.floor(unit.position.y / 32)
-      local cell = cells[key] or {x = 0, y = 0, count = 0}
-      cell.x, cell.y, cell.count = cell.x + unit.position.x, cell.y + unit.position.y, cell.count + 1
-      cells[key] = cell
+  boxes = boxes and helpers.json_to_table(boxes)
+  if not boxes or #boxes == 0 then
+    boxes = {{-150, -150, 150, 150}}
+    for _, w in pairs(state().workers) do
+      if w.entity.valid then
+        local p = w.entity.position
+        boxes[#boxes + 1] = {p.x - 150, p.y - 150, p.x + 150, p.y + 150}
+      end
+    end
+  end
+  local cells, seen = {}, {}
+  for _, b in ipairs(boxes) do
+    for _, unit in pairs(surface.find_entities_filtered{force = "enemy", type = "unit", area = {{b[1], b[2]}, {b[3], b[4]}}}) do
+      if not seen[unit.unit_number]
+          and surface.count_entities_filtered{force = "player", position = unit.position, radius = 40, limit = 1} > 0 then
+        seen[unit.unit_number] = true
+        local key = math.floor(unit.position.x / 32) .. ":" .. math.floor(unit.position.y / 32)
+        local cell = cells[key] or {x = 0, y = 0, count = 0}
+        cell.x, cell.y, cell.count = cell.x + unit.position.x, cell.y + unit.position.y, cell.count + 1
+        cells[key] = cell
+      end
     end
   end
   local out = {}

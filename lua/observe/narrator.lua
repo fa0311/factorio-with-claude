@@ -34,7 +34,13 @@ for name, n in pairs(stats.input_counts) do
 end
 o.fluids = f.get_fluid_production_statistics(s).input_counts
 
-local pole = s.find_entities_filtered{type = "electric-pole", force = f, limit = 1}[1]
+-- The main network: the pole next to a steam engine (any pole may stand alone, e.g. a radar's).
+local pole
+for _, g in pairs(s.find_entities_filtered{type = "generator", force = f, limit = 8}) do
+  pole = s.find_entities_filtered{type = "electric-pole", force = f, position = g.position, radius = 9, limit = 1}[1]
+  if pole then break end
+end
+pole = pole or s.find_entities_filtered{type = "electric-pole", force = f, limit = 1}[1]
 if pole then
   local p = pole.electric_network_statistics
   local made, used = 0, 0
@@ -46,6 +52,8 @@ if pole then
   end
   o.power = {used = used * 60 / 1000, made = made * 60 / 1000}  -- kW
 end
+
+o.rockets = f.rockets_launched
 
 local k = f.get_kill_count_statistics(s)
 o.kills, o.losses = k.input_counts, k.output_counts

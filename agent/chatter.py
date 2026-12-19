@@ -2,16 +2,20 @@
 
 Runs as a long-lived process (tmux window "chatter"). It follows the transcript of the
 Claude Code session that drives the game, and every so often hands what was said since the
-last time to a small model, which answers with one line in ずんだもん's voice; that line goes
-to the stream through say.py (subtitle, voice, game chat).
+last time to a model, together with what is going on in the factory right now
+(agent/streamfacts.py: research, packs, power, building, fights, camera, what the narrator
+just said, and a glossary of internal names); the model answers with one line in
+ずんだもん's voice, which goes to the stream through the speech queue (agent/narrator_speech.py).
 
 Only the words of the player and of Claude are read - no tool calls, no tool output, no
 thinking - and they are redacted before they leave this process: the contents of secrets/,
 IP addresses, e-mail addresses, key-like strings and home paths. The model is told to drop
-anything private as well, and say.py redacts once more.
+anything private as well, and say.py redacts once more. The model gets no tools and runs in
+an empty directory.
 
-  bin/chatter              follow the newest transcript
-  bin/chatter --dry        print the lines instead of speaking
+  bin/chatter                  follow the newest transcript
+  bin/chatter --dry            print the lines instead of speaking
+  bin/chatter try N [MODEL]    offline: line for the last N spoken turns of the transcript (no speech)
 """
 import json
 import re
@@ -25,27 +29,58 @@ from .paths import ROOT, RUNTIME, SECRETS
 
 SESSIONS = Path.home() / ".claude" / "projects" / ("-" + str(ROOT).strip("/").replace("/", "-").replace(".", "-"))
 LOG = RUNTIME / "logs" / "chatter.log"
-MODEL = "sonnet"
-EVERY = 45        # seconds between lines at most
-QUIET = 8         # wait until nothing new was said for this long
-MAX_CHARS = 5000  # of conversation handed to the model
+MODEL = "opus"     # 4-6 s a line, a little better worded than sonnet (3 s); sonnet takes over when busy
+FALLBACK = "sonnet"
+EVERY = 45         # seconds between lines at most
+QUIET = 8          # wait until nothing new was said for this long
+MAX_CHARS = 4000   # of conversation handed to the model
+MAX_LINE = 60      # characters in a spoken line
+MEMORY = 10        # own earlier lines shown to the model
 
 PRIVATE = [
     (re.compile(r"[\w.+-]+@[\w-]+(\.[\w-]+)+"), "***"),
     (re.compile(r"\b[0-9a-z]{4}(-[0-9a-z]{4}){3,}\b"), "***"),        # stream keys
     (re.compile(r"(/home/|~/)[^\s`'\")]*"), "(path)"),
     (re.compile(r"\b[A-Za-z0-9_\-]{32,}\b"), "***"),                  # tokens
+    (re.compile(r"https?://\S+"), "(link)"),
+]
+CODE = [
+    (re.compile(r"```.*?```", re.S), "(コード)"),
+    (re.compile(r"`[^`\n]{0,200}`"), lambda m: m[0].strip("`") if len(m[0]) < 30 else "(コード)"),
+    (re.compile(r"\b[\w./-]+\.(py|lua|json|md|txt|log|sh)\b"), "(ファイル)"),
 ]
 
-SYSTEM = """あなたは「ずんだもん」です。YouTube で配信中の Factorio を、AI の Claude と配信主が相談しながら進めています。
-渡されるのは、その二人の直近の会話です。視聴者に向けて、いま何の話をしていて、何が決まり、Claude が何をしているのかを、ずんだもんの口調(一人称は「ボク」、語尾は「のだ」「なのだ」)で実況してください。
+SYSTEM = """あなたは「ずんだもん」です。YouTube 配信で、AI の Claude が Factorio(工場を自動化してロケットを打ち上げるゲーム)を遊んでいます。配信主と Claude はチャットで相談していますが、視聴者にはそのチャットが見えません。あなたは二人の相談の中身を、視聴者に向けて実況します。
+
+ずんだもんの話し方:
+- 一人称は「ボク」。語尾は「〜のだ」「〜なのだ」。明るく、短く、わかりやすく。
+- 配信主の発言は「配信主さん」、Claude は「Claude」と呼ぶ。
+
+伝えること(どれか 1 つ):
+- いま二人が何を決めたか、Claude がこれから何をするか、それはなぜか。
+- 配信主さんの質問や注文と、Claude の答え。
 
 決まり:
-- 出力は実況の文だけ。1〜2 文、全角 75 文字以内。前置きや引用符は付けない。
-- 配信主の発言は「配信主さん」、Claude は「Claude」と呼ぶ。ほかの人名・アカウント名は出さない。
-- パスワード、キー、メールアドレス、IP アドレス、ファイルのパス、URL は絶対に書かない。伏せ字(***)にも触れない。
-- コードの細部ではなく、ゲームの中で何が起きるかを伝える。数字は大事なものだけ。
-- 前回までの実況と同じ内容は繰り返さない。新しく伝えることが無ければ SKIP とだけ出力する。"""
+- 出力は実況だけ。1〜2 文で合わせて 60 文字以内(目安は 45 文字)。前置き、引用符、絵文字は付けない。
+- 数字は 1 つまで。数字の並び、座標、コード、ファイル名、コマンド名、英語の専門用語、内部の名前(iron-2 や defense-1-ne など)は読まない。用語集があれば日本語の言い方にする。
+- 「いまの工場」の事実と食い違うことは言わない。ナレーターが言ったばかりのことと、自分の前の実況はくり返さない。
+- パスワード、キー、メールアドレス、IP アドレス、パス、URL、人名(Claude と配信主さん以外)は絶対に言わない。伏せ字(***)や(コード)(ファイル)にも触れない。
+- 新しく伝えることが無ければ SKIP とだけ出力する。
+
+よい例:
+- 配信主さんが「どこで作業しているか見えない」と言ったので、Claude はカメラが現場を追うように直すのだ。
+- 襲撃で発電所が止まったから、Claude は石炭の運び役を増やして、まず電気を戻すのだ。
+- Claude は次に青パックの工房を建てるのだ。研究がぐっと速くなるからなのだ。
+- 配信主さんは早くロケットを飛ばしたいのだ。Claude は寄り道せずに材料の工房を急ぐのだ。
+- 北東の巣を部隊がつぶしたのだ。これで襲撃がだいぶ減るはずなのだ。
+- Claude はタレットの弾が切れないように、弾を作る組立機を先に建てることにしたのだ。
+- 配信主さんが進み具合を聞いたのだ。Claude は残りの段取りを整理しているところなのだ。
+
+だめな例(こう言わない):
+- defense-1-ne の残り3個を build.py で再試行するのだ。(内部の名前とファイル名)
+- 鉄板151、銅板76、赤27、電力0.0/18.0MWなのだ。(数字の並び)
+- Claude が RCON で find_entities_filtered を直したのだ。(コードと英語の専門用語)
+- Claude が作業しているのだ。(中身が無い。それなら SKIP)"""
 
 
 def log(text):
@@ -62,6 +97,13 @@ def redact(text):
             text = text.replace(secret, "***")
     text = re.sub(r"\b\d{1,3}(\.\d{1,3}){3}\b", "***", text)
     for pattern, to in PRIVATE:
+        text = pattern.sub(to, text)
+    return text
+
+
+def plain(text):
+    """Conversation text for the model: code blocks and file names out."""
+    for pattern, to in CODE:
         text = pattern.sub(to, text)
     return text
 
@@ -107,24 +149,91 @@ def read_new(path, offset):
     return out, offset
 
 
-def ask(dialogue, earlier):
-    prompt = ("これまでの実況:\n" + ("\n".join(earlier[-6:]) or "(まだ無い)")
-              + "\n\n直近の会話:\n" + dialogue + "\n\n実況を 1 つ:")
+def context(dialogue):
+    """What is going on in the game, and the glossary entries the dialogue needs."""
+    from . import streamfacts
+    try:
+        facts = streamfacts.text()
+        terms = [f"{k} → {v}" for k, v in streamfacts.glossary().items() if k in dialogue and k != v]
+    except Exception:  # the facts are a help, never a reason to stay silent
+        facts, terms = "(わからない)", []
+    out = "いまの工場:\n" + facts
+    if terms:
+        out += "\n\n用語集(会話に出た内部の名前 → 言い方):\n" + "\n".join(terms[:25])
+    return out
+
+
+def tidy(line):
+    """The model's answer as a spoken line, or None to stay quiet."""
+    line = line.strip().splitlines()[0].strip() if line.strip() else ""
+    line = line.strip("「」\"'` ")
+    if not line or "SKIP" in line:
+        return None
+    if re.search(r"[`{}<>_/\\]|[A-Za-z0-9]+\.[A-Za-z]{2,4}\b|\d+[,、]\s*\d+[,、]\s*\d+", line):
+        return None  # code, a file name or a list of numbers slipped through
+    if len(line) > MAX_LINE:
+        cut = max(line.rfind("。", 0, MAX_LINE), line.rfind("！", 0, MAX_LINE))
+        if cut < 20:
+            return None  # one long sentence: better nothing than half of it
+        line = line[:cut + 1]
+    return line
+
+
+def ask(dialogue, earlier, model=MODEL):
+    prompt = (context(dialogue)
+              + "\n\nあなたのこれまでの実況(くり返さない):\n" + ("\n".join(earlier[-MEMORY:]) or "(まだ無い)")
+              + "\n\n配信主さんと Claude の直近の会話:\n" + dialogue + "\n\n実況を 1 文:")
     with tempfile.TemporaryDirectory() as empty:  # nothing to read there, and no tools to read with
         done = subprocess.run(
-            ["claude", "-p", "--model", MODEL, "--tools", "", "--no-session-persistence",
-             "--system-prompt", SYSTEM, prompt],
+            ["claude", "-p", "--model", model, "--fallback-model", FALLBACK, "--tools", "", "--strict-mcp-config", "--no-session-persistence",
+             "--disable-slash-commands", "--system-prompt", SYSTEM, prompt],
             capture_output=True, text=True, timeout=120, cwd=empty)
     if done.returncode != 0:
         raise RuntimeError(done.stderr.strip()[:200] or "claude failed")
-    return done.stdout.strip().strip("「」\"")
+    return done.stdout.strip()
+
+
+def dialogue_of(pending):
+    return "\n".join(f"{who}: {plain(redact(text))}" for who, text in pending)[-MAX_CHARS:]
+
+
+def speak(line):
+    from . import narrator_speech
+    narrator_speech.say(line, narrator_speech.CHATTER)
+
+
+def earlier_lines():
+    """The last lines this process said (survives a restart)."""
+    out = []
+    try:
+        for row in LOG.read_text(encoding="utf-8").splitlines()[-200:]:
+            m = re.match(r"^\d\d:\d\d:\d\d (.*)$", row)
+            if m and not m[1].startswith(("(", "error", "following", "[")):
+                out.append(m[1])
+    except OSError:
+        pass
+    return out[-MEMORY:]
+
+
+def trial(turns, model):
+    """Offline: the line the model gives for the last `turns` spoken turns."""
+    path = newest()
+    said, _ = read_new(path, 0)
+    pending = said[-turns:]
+    started = time.time()
+    raw = ask(dialogue_of(pending), earlier_lines(), model)
+    print(f"[{model} {time.time() - started:.0f}s] raw: {raw}\n  -> {tidy(raw)}")
 
 
 def main():
-    dry = "--dry" in sys.argv
+    args = sys.argv[1:]
+    if args[:1] == ["try"]:
+        trial(int(args[1]) if len(args) > 1 else 4, args[2] if len(args) > 2 else MODEL)
+        return
+    dry = "--dry" in args
     path = newest()
     offset = path.stat().st_size if path else 0
-    pending, earlier, last_line, last_new = [], [], 0, 0
+    pending, earlier, last_line, last_new = [], earlier_lines(), 0, 0
     log(f"following {path.name if path else 'nothing yet'}")
     while True:
         time.sleep(3)
@@ -142,18 +251,19 @@ def main():
             now = time.time()
             if not pending or now - last_line < EVERY or now - last_new < QUIET:
                 continue
-            dialogue = "\n".join(f"{who}: {redact(text)}" for who, text in pending)[-MAX_CHARS:]
+            dialogue = dialogue_of(pending)
             pending = []
-            line = ask(dialogue, earlier)
+            raw = ask(dialogue, earlier)
             last_line = time.time()
-            if not line or "SKIP" in line:
-                log("(nothing new)")
+            line = tidy(raw)
+            if not line:
+                log("(nothing new)" if "SKIP" in raw else f"(dropped: {redact(raw)[:80]})")
                 continue
-            line = redact(line)[:160]
+            line = redact(line)
             earlier.append(line)
             log(line)
             if not dry:
-                subprocess.run([str(ROOT / "bin" / "say"), line], capture_output=True, timeout=120)
+                speak(line)
         except Exception as error:  # the model or the stream may be away for a while
             log(f"error: {error}")
             time.sleep(20)

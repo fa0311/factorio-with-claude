@@ -1,16 +1,302 @@
 {
  "あやめ": {
-  "role": "弾の補給",
+  "role": "弾の補給(砲塔 21 基、bin/quartermaster)",
   "spawn": [
-   -31,
-   -16
+   3.5,
+   -31.5
   ],
   "job": [
    {
     "type": "walk",
-    "x": -33,
-    "y": -15.5,
+    "x": 3.5,
+    "y": -31.5,
     "radius": 1
+   },
+   {
+    "type": "store",
+    "x": 4.5,
+    "y": -31.5,
+    "item": "firearm-magazine",
+    "skip": true
+   },
+   {
+    "type": "take",
+    "x": 4.5,
+    "y": -31.5,
+    "item": "firearm-magazine",
+    "count": 300
+   },
+   {
+    "type": "walk",
+    "x": 31,
+    "y": -37,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": 31.0,
+    "y": -39.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": 44,
+    "y": -45,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": 44.0,
+    "y": -47.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": 46,
+    "y": -62,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": 46.0,
+    "y": -64.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": 54,
+    "y": -58,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": 54.0,
+    "y": -60.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": 57,
+    "y": -43,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": 57.0,
+    "y": -45.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": 57,
+    "y": -31,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": 57.0,
+    "y": -33.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": 23,
+    "y": 47,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": 23.0,
+    "y": 45.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": 31,
+    "y": 59,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": 31.0,
+    "y": 57.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": 12,
+    "y": 54,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": 12.0,
+    "y": 52.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -9,
+    "y": 43,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": -11.0,
+    "y": 44.0,
+    "radius": 5.1,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -10,
+    "y": 34,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": -10.0,
+    "y": 32.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -61,
+    "y": 9,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": -61.0,
+    "y": 7.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -70,
+    "y": 0,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": -69.7,
+    "y": -1.7,
+    "radius": 7.2,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -94,
+    "y": -32,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": -92.0,
+    "y": -34.0,
+    "radius": 3.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -37,
+    "y": 7,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": -37.0,
+    "y": 5.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -30,
+    "y": -8,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": -30.0,
+    "y": -10.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -35,
+    "y": -19,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": -35.0,
+    "y": -21.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
    },
    {
     "type": "walk",
@@ -23,68 +309,14 @@
     "x": 6.5,
     "y": -34.5,
     "item": "iron-plate",
-    "count": 40
+    "count": 36
    },
    {
     "type": "craft",
     "recipe": "firearm-magazine",
-    "count": 10
+    "count": 9,
+    "bg": true
    },
-   {
-    "type": "feed",
-    "x": -33,
-    "y": -15,
-    "radius": 15,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 5,
-    "max": 10
-   },
-   {
-    "type": "walk",
-    "x": -11.5,
-    "y": 40.5,
-    "radius": 1
-   },
-   {
-    "type": "feed",
-    "x": -9,
-    "y": 41,
-    "radius": 8,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 5,
-    "max": 10
-   },
-   {
-    "type": "walk",
-    "x": 47,
-    "y": -55,
-    "radius": 1
-   },
-   {
-    "type": "feed",
-    "x": 48,
-    "y": -56,
-    "radius": 15,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 6,
-    "max": 10
-   },
-   {
-    "type": "wait",
-    "ticks": 3600
-   }
-  ]
- },
- "ひかり": {
-  "role": "発電所の石炭",
-  "spawn": [
-   3,
-   -30
-  ],
-  "job": [
    {
     "type": "walk",
     "x": 3.5,
@@ -92,36 +324,8 @@
     "radius": 1
    },
    {
-    "type": "take",
-    "x": 5.5,
-    "y": -31.5,
-    "item": "coal",
-    "count": 100
-   },
-   {
-    "type": "take",
-    "x": 4.5,
-    "y": -31.5,
-    "item": "coal",
-    "count": 100
-   },
-   {
-    "type": "walk",
-    "x": 8,
-    "y": 40.5,
-    "radius": 2
-   },
-   {
-    "type": "refuel",
-    "x": 8,
-    "y": 38,
-    "radius": 20,
-    "item": "coal",
-    "min": 10
-   },
-   {
     "type": "wait",
-    "ticks": 1200
+    "ticks": 3192
    }
   ]
  }
