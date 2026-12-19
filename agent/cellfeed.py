@@ -6,16 +6,22 @@
   bin/cellfeed budget           entities, iron, copper, kW and build minutes of each feed plan
 
 A cell takes plates at its gates (bin/scale gates): north-facing belt tiles in a row at the
-cell's south edge. Every feed here ends in a fast splitter two rows south of a pair of gates of
-the same item, so one trunk serves both gates (a and b) and each plan delivers on its own.
+cell's south edge. Iron and copper end in a splitter SPLIT_ROW rows south of a pair of gates of
+the same item (one trunk serves gates a and b; the first plan of an item owns the splitter, the
+next joins its second input). Plastic and sulfur come from the north refinery block by a tap
+splitter on the source plan's belt (its owner places it) and join oil-block-0's gate lines.
 
 Rules every feed keeps (checked by `check`, tested in tests/test_cellfeed.py):
   - furnaces per output lane <= lane rate / furnace rate (fast lane 900/min: 24 steel or electric
     furnaces of iron or copper plate). A furnace block puts each furnace row on its own lane.
   - nothing within NEST_CLEAR tiles of a nest (runtime/threat-nests.json and every spawner or
     worm in runtime/world.db).
-  - only the best researched tiers: fast belts, fast inserters, medium poles, electric furnaces
+  - tiers by need (tiered()): fast only where a lane carries over 450/min; electric furnaces
     (no coal: there is no free coal within 300 tiles of the south cells).
+  - trunks keep off tiles another belt, splitter or inserter feeds (fed_tiles), and long ones run
+    in legs through corridors chosen by hand (route_legs).
+  - regenerating keeps what stands: own ghosts are adopted (feed_plan), a built pole line stays
+    (standing_line).
 
 Nothing here talks to the game: world.db, plans/ and config/ only.
 """
@@ -27,10 +33,15 @@ from .layout import PLANS, STEP, Plan
 from .paths import ROOT
 
 NEST_CLEAR = 64
-BELT, UG, SPLITTER = "fast-transport-belt", "fast-underground-belt", "fast-splitter"
-INSERTER, POLE = "fast-inserter", "medium-electric-pole"
+# Tier by need (operator, 2026-12-20): pieces are laid in the base tier and tiered() raises
+# them only where the flow asks for it; poles are medium (in a furnace block and on a line
+# they save poles over small ones: supply 7x7 against 5x5).
+BELT, UG, SPLITTER = "transport-belt", "underground-belt", "splitter"
+INSERTER, POLE = "inserter", "medium-electric-pole"
+YELLOW_LANE = 450                # items a minute on one lane of a yellow belt
+INSERTER_MARGIN = 0.8            # a plain inserter is enough while it is busy at most this share
 FURNACE = "electric-furnace"
-LANE = 900                       # fast belt, one lane, items/min
+LANE = 900                       # fast belt, one lane, items/min: the most any feed lane may carry
 FURNACE_RATE = 37.5              # iron or copper plate a minute of an electric (or steel) furnace
 STEEL_RATE = 7.5                 # steel a minute of one (5 plates in)
 DRILL_MIN_ORE = 10               # a drill stands only where its 5x5 has this many free ore tiles
@@ -75,18 +86,90 @@ def nest_tiles(box, ns):
     return out
 
 
-def route(p, a, b, last=None, ns=()):
-    """Plan.route kept off the nests; the belts it lays become fast belts (tiered())."""
+STEPS = {"north": (0, -1), "south": (0, 1), "east": (1, 0), "west": (-1, 0)}
+INSERTERS = ("inserter", "fast-inserter", "long-handed-inserter", "bulk-inserter", "burner-inserter")
+DIR16 = {0: "north", 4: "east", 8: "south", 12: "west"}
+
+
+def fed_tiles(p, box):
+    """Tiles a trunk must keep off because something else puts items there: the tile in front of
+    another plan's or a standing belt, splitter or underground (a side-load onto the trunk), and
+    the tiles around an inserter (it may drop on or take from the trunk). Standing entities no
+    plan owns count too: an orphan belt once side-loaded ammunition onto a sulfur trunk."""
+    from .world import connect
+    x1, y1, x2, y2 = box
+    out = set()
+    for (x, y), (d, ug) in p.reserved_dir.items():
+        if x1 <= x <= x2 and y1 <= y <= y2 and ug != "input":
+            out.add((x + STEPS[d][0], y + STEPS[d][1]))
+    for (x, y), (_, item) in p.reserved.items():
+        if item in INSERTERS and x1 <= x <= x2 and y1 <= y <= y2:
+            out |= {(x + dx, y + dy) for dx, dy in STEPS.values()}
+    rows = connect().execute(
+        "select name, type, x, y, dir from entity where force = 'player' and x between ? and ? and y between ? and ? "
+        "and type in ('transport-belt', 'underground-belt', 'splitter', 'inserter')", (x1, x2, y1, y2))
+    own = PLANS / f"{p.name}.json"
+    mine = {c for e in json.loads(own.read_text(encoding="utf-8"))["entities"] for c in p.footprint(e)} if own.exists() else set()
+    for name, kind, x, y, d in rows:
+        t = (math.floor(x), math.floor(y))
+        if t in p.reserved or t in mine:     # a plan's piece: its plan entry above, or this plan's own
+            continue
+        if kind == "inserter":
+            out |= {(t[0] + dx, t[1] + dy) for dx, dy in STEPS.values()}
+            continue
+        dx, dy = STEPS[DIR16.get(d, "north")]
+        if kind == "splitter":          # two tiles across its heading
+            sx, sy = (abs(dy), abs(dx))
+            ends = [(math.floor(x - sx / 2), math.floor(y - sy / 2)), (math.floor(x + sx / 2), math.floor(y + sy / 2))]
+        else:
+            ends = [t]
+        out |= {(ex + dx, ey + dy) for ex, ey in ends}
+    return out
+
+
+def feed_plan(name):
+    """A Plan that takes its own last version as built, ghosts included: Plan.ignore adopts our
+    standing pieces by family, but robots build from ghosts ("entity-ghost" in world.db), and
+    those would otherwise block the plan they belong to."""
+    p = Plan(name, "")
+    mine = PLANS / f"{name}.json"
+    if mine.exists():
+        for e in json.loads(mine.read_text(encoding="utf-8"))["entities"]:
+            cells = p.footprint(e)
+            if all(p.world.solid.get(c) in ("entity-ghost", None) or c in p.ignore for c in cells):
+                p.ignore.update(c for c in cells if p.world.solid.get(c) == "entity-ghost")
+    return p
+
+
+def route(p, a, b, last=None, ns=(), avoid=()):
+    """Plan.route kept off the nests, off tiles something else feeds (fed_tiles) and `avoid`;
+    tiered() decides the belt tier later."""
     box = (min(a[0], b[0]) - 41, min(a[1], b[1]) - 41, max(a[0], b[0]) + 41, max(a[1], b[1]) + 41)
-    p.route(a, b, last=last, avoid=nest_tiles(box, ns))
+    keep_off = (nest_tiles(box, ns) | fed_tiles(p, box) | set(avoid)) - {tuple(a), tuple(b)}
+    p.route(a, b, last=last, avoid=keep_off)
 
 
-def tiered(p):
-    """Yellow belt pieces laid by Plan.route / Plan.belt become fast ones (the route search keeps
-    undergrounds within 4 tiles, inside a fast underground's reach)."""
-    swap = {"transport-belt": BELT, "underground-belt": UG, "splitter": SPLITTER}
+def tiered(p, lane, swing):
+    """Raise the plan's pieces where its flows need it: belts, undergrounds and splitters become
+    fast when its busiest lane carries more than a yellow lane (`lane`, items/min), inserters
+    fast when one must move more than a plain one does at INSERTER_MARGIN (`swing`, items/min).
+    The route search keeps undergrounds within 4 tiles: inside either tier's reach."""
+    fast_belts = lane > YELLOW_LANE + 1e-6
+    fast_ins = swing > 0 and swing > INSERTER_MARGIN * _game().inserter("inserter")
+    swap = {}
+    if fast_belts:
+        swap.update({"transport-belt": "fast-transport-belt", "underground-belt": "fast-underground-belt",
+                     "splitter": "fast-splitter"})
+    if fast_ins:
+        swap["inserter"] = "fast-inserter"
+    from .layout import rank, same_family
     for e in p.entities:
         e["item"] = swap.get(e["item"], e["item"])
+        stood = p.standing_at(e)        # a better piece of the same family that stands stays
+        if stood and stood != e["item"] and same_family(stood, e["item"]) and rank(stood) > rank(e["item"]):
+            e["item"] = stood
+    p.tiering = {"lane": round(lane, 1), "belt": "fast" if fast_belts else "yellow", "swing": round(swing, 1),
+                 "inserter": "fast-inserter" if fast_ins else "inserter"}
     # A pole Plan.wire shares with another plan (or one that stands) keeps that plan's name:
     # two names on one tile are an overlap to bin/oil check. The tiers are chosen here, so
     # save() does not rename anything (Plan.tiers).
@@ -107,6 +190,7 @@ def drill_strip(p, ore, bx, y1, y2, taken, min_ore=DRILL_MIN_ORE):
     around it. A drill stands only where at least min_ore tiles of its 5x5 hold `ore` that no
     other drill mines (`taken`) and no other ore. Returns (drills, top belt tile, ore tiles)."""
     world, placed, mined, rows = p.world, 0, set(), []
+    sides = {"east": 0, "west": 0}            # drills by facing: each side loads its own lane
     for uy in range(y1, y2 - 2, 7):
         got = False
         for dy in (0, 4):
@@ -119,11 +203,13 @@ def drill_strip(p, ore, bx, y1, y2, taken, min_ore=DRILL_MIN_ORE):
                 free = [t for t in area if world.ore.get(t, ("",))[0] == ore and t not in taken and t not in mined]
                 if len(free) >= min_ore and p.add("electric-mining-drill", x, y, optional=True, dir=facing):
                     placed += 1
+                    sides[facing] += 1
                     got = True
                     mined.update(free)
         if got:
             rows.append(uy)
             p.add(POLE, bx - 1, uy + 3, optional=True) or p.add(POLE, bx + 1, uy + 3, optional=True)
+    p.strip_sides = getattr(p, "strip_sides", []) + [sides]
     if not rows:
         return 0, None, set()
     top, bottom = min(rows), max(rows) + 6
@@ -138,51 +224,65 @@ def taken_ore(p):
         if item == "electric-mining-drill":
             out.update((t[0] + dx, t[1] + dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1))
     for t, name in p.world.solid.items():
-        if name in ("electric-mining-drill", "burner-mining-drill"):
+        if name in ("electric-mining-drill", "burner-mining-drill") and t not in p.ignore:   # not our own
             out.update((t[0] + dx, t[1] + dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1))
     return out
 
 
+BLOCK_ROWS = 16                  # rows of a furnace block
+WALK = (7, 8)                    # its walkway rows: a builder stands there within reach of every piece
+
+
 def furnace_block(p, x0, y0, n, out="west"):
-    """Two rows of n electric furnaces around one ore belt. Rows from the top (y0):
+    """Two rows of n electric furnaces with a two-row walkway between them. Rows from the top:
 
-        y0      plate belt A (row 1's plates, its far = north lane)
-        y0+1    fast inserters out, medium poles
-        y0+2..4 furnaces, row 1
-        y0+5    fast inserters in, medium poles
-        y0+6    ore belt (enters at the far end from `out`)
-        y0+7    fast inserters in
-        y0+8..10 furnaces, row 2
-        y0+11   fast inserters out, medium poles
-        y0+12   plate belt B (row 2's plates, its far = south lane)
+        y0       plate belt A (row 1's plates, on its north lane)
+        y0+1     inserters out (drop north), medium poles
+        y0+2..4  furnaces, row 1
+        y0+5     inserters in, medium poles
+        y0+6     ore belt 1
+        y0+7..8  walkway (only the ore link at the far end crosses it)
+        y0+9     ore belt 2
+        y0+10    inserters in, medium poles
+        y0+11..13 furnaces, row 2
+        y0+14    inserters out (drop south), medium poles
+        y0+15    plate belt B (row 2's plates, on its south lane)
 
-    At the `out` end belt A turns down and side-loads B's empty lane: the plates leave on one
-    belt with one row per lane (n <= 24 for a fast belt). Returns ports and the box."""
+    Ore enters at the far end from `out` into a splitter (column fc, rows 6-7): one output is
+    ore belt 1, the other runs down the walkway's end into ore belt 2. Both ore belts stop at
+    the out end (their last tiles turn away). At the out end belt A turns down and side-loads
+    B's empty north lane: the plates leave on one belt, one row per lane. Every piece is within
+    7.5 tiles of a standing spot two rows wide (agent/build.py: REACH 7.5, CLEARANCE 1)."""
     W = 3 * n
     X = (lambda x: x) if out == "west" else (lambda x: 2 * x0 + W - 1 - x)
     back = out
-    fwd = "east" if out == "west" else "west"
     for i in range(n):
         sx, cx = x0 + 3 * i, x0 + 3 * i + 1
         p.add(FURNACE, min(X(sx), X(sx + 2)), y0 + 2)
-        p.add(FURNACE, min(X(sx), X(sx + 2)), y0 + 8)
+        p.add(FURNACE, min(X(sx), X(sx + 2)), y0 + 11)
         p.add(INSERTER, X(cx), y0 + 1, drop="north")
         p.add(INSERTER, X(cx), y0 + 5, drop="north")
-        p.add(INSERTER, X(cx), y0 + 7, drop="south")
-        p.add(INSERTER, X(cx), y0 + 11, drop="south")
+        p.add(INSERTER, X(cx), y0 + 10, drop="south")
+        p.add(INSERTER, X(cx), y0 + 14, drop="south")
         if i % 2 == 0:
-            for y in (y0 + 1, y0 + 5, y0 + 11):
+            for y in (y0 + 1, y0 + 5, y0 + 10, y0 + 14):
                 p.add(POLE, X(sx), y)
+    if n % 2 == 0:                                  # the last furnace is odd: poles past the far end
+        for y in (y0 + 1, y0 + 5, y0 + 10, y0 + 14):
+            p.add(POLE, X(x0 + W), y)
     a, b = X(x0), X(x0 + W - 1)
     step = STEP[back][0]
     ex = a + step                                   # the column outside the `out` end
-    # ore flows towards the out end and stops: its last tile turns north, so nothing runs on
-    # into belt A's column beyond the out end
+    fc = X(x0 + W)                                  # the splitter's column, outside the far end
+    p.add(SPLITTER, fc, y0 + 6, dir=back)           # facing the out end: outputs (b, y0+6), (b, y0+7)
     p.belt([(b, y0 + 6), (a, y0 + 6)], item=BELT, last="north")
-    p.belt([(b, y0), (ex, y0), (ex, y0 + 11)], item=BELT, last="south")
-    p.belt([(b, y0 + 12), (ex, y0 + 12)], item=BELT, last=back)
-    return {"ore_in": (b - step, y0 + 6), "ore_dir": back, "plates_out": (ex + step, y0 + 12), "plates_dir": back,
-            "pole": (X(x0), y0 + 5), "box": (min(a, b) - 1, y0, max(a, b) + 2, y0 + 13), "furnaces": 2 * n, "n": n}
+    p.belt([(b, y0 + 7), (b, y0 + 8)], item=BELT, last="south")
+    p.belt([(b, y0 + 9), (a, y0 + 9)], item=BELT, last="south")
+    p.belt([(b, y0), (ex, y0), (ex, y0 + 14)], item=BELT, last="south")
+    p.belt([(b, y0 + 15), (ex, y0 + 15)], item=BELT, last=back)
+    return {"ore_in": (fc - step, y0 + 6), "ore_dir": back, "plates_out": (ex + step, y0 + 15), "plates_dir": back,
+            "pole": (X(x0), y0 + 5), "far": b, "box": (min(a, b, fc) - 1, y0, max(a, b, fc) + 2, y0 + BLOCK_ROWS),
+            "furnaces": 2 * n, "n": n}
 
 
 def gate_pair(p, ga, gb, sy):
@@ -196,38 +296,75 @@ def gate_pair(p, ga, gb, sy):
     return (ax, sy + 1)
 
 
-def keep_clear(p, cell, inlet):
+def keep_clear(p, cell, open_tiles):
     """Tiles a trunk may not use: the cell's own box (its south rows) and the gates' feed rows
     (from the gate row down to one row below the splitters' inlets) across every gate, but for
-    `inlet` and the tile below it: each trunk comes up from the south into its own splitter,
-    so the other gates' approach columns stay open."""
+    `open_tiles`: each trunk comes up from the south into its own splitter (or gate), so the
+    other gates' approach columns stay open."""
     x = json.loads((PLANS / f"{cell}.json").read_text(encoding="utf-8"))["x"]
     bx1, by1, bx2, by2 = x["box"]
     xs = [g["at"][0] for g in x["gates"].values()]
     gy = x["gate_y"]
     held = {(i, j) for i in range(bx1, bx2) for j in range(max(by1, by2 - 30), by2)}
-    held |= {(i, j) for i in range(min(xs) - 1, max(xs) + 2) for j in range(gy + 1, inlet[1] + 2)}
+    held |= {(i, j) for i in range(min(xs) - 1, max(xs) + 2) for j in range(gy + 1, gy + SPLIT_ROW + 3)}
     held -= set(p.tiles)
-    held -= {tuple(inlet), (inlet[0], inlet[1] + 1)}
+    held -= {tuple(t) for t in open_tiles}
     p.held |= held
 
 
-def nearest_pole(p, at, radius=120):
-    """Nearest standing pole of ours (a powered network is assumed for a standing pole)."""
+SPLIT_ROW = 7          # a gate pair's splitter stands this many rows south of the gates
+
+
+def nearest_pole(p, at, radius=200):
+    """Nearest standing pole of another plan (a powered network is assumed for it); this plan's
+    own standing poles do not count: they are only powered once its line reaches the grid."""
     best = None
     for t, name in p.world.solid.items():
-        if name in ("small-electric-pole", "medium-electric-pole", "big-electric-pole", "substation"):
+        if name in ("small-electric-pole", "medium-electric-pole", "big-electric-pole", "substation") and t not in p.ignore:
             d = math.dist(t, at)
             if d <= radius and (best is None or d < best[0]):
                 best = (d, t)
     return best[1] if best else None
 
 
+POLES = ("small-electric-pole", "medium-electric-pole", "big-electric-pole", "substation")
+
+
+def standing_line(p, at):
+    """Our own standing poles (last version of this plan, built) that chain from `at` to a pole
+    of another plan, hops of at most WIRE: the tiles in order, or None."""
+    ours = {t for t in p.ignore if p.world.solid.get(t) in POLES}
+    others = [t for t, name in p.world.solid.items() if name in POLES and t not in p.ignore
+              and abs(t[0] - at[0]) < 250 and abs(t[1] - at[1]) < 250]
+    prev, todo = {tuple(at): None}, [tuple(at)]
+    while todo:
+        cur = todo.pop(0)
+        if cur != tuple(at) and any(math.dist(cur, o) <= WIRE for o in others):
+            line = []
+            while cur is not None:
+                line.append(cur)
+                cur = prev[cur]
+            return line[::-1][1:] or None
+        for t in ours:
+            if t not in prev and math.dist(cur, t) <= WIRE:
+                prev[t] = cur
+                todo.append(t)
+    return None
+
+
 def power(p, at):
-    """Medium poles from tile `at` (a pole of this plan) to the nearest standing pole."""
+    """Medium poles from tile `at` (a pole of this plan) to the nearest standing pole. A line of
+    ours that already stands from `at` to another plan's pole is kept as it is (regenerating
+    must not scrap built poles for a line of the same use)."""
+    kept = standing_line(p, at)
+    if kept:
+        for t in kept:
+            if t not in p.tiles:
+                p.add(p.world.solid[t], *t)     # as Plan.wire: a pole another plan shares stays shared
+        return kept[-1]
     to = nearest_pole(p, at)
     if to is None:
-        p.problems.append(f"no standing pole within 120 tiles of {at}")
+        p.problems.append(f"no standing pole within 200 tiles of {at}")
         return None
     p.wire(at, to, reach=WIRE, item=POLE)
     return to
@@ -238,15 +375,16 @@ def free_box(p, box):
     return all(p._can(x, y) for x in range(x1, x2) for y in range(y1, y2))
 
 
-def find_block_site(p, n, area, ns, out="west"):
-    """Top-left (x0, y0) of the first free furnace block in `area` (x1, y1, x2, y2), scanning
-    from the area's north-west, with one free tile all round."""
+def find_block_site(p, n, area, ns, out="west", near=None):
+    """Top-left (x0, y0) of a free furnace block in `area` (x1, y1, x2, y2) with one free tile
+    all round: the one nearest `near` (default: the area's north-west corner)."""
     x1, y1, x2, y2 = area
-    W, H = 3 * n + 4, 15
-    for y in range(y1, y2 - H):
-        for x in range(x1, x2 - W):
-            if free_box(p, (x, y, x + W, y + H)) and not near_nest((x + W / 2, y + H / 2), ns):
-                return x + 2, y + 1
+    W, H = 3 * n + 6, BLOCK_ROWS + 2
+    near = near or (x1, y1)
+    cands = sorted(((math.dist((x + W / 2, y + H / 2), near), x, y) for y in range(y1, y2 - H) for x in range(x1, x2 - W)))
+    for _, x, y in cands:
+        if free_box(p, (x, y, x + W, y + H)) and not near_nest((x + W / 2, y + H / 2), ns):
+            return x + 2, y + 1
     return None
 
 
@@ -258,7 +396,7 @@ def feed_copper_1(cell=CELL):
     the copper gates a and b through a fast splitter."""
     G = gates(cell)
     ns = nests()
-    p = Plan("v2-feed-copper-1", "")
+    p = feed_plan("v2-feed-copper-1")
     taken = taken_ore(p)
     # strips beside x-copper-01's (x 207..223): belt columns 203 and 227 (drills x 200..206, 224..230)
     n1, top1, m1 = drill_strip(p, "copper-ore", 203, 171, 206, taken)
@@ -267,11 +405,11 @@ def feed_copper_1(cell=CELL):
     g = _game()
     ore = sum(min(LANE * 2, k * g.drill("copper-ore")) for k in (n1, n2))
     n = max(1, math.ceil(ore / FURNACE_RATE / 2))
-    if n > LANE / FURNACE_RATE:
+    if n > YELLOW_LANE / FURNACE_RATE:
         p.problems.append(f"{n} furnaces a row exceed a fast lane")
     ga, gb = G["copper-plate@a"], G["copper-plate@b"]
-    inlet = gate_pair(p, ga[:2], gb[:2], ga[1] + 7)
-    keep_clear(p, cell, inlet)
+    inlet = (ga[0] + 1, ga[1] + SPLIT_ROW + 1)          # v2-feed-copper-0's gate splitter, east input
+    keep_clear(p, cell, [inlet, (inlet[0], inlet[1] + 1)])
     site = find_block_site(p, n, (40, ga[1] + 9, 112, ga[1] + 60), ns, out="east")
     if site is None:
         p.problems.append("no free ground for the furnace block south of the gates")
@@ -290,15 +428,43 @@ def feed_copper_1(cell=CELL):
             poles = [t for t, i in p.tiles.items() if p.entities[i]["item"] == POLE and abs(t[0] - top[0]) <= 1 and t[1] >= top[1]]
             if poles:
                 power(p, min(poles, key=lambda t: t[1]))
-    tiered(p)
+    r = g.drill("copper-ore")
+    west, east = p.strip_sides
+    ore_lane = r * (max(west.values()) + n2)        # the east strip side-loads one lane of the west one
+    tiered(p, lane=max(ore_lane, n * FURNACE_RATE), swing=FURNACE_RATE)
     rate = min(ore, 2 * n * FURNACE_RATE)
     info = {"kind": "feed", "cell": cell, "item": "copper-plate", "gates": ["copper-plate@a", "copper-plate@b"],
             "drills": drills, "ore_per_min": round(ore), "furnaces": 2 * n, "per_lane": n,
             "gives": {"copper-plate": round(rate)}, "block": list(blk["box"])}
     p.description = (f"Copper for {cell}: {drills} electric drills on the free west and east edges of copper patch 11 "
                      f"(x-copper-01 mines its middle), {round(ore)} ore/min by one fast belt to {2 * n} electric furnaces "
-                     f"in two rows of {n} (one row per lane) at {site}, {round(rate)} copper-plate/min through a fast splitter "
-                     f"into gates a {ga[:2]} and b {gb[:2]}. agent/cellfeed.py")
+                     f"in two rows of {n} (one row per lane) at {site}, {round(rate)} copper-plate/min into the east input "
+                     f"{inlet} of v2-feed-copper-0's splitter on gates a {ga[:2]} and b {gb[:2]}. agent/cellfeed.py")
+    return p, info
+
+
+MALL_COPPER = (164, 150)      # mall-feed's copper branch: fast splitter at (165.5,150) facing west (2026-12-20)
+MALL_COPPER_RATE = 900        # what x-copper-01 sends past its depot at most
+
+
+def feed_copper_0(cell=CELL):
+    """Copper, smallest first: mall-feed's branch after x-copper-01's depot, from (164,150) west
+    and south to a splitter on copper gates a and b (its west input). v2-feed-copper-1 joins on
+    the splitter's east input. Up to 900/min, one yellow belt (450 a lane)."""
+    G = gates(cell)
+    ns = nests()
+    p = feed_plan("v2-feed-copper-0")
+    ga, gb = G["copper-plate@a"], G["copper-plate@b"]
+    inlet = gate_pair(p, ga[:2], gb[:2], ga[1] + SPLIT_ROW)
+    keep_clear(p, cell, [inlet, (inlet[0], inlet[1] + 1), (inlet[0] + 1, inlet[1]), (inlet[0] + 1, inlet[1] + 1)])
+    route(p, MALL_COPPER, inlet, last="north", ns=ns)
+    # its own 900 (450 a lane) on the trunk; after the splitter half of it plus half of copper-1's
+    tiered(p, lane=max(MALL_COPPER_RATE / 2, (MALL_COPPER_RATE + 525) / 4), swing=0)
+    info = {"kind": "feed", "cell": cell, "item": "copper-plate", "gates": ["copper-plate@a", "copper-plate@b"],
+            "from": "mall-feed", "gives": {"copper-plate": MALL_COPPER_RATE}, "start": list(MALL_COPPER)}
+    p.description = (f"Copper for {cell}: mall-feed's branch after x-copper-01's depot from {MALL_COPPER} to a splitter "
+                     f"into copper gates a {ga[:2]} and b {gb[:2]}: up to {MALL_COPPER_RATE} copper-plate/min "
+                     "(v2-feed-copper-1 joins on the splitter's east input). agent/cellfeed.py")
     return p, info
 
 
@@ -307,14 +473,16 @@ def feed_iron_1(cell=CELL):
     from (184,278) west to the iron gates a and b through a fast splitter. Up to 330/min."""
     G = gates(cell)
     ns = nests()
-    p = Plan("v2-feed-iron-1", "")
+    p = feed_plan("v2-feed-iron-1")
     x = json.loads((PLANS / "x-iron-01.json").read_text(encoding="utf-8"))["x"]
     start = tuple(x["plates_next"])
     ga, gb = G["iron-plate@a"], G["iron-plate@b"]
-    inlet = gate_pair(p, ga[:2], gb[:2], ga[1] + 7)
-    keep_clear(p, cell, inlet)
+    inlet = gate_pair(p, ga[:2], gb[:2], ga[1] + SPLIT_ROW)
+    keep_clear(p, cell, [inlet, (inlet[0], inlet[1] + 1)])
     route(p, start, inlet, last="north", ns=ns)
-    tiered(p)
+    # its own 330/min on two lanes, and what v2-feed-iron-2 leaves after the steel branch on the
+    # splitter's other input: at most half of each per lane after the splitter
+    tiered(p, lane=x["gives"]["iron-plate"] / 2 + (CHAIN_ORE - 525) / 2, swing=0)
     rate = x["gives"]["iron-plate"]
     info = {"kind": "feed", "cell": cell, "item": "iron-plate", "gates": ["iron-plate@a", "iron-plate@b"],
             "from": "x-iron-01", "gives": {"iron-plate": rate}, "start": list(start)}
@@ -324,7 +492,142 @@ def feed_iron_1(cell=CELL):
     return p, info
 
 
-FEEDS = {"v2-feed-iron-1": feed_iron_1, "v2-feed-copper-1": feed_copper_1}
+CHAIN_HANDOVER = (240, 296)   # x-chain-01's ore belt ends at (240,297) facing north (expand.py patch, 2026-12-20)
+CHAIN_ORE = 840               # its 28 drills (bin/expand: x-chain-01 'mine')
+
+
+def feed_iron_2(cell=CELL):
+    """Iron and the steel branch: x-chain-01's ore (28 drills, 840/min), cut at the patch, into
+    24 electric furnaces (12 a row, one row per lane); the plates go through a fast splitter
+    whose left (south) output has priority and runs to v2-feed-steel-1, the right one into
+    the second input of v2-feed-iron-1's gate splitter. Alone (no steel plan) all plates go
+    to the iron gates."""
+    G = gates(cell)
+    ns = nests()
+    p = feed_plan("v2-feed-iron-2")
+    ga = G["iron-plate@a"]
+    inlet = (ga[0] + 1, ga[1] + SPLIT_ROW + 1)          # v2-feed-iron-1's splitter, east input
+    keep_clear(p, cell, [inlet, (inlet[0], inlet[1] + 1)])
+    g = _game()
+    n = math.ceil(CHAIN_ORE / FURNACE_RATE / 2)
+    if n > YELLOW_LANE / FURNACE_RATE:
+        p.problems.append(f"{n} furnaces a row exceed a fast lane")
+    site = find_block_site(p, n, (40, ga[1] + 9, 236, ga[1] + 70), ns, near=(170, ga[1] + 30))
+    if site is None:
+        p.problems.append("no free ground for the furnace block")
+        return p, {}
+    blk = furnace_block(p, *site, n, out="west")
+    sx, sy = blk["plates_out"]
+    p.add(SPLITTER, sx, sy, dir="west", priority="left")   # facing west, left = the south output
+    branch = (sx - 1, sy + 1)
+    p.add(BELT, *branch, dir="west")                        # stub: v2-feed-steel-1 goes on from its west
+    route(p, (sx - 1, sy), inlet, last="north", ns=ns)
+    route(p, CHAIN_HANDOVER, blk["ore_in"], last=blk["ore_dir"], ns=ns)
+    power(p, blk["pole"])
+    tiered(p, lane=max(n * FURNACE_RATE, CHAIN_ORE / 2), swing=FURNACE_RATE)
+    rate = min(CHAIN_ORE, 2 * n * FURNACE_RATE)
+    info = {"kind": "feed", "cell": cell, "item": "iron-plate", "gates": ["iron-plate@a", "iron-plate@b"],
+            "from": "x-chain-01", "ore_in": list(CHAIN_HANDOVER), "furnaces": 2 * n, "per_lane": n,
+            "gives": {"iron-plate": round(rate)}, "steel_branch": [branch[0] - 1, branch[1]], "block": list(blk["box"])}
+    p.description = (f"Iron for {cell}: x-chain-01's ore ({CHAIN_ORE}/min) from {CHAIN_HANDOVER} into {2 * n} electric furnaces "
+                     f"in two rows of {n} (one row per lane) at {site}; {round(rate)} iron-plate/min to a fast splitter whose "
+                     f"south output has priority (v2-feed-steel-1 takes up to 525/min there), the rest into the east input of "
+                     f"v2-feed-iron-1's gate splitter {inlet}. agent/cellfeed.py")
+    return p, info
+
+
+def feed_steel_1(cell=CELL):
+    """Steel: 14 electric furnaces (7 a row) on the iron plates of v2-feed-iron-2's priority
+    branch (525 iron/min in), 105 steel/min straight north into the steel gate."""
+    G = gates(cell)
+    ns = nests()
+    p = feed_plan("v2-feed-steel-1")
+    gx, gy = G["steel-plate"][:2]
+    keep_clear(p, cell, [(gx, y) for y in range(gy + 1, gy + SPLIT_ROW + 3)])
+    src = json.loads((PLANS / "v2-feed-iron-2.json").read_text(encoding="utf-8"))["x"]["steel_branch"]
+    n = math.ceil(G["steel-plate"][3] / STEEL_RATE / 2)
+    site = find_block_site(p, n, (40, gy + 9, 236, gy + 70), ns, near=(gx, gy + 20))
+    if site is None:
+        p.problems.append("no free ground for the furnace block")
+        return p, {}
+    blk = furnace_block(p, *site, n, out="east")
+    route(p, tuple(src), blk["ore_in"], last=blk["ore_dir"], ns=ns)
+    route(p, blk["plates_out"], (gx, gy + 1), last="north", ns=ns)
+    power(p, blk["pole"])
+    tiered(p, lane=5 * 2 * n * STEEL_RATE / 2, swing=5 * STEEL_RATE)
+    rate = 2 * n * STEEL_RATE
+    info = {"kind": "feed", "cell": cell, "item": "steel-plate", "gates": ["steel-plate"], "from": "v2-feed-iron-2",
+            "furnaces": 2 * n, "per_lane": n, "gives": {"steel-plate": rate}, "takes": {"iron-plate": rate * 5},
+            "block": list(blk["box"])}
+    p.description = (f"Steel for {cell}: {2 * n} electric furnaces in two rows of {n} at {site} on the iron plates of "
+                     f"v2-feed-iron-2's priority branch ({rate * 5:g} iron/min in), {rate:g} steel-plate/min north into the "
+                     f"steel gate ({gx},{gy}). agent/cellfeed.py")
+    return p, info
+
+
+# Plastic and sulfur, smallest first (2026-12-20): the north refinery block's plants stand
+# full_output (the bus behind them is backed up). A splitter on each output belt sends a branch
+# south to the cell's gate; until oil-block-0 has crude this is the cell's whole plastic and
+# sulfur. Corridors by hand (route_legs): x 96..100 through the base, x 155/156 east of the cell.
+PLASTIC_TAP = (50.5, -118.0, "west", "left")    # oil2-plastic's plate belt (y -118.5, west): left = south
+SULFUR_TAP = (55.5, -132.0, "west", "right")    # oil-advanced's sulfur belt (y -131.5, west): right = north
+
+
+# oil-block-0 brings its own lines into the plastic and sulfur gates (columns 115 and 116 north,
+# then west along rows 278 and 277): the tap trunks side-load those columns
+PLASTIC_JOIN = ((114, 292), "east")     # onto column 115's west lane
+# corridors: east from the refinery block, south in x 96..100 through the base, east of the cell
+# (x 148..156) down to its south side, west along y ~282 to oil-block-0's column
+TRUNK_VIA = [((98, -110), "south"), ((98, -40), "south"), ((98, 60), "south"), ((156, 76), "south"),
+             ((156, 272), "south")]
+SULFUR_JOIN = ((117, 281), "west")      # onto column 116's east lane
+
+
+def route_legs(p, a, legs, ns=()):
+    """A long belt as several searches: `legs` is [(tile, dir)...]; each leg ends on its tile
+    pointing `dir` and the next starts one tile on. Plan.route's search keeps a heading per
+    tile, so one search over 400 tiles of dense base can loop back across its own belt;
+    corridors chosen by hand do not."""
+    for tile, d in legs:
+        nxt = (tile[0] + STEPS[d][0], tile[1] + STEPS[d][1])
+        route(p, a, tile, last=d, ns=ns, avoid=[nxt])     # arrive from the near side
+        a = nxt
+
+
+def _tap_feed(name, item, tap, gate, rate, src, cell, join, via=()):
+    G = gates(cell)
+    ns = nests()
+    p = feed_plan(name)
+    gx, gy = G[gate][:2]
+    sx, sy, sdir, side = tap
+    # the splitter itself replaces a belt of the source plan: its owner adds it there (as
+    # mall-feed's copper branch), this plan starts on the branch tile
+    # the branch tile: the splitter's prioritised output, one tile on in its direction
+    bx = int(sx - 0.5) - 1 if side == "left" else int(sx - 0.5) - 1
+    by = int(sy) if side == "left" else int(sy) - 1
+    keep_clear(p, cell, [join[0]])
+    route_legs(p, (bx, by), list(via) + [join], ns=ns)
+    tiered(p, lane=rate, swing=0)
+    info = {"kind": "feed", "cell": cell, "item": item, "gates": [gate], "from": src, "gives": {item: rate},
+            "tap": [sx, sy], "start": [bx, by], "join": list(join[0])}
+    p.description = (f"{item} for {cell}: a splitter (priority to the branch) on {src}'s {item} belt at ({sx},{sy}), the "
+                     f"branch from ({bx},{by}) south onto oil-block-0's {item} line at {join[0]} into the gate ({gx},{gy}): up to {rate:g}/min while the bus behind "
+                     "it is full; first in line once the branch has priority. agent/cellfeed.py")
+    return p, info
+
+
+def feed_plastic_1(cell=CELL):
+    """Plastic: oil2-plastic's 3 plants (360/min at most, coal-bound by oil2-coal) to the plastic gate."""
+    return _tap_feed("v2-feed-plastic-1", "plastic-bar", PLASTIC_TAP, "plastic-bar", 315, "oil2-plastic", cell, PLASTIC_JOIN, TRUNK_VIA)
+
+
+def feed_sulfur_1(cell=CELL):
+    """Sulfur: oil-advanced's sulfur plant (120/min at most) to the sulfur gate."""
+    return _tap_feed("v2-feed-sulfur-1", "sulfur", SULFUR_TAP, "sulfur", 52.5, "oil-advanced", cell, SULFUR_JOIN, [((100, -110), "south"), ((100, -40), "south"), ((100, 60), "south"), ((158, 80), "south"), ((158, 260), "south")])
+
+
+FEEDS = {"v2-feed-iron-1": feed_iron_1, "v2-feed-copper-0": feed_copper_0, "v2-feed-copper-1": feed_copper_1, "v2-feed-iron-2": feed_iron_2,
+         "v2-feed-steel-1": feed_steel_1, "v2-feed-plastic-1": feed_plastic_1, "v2-feed-sulfur-1": feed_sulfur_1}
 
 
 def _game():
@@ -446,6 +749,7 @@ def generate(names=None, quiet=False):
             raise SystemExit(f"{name}: cannot lay this out:\n  " + "\n  ".join(p.problems))
         from .expand import cost
         info.update(cost(_game(), p))
+        info["tiering"] = getattr(p, "tiering", None)
         if not quiet:
             print(p.draw())
         p.save(x=info)

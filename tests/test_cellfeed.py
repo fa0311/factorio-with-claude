@@ -24,51 +24,76 @@ class FurnaceBlock(unittest.TestCase):
         for out in ("east", "west"):
             p = plan()
             blk = cellfeed.furnace_block(p, 0, 0, 12, out=out)
-            cellfeed.tiered(p)
+            cellfeed.tiered(p, lane=450, swing=0)
+            self.assertEqual(p.tiering["belt"], "yellow")
             self.assertEqual(p.problems, [])
             loads = cellfeed.lane_loads(p.entities)
             self.assertEqual(sorted(n for _, _, n, _ in loads), [12, 12], out)
             self.assertEqual(len({lane for _, lane, _, _ in loads}), 2, out)       # two lanes, not one
             # row 1 runs to its side-load onto belt B's empty lane, row 2 to B's last tile
             ex = blk["plates_out"][0] - cellfeed.STEP[out][0]
-            self.assertEqual({t for t, _, _, _ in loads}, {(ex, 11), (ex, 12)}, out)
+            self.assertEqual({t for t, _, _, _ in loads}, {(ex, 14), (ex, 15)}, out)
             self.assertEqual(cellfeed.lane_problems("t", p.entities), [])
 
     def test_ore_does_not_run_into_the_plates(self):
         for out in ("east", "west"):
             p = plan()
             blk = cellfeed.furnace_block(p, 0, 0, 5, out=out)
-            belts = {(math.floor(e["x"]), math.floor(e["y"])): e["dir"] for e in p.entities if "belt" in e["item"]}
-            t = (blk["ore_in"][0] + cellfeed.STEP[blk["ore_dir"]][0], 6)
-            seen = set()
-            while t in belts and t not in seen:
-                seen.add(t)
-                d = belts[t]
-                t = (t[0] + cellfeed.STEP[d][0], t[1] + cellfeed.STEP[d][1])
-            self.assertNotIn(t, belts, out)
+            belts = {(math.floor(e["x"]), math.floor(e["y"])): e["dir"] for e in p.entities if e["item"] == "transport-belt"}
+            for t in ((blk["far"], 6), (blk["far"], 7)):        # the splitter's two outputs
+                seen = set()
+                while t in belts and t not in seen:
+                    seen.add(t)
+                    d = belts[t]
+                    t = (t[0] + cellfeed.STEP[d][0], t[1] + cellfeed.STEP[d][1])
+                self.assertNotIn(t, belts, out)
+                self.assertIn(len(seen), (3 * 5, 3 * 5 + 2), out)   # the whole row was fed
+
+    def test_walkway_reaches_everything(self):
+        p = plan()
+        cellfeed.furnace_block(p, 0, 0, 6, out="west")
+        for e in p.entities:
+            d = min(math.dist((e["x"], e["y"]), (x + 0.5, 8.0)) for x in range(-2, 22))
+            self.assertLessEqual(d, 7.5, e)
 
     def test_too_many_furnaces_on_a_lane_is_flagged(self):
         p = plan()
         cellfeed.furnace_block(p, 0, 0, 25, out="west")
-        cellfeed.tiered(p)
+        cellfeed.tiered(p, lane=25 * 37.5, swing=0)
+        self.assertEqual(p.tiering["belt"], "fast")
         self.assertEqual(len(cellfeed.lane_problems("t", p.entities)), 2)
 
     def test_yellow_lane_takes_twelve(self):
         p = plan()
-        cellfeed.furnace_block(p, 0, 0, 13, out="west")
-        for e in p.entities:                                 # the same block on yellow belts: 450 a lane
-            if e["item"] == cellfeed.BELT:
-                e["item"] = "transport-belt"
+        cellfeed.furnace_block(p, 0, 0, 13, out="west")      # laid yellow (tiered() raises by need)
         self.assertEqual(len(cellfeed.lane_problems("t", p.entities)), 2)
 
     def test_every_powered_entity_near_a_pole(self):
+        for n, out in ((7, "east"), (12, "west"), (12, "east")):
+            p = plan()
+            cellfeed.furnace_block(p, 0, 0, n, out=out)
+            self.assertEqual(p.problems, [])
+            poles = [(e["x"], e["y"]) for e in p.entities if e["item"] == cellfeed.POLE]
+            for e in p.entities:
+                if e["item"] in (cellfeed.FURNACE, cellfeed.INSERTER):
+                    half = 1.5 if e["item"] == cellfeed.FURNACE else 0.5
+                    self.assertTrue(any(abs(e["x"] - px) < 3.5 + half and abs(e["y"] - py) < 3.5 + half
+                                        for px, py in poles), (n, out, e))
+
+
+class Tiering(unittest.TestCase):
+    def test_only_by_need(self):
         p = plan()
-        cellfeed.furnace_block(p, 0, 0, 7, out="east")
-        poles = [(e["x"], e["y"]) for e in p.entities if e["item"] == cellfeed.POLE]
-        for e in p.entities:
-            if e["item"] in (cellfeed.FURNACE, cellfeed.INSERTER):
-                half = 1.5 if e["item"] == cellfeed.FURNACE else 0.5
-                self.assertTrue(any(abs(e["x"] - px) < 3.5 + half and abs(e["y"] - py) < 3.5 + half for px, py in poles), e)
+        cellfeed.furnace_block(p, 0, 0, 4, out="west")
+        cellfeed.tiered(p, lane=300, swing=0)
+        items = {e["item"] for e in p.entities}
+        self.assertIn("transport-belt", items)
+        self.assertNotIn("fast-transport-belt", items)
+        self.assertIn("inserter", items)
+        p = plan()
+        cellfeed.furnace_block(p, 0, 0, 4, out="west")
+        cellfeed.tiered(p, lane=600, swing=0)
+        self.assertNotIn("transport-belt", {e["item"] for e in p.entities})
 
 
 class GatePair(unittest.TestCase):
@@ -80,7 +105,7 @@ class GatePair(unittest.TestCase):
         at = {(math.floor(e["x"]), math.floor(e["y"])): e for e in p.entities if "belt" in e["item"]}
         self.assertEqual(at[(95, 277)]["dir"], "north")
         self.assertEqual(at[(98, 277)]["dir"], "north")
-        self.assertTrue(any(e["item"] == "fast-splitter" and e["dir"] == "north" for e in p.entities))
+        self.assertTrue(any(e["item"] == "splitter" and e["dir"] == "north" for e in p.entities))
 
 
 class Drills(unittest.TestCase):
@@ -107,3 +132,23 @@ class Nests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StandingLine(unittest.TestCase):
+    def test_a_built_line_of_ours_is_kept(self):
+        p = plan()
+        line = [(10, 0), (17, 0), (24, 0)]
+        for t in line:
+            p.world.solid[t] = "medium-electric-pole"
+            p.ignore.add(t)                             # ours: the last version of this plan, built
+        p.world.solid[(30, 0)] = "small-electric-pole"  # another plan's pole: the grid
+        self.assertEqual(cellfeed.standing_line(p, (3, 0)), line)
+        self.assertEqual(cellfeed.power(p, (3, 0)), (24, 0))
+        self.assertEqual(sorted(t for t in p.tiles), line)
+
+    def test_our_own_poles_are_not_the_grid(self):
+        p = plan()
+        p.world.solid[(10, 0)] = "medium-electric-pole"
+        p.ignore.add((10, 0))
+        self.assertIsNone(cellfeed.standing_line(p, (3, 0)))
+        self.assertIsNone(cellfeed.nearest_pole(p, (3, 0)))

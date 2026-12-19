@@ -1286,7 +1286,10 @@
   },
   "v2-cell-1a": {
    "class": "science",
-   "needs": [],
+   "needs": [
+    "v2-feed-iron-1",
+    "v2-feed-copper-0"
+   ],
    "tech": [
     "chemical-science-pack"
    ],
@@ -1399,7 +1402,9 @@
   },
   "v2-feed-copper-1": {
    "class": "supply",
-   "needs": [],
+   "needs": [
+    "v2-feed-copper-0"
+   ],
    "tech": [
     "advanced-material-processing-2"
    ],
@@ -1483,6 +1488,71 @@
     "sulfur": 120
    },
    "note": "sulfur lane x=38 to robots-fab, gas sink while lubricant < 15000, heavy cracker gate (bin/oil2 fit)"
+  },
+  "v2-feed-copper-0": {
+   "class": "supply",
+   "needs": [
+    "mall-feed"
+   ],
+   "gives": {
+    "copper-plate": 900
+   },
+   "by": "mall-feed",
+   "note": "bin/cellfeed: mall-feed copper branch (164,150) to v2-cell-1a copper gates; 208 entities, iron 414, 1.1 min"
+  },
+  "v2-feed-iron-2": {
+   "class": "supply",
+   "needs": [
+    "x-chain-01",
+    "v2-feed-iron-1"
+   ],
+   "tech": [
+    "advanced-material-processing-2"
+   ],
+   "gives": {
+    "iron-plate": 315
+   },
+   "by": "electric-furnace",
+   "note": "bin/cellfeed: x-chain-01 ore from (240,296), 24 electric furnaces; 840 plates, 525 to steel-1 first; 425 entities, iron 2518, 5.2 MW"
+  },
+  "v2-feed-steel-1": {
+   "class": "supply",
+   "needs": [
+    "v2-feed-iron-2",
+    "v2-feed-copper-1"
+   ],
+   "tech": [
+    "advanced-material-processing-2"
+   ],
+   "gives": {
+    "steel-plate": 105
+   },
+   "by": "electric-furnace",
+   "note": "bin/cellfeed: 14 electric furnaces on iron-2's priority branch; power via copper-1's line; 303 entities, iron 1622, 3.0 MW"
+  },
+  "v2-feed-plastic-1": {
+   "class": "supply",
+   "needs": [
+    "oil2-plastic",
+    "oil-block-0"
+   ],
+   "gives": {
+    "plastic-bar": 315
+   },
+   "by": "oil2-plastic",
+   "note": "bin/cellfeed: tap on oil2-plastic (splitter by the oil agent) onto oil-block-0's plastic line; 528 entities, iron 980"
+  },
+  "v2-feed-sulfur-1": {
+   "class": "supply",
+   "needs": [
+    "oil-advanced",
+    "oil-block-0"
+   ],
+   "gives": {
+    "sulfur": 52.5
+   },
+   "by": "oil-advanced",
+   "note": "bin/cellfeed: tap on oil-advanced's sulfur belt onto oil-block-0's sulfur line; 540 entities, iron 1013"
   }
  }
 }
