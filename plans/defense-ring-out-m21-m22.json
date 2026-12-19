@@ -5,8 +5,8 @@
  "ring": {"sector": "out-m21-m22", "rank": 32, "hot": false},
  "entities": [
   {"item": "gun-turret", "x": -310.0, "y": -310.0, "put": {"firearm-magazine": 20}},
+  {"item": "gun-turret", "x": -290.0, "y": -366.0, "put": {"firearm-magazine": 20}},
   {"item": "gun-turret", "x": -258.0, "y": -374.0, "put": {"firearm-magazine": 20}},
-  {"item": "gun-turret", "x": -258.0, "y": -370.0, "put": {"firearm-magazine": 20}},
-  {"item": "gun-turret", "x": -290.0, "y": -366.0, "put": {"firearm-magazine": 20}}
+  {"item": "gun-turret", "x": -258.0, "y": -370.0, "put": {"firearm-magazine": 20}}
  ]
 }

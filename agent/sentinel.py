@@ -458,6 +458,20 @@ def fuel_run(boilers, sources=None, depots=None, desperate=True):
     needy = [b for b in boilers if b["fuel"] < TOP]
     if not needy:
         return None, "nothing to do"
+    if desperate and sources is None:
+        # In a blackout one plant at a time, the one nearest the base centre first (inside the
+        # turret ring): fuel spread over every plant, or dug halfway between two plants 400
+        # tiles apart, started none of them (2026-12-20: the NW plant under attack, the home
+        # plant dry). Its engines bring the drills and inserters back, and they the rest.
+        groups = []
+        for b in needy:
+            for g in groups:
+                if math.dist((b["x"], b["y"]), (g[0]["x"], g[0]["y"])) <= 60:
+                    g.append(b)
+                    break
+            else:
+                groups.append([b])
+        needy = min(groups, key=lambda g: math.dist((sum(b["x"] for b in g) / len(g), sum(b["y"] for b in g) / len(g)), (0, 0)))
     if sources is None:
         sources = fuel_sources((sum(b["x"] for b in needy) / len(needy), sum(b["y"] for b in needy) / len(needy)))
     chests, ore = sources
@@ -489,7 +503,7 @@ def fuel_run(boilers, sources=None, depots=None, desperate=True):
         if not ore:
             return None, "no coal or wood in any chest and no free coal ore to dig"
         x, y = min(ore, key=lambda t: math.dist(t, (cx, cy)))
-        item, count = "coal", min(want, 40)
+        item, count = "coal", min(want, 120)
         cmds += [{"type": "walk", "x": x + 0.5, "y": y + 0.5, "radius": 1},
                  {"type": "mine", "name": "coal", "count": count}]
         note = f"{count} coal dug by hand at {x},{y} (no coal or wood in any chest)"
