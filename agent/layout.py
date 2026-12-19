@@ -363,11 +363,14 @@ class Plan:
             length = abs(b[0] - a[0]) + abs(b[1] - a[1])
             at = 0
             while at < length:
+                prev = at
                 at = min(at + step, length)
                 x, y = a[0] + dx * at, a[1] + dy * at
-                # Step back until the tile is free, never further than the wire allows.
+                # Step back until the tile is free, never further than the wire allows and never
+                # back to the last pole: at the segment's end that looped for ever when the end
+                # tile was taken (coal-nw-1 never finished, 2026-12-20).
                 tries = 0
-                while not self._can(x, y) and tries < 3:
+                while not self._can(x, y) and tries < 3 and at - 1 > prev:
                     at -= 1
                     tries += 1
                     x, y = a[0] + dx * at, a[1] + dy * at
