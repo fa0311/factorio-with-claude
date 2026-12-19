@@ -18,7 +18,6 @@
   "mine-stone-1",
   "robots-fab",
   "oil-advanced",
-  "military-coal",
   "military-pack"
  ],
  "after": {
@@ -45,7 +44,8 @@
   "red-science",
   "v2-cell-1a",
   "v2-cell-1b",
-  "v2-cell-1c"
+  "v2-cell-1c",
+  "military-coal"
  ],
  "weights": {}
 }
