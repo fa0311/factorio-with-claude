@@ -1,7 +1,7 @@
 {
  "name": "x-east-link",
  "description": "Builders' depot of the east trunk, filled from overflow only: x-east-trunk's splitter at (91,-153..-152) sends belt A on to lane 59 first (priority south); its north output runs west along y = -153 to 4 fast inserters and iron chests (16 stacks each). Queue it when splitter priority works in the game. agent/expand.py",
- "x": {"kind": "tap", "item": "iron-plate", "at": [91, -153], "chests": 4, "bar": 16, "overflow": true, "pole_from": [82, -153], "needs": ["x-east-trunk"], "depot_intake": 576, "entities": 16, "iron": 110, "copper": 20, "kw": 235},
+ "x": {"kind": "tap", "item": "iron-plate", "at": [91, -153], "chests": 4, "bar": 16, "overflow": true, "pole_from": [88, -148], "needs": ["x-east-trunk"], "depot_intake": 576, "entities": 17, "iron": 110, "copper": 20, "kw": 235},
  "depots": [{"item": "iron-plate", "chest": [90.5, -154.5], "stand": [90.5, -155.5]}, {"item": "iron-plate", "chest": [89.5, -154.5], "stand": [89.5, -155.5]}, {"item": "iron-plate", "chest": [88.5, -154.5], "stand": [88.5, -155.5]}, {"item": "iron-plate", "chest": [87.5, -154.5], "stand": [87.5, -155.5]}],
  "entities": [
   {"item": "fast-transport-belt", "x": 90.5, "y": -152.5, "dir": "west"},
@@ -18,7 +18,8 @@
   {"item": "iron-chest", "x": 87.5, "y": -154.5, "bar": 16},
   {"item": "small-electric-pole", "x": 86.5, "y": -153.5},
   {"item": "small-electric-pole", "x": 91.5, "y": -153.5},
-  {"item": "small-electric-pole", "x": 82.5, "y": -152.5},
-  {"item": "small-electric-pole", "x": 86.5, "y": -152.5}
+  {"item": "small-electric-pole", "x": 88.5, "y": -147.5},
+  {"item": "small-electric-pole", "x": 81.5, "y": -147.5},
+  {"item": "small-electric-pole", "x": 81.5, "y": -153.5}
  ]
 }

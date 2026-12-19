@@ -1426,22 +1426,10 @@
    "gives": {},
    "note": "bin/expand east: east-iron-1's trunk taken over (coal belt, steel row, plate path to lane 59 and the science lane, belt B to mall-1 and the v2 gate), fast belt; overflow splitter (91,-153) for x-east-link"
   },
-  "x-east-plant-a": {
-   "class": "supply",
-   "needs": [
-    "x-east-trunk"
-   ],
-   "tech": [
-    "logistics-2",
-    "advanced-material-processing"
-   ],
-   "gives": {},
-   "note": "bin/expand east: stage A of x-east-plant, the 1384 pieces that can be built while the old east rows stand"
-  },
   "x-east-plant": {
    "class": "supply",
    "needs": [
-    "x-east-plant-a",
+    "x-east-trunk",
     "east-iron-guard"
    ],
    "tech": [

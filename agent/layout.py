@@ -155,7 +155,7 @@ def heading(a, b):
 
 
 class Plan:
-    def __init__(self, name, description="", world=None, reserve=None, adopt=()):
+    def __init__(self, name, description="", world=None, reserve=None, adopt=(), own=()):
         self.name, self.description = name, description
         self.world = world or World()
         self.entities = []
@@ -166,9 +166,12 @@ class Plan:
         self.held = set()  # tiles kept free for a belt that a Net lays later
         # What already stands from the last version of this same plan is not in the way: a
         # plan can be generated again (and extended) while it is being built.
+        # `own` names plans this one replaces piece for piece (a stage built ahead of it): what
+        # stands of theirs counts the same.
         self.ignore = set()
-        mine = PLANS / f"{name}.json"
-        if mine.exists():
+        for mine in [PLANS / f"{n}.json" for n in (name, *own)]:
+            if not mine.exists():
+                continue
             for e in json.loads(mine.read_text(encoding="utf-8"))["entities"]:
                 cells = self.footprint(e)
                 # ...and a belt piece of ours where another kind belongs gets swapped by the builder.

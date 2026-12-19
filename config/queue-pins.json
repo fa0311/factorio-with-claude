@@ -7,7 +7,7 @@
   "mall-2",
   "robots-fab",
   "robots-depot",
-  "x-east-plant-a",
+  "x-east-plant",
   "x-east-trunk",
   "power2-nw-line",
   "power-tie-m384-m400",
@@ -53,7 +53,7 @@
   ],
   "military-pack": [
    "x-east-trunk",
-   "x-east-plant-a"
+   "x-east-plant"
   ],
   "v2-feed-steel-1": [
    "v2-cell-1a"
@@ -71,9 +71,7 @@
   "power2-steam-far-east-2",
   "power2-steam-wsw-2",
   "robots-fab-2",
-  "x-east-plant",
   "x-east-link",
-  "v2-cell-1a",
   "oil-f-1298-693"
  ],
  "weights": {}

@@ -1849,7 +1849,7 @@ def plant(name, g, cfg, patch, dry=False, quiet=False, over=None):
     drop = set(over.get("drop", []))
     adopt = [tuple(b) for b in over.get("adopt", [])]
     p = Plan(name, "", reserve={q.stem for q in layout.PLANS.glob("*.json") if q.stem not in drop and q.stem != name},
-             adopt=adopt)
+             adopt=adopt, own=over.get("own", ()))
     inside = lambda t: any(b[0] <= t[0] < b[2] and b[1] <= t[1] < b[3] for b in adopt)
     # what stands in the adopted boxes is scrapped before the build: no pole there is reused,
     # except what another plan holds too (a pole robots-ring-03 shares with east-iron-1 stays,
@@ -2134,6 +2134,7 @@ def east_plant(g, cfg, dry=False, quiet=False):
                               "lane_furnaces", "row", "skip", "flow", "depot_share", "col_shift") if k in e}
     over["needs"] = [e["trunk"]]
     over["drop"] = list(over["drop"]) + [e["name"] + "-a"]     # its own stage A (east_stage) is not in its way
+    over["own"] = [e["name"] + "-a"]                            # ...and what stands of it is the plant's own
     return plant(e["name"], g, cfg, patch, dry=dry, quiet=quiet, over=over)
 
 
