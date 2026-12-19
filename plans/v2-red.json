@@ -4,8 +4,8 @@
  "entities": [
   {"item": "transport-belt", "x": 222.5, "y": -35.5, "dir": "north"},
   {"item": "transport-belt", "x": 225.5, "y": -35.5, "dir": "north"},
-  {"item": "small-electric-pole", "x": 221.5, "y": -40.5},
-  {"item": "small-electric-pole", "x": 221.5, "y": -33.5},
+  {"item": "small-electric-pole", "x": 221.5, "y": -41.5},
+  {"item": "small-electric-pole", "x": 221.5, "y": -35.5},
   {"item": "small-electric-pole", "x": 221.5, "y": -28.5},
   {"item": "assembling-machine-2", "x": 211.5, "y": -47.5, "recipe": "iron-gear-wheel"},
   {"item": "inserter", "x": 210.5, "y": -49.5, "drop": "south"},

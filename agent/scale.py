@@ -357,7 +357,10 @@ def slot_a():
     rx, head = bus.lanes[RED]
     to_street(p, rx, head, RED)
     p.phase = 0
-    power_tie(p, (x0 - 1, GATE_Y - 12), (x0, TRUNK_POLE_Y))
+    # Power: from the bus's pole column down to the trunk's pole row, with no pole on the rows
+    # y = -34..-33 (kept for the outposts' railway) and none in front of the gates.
+    for y in (GATE_Y - 6, GATE_Y, TRUNK_POLE_Y):
+        p.add("small-electric-pole", x0 - 1, y)
     p.save()
 
     q = Plan("v2-green", "v2 slot A, green science 90/min on the same bus, north of the red block: 4 gear, "
