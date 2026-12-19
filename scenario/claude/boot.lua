@@ -6,8 +6,9 @@
 -- joins later rebuilds the same modules in on_load. New behaviour can be shipped
 -- without restarting the server or installing a mod on any client.
 --
--- A module is a Lua chunk returning a table. Optional fields: on_tick(event), and any
--- functions to expose through remote.call("claude", "call", module, fn, ...).
+-- A module is a Lua chunk returning a table. Optional fields: on_tick(event),
+-- events = {[defines.events.x] = handler}, and any functions to expose through
+-- remote.call("claude", "call", module, fn, ...).
 local modules = {}
 
 local function compile(name, source)
@@ -32,15 +33,24 @@ boot.on_load = function()
   end
 end
 
-boot.events = {
-  [defines.events.on_tick] = function(event)
-    if not storage.claude_order then return end
-    for _, name in ipairs(storage.claude_order) do
-      local module = modules[name]
-      if module and module.on_tick then module.on_tick(event) end
+-- Every event is routed to the modules, so a module can react to anything
+-- without the save having to be re-baked.
+local function dispatch(id, event)
+  if not storage.claude_order then return end
+  for _, name in ipairs(storage.claude_order) do
+    local module = modules[name]
+    if module then
+      if id == defines.events.on_tick and module.on_tick then module.on_tick(event) end
+      local handler = module.events and module.events[id]
+      if handler then handler(event) end
     end
-  end,
-}
+  end
+end
+
+boot.events = {}
+for _, id in pairs(defines.events) do
+  boot.events[id] = function(event) dispatch(id, event) end
+end
 
 boot.add_remote_interface = function()
   remote.add_interface("claude", {
