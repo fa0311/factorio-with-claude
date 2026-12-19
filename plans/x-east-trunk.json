@@ -1,7 +1,7 @@
 {
  "name": "x-east-trunk",
- "description": "East trunk: 1144 pieces of east-iron-1 taken over (coal takers at (56,-29),(56,-28) now fast inserters, the coal belt east to x=368, the steel row to bus lane 41, the pole line; the plate row and the path north along x=94 to (59,-152) now fast belt). Belt A: a splitter at (93,-32) with priority to the science lane, a fast belt (103 pieces) to the side of lane 8 at (9,-25); the rest north to bus lane 59 past x-east-link's depot chests. Belt B (the plant's second output): north of the trunk west to a splitter at (223,-32), the v2 gate (222,-37) on one side, the mall-1 inlet (150,-37) on the other (priority). agent/expand.py",
- "x": {"kind": "trunk", "item": "iron-plate", "kept": 1144, "science": {"split": [93, -32], "into": [9, -25], "pieces": 103}, "needs": [], "gives": {}, "fuel_source": "electric", "b": {"to_v2": 148, "to_mall": 78, "split": [223, -32]}, "order": {"belt A": ["science lane: side of lane 8 at (8,-25), splitter priority", "bus lane 59 head (59,-152) and x-east-link's 12 depot chests on the way"], "belt B": ["mall-1 inlet (150,-37), splitter priority", "v2 gate (222,-37)"]}, "entities": 1476, "iron": 10167, "copper": 79, "kw": 118},
+ "description": "East trunk: 1143 pieces of east-iron-1 taken over (coal takers at (56,-29),(56,-28) now fast inserters, the coal belt east to x=368, the steel row to bus lane 41, the pole line; the plate row and the path north along x=94 to (59,-152) now fast belt). Belt A: a splitter at (93,-32) with priority to the science lane, a fast belt (103 pieces) to the side of lane 8 at (9,-25); the rest north to bus lane 59 past x-east-link's depot chests. Belt B (the plant's second output): north of the trunk west to a splitter at (223,-32), the v2 gate (222,-37) on one side, the mall-1 inlet (150,-37) on the other (priority). agent/expand.py",
+ "x": {"kind": "trunk", "item": "iron-plate", "kept": 1143, "science": {"split": [93, -32], "into": [9, -25], "pieces": 103}, "needs": [], "gives": {}, "fuel_source": "electric", "b": {"to_v2": 148, "to_mall": 78, "split": [223, -32]}, "order": {"belt A": ["science lane: side of lane 8 at (8,-25), splitter priority", "bus lane 59 head (59,-152) and x-east-link's 12 depot chests on the way"], "belt B": ["mall-1 inlet (150,-37), splitter priority", "v2 gate (222,-37)"]}, "entities": 1476, "iron": 10202, "copper": 102, "kw": 118},
  "replaces": ["east-iron-1"],
  "entities": [
   {"item": "small-electric-pole", "x": 52.5, "y": -37.5, "replace": true},
@@ -1023,7 +1023,6 @@
   {"item": "fast-transport-belt", "x": 94.5, "y": -151.5, "replace": true, "dir": "west"},
   {"item": "fast-transport-belt", "x": 93.5, "y": -151.5, "replace": true, "dir": "west"},
   {"item": "fast-transport-belt", "x": 92.5, "y": -151.5, "replace": true, "dir": "west"},
-  {"item": "fast-transport-belt", "x": 91.5, "y": -151.5, "replace": true, "dir": "west"},
   {"item": "fast-transport-belt", "x": 90.5, "y": -151.5, "replace": true, "dir": "west"},
   {"item": "fast-transport-belt", "x": 89.5, "y": -151.5, "replace": true, "dir": "west"},
   {"item": "fast-transport-belt", "x": 88.5, "y": -151.5, "replace": true, "dir": "west"},
@@ -1148,6 +1147,7 @@
   {"item": "transport-belt", "x": 42.5, "y": -67.5, "replace": true, "dir": "south"},
   {"item": "transport-belt", "x": 42.5, "y": -66.5, "replace": true, "dir": "south"},
   {"item": "transport-belt", "x": 42.5, "y": -65.5, "replace": true, "dir": "west"},
+  {"item": "fast-splitter", "x": 91.5, "y": -152.0, "dir": "west", "priority": "left", "replace": true},
   {"item": "fast-splitter", "x": 94.0, "y": -31.5, "dir": "north", "priority": "left", "replace": true},
   {"item": "fast-transport-belt", "x": 94.5, "y": -32.5, "dir": "north", "replace": true},
   {"item": "fast-transport-belt", "x": 93.5, "y": -32.5, "dir": "north"},

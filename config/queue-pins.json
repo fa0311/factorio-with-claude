@@ -5,6 +5,8 @@
  "first": [
   "robots-fab",
   "robots-depot",
+  "x-east-plant-a",
+  "x-east-trunk",
   "power2-nw-line",
   "power-tie-m384-m400",
   "coal-nw-1",
@@ -44,6 +46,10 @@
   ],
   "v2-feed-copper-1": [
    "v2-cell-1a"
+  ],
+  "military-pack": [
+   "x-east-trunk",
+   "x-east-plant-a"
   ]
  },
  "hold": [
@@ -55,7 +61,9 @@
   "power2-steam-west-2",
   "power2-steam-far-east-2",
   "power2-steam-wsw-2",
-  "robots-fab-2"
+  "robots-fab-2",
+  "x-east-plant",
+  "x-east-link"
  ],
  "weights": {}
 }

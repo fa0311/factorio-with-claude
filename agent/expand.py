@@ -32,13 +32,14 @@ Docs: docs/expand.md.
 """
 import json
 import math
+from collections import Counter
 import sqlite3
 import sys
 import time
 
 from . import layout
 from .layout import STEP, Plan, heading
-from .paths import ROOT
+from .paths import ROOT, write_atomic
 
 CONFIG = ROOT / "config" / "expand.json"
 RUNTIME = ROOT / "runtime"
@@ -487,18 +488,23 @@ def tap(p, g, start, direction, chests, item="iron-plate", bar=8, sides=None):
         x, y, j = x + dx, y + dy, j + 1
     if j % 3 != 0:
         for side in sides:
-            p.add("small-electric-pole", x + STEP[side][0], y + STEP[side][1], optional=True)
+            if p.add("small-electric-pole", x + STEP[side][0], y + STEP[side][1], optional=True):
+                pole = pole or (x + STEP[side][0], y + STEP[side][1])
     return {"depots": out, "intake": round(len(out) * g.inserter("fast-inserter")), "pole": pole, "end": [x, y]}
 
 
-def tap_unit(name, g, cfg, at, direction, chests=None, item="iron-plate", dry=False, quiet=False):
-    """plans/NAME.json: a builders' depot row on a standing belt, wired to the nearest standing pole."""
-    lc = cfg["link"]
+def tap_unit(name, g, cfg, at, direction, chests=None, item="iron-plate", dry=False, quiet=False, bar=None):
+    """plans/NAME.json: a builders' depot row on a standing belt, wired to the nearest standing pole.
+    Each chest has its own fast inserter (144/min): a tap at the head of a belt takes first, so
+    `chests` is what the builders may take ahead of every consumer downstream; keep it small."""
+    lc = {**cfg["link"], **({"bar": bar} if bar else {})}
     p = Plan(name, "")
-    t = tap(p, g, tuple(at), direction, chests or lc["chests"], item, lc["bar"])
+    t = tap(p, g, tuple(at), direction, lc["chests"] if chests is None else chests, item, lc["bar"])
     home = None
     if t["pole"]:
-        standing = [q for q, nme in p.world.solid.items() if nme in ("small-electric-pole", "medium-electric-pole")]
+        # not a pole of this plan's last version: it goes when the new version leaves it out
+        standing = [q for q, nme in p.world.solid.items() if nme in ("small-electric-pole", "medium-electric-pole")
+                    and q not in p.ignore]
         home = min(standing, key=lambda q: math.dist(q, t["pole"]), default=None)
         if home and math.dist(home, t["pole"]) <= lc["grid_reach"]:
             p.wire(home, t["pole"])
@@ -1001,7 +1007,7 @@ def graph_line(name, info):
         rec["tech"] = info.get("tech") or [tech]
     if info.get("gives"):
         rec["gives"] = info["gives"]
-        rec["by"] = ("electric-mining-drill" if info.get("mine") else (info.get("array") or {}).get("furnace")
+        rec["by"] = ("electric-mining-drill" if info.get("mine") or info.get("kind") == "plant" else (info.get("array") or {}).get("furnace")
                      or info.get("smelt", {}).get("tier", "stone-furnace"))
     gain = sum(info.get("gives", {}).values())
     rec["note"] = (f"bin/expand {info.get('kind')}: {info['entities']} entities, iron {info['iron']}, {info['kw']} kW"
@@ -1566,10 +1572,34 @@ def check(names, verbose=True):
 # ---------------------------------------------------------------- the plant: a whole patch, drilled and smelted
 
 # config/expand.json "plant" overrides these
-PLANT = {"min_ore": 4, "furnace": "stone-furnace", "depot_share": 0.25, "bar": 16}
+PLANT = {"min_ore": 4, "furnace": "steel-furnace", "depot_share": 0.25, "bar": 16}
 # min_ore: ore tiles under a drill's 5x5 area for it to count (a sixth of the area: geometry, not scale);
 # depot_share: the share of the plant's plates its builders' depot row can take (chests = that / a fast inserter);
 # the hub (which way the bands flow) is the factory's centre (agent/extent.py); grid_reach from SCALED.
+# A lane's furnaces fill one side of a fast plate belt (450/min): 12 steel furnaces, unless
+# lane_furnaces says otherwise.
+
+# The best tier of each piece a plant lays new (modernize): no weak pieces once the tech is there.
+MODERN = {"transport-belt": ("fast-transport-belt", "logistics-2"), "underground-belt": ("fast-underground-belt", "logistics-2"),
+          "splitter": ("fast-splitter", "logistics-2"), "inserter": ("fast-inserter", "fast-inserter"),
+          "small-electric-pole": ("medium-electric-pole", "electric-energy-distribution-1")}
+
+
+def modernize(p, g):
+    """Every piece of the plan on its best researched tier (fast belts, fast inserters, medium
+    poles), except on tiles another plan holds (a shared grid pole, a belt end of another
+    plan): those stay as that plan has them. Returns {old: count}."""
+    from collections import Counter
+    done = Counter()
+    for e in p.entities:
+        to = MODERN.get(e["item"])
+        if not to or not g.researched(to[1]):
+            continue
+        if any(c in p.reserved for c in p.footprint(e)):
+            continue
+        done[e["item"]] += 1
+        e["item"] = to[0]
+    return dict(done)
 
 FAST = {"transport-belt": "fast-transport-belt", "underground-belt": "fast-underground-belt", "splitter": "fast-splitter"}
 
@@ -1683,7 +1713,7 @@ def print_table(ores):
 def field(p, g, patch, flow, pc, row=None, skip=()):
     """Drills over the whole patch as densely as a walking builder can place them: bands seven
     rows apart (drills, belt, drills: no free row between bands), in each band two drills side
-    by side and then two free columns (the builders' walkway, with the poles). Every band's
+    by side and then free columns (the builders' walkway, pc walkway = 3, with the poles). Every band's
     belt flows `flow` and ends just outside the field. Offsets are tried and the one with the
     most drills is laid. `row` fixes the belt rows (mod 7) to a band that stands; `skip` are
     belt rows of bands that stay as they are. Returns the bands."""
@@ -1691,6 +1721,10 @@ def field(p, g, patch, flow, pc, row=None, skip=()):
     x1, y1, x2, y2 = patch["x1"], patch["y1"], patch["x2"], patch["y2"]
     at = lambda x, y: p.world.ore.get((x, y), ("",))[0]
     min_ore = pc["min_ore"]
+    # walkway columns between drill pairs: a builder stands with a tile free all round
+    # (tidy.CLEAR), so a walkway is three columns wide, or the middle of a field is out of reach
+    ww = pc.get("walkway", 3)
+    unit = 6 + ww
 
     def sites(cp, rp):
         bands = []
@@ -1698,8 +1732,8 @@ def field(p, g, patch, flow, pc, row=None, skip=()):
             if any(abs(by - k) < 7 for k in skip):
                 continue
             ds = []
-            for u0 in range(x1 - 12 + (cp - (x1 - 12)) % 8, x2 + 4, 8):
-                for dx in (2, 5):
+            for u0 in range(x1 - 12 + (cp - (x1 - 12)) % unit, x2 + 4, unit):
+                for dx in (ww, ww + 3):
                     for dy, facing in ((-3, "south"), (1, "north")):
                         x, y = u0 + dx, by + dy
                         area = [at(x + i, y + j) for i in range(-1, 4) for j in range(-1, 4)]
@@ -1714,13 +1748,13 @@ def field(p, g, patch, flow, pc, row=None, skip=()):
                     ds = [d for d in ds if d[0] + 2 < min(bad)]
                 elif bad:
                     ds = [d for d in ds if d[0] > max(bad)]
-            if ds:
+            if len(ds) >= pc.get("min_band", 4):     # a band of fewer drills is not worth its own lane
                 bands.append({"y": by, "sites": ds})
         return bands
 
     best = None
     for rp in ([row % 7] if row is not None else range(7)):
-        for cp in range(8):
+        for cp in range(unit):
             b = sites(cp, rp)
             n = sum(len(x["sites"]) for x in b)
             if best is None or n > best[0]:
@@ -1738,9 +1772,12 @@ def field(p, g, patch, flow, pc, row=None, skip=()):
         p.belt([a, z], item=b["belt"])
         b["end"] = z
         b["poles"] = []
-        for u0 in sorted({d[3] for d in ds} | {d[3] + 8 for d in ds if d[0] == d[3] + 5}):
-            for k in (0, 1):
-                if p.add("small-electric-pole", u0 + k, b["y"] - 1, optional=True):
+        # one medium pole a walkway (wire reach 9, the next walkway is `unit` = 9 on) at its first column
+        # leaves the other two free from band to band: two poles side by side close it into pockets
+        medium = g.researched("electric-energy-distribution-1")
+        for u0 in sorted({d[3] for d in ds} | {d[3] + unit for d in ds if d[0] == d[3] + ww + 3}):
+            for k in ((0,) if medium else (0, 1)):
+                if p.add("medium-electric-pole" if medium else "small-electric-pole", u0 + k, b["y"] - 1, optional=True):
                     b["poles"].append((u0 + k, b["y"] - 1))
         b["drills"] = len(ds)
         b["ore"] = min(len(ds) * per, g.belt(b["belt"]), 2 * min(side, g.belt(b["belt"]) / 2) if side * 2 > len(ds) * per else 1e9)
@@ -1814,8 +1851,10 @@ def plant(name, g, cfg, patch, dry=False, quiet=False, over=None):
     p = Plan(name, "", reserve={q.stem for q in layout.PLANS.glob("*.json") if q.stem not in drop and q.stem != name},
              adopt=adopt)
     inside = lambda t: any(b[0] <= t[0] < b[2] and b[1] <= t[1] < b[3] for b in adopt)
-    # what stands in the adopted boxes is scrapped before the build: no pole there is reused
-    for t in [t for t in p.world.solid if inside(t)]:
+    # what stands in the adopted boxes is scrapped before the build: no pole there is reused,
+    # except what another plan holds too (a pole robots-ring-03 shares with east-iron-1 stays,
+    # and stays its tier: save() keeps a standing small pole small)
+    for t in [t for t in p.world.solid if inside(t) and t not in p.reserved]:
         del p.world.solid[t]
     x1, y1, x2, y2 = patch["x1"], patch["y1"], patch["x2"], patch["y2"]
     tiles = ore_tiles(p, patch)
@@ -1831,7 +1870,7 @@ def plant(name, g, cfg, patch, dry=False, quiet=False, over=None):
     drills = sum(b["drills"] for b in bands)
     per = g.furnace(furnace, product)
     opp = g.ore_per(product)
-    nmax = over.get("lane_furnaces") or pc.get("lane_furnaces") or 16
+    nmax = over.get("lane_furnaces") or pc.get("lane_furnaces") or max(2, int(g.belt("fast-transport-belt") / 2 / per))
     if drills < 2 * len(bands):
         p.problems.append(f"patch {patch['id']}: only {drills} free drill sites")
         return p, None
@@ -1844,7 +1883,9 @@ def plant(name, g, cfg, patch, dry=False, quiet=False, over=None):
     counts = [math.ceil(l["ore"] / opp / per) for l in lanes]
     counts = [c + c % 2 for c in counts]
     plates_total = sum(min(c * per, l["ore"] / opp) for c, l in zip(counts, lanes))
-    n_depot = max(2, math.ceil(plates_total * pc["depot_share"] / g.inserter("fast-inserter")))
+    share = over.get("depot_share", pc["depot_share"])
+    # share 0: no depot row ahead of the consumers (the builders take from depots downstream)
+    n_depot = max(2, math.ceil(plates_total * share / g.inserter("fast-inserter"))) if share else 0
     width = 1 + 5 * (max(counts) // 2) + 2 + 1
     height = 10 * len(lanes) - 3
     spot = tuple(over["at"]) if over.get("at") else None
@@ -1865,7 +1906,7 @@ def plant(name, g, cfg, patch, dry=False, quiet=False, over=None):
     # --- the furnace lanes, coal first (phase 0: what other units hang on is built first)
     p.phase = 1
     plate_belt = "fast-transport-belt"
-    a = array(p, g, x0, y0, len(lanes), "transport-belt", furnace, product, 0, 0, [0] * len(lanes),
+    a = array(p, g, x0, y0, len(lanes), "fast-transport-belt", furnace, product, 0, 0, [0] * len(lanes),
               pc["bar"], counts=counts, flip=flip, plate_belt=plate_belt)
     p.phase = 0
     cx = x0 - 3 * sgn
@@ -1877,6 +1918,8 @@ def plant(name, g, cfg, patch, dry=False, quiet=False, over=None):
             p.belt([(cx + sgn, r), (x0 - sgn, r)], last=flow)
             p.belt([(cx, r), (cx, r + 8)])
         else:
+            if i:
+                p.add("transport-belt", cx, r - 1, dir="south")    # the column's last tile: no splitter here
             p.belt([(cx, r), (x0 - sgn, r)], last=flow)
     p.belt([(cx, y0 - 3), (cx, y0 - 2)]) if not over.get("coal_out") else None
     # --- ore: every band into its lane(s)
@@ -1930,7 +1973,8 @@ def plant(name, g, cfg, patch, dry=False, quiet=False, over=None):
         p.problems.append(f"plates: {len(groups)} collector belts but {len(outs)} handover tiles")
     per_out = math.ceil(n_depot / len(groups))
     depots = []
-    xc = edge
+    # over.col_shift: the first collector column that many tiles further out (round a turret)
+    xc = edge + f * over.get("col_shift", 0)
     for k, gr in enumerate(groups):
         # the next column clears this one's U-turns (two tiles downstream) and nothing more
         xc = xc + f * (1 if k == 0 else (3 if groups[k - 1]["down"] else 2))
@@ -2012,6 +2056,7 @@ def plant(name, g, cfg, patch, dry=False, quiet=False, over=None):
     if grid:
         p.wire(home, pole)
     plates = sum(rates)
+    upgraded = modernize(p, g)
     ins = sum(g.watts(e["item"]) for e in p.entities if e["item"].endswith("inserter"))
     nums = numbers(g, patch, tiles, drills, furnace)
     upg = "steel-furnace" if furnace == "stone-furnace" else None
@@ -2028,7 +2073,7 @@ def plant(name, g, cfg, patch, dry=False, quiet=False, over=None):
             "mw_peak": round((drills * g.watts("electric-mining-drill") + ins) / 1e6, 2),
             "limit": "drills (every ore tile is under a drill)", "needs": list(over.get("needs", [])),
             "tech": [t for t in (BELT_TECH["fast-transport-belt"], TIER_TECH.get(furnace)) if t],
-            "depot_chests": len(p.depots), "upgrade": upg and {"to": upg, "furnaces": sum(counts) // 2,
+            "depot_chests": len(p.depots), "modernized": upgraded, "upgrade": upg and {"to": upg, "furnaces": sum(counts) // 2,
                                                                   "note": "steel furnaces in place: the same plates on half the coal; half of them do the work"},
             "dist": round(patch.get("dist") or 0), "nest_dist": round(patch.get("nest_dist") or 9999)}
     p.description = (f"Plant on {ore} patch {patch['id']} at ({patch['cx']:.0f},{patch['cy']:.0f}), {patch['amount']:,} ore on {len(tiles)} tiles: "
@@ -2049,10 +2094,18 @@ def plant(name, g, cfg, patch, dry=False, quiet=False, over=None):
 # config/expand.json "plants": {"east": {...}} overrides any key.
 EAST = {
     "near": [452, 9], "ore": "iron-ore", "name": "x-east-plant", "trunk": "x-east-trunk",
-    "at": [426, -22],
-    "replaces": ["east-iron-1", "east-iron-2", "coal-2-east"],
-    "drop": ["east-iron-1", "east-iron-2", "coal-2-east", "rocket-feed", "rail-east-iron",
-             "defense-ring-e", "defense-ring-out-p26-m0"],
+    # heads at x = 425: the coal column (x = 428) clears the pole (429,3) that robots-ring-03 shares;
+    # 12 steel furnaces a lane at most, so the lanes stay east of robots-ring-03's roboport (384,-2)
+    "at": [425, -22], "lane_furnaces": 12,
+    # no depot row at the plant: it would sit ahead of every consumer (the builders take from depots downstream)
+    "depot_share": 0,
+    # rocket-feed's drills (bands C, D) and its ore belt east of x = feed_cut are the plant's ground now;
+    # what lies west of it (the coal for the rocket block, the ore belt to (108,-16)) stays (east_feed)
+    "feed": "rocket-feed", "feed_cut": 360,
+    "replaces": ["east-iron-1", "east-iron-2", "coal-2-east", "x-east-plant-a"],
+    # the defence ring's turrets stay where defense.py puts them: the plant goes round them
+    "drop": ["east-iron-1", "east-iron-2", "coal-2-east", "rocket-feed", "rail-east-iron"],
+    "col_shift": 2,           # the collector columns pass west of defense-ring-e's turret at (403,2)
     # standing parts of east-iron-1 that are scrapped before the plant is built (x1, y1, x2, y2; ends exclusive)
     "adopt": [[364, -25, 432, -6], [429, -16, 476, 31], [369, -28, 370, -24], [362, -25, 364, -6]],
     "coal_from": [369, -28], "coal_out": [370, -14, "west"],
@@ -2062,6 +2115,9 @@ EAST = {
     # belt A: priority to the science lane (sideload beside its head), the rest on to bus lane 59
     # and the x-east-link depot chests. Belt B: the v2 gate, priority to the mall-1 inlet further on.
     "science": [9, -25, "west"], "science_split_y": [-32, -70],
+    # x-east-link: a splitter on belt A's last row (y = -152, going west) with priority to lane 59 (its
+    # south output); the north output is the builders' depot: it fills only from what lane 59 does not take
+    "link": {"split": [91, -153], "chests": 4, "bar": 16, "name": "x-east-link"},
     "b": {"from": [366, -31], "split_x": 223, "split_y": -32, "v2": [222, -36, "north"], "mall": [150, -36, "north"]},
 }
 
@@ -2074,9 +2130,168 @@ def east_plant(g, cfg, dry=False, quiet=False):
     e = east_cfg(cfg)
     ore = e["ore"]
     patch = min((r for r in patches() if r["name"] == ore), key=lambda r: math.dist((r["cx"], r["cy"]), e["near"]))
-    over = {k: e[k] for k in ("at", "drop", "adopt", "coal_from", "coal_out", "outs", "pole", "replaces")}
+    over = {k: e[k] for k in ("at", "drop", "adopt", "coal_from", "coal_out", "outs", "pole", "replaces",
+                              "lane_furnaces", "row", "skip", "flow", "depot_share", "col_shift") if k in e}
     over["needs"] = [e["trunk"]]
+    over["drop"] = list(over["drop"]) + [e["name"] + "-a"]     # its own stage A (east_stage) is not in its way
     return plant(e["name"], g, cfg, patch, dry=dry, quiet=quiet, over=over)
+
+
+def east_feed(g, cfg, dry=False, quiet=False):
+    """plans/rocket-feed.json without what the east plant replaces: its drills on the patch and
+    its ore belt east of x = feed_cut (all on the plant's ground). Kept: the coal for the rocket
+    block's plastic and the ore belt west of the cut down to the rocket block's inlet (108,-16):
+    a stub that the plant can feed again (or rocket-smelt can be fed plates instead)."""
+    e = east_cfg(cfg)
+    name, cut = e["feed"], e["feed_cut"]
+    q = layout.PLANS / f"{name}.json"
+    p = Plan(name, "")
+    if not q.exists():
+        p.problems.append(f"{name}: no plan file")
+        return p, None
+    d = json.loads(q.read_text(encoding="utf-8"))
+    keep = [x for x in d["entities"] if math.floor(x["x"]) < cut]
+    gone = len(d["entities"]) - len(keep)
+    p.entities = keep
+    note = (f" East of x = {cut} it was replaced by the east plant (agent/expand.py east_feed: its drills and "
+            f"its ore belt there); the ore belt west of x = {cut} is a stub until something feeds it again.")
+    desc = d.get("description", "").split(" East of x = ")[0]
+    p.description = desc + (note if gone or " East of x = " in d.get("description", "") else "")
+    if not gone:
+        dry = True       # nothing to take out: the file stays as it is
+    info = {"kind": "trim", "kept": len(keep), "removed": gone, "cut": cut}
+    if dry:
+        if not quiet:
+            print(f"(dry) {name}: {len(keep)} kept, {gone} removed (east of x = {cut})")
+        return p, info
+    d["entities"], d["description"] = keep, p.description
+    write_atomic(q, json.dumps(d, indent=1, ensure_ascii=False))
+    if not quiet:
+        print(f"{name}: {len(keep)} kept, {gone} removed (east of x = {cut})")
+    return p, info
+
+
+def east_link(g, cfg, dry=False, quiet=False):
+    """plans/x-east-link.json: the builders' depot of the east trunk, filled from overflow only.
+    x-east-trunk puts a splitter in belt A's last row before lane 59 (west-facing, priority to
+    its south output: on to lane 59 and the robot fab). Its north output runs west on the row
+    above to the chests: fast inserters, one chest each. While lane 59 takes everything the
+    splitter sends nothing north; when lane 59 backs up, the overflow fills the chests.
+    Without splitter priority in the game the split is half and half: queue this plan only
+    when priority works (until then the north output has no belt and everything goes south)."""
+    e = east_cfg(cfg)
+    lk = e["link"]
+    name = lk["name"]
+    p = Plan(name, "")
+    lx, ly = lk["split"]
+    n = lk["chests"]
+    # north output of the splitter: tile (lx - 1, ly); the depot belt west from there
+    xs = list(range(lx - 1, lx - 1 - n, -1))
+    p.belt([(xs[0], ly), (xs[-1], ly)], item="fast-transport-belt")
+    depots = []
+    for x in xs:
+        p.add("fast-inserter", x, ly - 1, drop="north")
+        p.add("iron-chest", x, ly - 2, bar=lk["bar"])
+        depots.append({"item": "iron-plate", "chest": [x + 0.5, ly - 2 + 0.5], "stand": [x + 0.5, ly - 3 + 0.5]})
+    # a pole at each end of the inserter row (a small pole supplies 2.5 tiles each way)
+    pole = (xs[-1] - 1, ly - 1)
+    p.add("small-electric-pole", *pole)       # save() names it by the best researched tier
+    p.add("small-electric-pole", lx, ly - 1)
+    standing = [q for q, nme in p.world.solid.items() if nme in ("small-electric-pole", "medium-electric-pole")
+                and q not in p.ignore and math.dist(q, pole) <= 40]
+    home = min(standing, key=lambda q: math.dist(q, pole), default=None)
+    if home:
+        p.wire(home, pole)
+    else:
+        p.problems.append(f"{name}: no standing pole within 40 tiles of {pole}")
+    p.depots = depots
+    info = {"kind": "tap", "item": "iron-plate", "at": [lx, ly], "chests": n, "bar": lk["bar"], "overflow": True,
+            "pole_from": list(home) if home else None, "needs": [e["trunk"]],
+            "depot_intake": round(n * g.inserter("fast-inserter"))}
+    p.description = (f"Builders' depot of the east trunk, filled from overflow only: x-east-trunk's splitter at ({lx},{ly}..{ly + 1}) "
+                     f"sends belt A on to lane 59 first (priority south); its north output runs west along y = {ly} to {n} fast "
+                     f"inserters and iron chests ({lk['bar']} stacks each). Queue it when splitter priority works in the game. agent/expand.py")
+    return p, finish(p, g, info, dry, quiet)
+
+
+def east_stage(g, cfg, dry=False, quiet=False, plant_plan=None):
+    """plans/x-east-plant-a.json: the part of plans/x-east-plant.json that can be built while the
+    old east rows still stand and work (from world.db: every piece whose tiles are free, or
+    hold a lower tier of it that the builder upgrades in place). Built first, it leaves the
+    switch-over (scrap the old rows, build the rest of x-east-plant) as short as it can be.
+    Regenerate it after `bin/world scan` of the area; once x-east-plant stands it is retired."""
+    e = east_cfg(cfg)
+    src = layout.PLANS / f"{e['name']}.json"
+    name = e["name"] + "-a"
+    p = Plan(name, "")
+    if plant_plan is not None:
+        plant_plan.apply_tiers()      # the tiers save() would give it
+        d = {"entities": plant_plan.entities}
+    elif src.exists():
+        d = json.loads(src.read_text(encoding="utf-8"))
+    else:
+        p.problems.append(f"{name}: no {src.name}")
+        return p, None
+    xs, ys = [q["x"] for q in d["entities"]], [q["y"] for q in d["entities"]]
+    names = {0: "north", 4: "east", 8: "south", 12: "west"}
+    at = {}           # (x, y) -> (name, dir) of what stands centred there
+    for nm, x, y, k in p.world.db.execute("select name, x, y, dir from entity where x between ? and ? and y between ? and ?",
+                                          (min(xs) - 2, max(xs) + 2, min(ys) - 2, max(ys) + 2)):
+        at[(x, y)] = (nm, names.get(k, "north"))
+    keep, held = [], Counter()
+    for ent in d["entities"]:
+        st = [p.world.solid.get(c) for c in p.footprint(ent)]
+        free = not any(st)
+        # a lower tier the builder upgrades in place, turned the same way (a belt of the old rows
+        # that the plant runs the other way waits: turning it would stop the old rows now)
+        here = at.get((ent["x"], ent["y"]))
+        lower = (len(set(st)) == 1 and here is not None and here[0] == st[0] and layout.same_family(st[0], ent["item"])
+                 and (st[0] == ent["item"] or layout.base(ent["item"]) not in layout.NO_UPGRADE)
+                 and ("dir" not in ent or here[1] == ent["dir"]) and "drop" not in ent)
+        shared = any(c in p.reserved for c in p.footprint(ent))   # another plan's piece: it stands already
+        if (free or lower) and not shared:
+            keep.append(ent)
+        else:
+            held[ent["item"]] += 1
+    # what a builder cannot reach while the old rows stand waits too
+    from . import tidy
+    walk = tidy.Walk(plans=[], extra=keep)
+    stuck = [q for q in keep if walk.stand_for(q["x"], q["y"]) is None]
+    for q in stuck:
+        held[q["item"]] += 1
+    keep = [q for q in keep if q not in stuck]
+    # an inserter waits with the machine or belt it serves (it would only face the old rows)
+    full = {c for q in d["entities"] for c in p.footprint(q)}
+    have = {c for q in keep for c in p.footprint(q)}
+    reach = {"long-handed-inserter": 2}
+    late = []
+    for q in keep:
+        if "inserter" not in q["item"] or "drop" not in q:
+            continue
+        dx, dy = STEP[q["drop"]]
+        x, y, r = math.floor(q["x"]), math.floor(q["y"]), reach.get(q["item"], 1)
+        ends = [(x + dx * r, y + dy * r), (x - dx * r, y - dy * r)]
+        if any(t in full and t not in have for t in ends):
+            late.append(q)
+    for q in late:
+        held[q["item"]] += 1
+    keep = [q for q in keep if q not in late]
+    p.entities = keep
+    p.tiers = False          # x-east-plant chose the tiers already
+    info = {"kind": "stage", "of": e["name"], "entities": len(keep), "left": sum(held.values()), "left_by": dict(held),
+            "needs": [e["trunk"]]}
+    p.description = (f"Stage A of {e['name']}: the {len(keep)} of its {len(d['entities'])} pieces that can be built while "
+                     f"east-iron-1/-2 and coal-2-east still stand ({sum(held.values())} wait for their ground). agent/expand.py east_stage")
+    c = cost(g, keep)
+    info.update(c)
+    if not dry:
+        meta = {"x": info}
+        write_atomic(layout.PLANS / f"{name}.json", json.dumps({"name": name, "description": p.description, **meta,
+                                                                  "entities": keep}, indent=1, ensure_ascii=False))
+    if not quiet:
+        print(("(dry) " if dry else "") + f"{name}: {len(keep)} entities, iron {c['iron']:,}, copper {c['copper']:,}; "
+              f"{sum(held.values())} left for the switch-over ({', '.join(f'{n} {k}' for k, n in held.most_common(5))})")
+    return p, info
 
 
 def east_trunk(g, cfg, dry=False, quiet=False):
@@ -2118,6 +2333,8 @@ def east_trunk(g, cfg, dry=False, quiet=False):
     # 1. what is taken over (west of the old furnace block), plate path as fast belt
     p.phase = 0
     kept = 0
+    lx, ly = e["link"]["split"]
+    link_tiles = {(lx, ly), (lx, ly + 1)}
     for ent in old:
         x, y = tile(ent)
         item = ent["item"]
@@ -2126,6 +2343,8 @@ def east_trunk(g, cfg, dry=False, quiet=False):
         if item == "small-electric-pole" and y > rows["steel"] and x > 97:
             continue
         if (x, y) in ((94, split_y), (94, split_y - 1)):
+            continue
+        if (x, y) in link_tiles:
             continue
         if item.endswith("belt") and x > 97 and (y > rows["steel"] or (x == xa and y == rows["steel"])):
             continue        # the old furnace block's columns into the trunk rows: scrapped
@@ -2139,6 +2358,8 @@ def east_trunk(g, cfg, dry=False, quiet=False):
         else:
             p.add(item, x, y, replace=True, **extra)
         kept += 1
+    # the overflow splitter of x-east-link: west-facing, left = south = on to lane 59
+    p.add(FAST["splitter"], lx, ly, dir="west", priority="left", replace=True)
     # 2. belt A: priority to the science lane
     p.add(FAST["splitter"], 93, split_y, dir="north", priority="left", replace=True)
     p.add(fast, 94, split_y - 1, dir="north", replace=True)
@@ -2406,7 +2627,7 @@ def unit(args):
     elif kind == "tap":
         name = _opt(args, "--name", default=None, cast=str) or next_name("tap")
         p, info = tap_unit(name, g, cfg, tuple(at), _opt(args, "--dir", default="west", cast=str), _opt(args, "--chests"),
-                           _opt(args, "--item", default="iron-plate", cast=str), dry=dry)
+                           _opt(args, "--item", default="iron-plate", cast=str), dry=dry, bar=_opt(args, "--bar"))
         if info:
             print(("(dry) " if dry else "") + report(name, info))
             print(p.description)
@@ -2546,16 +2767,28 @@ def main(argv=None):
             print("depots and feeders: the \"depots\" and \"feeders\" lists of each plan file")
         print(f"({time.time() - t:.1f} s)")
     elif cmd == "east":
+        # The switch-over in three steps (docs/expand.md):
+        #   bin/expand east --save            stage A (x-east-plant-a), x-east-trunk, x-east-link
+        #   bin/expand east --save --switch   x-east-plant itself (it replaces stage A and the old rows)
+        #   bin/expand east --save --feed     rocket-feed without its east part (after the old rows are gone)
         g, cfg = Game(), config()
-        save = "--save" in args
-        for fn in (east_plant, east_trunk):
+        save, switch, feed = "--save" in args, "--switch" in args, "--feed" in args
+        p, info = east_plant(g, cfg, dry=not (save and switch))
+        if info:
+            print(("" if save and switch else "(dry) ") + report(p.name, info))
+            print(p.description)
+            print(graph_line(p.name, info))
+            if not switch:
+                east_stage(g, cfg, dry=not save, plant_plan=p)
+        else:
+            print(f"{p.name}: " + "; ".join(p.problems[:8]))
+        east_feed(g, cfg, dry=not (save and feed))
+        for fn in (east_trunk, east_link):
             p, info = fn(g, cfg, dry=not save)
             if info:
                 print(("" if save else "(dry) ") + report(p.name, info))
                 print(p.description)
                 print(graph_line(p.name, info))
-                for d in getattr(p, "depots", None) or []:
-                    print("  depots: " + json.dumps(d) + ",")
             else:
                 print(f"{p.name}: " + "; ".join(p.problems[:8]))
     elif cmd == "fuel":

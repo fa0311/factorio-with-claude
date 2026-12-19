@@ -1,8 +1,24 @@
 {
  "name": "x-east-link",
- "description": "Builders' depot on the standing iron-plate belt at (84, -152) going west: 0 iron chests (16 stacks each) filled by fast inserters, 0/min at most; poles wired to the standing pole at None. The belt itself is not touched: what the chests do not take runs on. agent/expand.py",
- "x": {"kind": "tap", "item": "iron-plate", "at": [84, -152], "depot_intake": 0, "chests": 0, "bar": 16, "pole_from": null, "needs": [], "entities": 0, "iron": 0, "copper": 0, "kw": 0},
+ "description": "Builders' depot of the east trunk, filled from overflow only: x-east-trunk's splitter at (91,-153..-152) sends belt A on to lane 59 first (priority south); its north output runs west along y = -153 to 4 fast inserters and iron chests (16 stacks each). Queue it when splitter priority works in the game. agent/expand.py",
+ "x": {"kind": "tap", "item": "iron-plate", "at": [91, -153], "chests": 4, "bar": 16, "overflow": true, "pole_from": [82, -153], "needs": ["x-east-trunk"], "depot_intake": 576, "entities": 16, "iron": 110, "copper": 20, "kw": 235},
+ "depots": [{"item": "iron-plate", "chest": [90.5, -154.5], "stand": [90.5, -155.5]}, {"item": "iron-plate", "chest": [89.5, -154.5], "stand": [89.5, -155.5]}, {"item": "iron-plate", "chest": [88.5, -154.5], "stand": [88.5, -155.5]}, {"item": "iron-plate", "chest": [87.5, -154.5], "stand": [87.5, -155.5]}],
  "entities": [
-
+  {"item": "fast-transport-belt", "x": 90.5, "y": -152.5, "dir": "west"},
+  {"item": "fast-transport-belt", "x": 89.5, "y": -152.5, "dir": "west"},
+  {"item": "fast-transport-belt", "x": 88.5, "y": -152.5, "dir": "west"},
+  {"item": "fast-transport-belt", "x": 87.5, "y": -152.5, "dir": "west"},
+  {"item": "fast-inserter", "x": 90.5, "y": -153.5, "drop": "north"},
+  {"item": "iron-chest", "x": 90.5, "y": -154.5, "bar": 16},
+  {"item": "fast-inserter", "x": 89.5, "y": -153.5, "drop": "north"},
+  {"item": "iron-chest", "x": 89.5, "y": -154.5, "bar": 16},
+  {"item": "fast-inserter", "x": 88.5, "y": -153.5, "drop": "north"},
+  {"item": "iron-chest", "x": 88.5, "y": -154.5, "bar": 16},
+  {"item": "fast-inserter", "x": 87.5, "y": -153.5, "drop": "north"},
+  {"item": "iron-chest", "x": 87.5, "y": -154.5, "bar": 16},
+  {"item": "small-electric-pole", "x": 86.5, "y": -153.5},
+  {"item": "small-electric-pole", "x": 91.5, "y": -153.5},
+  {"item": "small-electric-pole", "x": 82.5, "y": -152.5},
+  {"item": "small-electric-pole", "x": 86.5, "y": -152.5}
  ]
 }
