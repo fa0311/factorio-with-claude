@@ -792,6 +792,30 @@ handlers.put = function(w, cmd)
   done(w)
 end
 
+-- Pick items of one kind off the belts within reach of x,y, as a player does over a belt
+-- (2026-12-20: in a blackout the only coal near the dry boilers lay on stopped belts).
+handlers.take_belt = function(w, cmd)
+  local e = w.entity
+  local want = cmd.count or 50
+  local got = 0
+  for _, b in pairs(e.surface.find_entities_filtered{
+    type = {"transport-belt", "underground-belt", "splitter"}, position = {cmd.x, cmd.y}, radius = math.min(cmd.radius or 6, 10),
+  }) do
+    if got >= want then break end
+    if e.can_reach_entity(b) then
+      for i = 1, b.get_max_transport_line_index() do
+        local line = b.get_transport_line(i)
+        local n = math.min(line.get_item_count(cmd.item), want - got)
+        if n > 0 then
+          local moved = e.insert{name = cmd.item, count = n}
+          if moved > 0 then line.remove_item{name = cmd.item, count = moved}; got = got + moved end
+        end
+      end
+    end
+  end
+  done(w)
+end
+
 handlers.take = function(w, cmd)
   local e = w.entity
   local target = entity_at(w, cmd.x, cmd.y)

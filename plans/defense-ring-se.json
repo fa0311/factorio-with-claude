@@ -4,6 +4,7 @@
  "defense": {"order": 13, "kind": "ring", "facing": [[327.6, 456.6], [550.6, 391.4]], "after": []},
  "ring": {"sector": "se", "rank": 3, "hot": true},
  "entities": [
+  {"item": "gun-turret", "x": 230.0, "y": 218.0, "put": {"firearm-magazine": 20}},
   {"item": "gun-turret", "x": 266.0, "y": 93.0, "put": {"firearm-magazine": 20}},
   {"item": "gun-turret", "x": 270.0, "y": 102.0, "put": {"firearm-magazine": 20}},
   {"item": "gun-turret", "x": 270.0, "y": 106.0, "put": {"firearm-magazine": 20}},
@@ -42,7 +43,6 @@
   {"item": "gun-turret", "x": 410.0, "y": 90.0, "put": {"firearm-magazine": 20}},
   {"item": "gun-turret", "x": 411.0, "y": 96.0, "put": {"firearm-magazine": 20}},
   {"item": "gun-turret", "x": 422.0, "y": 98.0, "put": {"firearm-magazine": 20}},
-  {"item": "gun-turret", "x": 426.0, "y": 98.0, "put": {"firearm-magazine": 20}},
-  {"item": "gun-turret", "x": 230.0, "y": 218.0, "put": {"firearm-magazine": 20}}
+  {"item": "gun-turret", "x": 426.0, "y": 98.0, "put": {"firearm-magazine": 20}}
  ]
 }

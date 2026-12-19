@@ -457,6 +457,35 @@ def fuel_sources(centre=None):
     return chests, ore
 
 
+def belt_coal(cx, cy, r=100):
+    """[(x, y, coal)] of 12x12 belt patches holding coal within r of cx,cy, most first: one
+    bounded live read (belts are not in world.db's stock)."""
+    from .rcon import lua
+    code = f"""
+local cells = {{}}
+for _, b in pairs(game.surfaces[1].find_entities_filtered{{area = {{{{{cx - r}, {cy - r}}}, {{{cx + r}, {cy + r}}}}},
+    type = {{"transport-belt", "underground-belt", "splitter"}}, force = "player"}}) do
+  local n = 0
+  for i = 1, b.get_max_transport_line_index() do n = n + b.get_transport_line(i).get_item_count("coal") end
+  if n > 0 then
+    local k = math.floor(b.position.x / 12) .. "," .. math.floor(b.position.y / 12)
+    local c = cells[k] or {{x = b.position.x, y = b.position.y, n = 0}}
+    c.n = c.n + n
+    cells[k] = c
+  end
+end
+local out = {{}}
+for _, c in pairs(cells) do out[#out + 1] = c end
+rcon.print(helpers.table_to_json(out))"""
+    try:
+        cells = json.loads(lua(code) or "[]")
+    except (Exception, SystemExit):
+        return []
+    if not isinstance(cells, list):
+        return []
+    return sorted(((c["x"], c["y"], c["n"]) for c in cells if c["n"] >= 10), key=lambda t: -t[2])
+
+
 def fuel_run(boilers, sources=None, depots=None, desperate=True):
     """Commands for one worker to bring fuel to every boiler below TOP: coal from chests,
     else (only when `desperate`) wood from chests, else coal dug by hand next to the plant.
@@ -505,9 +534,20 @@ def fuel_run(boilers, sources=None, depots=None, desperate=True):
             left -= min(n, left)
         note = f"{kind} from {len(cmds) // 2} chests"
         break
+    if not item and desperate:
+        belts = belt_coal(cx, cy)
+        if belts:
+            item, left = "coal", want
+            for x, y, n in belts:
+                if left <= 0:
+                    break
+                cmds += [{"type": "walk", "x": x, "y": y, "radius": 2},
+                         {"type": "take_belt", "x": x, "y": y, "radius": 6, "item": "coal", "count": min(left, 200)}]
+                left -= n
+            note = f"coal off {len(cmds) // 2} stopped belts"
     if not item:
         if not ore:
-            return None, "no coal or wood in any chest and no free coal ore to dig"
+            return None, "no coal or wood in any chest, on a belt near the boilers or free to dig"
         x, y = min(ore, key=lambda t: math.dist(t, (cx, cy)))
         item, count = "coal", min(want, 120)
         cmds += [{"type": "walk", "x": x + 0.5, "y": y + 0.5, "radius": 1},
