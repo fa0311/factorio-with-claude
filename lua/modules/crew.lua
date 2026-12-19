@@ -153,86 +153,231 @@ end
 
 local handlers = {}
 
--- The pathfinder counts other characters as obstacles (a character's collision layers are
--- is_object, player, train, and every character has them): a standing spot with workers on
--- it, or a worker that starts next to another, gets "no path" in the middle of open factory
--- floor (2026-12-19: 73 workers stood with "no path" to the return chests). A "no path" answer
--- is therefore asked again once with this mask, which every building, tree, rock, cliff, water
--- and the map edge have (is_lower_object, doodad) and no character, car or train has. It is
--- stricter elsewhere (rails, pipe-to-ground count as walls), so it is only the second opinion.
-local LOOSE = {layers = {is_lower_object = true, doodad = true}, consider_tile_transitions = true}
+-- Walking ---------------------------------------------------------------------
+-- One plan per walk, in this order:
+--   1. free:  a worker whose body overlaps a building, a cliff or another worker is a start the
+--             pathfinder rejects. It first steps (straight, a tile or two) to the nearest free spot.
+--   2. stand: the goal is a place to stand. A goal covered by a building (a chest, a turret) is
+--             reached by standing within STAND tiles of it; a goal the pathfinder finds boxed in
+--             (by inserters, belts, other chests) within BOXED tiles. Reach is 10, so whatever the
+--             walk was for (put, take, store, build) still reaches.
+--   3. route: a goal further than DIRECT tiles is reached through waypoints from the router
+--             (agent/route.py: A* over world.db with water, cliffs and buildings), asked through
+--             route_wanted / route_give. Each leg between two waypoints is one pathfinder request
+--             at full resolution, short enough to stay within the pathfinder's budget. A leg with
+--             no path is reported to the router as blocked and the route is planned again from
+--             where the worker stands, MAX_REPLANS times. Without a router (not running, or no
+--             route on the known map) the goal is asked directly.
+--   4. follow: the worker steers along each segment of the path (towards a point LOOK tiles
+--             ahead of its projection on the segment), not straight at the next point, so it never
+--             cuts a corner into the gap between two machines or into a cliff.
+-- The walk fails "no path to X,Y" only after all of that (the director and explore read that text).
 
-local FAR_PATH = 64      -- tiles: beyond this a path is first asked at a coarser resolution
-local COARSEST = -6      -- path_resolution_modifier: the coarsest asked before a walk gives up
-local STRAIGHT = 10      -- tiles: only this close does a worker with no route head straight for the goal
+local DIRECT = 48         -- tiles: a goal this close is one pathfinder request; further ones go by route
+local LEG_RADIUS = 2      -- tiles: how close to a route waypoint is close enough
+local STAND = 2.5         -- tiles: a goal covered by a building is reached by standing this close to it
+local BOXED = 7           -- tiles: a goal with no path at its own radius (boxed in, or in a lake) is reached
+                          -- by standing this close to it: within reach (10) of whatever stands there
+local ROUTE_WAIT = 600    -- ticks a walk waits for the router's answer
+local ROUTER_ALIVE = 1800 -- ticks: the router counts as running when it asked this recently
+local MAX_REPLANS = 3     -- routes planned again (around a leg with no path) before a walk gives up
+local MAX_REQUESTS = 15   -- pathfinder requests for one walk (re-plans after being blocked) before it gives up
+local LOOK = 0.8          -- tiles: steer towards a point this far ahead on the path segment
+local STEP_TICKS = 45     -- ticks a worker spends stepping out of a wedge
+local STEP = 1.5          -- tiles: a free tile centre this near is stepped to straight
+local NARROW = 0.3        -- tiles: a start with something this close to the worker's body is a narrow place
+-- What a character cannot stand in: these layers of the character's own mask.
+local SOLID = {"player", "is_object"}
 
--- Walking in file: a worker going from near where another worker started to near where that one
--- is going takes the other's route (from the point of it nearest to itself) instead of asking
--- the pathfinder again. Only the first of a group pays for the search, so the pathfinder's time
--- goes to finding good routes, not to the same route many times.
-local SHARE_START = 12  -- tiles: starts this close count as the same place
-local SHARE_GOAL = 6    -- tiles: goals this close count as the same place
+-- The walk's last few steps, for bin/crew status (path) and for finding out why one failed
+-- (storage.claude.crew.workers[NAME].trail: the last TRAIL notes with their ticks).
+local TRAIL = 8
+local function note(w, text)
+  w.path_note = text
+  local trail = w.trail or {}
+  w.trail = trail
+  trail[#trail + 1] = game.tick .. " " .. text
+  if #trail > TRAIL then table.remove(trail, 1) end
+end
 
-local function shared_route(w, cmd)
-  local here, goal = w.entity.position, {x = cmd.x, y = cmd.y}
-  for name, other in pairs(state().workers) do
-    local o = other.cmd
-    if other ~= w and o and o.type == "walk" and o.route and o.from
-        and dist(o.from, here) <= SHARE_START and dist(goal, {x = o.x, y = o.y}) <= SHARE_GOAL then
-      local best, best_d = 1, math.huge
-      for i, p in ipairs(o.route) do
-        local d = dist(p, here)
-        if d < best_d then best, best_d = i, d end
-      end
-      if best_d <= SHARE_START then
-        local route = {}
-        for i = best, #o.route do route[#route + 1] = o.route[i] end
-        route[#route + 1] = goal
-        return route
-      end
-    end
+local function stats()
+  local s = state()
+  s.path_stats = s.path_stats or {asked = 0, path = 0, busy = 0, none = 0}
+  return s.path_stats
+end
+
+local function count(key)
+  local st = stats()
+  st[key] = (st[key] or 0) + 1
+end
+
+-- Is anything a character collides with standing at p, besides `self`? Bounded: the
+-- character's own 0.4-tile box and `margin` round it (a worker pressed against a cliff's slanted
+-- box is a start the pathfinder rejects, 2026-12-20 at -195,-288). `characters` counts other
+-- workers too (a start touching another worker is rejected; a goal with a worker on it is not covered).
+local function covered(surface, p, self, characters, margin)
+  local r = 0.2 + (margin or 0)
+  for _, o in pairs(surface.find_entities_filtered{
+      area = {{p.x - r, p.y - r}, {p.x + r, p.y + r}}, collision_mask = SOLID}) do
+    if o ~= self and (characters or o.type ~= "character") then return true end
+  end
+  -- Water (2026-12-20: a worker at 633,-89.6 stood with an edge of its body over the shore).
+  for _, c in ipairs({{-r, -r}, {r, -r}, {-r, r}, {r, r}}) do
+    if surface.get_tile(p.x + c[1], p.y + c[2]).collides_with("player") then return true end
+  end
+  return false
+end
+
+local function steer(e, from, to)
+  local angle = math.atan2(to.y - from.y, to.x - from.x)
+  local octant = math.floor((angle + math.pi / 8) / (math.pi / 4)) % 8
+  local direction = (4 + octant * 2) % 16
+  -- A character without a player keeps walking until told otherwise (tried 2026-12-19: 7.7
+  -- tiles in 65 ticks from one order), and setting the state costs about five times reading it,
+  -- so it is set only when it changes.
+  local now = e.walking_state
+  if not now.walking or now.direction ~= direction then
+    e.walking_state = {walking = true, direction = direction}
   end
 end
 
-local function request_path(w, cmd)
+-- The leg being walked: the next route waypoint, or the goal itself with the walk's radius.
+-- kind: "escape" (out of a wedge), "via" (to a route waypoint) or "final" (to the goal).
+local function leg(cmd)
+  if cmd.escape then return cmd.escape, 0.3, "escape" end
+  local via = cmd.via and cmd.via[cmd.vi]
+  if via then return via, LEG_RADIUS, "via" end
+  return {x = cmd.x, y = cmd.y}, cmd.r, "final"
+end
+
+local function ask(w, cmd)
   local e = w.entity
-  cmd.waypoints, cmd.index = nil, 1
+  local goal, radius, kind = leg(cmd)
+  cmd.waypoints, cmd.index, cmd.ask_at = nil, 1, nil
   cmd.requests = (cmd.requests or 0) + 1
-  if not cmd.shared_tried and not cmd.loose then
-    cmd.shared_tried = true   -- once per walk: a re-plan after getting stuck asks the pathfinder
-    local route = shared_route(w, cmd)
-    if route then
-      cmd.waypoints, cmd.route, cmd.from = route, route, e.position
-      cmd.path_id = -1
-      local st = state().path_stats
-      if st then st.shared = (st.shared or 0) + 1 end
-      return
-    end
-  end
-  -- Far goals (across cliffs, lakes) run out of the pathfinder's steps at full resolution and
-  -- come back "no path": they are asked at a coarser resolution (cmd.res, made coarser after
-  -- each "no path"), with a wider body so the coarse route keeps off cliff corners.
-  if cmd.res == nil then
-    cmd.res = dist(e.position, {x = cmd.x, y = cmd.y}) > FAR_PATH and -2 or 0
-  end
-  local box = e.prototype.collision_box
-  if cmd.res < 0 then box = {{-0.45, -0.45}, {0.45, 0.45}} end
+  cmd.kind, cmd.final = kind, kind == "final"
+  local from = cmd.start or e.position
+  -- Full resolution, except a goal asked directly from far away (no router, or no route on the
+  -- known map): the pathfinder's budget runs out at full resolution on a long way round.
+  -- The escape from a wedge (a gap narrower than a tile between two machines, a cliff's corner)
+  -- is asked at a quarter tile, where the gap is a way out; it is a few tiles long.
+  local res = (kind == "escape" and 2) or (dist(from, goal) > 2 * DIRECT and -2) or 0
   cmd.path_id = e.surface.request_path{
-    bounding_box = box,
-    collision_mask = cmd.loose and LOOSE or e.prototype.collision_mask,
-    start = e.position,
-    goal = {x = cmd.x, y = cmd.y},
+    bounding_box = e.prototype.collision_box,
+    collision_mask = e.prototype.collision_mask, -- buildings, cliffs, water, trees, other characters
+    start = from,
+    goal = goal,
     force = e.force,
-    radius = cmd.radius or 0.5,
+    radius = radius,
     entity_to_ignore = e,
-    path_resolution_modifier = cmd.res,
+    path_resolution_modifier = res,
     pathfind_flags = {prefer_straight_paths = true, cache = false},
   }
+  state().paths[cmd.path_id] = w.name
+  count("asked")
+end
+
+local function want_route(w, cmd)
   local s = state()
-  s.paths[cmd.path_id] = w.name
-  -- Counts for bin/perf: requests asked, and the answers (path, busy, none) in on_script_path_request_finished.
-  s.path_stats = s.path_stats or {asked = 0, path = 0, busy = 0, none = 0}
-  s.path_stats.asked = s.path_stats.asked + 1
+  if not (s.router_at and game.tick - s.router_at < ROUTER_ALIVE) then
+    cmd.via, cmd.vi = {}, 1   -- no router: the goal is asked directly
+    return false
+  end
+  s.route_seq = (s.route_seq or 0) + 1
+  s.route_wanted = s.route_wanted or {}
+  local p = w.entity.position
+  cmd.route_id, cmd.route_until = s.route_seq, game.tick + ROUTE_WAIT
+  s.route_wanted[w.name] = {id = s.route_seq, from = {p.x, p.y}, to = {cmd.x, cmd.y}, avoid = cmd.avoid}
+  note(w, string.format("asking the router for %.0f,%.0f", cmd.x, cmd.y))
+  return true
+end
+
+-- From a free start: ask the router for a far goal, else the pathfinder for the goal.
+local function onward(w, cmd, from)
+  cmd.phase = "leg"
+  if dist(from, {x = cmd.x, y = cmd.y}) > DIRECT and want_route(w, cmd) then
+    cmd.phase = "route"
+    return
+  end
+  cmd.via, cmd.vi = cmd.via or {}, 1
+  return ask(w, cmd)
+end
+
+-- Plan the walk from where the worker stands: free its start, set the goal's radius, ask a route.
+local function plan(w, cmd)
+  local e = w.entity
+  local pos = e.position
+  cmd.phase, cmd.start, cmd.via, cmd.vi, cmd.escape = "leg", nil, nil, 1, nil
+  cmd.waypoints, cmd.path_id, cmd.mark = nil, nil, nil
+  if not cmd.r then
+    local goal = {x = cmd.x, y = cmd.y}
+    cmd.r = cmd.radius or 0.5
+    if cmd.r < STAND and covered(e.surface, goal, e, false) then cmd.r = STAND end
+  end
+  if covered(e.surface, pos, e, true, NARROW) then
+    -- In a narrow place (a gap between two machines or inserters, a cliff's corner, pressed
+    -- against another worker): the full-resolution pathfinder finds no way out of a gap narrower
+    -- than its tile grid (2026-12-20: workers in the 1-tile gap of an inserter row at -11,-38).
+    -- A worker overlapping something first steps to the nearest free spot; then it walks, at a
+    -- quarter tile, to the nearest free tile centre, which the legs start from.
+    count("freed")
+    local surface = e.surface
+    local spot = covered(surface, pos, e, true, 0.1) and surface.find_non_colliding_position("character", pos, 3, 0.25)
+    cmd.escape = surface.find_non_colliding_position("character", spot or pos, 5, 1, true)
+    if cmd.escape and dist(pos, cmd.escape) <= STEP then
+      -- A free tile centre right next to the worker: step there straight (near cliffs the
+      -- pathfinder rejects even a quarter-tile way out, 2026-12-20 at -196,-288).
+      spot, cmd.escape = cmd.escape, nil
+    end
+    if spot then
+      cmd.phase, cmd.step, cmd.step_until = "free", spot, game.tick + STEP_TICKS
+      note(w, string.format("stepping out of a wedge to %.1f,%.1f", spot.x, spot.y))
+      return
+    end
+    if cmd.escape and dist(pos, cmd.escape) > 0.3 then return ask(w, cmd) end
+    cmd.escape = nil
+  end
+  return onward(w, cmd, pos)
+end
+
+local function give_up(w, cmd)
+  stop(w)
+  note(w, string.format("no path to %.1f,%.1f within %.1f tiles (%s leg, %d waypoints, %d re-plans)",
+    cmd.x, cmd.y, cmd.r or 0, tostring(cmd.kind), cmd.via and #cmd.via or 0, cmd.replans or 0))
+  return fail(w, string.format("no path to %.0f,%.0f", cmd.x, cmd.y))
+end
+
+-- The pathfinder found no way for the leg being walked.
+local function no_path(w, cmd)
+  if cmd.kind == "escape" then
+    -- No way to the tile centre: go on from the free spot itself.
+    cmd.escape = nil
+    return onward(w, cmd, cmd.start or w.entity.position)
+  end
+  if cmd.final then
+    if cmd.r < BOXED then
+      -- The goal is boxed in (by inserters, belts, chests): stand anywhere within reach of it.
+      cmd.r = BOXED
+      note(w, string.format("no path to %.1f,%.1f: standing within %d tiles of it", cmd.x, cmd.y, BOXED))
+      return ask(w, cmd)
+    end
+    if #cmd.via == 0 and not cmd.routed and want_route(w, cmd) then
+      -- A near goal the pathfinder found no way to (a cliff band between, the way round longer
+      -- than its budget): ask the router after all, once.
+      cmd.routed, cmd.phase = true, "route"
+      return
+    end
+    return give_up(w, cmd)
+  end
+  -- A leg of a route: the known map was wrong there (built over since the last scan, or never
+  -- scanned). Tell the router and plan again from here.
+  cmd.replans = (cmd.replans or 0) + 1
+  if cmd.replans > MAX_REPLANS then return give_up(w, cmd) end
+  local via = cmd.via[cmd.vi]
+  cmd.avoid = cmd.avoid or {}
+  table.insert(cmd.avoid, {via.x, via.y})
+  note(w, string.format("no path to waypoint %.0f,%.0f: planning around it", via.x, via.y))
+  plan(w, cmd)
 end
 
 -- The neutral, minable thing (tree, rock, wreckage) a worker is pressed against on its way
@@ -257,11 +402,20 @@ local function obstacle(e, target)
   return best
 end
 
+local make_way
+
 handlers.walk = function(w, cmd)
   local e = w.entity
   local pos = e.position -- read once: each read of a position makes a new table
+  if cmd.v ~= 2 then
+    -- A walk begun by the old code (before a reload): plan it again.
+    if cmd.leg_goal then cmd.x, cmd.y = cmd.leg_goal.x, cmd.leg_goal.y end
+    for _, k in ipairs({"path_id", "waypoints", "index", "res", "nopath", "loose", "fine", "legs", "leg",
+                        "leg_goal", "shared_tried", "route", "from", "busy", "ask_at", "mark", "requests"}) do cmd[k] = nil end
+    cmd.v, cmd.phase = 2, nil
+  end
   local goal = {x = cmd.x, y = cmd.y}
-  if dist(pos, goal) <= (cmd.radius or 0.5) + 0.4 then
+  if dist(pos, goal) <= (cmd.r or cmd.radius or 0.5) + 0.4 then
     stop(w)
     return done(w)
   end
@@ -275,33 +429,64 @@ handlers.walk = function(w, cmd)
       e.mine_entity(wild, true)
     end
     cmd.clearing, cmd.needed = nil, nil
-    return request_path(w, cmd)
+    return ask(w, cmd)
   end
-  if (cmd.nopath or 0) >= 3 then
+  -- Interrupted (flee put this walk back in the queue and cleared its path): plan again from here.
+  if cmd.phase == "leg" and not cmd.path_id and not cmd.waypoints and not cmd.ask_at then cmd.phase = nil end
+  if not cmd.phase then
     stop(w)
-    return fail(w, string.format("no path to %.0f,%.0f", cmd.x, cmd.y))
+    return plan(w, cmd)
+  end
+  if cmd.phase == "free" then
+    if dist(pos, cmd.step) > 0.15 and game.tick < cmd.step_until then
+      return steer(e, pos, cmd.step)
+    end
+    stop(w)
+    -- Ask from the free spot even if the worker could not quite get there: the pathfinder
+    -- rejects a start inside something.
+    cmd.start = cmd.step
+    cmd.phase, cmd.step = "leg", nil
+    if cmd.escape and dist(cmd.start, cmd.escape) > 0.3 then return ask(w, cmd) end
+    cmd.escape = nil
+    return onward(w, cmd, cmd.start)
+  end
+  if cmd.phase == "route" then
+    if cmd.route_id and game.tick < cmd.route_until then return end -- the router has not answered yet
+    if cmd.route_id then
+      cmd.route_id = nil
+      cmd.via, cmd.vi = {}, 1 -- no answer in time: ask the goal directly
+    end
+    cmd.phase = "leg"
+    return ask(w, cmd)
   end
   if not cmd.path_id then
     if cmd.ask_at and game.tick < cmd.ask_at then return end
     stop(w)
-    request_path(w, cmd)
+    return ask(w, cmd)
   end
   if not cmd.waypoints then return end -- the pathfinder has not answered yet
 
-  local target = cmd.waypoints[cmd.index]
+  local points = cmd.waypoints
+  local target = points[cmd.index]
   while target and dist(pos, target) < 0.4 do
+    cmd.prev = target
     cmd.index = cmd.index + 1
-    target = cmd.waypoints[cmd.index]
+    target = points[cmd.index]
   end
   if not target then
     stop(w)
-    -- The last waypoint of a coarse route can lie tiles short of the goal: not there yet, so
-    -- ask again from here (a store or take after this walk would fail "too far").
-    if dist(e.position, goal) > (cmd.radius or 0.5) + 0.4 and (cmd.requests or 0) < 15 then
-      cmd.res = math.min(0, (cmd.res or 0) + 2)
-      return request_path(w, cmd)
+    cmd.start = nil
+    if cmd.kind == "escape" then
+      cmd.escape = nil -- out of the wedge: on from here
+      return onward(w, cmd, pos)
     end
-    return done(w)
+    if not cmd.final then
+      cmd.vi, cmd.requests = cmd.vi + 1, 0 -- this waypoint is reached: on to the next leg
+      return ask(w, cmd)
+    end
+    -- The path ends within the radius; a worker pushed off it (by a belt) asks again.
+    if cmd.requests < MAX_REQUESTS then return ask(w, cmd) end
+    return fail(w, "blocked")
   end
 
   -- Re-plan when a second passes without getting closer to the next waypoint (something was
@@ -321,21 +506,37 @@ handlers.walk = function(w, cmd)
         cmd.clearing, cmd.progress, cmd.mark, cmd.needed = wild, 0, nil, nil
         return
       end
-      if (cmd.requests or 0) >= 15 then
+      -- Another worker standing in the way: ask it to step aside (as for a build).
+      local ahead = e.surface.find_entities_filtered{type = "character", position = target, radius = 1.5}
+      if #ahead > 0 then make_way(ahead, pos, w) end
+      if cmd.requests >= MAX_REQUESTS then
         stop(w)
         return fail(w, "blocked")
       end
       cmd.mark = nil
-      return request_path(w, cmd)
+      stop(w)
+      return plan(w, cmd)
     end
   end
 
-  local angle = math.atan2(target.y - pos.y, target.x - pos.x)
+  -- Steer along the segment from the last point to the next, towards a point LOOK tiles ahead of
+  -- the worker's projection on it: the worker keeps to the path instead of cutting its corners.
+  -- (The hot path: inline, not through steer.)
+  local a = cmd.prev or pos
+  local ax, ay = target.x, target.y
+  local sx, sy = ax - a.x, ay - a.y
+  local len2 = sx * sx + sy * sy
+  if len2 > 0.01 then
+    local t = ((pos.x - a.x) * sx + (pos.y - a.y) * sy) / len2 + LOOK / math.sqrt(len2)
+    if t < 1 then
+      if t < 0 then t = 0 end
+      ax, ay = a.x + sx * t, a.y + sy * t
+    end
+  end
+  local angle = math.atan2(ay - pos.y, ax - pos.x)
   local octant = math.floor((angle + math.pi / 8) / (math.pi / 4)) % 8
   local direction = (4 + octant * 2) % 16
-  -- A character without a player keeps walking until told otherwise (tried 2026-12-19: 7.7
-  -- tiles in 65 ticks from one order), and setting the state costs about five times reading it,
-  -- so it is set only when it changes.
+  -- Setting the state costs about five times reading it: set only when it changes.
   local now = e.walking_state
   if not now.walking or now.direction ~= direction then
     e.walking_state = {walking = true, direction = direction}
@@ -390,12 +591,14 @@ end
 local OPPOSITE = {north = "south", south = "north", east = "west", west = "east"}
 local VECTOR = {north = {0, -1}, south = {0, 1}, east = {1, 0}, west = {-1, 0}}
 
--- Step aside: a crew worker standing where another must build walks away from that spot for
--- ASIDE_TICKS (about 9 tiles at running speed, more than the largest building's half-width),
--- then carries on with its own command from there.
-local ASIDE_TICKS = 60
+-- Step aside: a crew worker standing where another must build (or in another worker's way)
+-- walks to a free spot ASIDE tiles from that spot (more than the largest building's
+-- half-width), for at most ASIDE_TICKS, then plans its own walk again from there. It walks to a
+-- spot, not blindly in a direction: a blind walk slid workers into the gaps between machines.
+local ASIDE = 6
+local ASIDE_TICKS = 90
 
-local function make_way(passers, position, builder)
+make_way = function(passers, position, builder)
   local s = state()
   local by_unit = {}
   for name, other in pairs(s.workers) do
@@ -408,7 +611,10 @@ local function make_way(passers, position, builder)
       local dir
       if math.abs(dx) >= math.abs(dy) then dir = (dx >= 0) and "east" or "west"
       else dir = (dy >= 0) and "south" or "north" end
-      other.aside = {dir = dir, untill = game.tick + ASIDE_TICKS}
+      local v = VECTOR[dir]
+      local spot = c.surface.find_non_colliding_position("character",
+        {position.x + v[1] * ASIDE, position.y + v[2] * ASIDE}, 2, 0.5)
+      if spot then other.aside = {x = spot.x, y = spot.y, untill = game.tick + ASIDE_TICKS} end
     end
   end
 end
@@ -480,6 +686,8 @@ handlers.place = function(w, cmd)
   if cmd.recipe and built.type == "assembling-machine" then set_recipe(w, built, cmd.recipe) end
   -- bar {slots}: a chest that an inserter fills takes only this many stacks.
   if cmd.bar and built.type == "container" then built.get_inventory(defines.inventory.chest).set_bar(cmd.bar + 1) end
+  -- priority {"left"/"right"}: a splitter's output priority, as a player sets it in its window.
+  if cmd.priority and built.type == "splitter" then built.splitter_output_priority = cmd.priority end
   -- drop {side}: turn an inserter so that it drops toward that side, whatever the
   -- direction convention of this game version is.
   if cmd.drop and built.type == "inserter" then
@@ -521,6 +729,7 @@ handlers.rotate = function(w, cmd)
   if not w.entity.can_reach_entity(target) then return fail(w, "too far") end
   if cmd.dir then target.direction = defines.direction[cmd.dir] end
   if cmd.recipe then set_recipe(w, target, cmd.recipe) end
+  if cmd.priority and target.type == "splitter" then target.splitter_output_priority = cmd.priority end
   done(w)
 end
 
@@ -874,13 +1083,13 @@ local function step(s, name, w, tick)
   end
   chart(w, tick)
   if perf then lap("chart") end
-  if w.aside then -- asked to make way for a build (make_way): walk off the spot first
-    if tick < w.aside.untill then
-      w.entity.walking_state = {walking = true, direction = defines.direction[w.aside.dir]}
-      return
-    end
+  if w.aside then -- asked to make way (make_way): walk to the free spot first
+    local a, at = w.aside, w.entity.position
+    if a.x and tick < a.untill and dist(at, a) > 0.3 then return steer(w.entity, at, a) end
     w.aside = nil
     stop(w)
+    -- A walk under way is planned again from where the worker now stands.
+    if w.cmd and w.cmd.type == "walk" then w.cmd.phase = nil end
   end
   defend(w, tick)
   if perf then lap("defend") end
@@ -950,64 +1159,27 @@ M.events = {
     s.paths[event.id] = nil
     if not (w and w.cmd and w.cmd.path_id == event.id and w.entity and w.entity.valid) then return end
     local cmd = w.cmd
-    local stats = s.path_stats
-    if stats then
-      local kind = event.path and "path" or (event.try_again_later and "busy" or "none")
-      stats[kind] = stats[kind] + 1
-    end
-    if not event.path and not event.try_again_later and (cmd.res or 0) > COARSEST and w.entity.valid then
-      -- Cliffs or a lake between here and there: the search ran out of steps. Ask coarser.
-      cmd.res = (cmd.res or 0) - 2
-      return request_path(w, cmd)
-    end
-    if not event.path and not event.try_again_later and w.entity.valid and not cmd.fine then
-      -- A worker that walked straight at a goal (no route yet) can slip through the 0.6-tile gap
-      -- between two furnaces into a pocket closed by inserters (2026-12-19: workers stood for
-      -- good inside furnace rows and between return chests). At whole-tile resolution there is
-      -- no way out of such a pocket; at a quarter tile there is the way it came in. Asked once.
-      cmd.fine = true
-      cmd.res = 2
-      w.path_note = string.format("no path to %.1f,%.1f, asking at a finer resolution", cmd.x, cmd.y)
-      return request_path(w, cmd)
-    end
-    if not event.path and not event.try_again_later and not cmd.loose and w.entity.valid then
-      -- Perhaps only other workers are in the way (see LOOSE): ask again without them.
-      cmd.loose = true
-      w.path_note = string.format("no path to %.1f,%.1f, asking past the workers", cmd.x, cmd.y)
-      return request_path(w, cmd)
-    end
-    cmd.waypoints, cmd.index = {}, 1
-    w.path_note = (event.path and (#event.path .. " points") or (event.try_again_later and "busy" or "no path"))
-      .. string.format(" to %.1f,%.1f", cmd.x, cmd.y) .. (cmd.loose and " (past workers)" or "")
-    cmd.loose = nil   -- the next request (a re-plan) asks the plain way first again
+    local goal = leg(cmd)
     if event.path then
-      cmd.nopath = 0
-      for _, point in ipairs(event.path) do table.insert(cmd.waypoints, point.position) end
-      cmd.route, cmd.from = {}, w.entity.position   -- for workers who walk the same way (shared_route)
-      for i, p in ipairs(cmd.waypoints) do cmd.route[i] = p end
-    elseif not event.try_again_later then
-      -- The pathfinder says there is no way (the goal lies in a lake, behind cliffs, inside a
-      -- wall of buildings). Walking straight at it only presses the worker against the shore
-      -- for good, so the walk fails after a third such answer and the caller decides.
-      cmd.nopath = (cmd.nopath or 0) + 1
-    end
-    if event.path then
-      cmd.res = math.min(0, (cmd.res or 0) + 2)   -- the next re-plan (from nearer) asks finer again
-    end
-    -- No route (busy, or "no path" even at the coarsest): only a goal a few steps away is walked
-    -- at straight; a far one would press the worker against the cliff or shore for good, so it
-    -- asks again on the next step (busy) or counts towards giving up (no path).
-    if event.path or dist(w.entity.position, {x = cmd.x, y = cmd.y}) <= STRAIGHT then
-      table.insert(cmd.waypoints, {x = cmd.x, y = cmd.y})
-    else
-      -- No route to a far goal: ask again from the start (finest first) on the next step.
-      -- cmd.nopath counts the full rounds that came back empty; the walk fails after three.
-      if not event.try_again_later then cmd.res = nil end
-      cmd.waypoints, cmd.path_id = nil, nil
+      count("path")
+      local points = {}
+      for i, point in ipairs(event.path) do points[i] = point.position end
+      cmd.waypoints, cmd.index, cmd.prev, cmd.busy = points, 1, w.entity.position, 0
+      note(w, string.format("%d points to %.1f,%.1f", #points, goal.x, goal.y)
+        .. ((cmd.kind == "via" and string.format(" (waypoint %d of %d to %.0f,%.0f)", cmd.vi, #cmd.via, cmd.x, cmd.y))
+            or (cmd.kind == "escape" and " (out of a wedge)") or ""))
+    elseif event.try_again_later then
       -- Ask again only after a while: asking every tick while the pathfinder is busy floods it
       -- (2026-12-20: 3.8 million requests, UPS 49). Busy waits longer the more it repeats.
-      cmd.busy = event.try_again_later and math.min((cmd.busy or 0) + 1, 6) or 0
+      count("busy")
+      cmd.path_id = nil
+      cmd.busy = math.min((cmd.busy or 0) + 1, 6)
       cmd.ask_at = game.tick + 30 * (2 ^ cmd.busy)
+      note(w, string.format("pathfinder busy (to %.1f,%.1f)", goal.x, goal.y))
+    else
+      count("none")
+      cmd.path_id = nil
+      no_path(w, cmd)
     end
   end,
 }
@@ -1079,6 +1251,43 @@ M.order = function(name, json, replace, loop)
   end
   w.error = nil
   for _, cmd in ipairs(helpers.json_to_table(json)) do table.insert(w.queue, cmd) end
+  return "ok"
+end
+
+-- The router (agent/route.py, called by the director every pass): route_wanted() lists the
+-- walks waiting for a route as JSON [{name, id, from = {x, y}, to = {x, y}, avoid = {{x, y}...}}],
+-- and marks the router as running; route_give(json) answers {name = {id, via = {{x, y}...}}}
+-- (no via: no route on the known map, the goal is asked directly).
+M.route_wanted = function()
+  local s = state()
+  s.router_at = game.tick
+  local out = {}
+  for name, r in pairs(s.route_wanted or {}) do
+    local w = s.workers[name]
+    if w and w.cmd and w.cmd.type == "walk" and w.cmd.route_id == r.id then
+      out[#out + 1] = {name = name, id = r.id, from = r.from, to = r.to, avoid = r.avoid}
+    else
+      s.route_wanted[name] = nil
+    end
+  end
+  if #out == 0 then return "[]" end
+  return helpers.table_to_json(out)
+end
+
+M.route_give = function(json)
+  local s = state()
+  s.route_wanted = s.route_wanted or {}
+  for name, answer in pairs(helpers.json_to_table(json) or {}) do
+    local r = s.route_wanted[name]
+    if r and r.id == answer.id then s.route_wanted[name] = nil end
+    local w = s.workers[name]
+    local cmd = w and w.cmd
+    if cmd and cmd.type == "walk" and cmd.route_id == answer.id then
+      cmd.route_id, cmd.via, cmd.vi = nil, {}, 1
+      for i, p in ipairs(answer.via or {}) do cmd.via[i] = {x = p[1], y = p[2]} end
+      count(#cmd.via > 0 and "routed" or "unrouted")
+    end
+  end
   return "ok"
 end
 

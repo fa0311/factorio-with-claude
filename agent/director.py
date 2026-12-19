@@ -29,6 +29,7 @@ import sys
 import time
 
 from . import crew
+from . import route
 from .paths import ROOT, RUNTIME, write_atomic
 
 ROSTER = ROOT / "config" / "roster.json"
@@ -1031,6 +1032,7 @@ def main():
         except (OSError, ValueError) as error:
             log(f"roster: {error}; keeping the last good one")
         result, ok = part("step", step, roster, missing_since, known)
+        aside("routes", route.serve)   # long walks get their waypoints from world.db (agent/route.py)
         if ok:
             status, threats = result
         else:
