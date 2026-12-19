@@ -163,11 +163,19 @@ def factory():
         y = bus.row(recipe, n, inputs, recipe, stock=stock, depot="tail", **options)
         if k == 0:
             p.wire((6, ROW_Y + 2), (BUS_IRON - 1, y + 4))
+            # Iron for steel (agent/smelting.py, plans/steel-1.json): a splitter on the iron lane
+            # in the gap above this band; its west half runs along y = -42 to the steel furnaces.
+            assert bus.lanes[FE][1] == y + 1
+            p.add("transport-belt", BUS_IRON, y + 1, dir="north")
+            p.add("splitter", BUS_IRON - 1, y, dir="north")
+            bus.lanes[FE][1] = y - 1
     for item, chests in PLATE_DEPOTS.items():
         bus.depot_late(item, inserters=chests)
     bus.finish(phase=0)             # the depots are cheap and are what un-starves the rows: build them first
     bus.lane("plastic-bar", -139)   # x = 35; the oil-chemistry plan lays the belt into it
     bus.lane("sulfur", -140)        # x = 38
+    bus.lane("steel-plate", -142)   # x = 41; plans/steel-1.json brings the steel to (41, -141)
+    bus.lane("stone-brick", -142)   # x = 44; plans/brick-1.json lays the belt up to (44, -142)
     # Two chests where workers hand in what they carry home.
     p.phase = 1
     returns = []
@@ -178,7 +186,9 @@ def factory():
            for item, x, y in OLD_DEPOTS if p.world.solid.get((x, y)) == "iron-chest"]
     # New depots first, the old ones after them: readers that keep one chest per item (the
     # last listed) go on using the chest that stands until it is scrapped.
-    write_depots(returns + bus.depots + old)
+    from .mining import DEPOTS as mine_depots
+    from .smelting import depots as smelting_depots
+    write_depots(returns + bus.depots + smelting_depots() + mine_depots + old)
     return p
 
 

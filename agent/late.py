@@ -89,8 +89,8 @@ class LatePlan(oil.FluidPlan):
     def __init__(self, name, done):
         oil.register_sizes([CHEM, AM2, LAB, FAST, "iron-chest", "pump"])
         ours = set(NAMES)
-        super().__init__(name, DOC[name], reserve=[q.stem for q in PLANS.glob("*.json") if q.stem not in ours] + done)
         self.done = done
+        super().__init__(name, DOC[name], reserve=[q.stem for q in PLANS.glob("*.json") if q.stem not in ours] + done)
         if GROUND.exists():
             for kind, typ, x1, y1, x2, y2 in json.loads(GROUND.read_text())["entities"]:
                 for tx in range(math.floor(x1), math.ceil(x2)):
@@ -101,7 +101,7 @@ class LatePlan(oil.FluidPlan):
                                 self.world.wild.add((tx, ty))
 
     def _foreign(self):
-        ents = [e for _, e in oil.load(context(self.name))]
+        ents = [e for _, e in oil.load(context(*[n for n in NAMES if n not in self.done]))]   # not our later plans' old files
         nets, _ = oil.fluid_networks(ents)
         fluid_of = {}
         for net in nets:
@@ -120,6 +120,32 @@ class LatePlan(oil.FluidPlan):
         for t, name in self.world.solid.items():
             if t not in self.pipe and (name in oil.PIPES or name in ("boiler", "steam-engine", "offshore-pump", "storage-tank")):
                 self.pipe[t] = ("?", "pipe", "north")
+        # Nothing of ours goes on the line of another plan's underground pipe.
+        at = {oil.footprint(e)[0]: e for e in ents if e["item"] == "pipe-to-ground"}
+        for (x, y), e in at.items():
+            dx, dy = layout.STEP[OPPOSITE[e.get("dir", "north")]]
+            for k in range(1, 11):
+                other = at.get((x + dx * k, y + dy * k))
+                if other is not None and other.get("dir") == OPPOSITE[e.get("dir", "north")]:
+                    for j in range(1, k):
+                        self.dive[(x + dx * j, y + dy * j)].update("xy")
+                    break
+
+    def can_ptg(self, t, fluid, facing, avoid=()):
+        return super().can_ptg(t, fluid, facing, avoid) and not self.dive.get(t)
+
+    def _under_clear(self, a, b, axis):
+        """As FluidPlan, and never under a pipe-to-ground of either axis (the checker and,
+        maybe, the game take the first one on the line)."""
+        if not super()._under_clear(a, b, axis):
+            return False
+        dx, dy = (b[0] > a[0]) - (b[0] < a[0]), (b[1] > a[1]) - (b[1] < a[1])
+        t = (a[0] + dx, a[1] + dy)
+        while t != b:
+            if (t in self.pipe and self.pipe[t][1] == "pipe-to-ground") or self.dive.get(t):
+                return False
+            t = (t[0] + dx, t[1] + dy)
+        return True
 
 
 def context(*skip):
@@ -345,11 +371,25 @@ def riser(p, x, y_port, y_foot, fluid):
     oil._dive(p, x, y_port, y_foot, fluid)
 
 
-def header(p, feet, fluid):
-    """Join plain pipes on `feet` (tiles) into one line, laying pipes by search."""
-    p.lay_pipe(feet[0], fluid)
-    for t in feet[1:]:
-        p.connect((t, None), p.network_goals(fluid, near=t, limit=30), fluid, margin=12)
+def header(p, feet, row, fluid):
+    """A line of pipe along `row` through the columns `feet` (east to west): a plain pipe on
+    every foot (the risers end beside them), pipe-to-ground pairs between."""
+    reach = p.UG
+    for a, b in zip(feet, feet[1:]):
+        x = a - 1
+        while x > b:
+            far = max(x - reach, b + 1)
+            if far >= x:                                   # one tile left: a plain pipe
+                p.lay_pipe((x, row), fluid)
+            else:
+                p.lay_pipe((x, row), fluid, "pipe-to-ground", "east")
+                p.lay_pipe((far, row), fluid, "pipe-to-ground", "west")
+                for k in range(far + 1, x):
+                    p.dive[(k, row)].add("x")
+            x = far - 1
+    for x in feet:
+        if p.pipe.get((x, row), ("",))[0] != fluid:
+            p.lay_pipe((x, row), fluid)
 
 
 # ---------------------------------------------------------------- stage 1
@@ -533,13 +573,16 @@ def yellow_chem(p, yard, grid):
     yard.east(row, b.reach["S2"], EB_X - 1)
     yard.turn_w("engine-unit", row, EB_X + 1)
     yard.pair("battery|engine-unit", EB_X, row)
-    grid = b.poles(grid)
-    # fluids: acid header in the gap north of the band, water from the oil block
+    # fluids: acid header (plain pipes: the processing units join it from the north) in the
+    # gap north of the band, water from the oil block
     p.phase += 1
     riser(p, ax + 2, y + 2, y - 1, "sulfuric-acid")
     riser(p, bx, y + 2, y - 1, "sulfuric-acid")
-    header(p, [(ax + 2, y - 2), (bx, y - 2)], "sulfuric-acid")
+    p.line((bx, y - 2), (ax + 2, y - 2), "sulfuric-acid")
     riser(p, ax + 2, y + 6, y + 9, "water")
+    p.phase -= 1
+    grid = b.poles(grid)
+    p.phase += 1
     avoid, penalty = pipe_rules(p)
     goals = p.network_goals("water", foreign="only", box=(40, -160, 90, -120))
     p.connect(((ax + 2, y + 10), None), goals, "water", avoid=avoid, margin=30, penalty=penalty)
@@ -573,18 +616,21 @@ def yellow_pack(p, yard, grid):
     nxt = buffer(p, bx, row)
     t_row = TOP["purple"] + 8
     p.belt([(nxt, row), (YELLOW_COL, row), (YELLOW_COL, t_row), (TRUNK - 1, t_row)])
-    grid = b.poles(grid)
-    p.wire(b_pole(p, b), (bx, row - 1))
     p.phase += 1
     for x in acid:
         riser(p, x, y + 6, y + 9, "sulfuric-acid")
-    header(p, [(x, y + 10) for x in acid], "sulfuric-acid")
-    p.connect(((acid[0] + 1, y + 10), "west"), p.network_goals("sulfuric-acid", foreign="only"), "sulfuric-acid", margin=12)
     for x in lube:
         riser(p, x, y + 2, y - 1, "lubricant")
-    header(p, [(x, y - 2) for x in reversed(lube)], "lubricant")
+    p.phase -= 1
+    grid = b.poles(grid)
+    p.wire(b_pole(p, b), (bx, row - 1))
+    p.phase += 1
+    # The first foot stands on yellow-chem's acid header; the line goes on west from its end.
+    west_end = min(t[0] for t, (f, item, _) in p.pipe.items() if f == "sulfuric-acid" and t[1] == y + 10 and item == "pipe")
+    header(p, [west_end] + [x for x in acid if x < west_end], y + 10, "sulfuric-acid")
+    header(p, lube, y - 2, "lubricant")
     avoid, penalty = pipe_rules(p)
-    p.connect(((lube[-1] + 1, y - 2), "west"), p.network_goals("lubricant", foreign="only"), "lubricant",
+    p.connect(((lube[0] + 1, y - 2), "west"), p.network_goals("lubricant", foreign="only"), "lubricant",
               avoid=avoid, margin=30, penalty=penalty)
     return grid
 

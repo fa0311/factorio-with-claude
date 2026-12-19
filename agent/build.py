@@ -716,13 +716,13 @@ def start(jobs, pool=None):
     return names
 
 
-def run(path, workers=1, partial=False, follow=True, pool=None):
+def run(path, workers=1, partial=False, follow=True):
     plan, info, jobs, left = prepare(path, workers, partial)
     describe(plan, jobs, left)
     if not jobs:
         print("nothing to build")
         return True
-    names = start(jobs, pool)
+    names = start(jobs)
     print("building: " + ", ".join(names))
     if not follow:
         return True
