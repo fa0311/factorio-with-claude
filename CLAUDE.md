@@ -12,7 +12,9 @@ research, then an extremely large factory. Reply to the user in Japanese.
   stream or change OBS stream settings unless the user says so in this session.
 - Do not touch Chrome. Do not poll YouTube pages.
 - Never change the game's difficulty or settings, never spawn items, never damage or remove
-  enemies by script, never chart the map by script. Everything is done as a player could:
+  enemies by script, never chart the map by script, with one
+  exception the user allowed on 2026-12-19: a script-driven worker charts the 3 chunks around
+  itself as a player's character would (lua/modules/crew.lua); nothing else is charted. Everything is done as a player could:
   workers take materials from chests and place them; turrets and guns kill biters.
 - A slow Lua call freezes the server and disconnects viewers. Every RCON call must cover a
   bounded area (no whole-surface searches, no chunk generation). Use the tools below instead

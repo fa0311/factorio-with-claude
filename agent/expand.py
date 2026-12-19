@@ -538,8 +538,27 @@ def candidates(g, cfg, only=None, tier=None, quiet=True):
                         f"{patch['nest_spawners']} spawner(s): bin/assault it first" if info["nest_dist"] < cfg["nest_block"]
                         else f"nest {info['nest_dist']} tiles: needs a guard" if extra else "")
         out.append((info["payback"], patch, free[0], h, col, info))
-    out.sort(key=lambda c: c[0])
+    short = shortage()
+    out.sort(key=lambda c: (-(short.get(c[5]["item"], 1) > 1), -round(short.get(c[5]["item"], 1), 1) if only is None else 0, c[0]))
     return out, blocked
+
+
+def flows(db=None):
+    """Latest made/used per minute of every sampled item, and (time, tick) pairs for the UPS."""
+    try:
+        db = db or sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
+        last = db.execute("select max(time) from sample").fetchone()[0]
+        rows = db.execute("select key, avg(value) from sample where time > ? group by key", (last - 300,)).fetchall()
+        ticks = db.execute("select min(time), min(tick), max(time), max(tick) from sample where time > ?", (last - 600,)).fetchone()
+    except (sqlite3.OperationalError, TypeError):
+        return {}, None
+    return dict(rows), ticks
+
+
+def shortage():
+    """used / made of each plate over the last five minutes (above 1: the rows eat more than arrives)."""
+    f, _ = flows()
+    return {i: f.get(f"used:{i}", 0) / max(1.0, f.get(f"made:{i}", 0)) for i in ("iron-plate", "copper-plate")}
 
 
 def next_units(k=1, save=False, only=None, quiet=False):
@@ -580,6 +599,171 @@ def tick(state, keep=None, log=print):
     for name, info in made:
         log("expand: " + report(name, info))
     return [name for name, _ in made]
+
+
+# ---------------------------------------------------------------- targets and status
+
+def targets(g, cfg, by="iron"):
+    """Rows for 1x / 10x / 100x. The anchor is today's iron plate income (or today's science);
+    everything else follows from the recipes at each technology level of agent/scale.py."""
+    sc = g.scale
+    f, _ = flows()
+    iron_now = f.get("made:iron-plate", 0)
+    spm_now = f.get("made:science", 0) or f.get("used:automation-science-pack", 0)
+    tr, cell = cfg["train"], cfg["cell"]
+    out = []
+    for factor in cfg["scale"]["factors"]:
+        for key, level in sc.LEVELS.items():
+            one = sc.summary(g.d, 60, level)
+            ore60 = one["raw"].get("iron-ore", 0) * 60
+            spm = iron_now * factor / ore60 * 60 if by == "iron" else spm_now * factor
+            s = sc.summary(g.d, spm, level)
+            raw = {k: v * 60 for k, v in s["raw"].items()}
+            machines = {}
+            for name, m, per_min, count, prod in s["rows"]:
+                machines[m] = machines.get(m, 0) + math.ceil(count - 1e-9)
+            per_pack = {}
+            for pack in sc.PACKS:
+                rows = sc.summary(g.d, spm, level, packs=[pack])["rows"]
+                per_pack[sc.SHORT.get(pack, pack)] = sum(math.ceil(c - 1e-9) for _, m, _, c, _ in rows if m.startswith("assembling"))
+            furnaces = sum(n for m, n in machines.items() if m.endswith("furnace"))
+            assemblers = sum(n for m, n in machines.items() if m.startswith("assembling"))
+            plates = sum(s["items"].get(i, 0) * 60 for i in ("iron-plate", "copper-plate", "steel-plate", "stone-brick"))
+            haul = tr["haul_tiles"].get(str(factor), 0)
+            trip = 2 * haul / tr["tiles_per_s"] / 60 + 2 * tr["stop_s"] / 60 if haul else 0
+            trains = math.ceil(plates * trip / (tr["wagons"] * tr["wagon_stacks"] * tr["stack"])) if haul else 0
+            cells = math.ceil((assemblers + machines.get("chemical-plant", 0) + machines.get("oil-refinery", 0)) / cell["machines"])
+            drills0 = {k: v * 60 / g.drill(k, 0) for k, v in s["raw"].items() if k in ORES}
+            out.append({"factor": factor, "level": key, "spm": spm, "raw": raw, "furnaces": furnaces,
+                        "assemblers": assemblers, "per_pack": per_pack, "labs": math.ceil(s["labs"]),
+                        "mw": s["watts"] / 1e6, "beacons": round(s["beacons"]), "crude_s": s["raw"].get("crude-oil", 0),
+                        "drills": sum(s["drills"].values()), "drills_no_bonus": sum(drills0.values()),
+                        "mining_bonus": level["mining"], "trains": trains, "roboports": cells * cell["roboports"],
+                        "cells": cells, "fuel_coal": s["coal_fuel"] * 60, "boiler_coal": s["watts"] / g.d.coal_joules * 60})
+    return out, iron_now, spm_now
+
+
+LEVEL_NEEDS = {"A": [], "B": ["research-speed-2", "productivity-module", "mining-productivity-1"],
+               "C": ["automation-3", "productivity-module-3", "mining-productivity-3"],
+               "D": ["effect-transmission", "speed-module-3", "advanced-material-processing-2"]}
+
+
+def print_targets(by="iron"):
+    g, cfg = Game(), config()
+    rows, iron_now, spm_now = targets(g, cfg, by)
+    print(f"today: {iron_now:.0f} iron plates/min, {spm_now:.0f} science/min. Anchor: {by}. All seven packs at the same rate; "
+          f"levels are agent/scale.py's (A assembler 2 + steel furnace, B + lab modules, C assembler 3 + productivity 3, "
+          f"D + beacons and electric furnaces).")
+    for key, need in LEVEL_NEEDS.items():
+        miss = [t for t in need if not g.researched(t)]
+        print(f"  level {key}: " + ("researched" if not miss else "needs " + ", ".join(miss)))
+    print("   x lvl     SPM  iron ore copper ore    coal   stone crude/s furnaces assemblers  labs      MW  drills (no bonus / +mining)"
+          " beacons trains roboports")
+    for r in rows:
+        raw = r["raw"]
+        coal = raw.get("coal", 0) + r["fuel_coal"]
+        print(f"{r['factor']:4} {r['level']:>3} {r['spm']:7.0f} {raw.get('iron-ore', 0):9,.0f} {raw.get('copper-ore', 0):10,.0f} "
+              f"{coal:7,.0f} {raw.get('stone', 0):7,.0f} {r['crude_s']:7.0f} {r['furnaces']:8,} {r['assemblers']:10,} {r['labs']:5,} "
+              f"{r['mw']:7,.0f}  {r['drills_no_bonus']:7,.0f} / {r['drills']:7,.0f} (+{r['mining_bonus'] * 100:.0f}%) "
+              f"{r['beacons']:7,} {r['trains']:6} {r['roboports']:9,}")
+    print("assemblers per pack (level A): " + "; ".join(
+        f"{r['factor']}x " + ", ".join(f"{k} {v}" for k, v in r["per_pack"].items()) for r in rows if r["level"] == "A"))
+    print("coal = recipes + furnace fuel (boiler coal for the MW column is extra: "
+          + ", ".join(f"{r['factor']}x {r['boiler_coal']:,.0f}/min" for r in rows if r["level"] == "A") + " at level A).")
+    print("trains and roboports rest on config/expand.json assumptions (train, cell), not on the game.")
+
+
+def state(g=None, cfg=None):
+    """Everything `status` prints, as data (files and world.db only)."""
+    g, cfg = g or Game(), cfg or config()
+    f, ticks = flows()
+    db = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
+    d = {"flows": f}
+    # 1 UPS
+    d["ups"] = (ticks[3] - ticks[1]) / (ticks[2] - ticks[0]) if ticks and ticks[2] and ticks[2] > ticks[0] else None
+    try:
+        d["entities"] = db.execute("select count(*) from entity where force = 'player'").fetchone()[0]
+        d["workers"] = db.execute("select count(*) from entity where type = 'character'").fetchone()[0]
+    except sqlite3.OperationalError:
+        d["entities"] = d["workers"] = None
+    # 2 ore
+    ps = patches(db)
+    d["ore"] = {}
+    for ore in ORES:
+        mine_ = [p for p in ps if p["name"] == ore]
+        d["ore"][ore] = {"amount": sum(p["amount"] for p in mine_), "max_per_min": sum(p["per_min"] or 0 for p in mine_),
+                         "patches": len(mine_), "made": f.get(f"made:{ore}", 0)}
+    # 3 power
+    d["power"] = {"used_mw": f.get("power:used_kw", 0) / 1000, "capacity_mw": f.get("power:capacity_kw", 0) / 1000}
+    # queued x- plans
+    d["units"] = {}
+    for q in sorted(PLANS.glob("x-*.json")):
+        x = json.loads(q.read_text(encoding="utf-8")).get("x")
+        if x:
+            d["units"][q.stem] = x
+    d["research"] = {t: g.researched(t) for t in ("advanced-material-processing", "advanced-material-processing-2",
+                                                  "solar-energy", "railway", "mining-productivity-1", "construction-robotics",
+                                                  "nuclear-power", "productivity-module", "effect-transmission")}
+    return d
+
+
+def print_status():
+    g, cfg = Game(), config()
+    t0 = time.time()
+    d = state(g, cfg)
+    f = d["flows"]
+    rows, iron_now, spm_now = targets(g, cfg)
+    a = {r["factor"]: r for r in rows if r["level"] == "A"}
+    print("constraints, in rank order")
+    ups = d["ups"]
+    print(f"1 server UPS      {'%.1f' % ups if ups else '?'} ticks/s over the last 10 min of samples (60 = full speed); "
+          f"{d['entities']} of our entities and {d['workers']} characters in the scanned map. "
+          + ("BINDING: the server is already below 60." if ups and ups < 57 else "not binding now.")
+          + f" 100x (level A) is about {a[100]['furnaces'] + a[100]['assemblers'] + a[100]['drills_no_bonus']:,.0f} machines"
+          f" + their inserters and belts (x{(a[100]['furnaces'] + a[100]['assemblers'] + a[100]['drills_no_bonus']) / max(1, d['entities']):.0f}"
+          f" today's entity count in machines alone).")
+    print("2 ore charted")
+    for ore in ORES:
+        o = d["ore"][ore]
+        need = {k: a[k]["raw"].get(ore, 0) + (a[k]["fuel_coal"] if ore == "coal" else 0) for k in a}
+        print(f"    {ore:10} {o['amount']:10,} in {o['patches']} patches; mined now {o['made']:5.0f}/min; every charted patch drilled "
+              f"{o['max_per_min']:5,.0f}/min; need 10x {need[10]:7,.0f} / 100x {need[100]:8,.0f}/min -> lasts "
+              f"{o['amount'] / max(1, need[10]) / 60:5.1f} h at 10x, {o['amount'] / max(1, need[100]):5.0f} min at 100x; "
+              f"100x needs x{need[100] / max(1, o['max_per_min']):.0f} the charted sites")
+    pw = d["power"]
+    drill_mw = g.watts("electric-mining-drill") / 1e6
+    print(f"3 electric power  {pw['used_mw']:.1f} of {pw['capacity_mw']:.1f} MW used (headroom {pw['capacity_mw'] - pw['used_mw']:.1f} MW). "
+          f"A mine unit of 30 drills draws {30 * drill_mw:.1f} MW; 100x drills alone "
+          f"{a[100]['drills_no_bonus'] * drill_mw:,.0f} MW, the whole 100x level-A factory {a[100]['mw']:,.0f} MW. "
+          f"Stone and steel furnace columns draw only their inserters; electric columns {24 * g.watts('electric-furnace') / 1e6:.1f} MW per 24.")
+    print(f"4 plan throughput a chain is generated in about 1 s and checked by bin/oil check in about 2 s and bin/build check in 2-4 s "
+          f"(one RCON call); free strips and hubs: see `bin/expand next`.")
+    r = d["research"]
+    print("5 research gates  " + ", ".join(f"{k} {'done' if v else 'MISSING'}" for k, v in r.items()))
+    print()
+    print("supply / demand a minute (5 min average), queued expansion units, distance to 10x and 100x (level A)")
+    queued = {}
+    for name, x in d["units"].items():
+        for i, n in (x.get("gives") or {}).items():
+            queued[i] = queued.get(i, 0) + n
+    tgt = {"iron-plate": "iron-ore", "copper-plate": "copper-ore", "coal": "coal", "stone": "stone"}
+    for item, ore in tgt.items():
+        made, used = f.get(f"made:{item}", 0), f.get(f"used:{item}", 0)
+        q = queued.get(item, 0)
+        t10 = a[10]["raw"].get(ore, 0) + (a[10]["fuel_coal"] if ore == "coal" else 0)
+        t100 = a[100]["raw"].get(ore, 0) + (a[100]["fuel_coal"] if ore == "coal" else 0)
+        print(f"  {item:13} made {made:6.0f}  used {used:6.0f}  headroom {made - used:+7.0f}  + x-plans {q:5.0f} = {made + q:6.0f}"
+              f"   10x {t10:8,.0f} ({(made + q) / max(1, t10) * 100:4.0f}%)   100x {t100:9,.0f} ({(made + q) / max(1, t100) * 100:5.1f}%)")
+    print(f"  {'science':13} made {spm_now:6.0f}   10x {a[10]['spm']:,.0f} SPM of all seven packs is what 10x iron feeds at level A; 100x {a[100]['spm']:,.0f}")
+    print(f"  {'power MW':13} have {pw['capacity_mw']:6.1f}  used {pw['used_mw']:6.1f}   10x {a[10]['mw']:,.0f}   100x {a[100]['mw']:,.0f}")
+    sh = shortage()
+    worst = max(sh, key=sh.get)
+    print(f"\nbinding today: " + ("server UPS; then " if ups and ups < 57 else "")
+          + f"{worst} (rows and builders use {sh[worst]:.2f}x what is made). For 10x and beyond: ore charted (iron).")
+    for name, x in d["units"].items():
+        if x.get("gives"):
+            print("  queued: " + report(name, x))
+    print(f"({time.time() - t0:.1f} s)")
 
 
 # ---------------------------------------------------------------- command line

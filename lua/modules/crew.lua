@@ -644,6 +644,15 @@ M.on_tick = function()
     if not (w.entity and w.entity.valid) then
       state().workers[name] = nil
     else
+      -- A character with a player charts the ground around it; one driven by script does not.
+      -- The user allows making up for that (and only that): every 3 seconds a worker charts
+      -- the 3 chunks around itself, as a walking player would. Nothing is charted elsewhere.
+      w.chart_at = w.chart_at or (game.tick + (w.entity.unit_number or 0) % 180)
+      if game.tick >= w.chart_at and not w.entity.player then
+        w.chart_at = game.tick + 180
+        local q = w.entity.position
+        w.entity.force.chart(w.entity.surface, {{q.x - 48, q.y - 48}, {q.x + 48, q.y + 48}})
+      end
       defend(w)
       flee(w)
       if not w.cmd and #w.queue == 0 and w.loop then w.queue = helpers.json_to_table(w.loop) end
