@@ -16,6 +16,14 @@ Plans (build order):
                    fast inserters; plastic belt west and up x = 35 into the bus lane's tail.
   oil2-coal        electric drills on the free coal of the home patch, a belt to oil2-plastic.
   oil2-ne-well     the lone well at (205,-161): pumpjack, poles, pipe to the crude network.
+  oil2-balance     the block's self-regulation: sulfur lane x = 38 to the robot fab, a gated
+                   petroleum sink (solid fuel into chests while lubricant is low) and the circuit
+                   gate of the heavy-oil cracker (only while the lubricant tank is high).
+
+  bin/oil2 fit [--dry]        lay the circuit wires and conditions the oil plans name (a worker,
+                              agent/rocket.py's fit actions); idempotent
+  bin/oil2 flow               10-minute flow per minute of crude, gas, oils, sulfur, plastic, acid,
+                              batteries, robots, and the state of every refinery/plant of the block
 
 The router, the fluid model and the checker are agent/oil.py's; nothing there is changed.
 """
@@ -267,7 +275,11 @@ def fields(hours=12):
 
 # --- plans --------------------------------------------------------------------------------
 
-NAMES = ["oil-refinery-2", "oil2-plastic", "oil2-coal", "oil2-ne-well"]
+# oil2-balance: lubricant tank levels (of 25,000) that gate the block. Below LUBE_LOW the gas
+# sink runs (the refineries keep making heavy oil although plastic and sulfur are backed up);
+# above LUBE_HIGH the heavy-oil cracker may take heavy oil (the lubricant plant comes first).
+LUBE_LOW, LUBE_HIGH = 15000, 20000
+NAMES = ["oil-refinery-2", "oil2-plastic", "oil2-coal", "oil2-ne-well", "oil2-balance"]
 DOC = {
     "oil-refinery-2": "Main refinery block, step 2: two more refineries on advanced oil processing (x 86 and 93) and two "
                       "light-oil crackers (x 92 and 99) east of oil-advanced, on its crude, water, heavy, light and gas "
@@ -278,6 +290,11 @@ DOC = {
     "oil2-coal": "Electric drills on the free coal of the home patch and a belt to oil2-plastic's coal inlet "
                  "(interim: the long-term coal is the north-west field, docs/oil2.md).",
     "oil2-ne-well": "The lone well at (205,-161): pumpjack, poles, a pipe into the crude network of the refinery block.",
+    "oil2-balance": "Self-regulation of the main refinery block: the sulfur lane x = 38 from the block to the robot fab's "
+                    "acid tap (39,-188.5); a petroleum sink (chemical plant on solid fuel from gas, two steel chests) "
+                    "enabled by a red wire from the lubricant tank while lubricant < %d, so a full gas network never "
+                    "starves the lubricant; the heavy-oil cracker enabled only while lubricant > %d (fit list). "
+                    "bin/oil2 fit lays the wires and conditions (circuit-network)." % (LUBE_LOW, LUBE_HIGH),
 }
 EXTENT_LIMIT = 300            # a fluid segment's width/height we allow (game: 320, default_pipeline_extent)
 
@@ -610,8 +627,122 @@ def oil2_ne_well():
     return p
 
 
+# oil2-balance ------------------------------------------------------------------------------
+# The sulfur lane x = 38 north of the block was blue-pack's and went with it (retired
+# 2026-12-20); the robot fab's acid plant taps it at the splitter (39,-188.5).
+SULFUR_LANE = (oil.BUS_SULFUR[0], oil.BUS_SULFUR[1] - 1, -188)   # x, first and last tile row
+LUBE_TANK = (oil.LUBE_X - 6 + 1.5, CY + 1.5)                       # oil-advanced's lubricant tank (52.5,-147.5)
+LUBE_PLANT = (oil.LUBE_X + 1.5, CY + 1.5)                          # (58.5,-147.5)
+HEAVY_CRACKER = (oil.HEAVY_CRACK_X + 1.5, CY + 1.5)                # (65.5,-147.5), the one on the lubricant's heavy oil
+SINK = (oil.LUBE_X - 6, CY + 6)                                    # top-left of the gas sink, 6 south of the tank
+
+
+def oil2_balance():
+    p = O2Plan("oil2-balance")
+    # Phase 0: the sulfur lane, block -> robot fab (one yellow belt: 900/min against ~30/min for
+    # the fab's acid and 52.5/min for a v2 cell).
+    p.phase = 0
+    x, y1, y2 = SULFUR_LANE
+    p.belt([(x, y1), (x, y2)], last="north")
+    # Phase 1: the gas sink. Solid fuel from petroleum gas (20 gas -> 1 solid fuel, 1 s) into two
+    # steel chests (4,800 solid fuel = 96,000 gas; later rocket fuel). Enabled only while the
+    # lubricant tank is below LUBE_LOW: then a full gas network (plastic and sulfur backed up)
+    # cannot stop the refineries, and their heavy oil goes to the lubricant plant.
+    p.phase = 1
+    sx, sy = SINK
+    sink = p.machine("chemical-plant", sx, sy, dir="south", recipe="solid-fuel-from-petroleum-gas",
+                     wire={"to": list(LUBE_TANK), "color": "red"},
+                     condition={"signal": "lubricant", "signal_type": "fluid", "comparator": "<", "constant": LUBE_LOW})
+    if sink is None:
+        return p
+    p.add("fast-inserter", sx + 3, sy + 1, drop="east")
+    p.add("steel-chest", sx + 4, sy + 1)
+    p.add("fast-inserter", sx + 5, sy + 1, drop="east")
+    p.add("steel-chest", sx + 6, sy + 1)
+    # One pole; it reaches robots-ring-04's medium pole (59.5,-143.5), 5 tiles east.
+    p.add("small-electric-pole", sx + 3, sy)
+    p.phase = 2
+    (t, into, _), = p.ports(sink, "petroleum-gas")
+    p.connect((t, into), p.network_goals("petroleum-gas", foreign="only", near=t, limit=60), "petroleum-gas", margin=25)
+    return p
+
+
+# Circuit settings on entities that stand in other plans of the block (agent/rocket.py's fit
+# format: wire to, condition). The lubricant tank -> lubricant plant -> heavy-oil cracker, red.
+FIT = [
+    {"item": "storage-tank", "x": LUBE_TANK[0], "y": LUBE_TANK[1], "wire": {"to": list(LUBE_PLANT), "color": "red"}},
+    {"item": "chemical-plant", "x": LUBE_PLANT[0], "y": LUBE_PLANT[1], "wire": {"to": list(HEAVY_CRACKER), "color": "red"}},
+    {"item": "chemical-plant", "x": HEAVY_CRACKER[0], "y": HEAVY_CRACKER[1],
+     "condition": {"signal": "lubricant", "signal_type": "fluid", "comparator": ">", "constant": LUBE_HIGH}},
+]
+
+
+def fit_list():
+    """Every wire and condition the oil plans name: their entities' keys and FIT."""
+    from .rocket import FIT_KEYS
+    names = [n for n in NAMES if (PLANS / f"{n}.json").exists()]
+    return [e for _, e in load(names) if any(k in e for k in FIT_KEYS)] + FIT
+
+
+def fit(dry=False):
+    """Lay what fit_list() names and the game lacks, by one worker (agent/rocket.py's actions)."""
+    from . import build, rocket
+    ents = fit_list()
+    info = build.lua_json(rocket.FIT_LUA % json.dumps(ents))
+    if not isinstance(info.get("entities"), list):
+        info["entities"] = []
+    kit = build.Kit(rocket.depot_stock(set()))
+    cmds, notes = rocket.fit_orders(ents, info, kit)
+    text = "; ".join(notes)
+    if not cmds:
+        return "fit: nothing to do" + (f" ({text})" if text else "")
+    first = next(c for c in cmds if c["type"] == "walk")
+    cmds = build.fetch(kit, (first["x"], first["y"])) + cmds
+    n = sum(1 for c in cmds if c.get("endgame"))
+    if dry:
+        return f"fit: {n} actions" + (f" ({text})" if text else "")
+    rocket.ensure_loaded()
+    return f"fit: {rocket.send(cmds)} does {n} actions" + (f" ({text})" if text else "")
+
+
+FLOW_LUA = r'''
+local f, s = game.forces.player, game.surfaces[1]
+local is, fs = f.get_item_production_statistics(s), f.get_fluid_production_statistics(s)
+local ten = defines.flow_precision_index.ten_minutes
+local out = {tick = game.tick, fluids = {}, items = {}, machines = {}}
+local function flow(st, n)
+  return {st.get_flow_count{name = n, category = "input", precision_index = ten, count = false},
+          st.get_flow_count{name = n, category = "output", precision_index = ten, count = false}}
+end
+for _, n in pairs({"crude-oil", "petroleum-gas", "light-oil", "heavy-oil", "lubricant", "sulfuric-acid"}) do out.fluids[n] = flow(fs, n) end
+for _, n in pairs({"plastic-bar", "sulfur", "battery", "electric-engine-unit", "flying-robot-frame", "construction-robot", "solid-fuel"}) do out.items[n] = flow(is, n) end
+local st = {}
+for k, v in pairs(defines.entity_status) do st[v] = k end
+for _, e in pairs(s.find_entities_filtered{area = {{40, -200}, {125, -115}}, name = {"oil-refinery", "chemical-plant", "storage-tank"}}) do
+  local r = e.type == "assembling-machine" and e.get_recipe()
+  local fl = {}
+  for i = 1, e.fluids_count do local x = e.get_fluid(i); if x then fl[x.name] = math.floor(x.amount) end end
+  out.machines[#out.machines + 1] = {e.name, e.position.x, e.position.y, r and r.name or "", st[e.status] or "", fl,
+                                     e.type == "assembling-machine" and not e.is_crafting() and e.status == defines.entity_status.disabled_by_control_behavior}
+end
+rcon.print(helpers.table_to_json(out))
+'''
+
+
+def flow():
+    """10-minute flow per minute and the block's machines (one bounded read-only query)."""
+    from . import build
+    d = build.lua_json(FLOW_LUA)
+    print(f"tick {d['tick']}: 10-minute flow per minute (made / used)")
+    for k, (a, b) in list(d["fluids"].items()) + list(d["items"].items()):
+        print(f"  {k:22} {a:8.1f} {b:8.1f}")
+    for name, x, y, recipe, status, fl, _ in sorted(d["machines"], key=lambda m: (m[2], m[1])):
+        print(f"  {name:15} {x:6.1f},{y:7.1f} {recipe:30} {status:28} {fl}")
+
+
 GENERATORS = {"oil-refinery-2": oil_refinery_2, "oil2-plastic": oil2_plastic, "oil2-coal": oil2_coal,
-              "oil2-ne-well": oil2_ne_well}
+              "oil2-ne-well": oil2_ne_well,
+              "oil2-balance": oil2_balance}
 
 
 # --- checks -------------------------------------------------------------------------------
@@ -729,6 +860,10 @@ def main():
         return fields(int(h[0]) if h else 12)
     if args[0] == "check":
         sys.exit(1 if check(args[1:] or None) else 0)
+    if args[0] == "fit":
+        return print(fit(dry="--dry" in args))
+    if args[0] == "flow":
+        return flow()
     if args[0] == "needs":
         for name in NAMES:
             if (PLANS / f"{name}.json").exists():

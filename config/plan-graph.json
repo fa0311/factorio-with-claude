@@ -1467,6 +1467,22 @@
    ],
    "gives": {},
    "note": "capped passive providers fed from builders' depot chests inside robot coverage; bin/robots feed"
+  },
+  "oil2-balance": {
+   "class": "supply",
+   "needs": [
+    "oil-advanced",
+    "oil-refinery-2"
+   ],
+   "tech": [
+    "circuit-network",
+    "advanced-oil-processing",
+    "solid-fuel"
+   ],
+   "gives": {
+    "sulfur": 120
+   },
+   "note": "sulfur lane x=38 to robots-fab, gas sink while lubricant < 15000, heavy cracker gate (bin/oil2 fit)"
   }
  }
 }

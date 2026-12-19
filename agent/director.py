@@ -985,6 +985,13 @@ def endgame(state):
     from . import rocket
     for line in rocket.tick(state) or []:
         log("rocket: " + line)
+    # Rebuilt machines lose their wires and conditions: put the oil gates back (agent/oil2.py fit).
+    if now >= state.get("oilfit_next", 0):
+        state["oilfit_next"] = now + 600
+        from . import oil2
+        line = oil2.fit()
+        if not line.startswith("fit: nothing"):
+            log("oil2: " + line)
 
 
 def part(name, fn, *args):
