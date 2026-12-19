@@ -1166,7 +1166,9 @@
   },
   "x-patch-01": {
    "class": "supply",
-   "gives": {},
+   "gives": {
+    "stone-brick": 300
+   },
    "note": "expand unit on the SW patch (-295,129)"
   },
   "rail-east-iron": {
@@ -1257,6 +1259,18 @@
    },
    "by": "electric-mining-drill",
    "note": "bin/rail line iron-e: ore racetrack east iron (743,-64) -> ore terminal (490,-1); 2 trains 1-4; ore hands over to an electric-furnace array"
+  },
+  "brick-west": {
+   "class": "supply",
+   "needs": [
+    "x-patch-01",
+    "mine-stone-1",
+    "brick-1"
+   ],
+   "gives": {
+    "stone-brick": 300
+   },
+   "note": "bin/bricks brick-west: coal by belt to x-patch-01's feeders, its bricks home into brick-1's brick belt"
   }
  }
 }

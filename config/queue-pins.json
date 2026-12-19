@@ -7,11 +7,18 @@
   "builder-copper",
   "steel-tap",
   "mall-feed",
-  "mall-2"
+  "mall-2",
+  "mine-stone-1"
  ],
  "after": {
   "fix-engine-depot": [
    "rail-iron-e"
+  ],
+  "mine-stone-1": [
+   "coal-2-rest"
+  ],
+  "x-patch-01": [
+   "brick-west"
   ]
  },
  "hold": [
