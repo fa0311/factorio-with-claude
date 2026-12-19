@@ -65,6 +65,17 @@ def zoom_for(width, height):
     return round(max(0.3, min(0.7, z)), 2)
 
 
+NEST_HOME = 48   # tiles: 1.5 chunks, a nest's own ground (where its biters stand idle)
+
+
+def _nests():
+    """Known nest centres (runtime/threat-nests.json, written by bin/threat)."""
+    try:
+        return [(n["x"], n["y"]) for n in json.loads((RUNTIME / "threat-nests.json").read_text())]
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+
+
 class Shot:
     def __init__(self, kind, key, label, x, y, w=30, h=20, score=10, hold=14, path=None):
         self.kind, self.key, self.label = kind, key, label
@@ -153,7 +164,12 @@ class Cameraman:
         boxes = self.plans.refresh()
 
         # Fights at our buildings (the director's sightings) and alerts from other tools.
+        nests = _nests()
         for t in threats or []:
+            # Biters standing at their own nest are not a fight: only enemies away from every
+            # nest (on their way to us, or at our buildings) are.
+            if any(math.dist((t["x"], t["y"]), n) < NEST_HOME for n in nests):
+                continue
             self.fights.append((now, t["x"], t["y"]))
             shots.append(Shot("fight", f"fight:{t['x'] // 32},{t['y'] // 32}", f"戦闘中: {where(t['x'], t['y'])}",
                               t["x"], t["y"], 60, 34, 100 + t.get("count", 1), 20))

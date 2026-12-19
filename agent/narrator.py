@@ -145,7 +145,15 @@ class Collector:
                     "select name, status, count(*) from machine where type in "
                     "('mining-drill', 'furnace', 'assembling-machine', 'lab', 'inserter') group by name, status"):
                 out["status"].setdefault(name, {})["?" if status in (None, "-") else status] = n
-            out["gens"] = [[x, y] for x, y in db.execute("select x, y from machine where type = 'generator' limit 8")]
+            # Generators of the network with the most capacity first (a small island read as the
+            # factory's power showed "0.0 MW" on the stream while the main grid ran).
+            try:
+                out["gens"] = [[x, y] for x, y in db.execute(
+                    "select x, y from generator where net = (select net from generator group by net order by sum(kw) desc limit 1) limit 8")]
+            except sqlite3.Error:
+                out["gens"] = []
+            if not out["gens"]:
+                out["gens"] = [[x, y] for x, y in db.execute("select x, y from machine where type = 'generator' limit 8")]
             row = db.execute("select x, y from entity where type = 'electric-pole' and force = 'player' limit 1").fetchone()
             out["pole"] = list(row) if row else None
             protos = json.loads((RUNTIME / "power-protos.json").read_text(encoding="utf-8"))["entities"]
