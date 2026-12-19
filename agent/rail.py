@@ -160,6 +160,19 @@ def shares(a, b):
     return "rail" in items and items <= ITEMS and "train-stop" not in items
 
 
+def track_boxes(entities):
+    """The rail tiles of a plan as boxes [x1, y1, x2, y2] (inclusive), runs along x merged: what
+    lua/modules/rail.lua's guard takes as a line's `track` (the level-crossing rule)."""
+    tiles = sorted({(y, x) for e in entities if e["item"] == "rail" for x, y in cells(e)})
+    boxes = []
+    for y, x in tiles:
+        if boxes and boxes[-1][1] == y and boxes[-1][2] == x - 1:
+            boxes[-1][2] = x
+        else:
+            boxes.append([x, y, x, y])
+    return boxes
+
+
 def cost(ent):
     """How many of its item an entity takes (a curve is three rails)."""
     return COST[piece_of(ent)[0]] if ent["item"] == "rail" else 1
@@ -930,6 +943,7 @@ def install(build):
         if not any(plan["entities"][i]["item"] in ITEMS for i in todo):
             return cmds
         out, k, ent, after = [], 0, None, None
+        track = track_boxes(plan["entities"])       # the guard's ground (the level-crossing rule)
         for cmd in cmds:
             if cmd["type"] in ("place", "rotate"):     # one per entity of todo, in order
                 if after:
@@ -941,12 +955,14 @@ def install(build):
                     if ent.get("station"):
                         out.append(job("name", x=ent["x"], y=ent["y"], station=ent["station"]))
                     if ent.get("schedule"):
-                        out.append(job("schedule", x=ent["x"], y=ent["y"], home=ent.get("home"), records=ent["schedule"]))
+                        out.append(job("schedule", x=ent["x"], y=ent["y"], home=ent.get("home"), records=ent["schedule"],
+                                       track=track))
                     continue
                 else:
                     out.append(job("place", **{f: ent[f] for f in ("item", "entity", "x", "y", "dir", "station", "limit") if f in ent}))
                     if ent.get("schedule"):            # after the fuel is in
-                        after = job("schedule", x=ent["x"], y=ent["y"], home=ent.get("home"), records=ent["schedule"])
+                        after = job("schedule", x=ent["x"], y=ent["y"], home=ent.get("home"), records=ent["schedule"],
+                                    track=track)
                     continue
             elif cmd["type"] == "put" and ent is not None and (cmd["x"], cmd["y"]) == (ent["x"], ent["y"]):
                 # crew's put looks for "the entity at x,y" and would find the rail under the carriage
@@ -1101,5 +1117,10 @@ def main():
             stations = sorted({e["station"] for e in plan["entities"] if e.get("station")})
             for t in game("trains", {"stations": stations}):
                 print(json.dumps(t, ensure_ascii=False))
+            try:
+                for line in json.loads(crew.call("lines", module="rail") or "[]") or []:
+                    print("guarded line " + json.dumps(line, ensure_ascii=False))
+            except Exception:   # an older rail.lua in the game: no guard to report
+                pass
     else:
         sys.exit(__doc__)

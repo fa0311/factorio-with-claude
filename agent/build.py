@@ -580,6 +580,18 @@ def arrange(plan, info, stock, workers=1, partial=False):
             r.pop("rotate", None)
             r.pop("recipe", None)
         errors = []
+    blocked = [r for r in info["entities"] if (r.get("error") or "").startswith("cannot place")]
+    if errors and partial and len(blocked) == len(errors) and len(blocked) <= max(10, len(info["entities"]) // 20):
+        # A few spots are taken by something no plan knows (a piece another player put down).
+        # That must not stop the other 99% of the plan - least of all the repair of what
+        # stood. The blocked pieces are left out and reported; bin/lint lists them (occupied).
+        plan["_blocked"] = [r["error"] for r in blocked]
+        for r in blocked:
+            r.pop("error", None)
+            r["exists"] = True
+            r.pop("rotate", None)
+            r.pop("recipe", None)
+        errors = []
     if errors:
         raise SystemExit("cannot build:\n  " + "\n  ".join(errors))
     todo = [i for i, r in enumerate(info["entities"]) if not r.get("exists") or r.get("rotate") or r.get("recipe")]

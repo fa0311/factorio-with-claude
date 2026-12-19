@@ -1,5 +1,6 @@
 """agent.expand units on a synthetic map (no game, no world.db, nothing written outside a temp dir)."""
 import unittest
+from unittest import mock
 
 from agent import expand
 from agent.layout import Plan
@@ -86,17 +87,20 @@ class Units(unittest.TestCase):
                         size = 3 if tier == "electric-furnace" else 2
                         for f in furn:                         # the output inserter's pickup tile is inside the furnace
                             top = f["y"] - size / 2
-                            self.assertTrue(top <= (4 if f["y"] < 8 else 12) < top + size)
+                            self.assertTrue(top <= (4 if f["y"] < 10 else 16) < top + size)
 
     def test_smelt_ports_are_on_the_entry_end(self):
         with Sandbox():
             p = Plan("x-smelt-01")
             s = expand.smelt(p, FakeGame(), 10, 0, 4, 2, "stone-furnace", "west")
-            self.assertEqual((s["ore_in"], s["coal_in"], s["plates_out"]), ([9, 1], [9, 0], [9, 8]))
+            self.assertEqual((s["ore_in"], s["coal_in"], s["plates_out"]), ([9, 1], [9, 0], [8, 8]))
             belts = {(e["x"] - .5, e["y"] - .5): e["dir"] for e in p.entities if e["item"] == "transport-belt"}
             self.assertEqual(belts[(10, 1)], "east")
             self.assertEqual(belts[(10, 8)], "west")
-            self.assertEqual(belts[(10, 15)], "west")         # the ore comes back along the second row
+            self.assertEqual(belts[(10, 19)], "west")         # the ore comes back along the second row
+            self.assertEqual(belts[(9, 9)], "north")          # the second row's plates join the first's
+            taken = {(int(e["x"]), int(e["y"])) for e in p.entities if e["item"] != "small-electric-pole"}
+            self.assertFalse(any((x, yy) in taken for x in range(10, 22) for yy in (9, 10, 11)))   # the walkway
 
     def test_smelt_rate_names_the_limit(self):
         s = {"tier": "stone-furnace", "furnaces": 48}
@@ -129,6 +133,58 @@ class Units(unittest.TestCase):
             self.assertEqual(expand.next_name("chain"), "x-chain-01")
             (box.plans / "x-chain-01.json").write_text('{"name": "x-chain-01", "entities": []}')
             self.assertEqual(expand.next_name("chain"), "x-chain-02")
+
+
+class Tick(unittest.TestCase):
+    """The director's call: keeps `keep` units waiting, at most once in ten minutes, never raises the count."""
+
+    def run_tick(self, state, waiting, keep=3):
+        calls, logged = [], []
+
+        def fake_next(k, save=False, only=None, quiet=False):
+            calls.append((k, save))
+            return [(f"x-iron-{i:02d}", {"entities": 10, "iron": 100, "copper": 0, "kw": 0, "gives": {"iron-plate": 50}})
+                    for i in range(1, k + 1)]
+
+        state["expand_waiting"] = lambda: waiting
+        with mock.patch.object(expand, "next_units", fake_next):
+            made = expand.tick(state, keep=keep, log=logged.append)
+        return made, calls, logged
+
+    def test_tops_up_to_keep(self):
+        state = {}
+        made, calls, logged = self.run_tick(state, ["x-copper-01"])
+        self.assertEqual(calls, [(2, True)])
+        self.assertEqual(made, ["x-iron-01", "x-iron-02"])
+        self.assertEqual(len(logged), 2)
+        self.assertGreater(state["expand_next"], 0)
+
+    def test_waits_ten_minutes(self):
+        state = {}
+        self.run_tick(state, [])
+        made, calls, _ = self.run_tick(state, [])
+        self.assertEqual((made, calls), ([], []))
+
+    def test_nothing_when_enough_wait(self):
+        made, calls, _ = self.run_tick({}, ["a", "b", "c"])
+        self.assertEqual((made, calls), ([], []))
+
+
+class Solar(unittest.TestCase):
+    def test_field_has_walkways_and_every_panel_touches_a_pole(self):
+        with Sandbox():
+            p = Plan("x-solar-01")
+            f = expand.solar(p, 0, 0, 20, radar=True)
+            self.assertEqual(p.problems, [])
+            self.assertEqual(sum(1 for e in p.entities if e["item"] == "solar-panel"), 20)
+            self.assertEqual(sum(1 for e in p.entities if e["item"] == "radar"), 1)
+            self.assertEqual(expand.islands(p.entities), {(e["x"], e["y"]) for e in p.entities if e["item"] == "small-electric-pole"})
+            poles = [(e["x"], e["y"]) for e in p.entities if e["item"] == "small-electric-pole"]
+            for e in p.entities:
+                if e["item"] in ("solar-panel", "radar"):
+                    self.assertTrue(any(abs(e["x"] - x) < 4 and abs(e["y"] - y) < 4 for x, y in poles))
+            ys = {int(e["y"] - 1.5) + j for e in p.entities if e["item"] != "small-electric-pole" for j in range(3)}
+            self.assertTrue({6, 7}.isdisjoint(ys))        # two free rows after two rows of panels
 
 
 if __name__ == "__main__":

@@ -543,5 +543,101 @@
    271.5,
    0.5
   ]
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   -56.5,
+   -16.5
+  ],
+  "stand": [
+   -57.5,
+   -16.5
+  ],
+  "gang": 1
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   -64.5,
+   1.5
+  ],
+  "stand": [
+   -64.5,
+   0.5
+  ],
+  "gang": 3
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   444.5,
+   -7.5
+  ],
+  "stand": [
+   444.5,
+   -8.5
+  ],
+  "gang": 4
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   450.5,
+   -9.5
+  ],
+  "stand": [
+   449.5,
+   -9.5
+  ],
+  "gang": 5
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   455.5,
+   -12.5
+  ],
+  "stand": [
+   456.5,
+   -12.5
+  ],
+  "gang": 6
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   461.5,
+   -1.5
+  ],
+  "stand": [
+   461.5,
+   -0.5
+  ],
+  "gang": 8
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   467.5,
+   -3.5
+  ],
+  "stand": [
+   468.5,
+   -3.5
+  ],
+  "gang": 9
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   441.5,
+   -0.5
+  ],
+  "stand": [
+   440.5,
+   -0.5
+  ],
+  "gang": 11
  }
 ]

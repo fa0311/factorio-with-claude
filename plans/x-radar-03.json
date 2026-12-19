@@ -1,0 +1,18 @@
+{
+ "name": "x-radar-03",
+ "description": "Radar with 6 solar panels at (-314,-531), on the edge of the charted map: 83 chunks no other radar reaches (of the 196 it scans). Works by day (no accumulators yet). agent/expand.py",
+ "x": {"kind": "radar", "at": [-314, -531], "new_chunks": 83, "solar": {"panels": 6, "radar": true, "box": [-314, -531, -300, -525], "pole": [-311, -530]}, "needs": [], "radar_kw": 300.0, "solar_kw": 360.0, "entities": 11, "iron": 265, "copper": 174, "kw": 0},
+ "entities": [
+  {"item": "radar", "x": -312.5, "y": -529.5},
+  {"item": "solar-panel", "x": -308.5, "y": -529.5},
+  {"item": "small-electric-pole", "x": -310.5, "y": -529.5},
+  {"item": "solar-panel", "x": -305.5, "y": -529.5},
+  {"item": "solar-panel", "x": -301.5, "y": -529.5},
+  {"item": "small-electric-pole", "x": -303.5, "y": -529.5},
+  {"item": "solar-panel", "x": -312.5, "y": -526.5},
+  {"item": "solar-panel", "x": -308.5, "y": -526.5},
+  {"item": "small-electric-pole", "x": -310.5, "y": -526.5},
+  {"item": "solar-panel", "x": -305.5, "y": -526.5},
+  {"item": "small-electric-pole", "x": -303.5, "y": -526.5}
+ ]
+}

@@ -1,5 +1,5 @@
 {
- "_doc": "Read by agent/expand.py (docs/expand.md). Nothing here is a recipe number: rates come from runtime/world.db and runtime/ratio-cache.json. keep: expansion units the director keeps queued. belt: the belt item of trunks and collectors. strip: width of one mine unit on a patch (two drill units and the collector). nest_block: a patch whose nearest nest is closer than this is not built on until the nest is cleared; nest_guard: closer than this the unit is charged for a guard (turrets). hubs: places with coal where stone/steel furnace columns can stand (x, y = top-left tile of column 0, slots per furnace row, rows 1 or 2, entry = the end where ore and coal come in and plates leave, pitch = rows between columns, columns = how many fit, trunk_x = the column the ore trunk runs north/south on, coal.from = first free tile behind the end of a coal belt and coal.spare = coal/min left on it (east-iron-1: 2 inserters at about 50/min each, 38 furnaces burn 51)). Once electric furnaces are researched columns are placed beside the patch by search and need no hub.",
+ "_doc": "Read by agent/expand.py (docs/expand.md). Nothing here is a recipe number: rates come from runtime/world.db and runtime/ratio-cache.json. keep: expansion units the director keeps queued. belt: the belt item of trunks and collectors. strip: width of one mine unit on a patch (two drill units and the collector). nest_block: a patch whose nearest nest is closer than this is not built on until the nest is cleared; nest_guard: closer than this the unit is charged for a guard (turrets). hubs: places with coal where stone/steel furnace columns can stand (x, y = top-left tile of column 0, slots per furnace row, rows 1 or 2, entry = the end where ore and coal come in and plates leave, pitch = rows between columns, columns = how many fit, trunk_x = the column the ore trunk runs north/south on, coal.from = first free tile behind the end of a coal belt and coal.spare = coal/min left on it (east-iron-1: 2 inserters at about 50/min each, 38 furnaces burn 51)). Once electric furnaces are researched columns are placed beside the patch by search and need no hub. Cells (x-iron-NN, x-copper-NN) are placed beside the patch by search and use no hub; hubs remain for `unit chain`.",
  "keep": 3,
  "belt": "transport-belt",
  "strip": 17,
@@ -9,15 +9,86 @@
  "power_reserve": 0.1,
  "site_search": 260,
  "hubs": [
-  {"name": "east", "x": 282, "y": -11, "slots": 24, "rows": 2, "entry": "west", "pitch": 19, "columns": 1, "trunk_x": 262,
-   "coal": {"from": [369, -14], "spare": 49, "needs": ["east-iron-1"]},
-   "note": "free ground south of the east trunk between the copper patch and east-iron-1's furnaces; coal is the tail of east-iron-1's coal belt"}
+  {
+   "name": "east",
+   "x": 282,
+   "y": -11,
+   "slots": 24,
+   "rows": 2,
+   "entry": "west",
+   "pitch": 19,
+   "columns": 1,
+   "trunk_x": 262,
+   "coal": {
+    "from": [
+     369,
+     -14
+    ],
+    "spare": 49,
+    "needs": [
+     "east-iron-1"
+    ]
+   },
+   "note": "free ground south of the east trunk between the copper patch and east-iron-1's furnaces; coal is the tail of east-iron-1's coal belt"
+  }
  ],
- "supply": {"bar": 8, "margin": 1.5, "chests_max": 16},
- "science": {"step": 45, "packs": ["automation-science-pack", "logistic-science-pack"]},
- "scale": {"anchor": "iron-plate", "factors": [1, 10, 100]},
- "train": {"wagons": 4, "wagon_stacks": 40, "stack": 100, "tiles_per_s": 40, "stop_s": 60,
-           "haul_tiles": {"1": 0, "10": 600, "100": 2500},
-           "note": "assumptions, not read from the game: average speed with acceleration, time at each stop, mean one-way distance at each scale"},
- "cell": {"machines": 150, "roboports": 4, "note": "docs/scale.md: a 120x120 grid cell holds about 150 machines and 4 roboports"}
+ "supply": {
+  "bar": 8,
+  "margin": 1.5,
+  "chests_max": 16
+ },
+ "science": {
+  "step": 45,
+  "packs": [
+   "automation-science-pack",
+   "logistic-science-pack"
+  ]
+ },
+ "scale": {
+  "anchor": "iron-plate",
+  "factors": [
+   1,
+   10,
+   100
+  ],
+  "base": {
+   "iron-plate": 840,
+   "science": 45,
+   "note": "the income when 100x was set as the goal (2026-12-19); remove to follow today's income"
+  }
+ },
+ "train": {
+  "wagons": 4,
+  "wagon_stacks": 40,
+  "stack": 100,
+  "tiles_per_s": 40,
+  "stop_s": 60,
+  "haul_tiles": {
+   "1": 0,
+   "10": 600,
+   "100": 2500
+  },
+  "note": "assumptions, not read from the game: average speed with acceleration, time at each stop, mean one-way distance at each scale"
+ },
+ "cell": {
+  "machines": 150,
+  "roboports": 4,
+  "note": "docs/scale.md: a 120x120 grid cell holds about 150 machines and 4 roboports"
+ },
+ "grid_reach": 80,
+ "ups_min": 57,
+ "next_seconds": 90,
+ "min_drills": 8,
+ "radar": {
+  "panels": 6,
+  "sector": 14,
+  "every": 3,
+  "note": "panels: 300 kW by day at 60 kW a panel plus one spare; sector: chunks a side a radar scans (docs/atlas.md); every: one pick in this many is a radar while charted ore is short"
+ },
+ "scout": {
+  "chart_radius": 48,
+  "walk_tiles": 730,
+  "tiles_per_s": 8,
+  "note": "workers chart 48 tiles around themselves; a walk of bin/atlas scout-check is about 730 tiles at 8 tiles/s (docs/atlas.md)"
+ }
 }

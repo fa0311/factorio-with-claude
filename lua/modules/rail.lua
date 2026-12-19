@@ -13,11 +13,16 @@
 --            couples to its neighbours; `station` names a train stop.
 --   put      {x, y, item, count}                     fuel (or cargo) into the rolling stock at x,y
 --   name     {x, y, station}                         rename the train stop at x,y
---   schedule {x, y, home?, records, manual?}         give the train of the rolling stock at x,y (or,
+--   schedule {x, y, home?, records, manual?, track?} give the train of the rolling stock at x,y (or,
 --            when it has left, a train that calls at station `home`) its schedule and start it,
---            once all its stations stand and nobody else is at work along the line
+--            once all its stations stand and nobody else is at work along the line. `track`
+--            ({{x1, y1, x2, y2}, ...}: boxes of rail tiles) makes the line a guarded line.
 --
--- Read-only remote functions (bin/rail, agent/rail.py): survey(json), verify(json), trains(json).
+-- Guarded lines (the level-crossing rule, see "Level crossings" below): a train stands still
+-- while somebody is on or about to step on its track, and nobody steps closer while it runs.
+--
+-- Read-only remote functions (bin/rail, agent/rail.py): survey(json), verify(json), trains(json),
+-- lines(). guard(json {home, track}) and unguard(json {home}) put a line under the guard and take it out.
 local M = {}
 
 local ROLLING = {locomotive = true, ["cargo-wagon"] = true, ["fluid-wagon"] = true, ["artillery-wagon"] = true}
@@ -84,6 +89,168 @@ end
 
 local function train_of(s, home)
   return trains_of(s, home)[1]
+end
+
+-- Level crossings ---------------------------------------------------------------------------
+-- A train kills whoever it runs into, and it cannot be stopped the way a player could not stop
+-- it either. So the rule has two halves, both enforced here every tick for every guarded line
+-- (a line is guarded from the moment its train gets a schedule with a `track`):
+--
+--   1. A train that stands at a station does not leave (it is switched to manual, and back to
+--      automatic when the line is clear) while a hazard is on the line:
+--        - anybody on the track itself (a rail tile or a tile beside one), or
+--        - a worker with work to do, or a player's character, within REACH tiles of the track.
+--      An idle worker standing off the track is no hazard: it cannot move without a command,
+--      and with one it becomes a hazard.
+--   2. While a train of the line is moving, no worker off the track takes a step inside the
+--      zone: it stands where it is until the train stands again (a run lasts 10-30 s). A
+--      worker somehow on the track is left alone, so that it walks off.
+--
+-- Together: a worker crosses only in front of a standing train, and that train waits for it.
+-- Players are covered by half 1 only. Cost: a table lookup per worker and line, each tick;
+-- nothing at all while no line is guarded.
+local REACH = 5           -- zone half width in 2-tile cells: 10-11 tiles each side of the rails
+local MAX_BOXES = 4000
+
+local function lines_of()
+  storage.claude = storage.claude or {}
+  storage.claude.rail = storage.claude.rail or {lines = {}}
+  return storage.claude.rail.lines
+end
+
+local function key(x, y)
+  return (x + 1048576) * 2097152 + (y + 1048576)
+end
+
+-- Remember the ground of a line: `on` = rail tiles and the tiles beside them, `zone` = 2-tile
+-- cells within REACH cells of a rail tile.
+local function register(home, boxes)
+  if type(boxes) ~= "table" or #boxes == 0 or #boxes > MAX_BOXES then return false end
+  local on, zone, cells = {}, {}, {}
+  for _, b in ipairs(boxes) do
+    for x = b[1], b[3] do
+      for y = b[2], b[4] do
+        for dx = -1, 1 do
+          for dy = -1, 1 do on[key(x + dx, y + dy)] = true end
+        end
+        cells[key(math.floor(x / 2), math.floor(y / 2))] = {math.floor(x / 2), math.floor(y / 2)}
+      end
+    end
+  end
+  for _, c in pairs(cells) do
+    for dx = -REACH, REACH do
+      for dy = -REACH, REACH do zone[key(c[1] + dx, c[2] + dy)] = true end
+    end
+  end
+  local lines = lines_of()
+  local old = lines[home]
+  lines[home] = {on = on, zone = zone, held = old and old.held or {}, trains = nil, refresh = 0}
+  return true
+end
+
+local function busy(w)
+  return w.cmd ~= nil or (w.queue and #w.queue > 0) or w.loop ~= nil
+end
+
+local function guard_line(s, home, line, crew)
+  if not line.trains or game.tick >= line.refresh then
+    line.trains, line.refresh = trains_of(s, home), game.tick + 120
+    local ids = {}
+    for _, t in pairs(line.trains) do ids[t.id] = true end
+    for id in pairs(line.held) do
+      if not ids[id] then line.held[id] = nil end
+    end
+  end
+  local moving = false
+  for i = #line.trains, 1, -1 do
+    local t = line.trains[i]
+    if not t.valid then
+      table.remove(line.trains, i)
+      line.refresh = 0
+    elseif t.speed ~= 0 then
+      moving = true
+    end
+  end
+  local hazard
+  for _, w in pairs(crew and crew.workers or {}) do
+    local e = w.entity
+    if e and e.valid then
+      local x, y = math.floor(e.position.x), math.floor(e.position.y)
+      if line.on[key(x, y)] then
+        hazard = hazard or w.name or "worker"
+      elseif line.zone[key(math.floor(x / 2), math.floor(y / 2))] then
+        if busy(w) then hazard = hazard or w.name or "worker" end
+        if moving then -- half 2: stand still (crew set the walking state a moment ago)
+          e.walking_state = {walking = false, direction = e.walking_state.direction}
+          if w.cmd and w.cmd.type == "walk" then w.cmd.ticks = 0 end -- not stuck: waiting
+        end
+      end
+    end
+  end
+  for _, p in pairs(game.connected_players) do
+    local c = p.character
+    if c and c.valid and c.surface == s
+        and line.zone[key(math.floor(math.floor(c.position.x) / 2), math.floor(math.floor(c.position.y) / 2))] then
+      hazard = hazard or "a player"
+    end
+  end
+  line.hazard = hazard
+  for _, t in pairs(line.trains) do
+    if t.valid then
+      if hazard and not t.manual_mode and t.speed == 0 and t.state == defines.train_state.wait_station then
+        t.manual_mode = true
+        line.held[t.id] = true
+      elseif not hazard and line.held[t.id] then
+        if t.manual_mode and t.speed == 0 then t.manual_mode = false end
+        line.held[t.id] = nil
+      end
+    end
+  end
+end
+
+local function guard()
+  local rail = storage.claude and storage.claude.rail
+  if not rail or not next(rail.lines) then return end
+  local s = game.surfaces[1]
+  for home, line in pairs(rail.lines) do
+    local ok, err = pcall(guard_line, s, home, line, storage.claude.crew)
+    if not ok then line.error = tostring(err) end -- never stop the game; bin/rail trains shows it
+  end
+end
+
+-- lines(): the guarded lines, for bin/rail trains (read-only).
+M.lines = function()
+  local out = {}
+  local rail = storage.claude and storage.claude.rail
+  for home, line in pairs(rail and rail.lines or {}) do
+    local held, trains = {}, 0
+    for id in pairs(line.held) do held[#held + 1] = id end
+    for _, t in pairs(line.trains or {}) do
+      if t.valid then trains = trains + 1 end
+    end
+    out[#out + 1] = {home = home, trains = trains, held = held, hazard = line.hazard, error = line.error}
+  end
+  return helpers.table_to_json(out)
+end
+
+-- guard(json {home, track}): guard a line whose train already runs (the operator's call; a
+-- line built by the crew is guarded by its schedule job).
+M.guard = function(json)
+  local p = helpers.json_to_table(json)
+  return helpers.table_to_json({ok = register(p.home, p.track)})
+end
+
+-- unguard(json {home}): forget a line (its held trains go back to automatic first).
+M.unguard = function(json)
+  local p = helpers.json_to_table(json)
+  local lines = lines_of()
+  local line = lines[p.home]
+  if not line then return helpers.table_to_json({ok = false}) end
+  for _, t in pairs(line.trains or {}) do
+    if t.valid and line.held[t.id] and t.manual_mode then t.manual_mode = false end
+  end
+  lines[p.home] = nil
+  return helpers.table_to_json({ok = true})
 end
 
 -- The footprint of the entity as it would stand, as an axis-aligned box around x,y.
@@ -385,13 +552,21 @@ ops.schedule = function(w, r, cmd)
     return nil
   end
   train.schedule = {current = 1, records = r.records}
-  train.manual_mode = r.manual and true or false
+  if r.track and not r.manual and register(r.home or r.records[1].station, r.track) then
+    -- A guarded line: the train starts in manual, held by the guard, which lets it go on the
+    -- first tick the line is clear (this worker walking away included).
+    train.manual_mode = true
+    lines_of()[r.home or r.records[1].station].held[train.id] = true
+  else
+    train.manual_mode = r.manual and true or false
+  end
   return true
 end
 
 M.on_tick = function()
   local crew = storage.claude and storage.claude.crew
   if not crew then return end
+  guard()
   for _, w in pairs(crew.workers) do
     local cmd = w.cmd
     if cmd and cmd.rail and cmd.type == "wait" and w.entity and w.entity.valid then

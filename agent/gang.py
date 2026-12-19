@@ -12,9 +12,11 @@ plates. A coal carrier for every two gangs mines coal by hand and tops the furna
 are written into config/depots.json, so the director's builders pay from them.
 
   bin/gang plan [N] [--ore KIND] [--patch ID,ID]   where N settlers would stand, and the numbers
-  bin/gang start N [--ore iron|copper|stone|coal] [--patch ID,ID] [--step-to M]
+  bin/gang start N [--ore iron|copper|stone|coal] [--patch ID,ID] [--step-to M] [--guards R]
                                  raise that kind to N settlers (a detached supervisor grows in
-                                 steps 5, 20, 50, 100, 200 ... while the server keeps 57 UPS)
+                                 steps 5, 20, 50, 100, 200 ... while the server keeps 57 UPS;
+                                 --guards R: one armed guard per R settlers at sites more than
+                                 150 tiles from a gun turret, default 10, 0 for none)
   bin/gang status                settlers, plates per minute, ore left, errors, server health
   bin/gang ups [SECONDS]         measure UPS (game ticks over wall-clock time) and the RCON round trip
   bin/gang stop                  everyone hands in and leaves; the banks and chests stay
@@ -36,6 +38,8 @@ STATE = RUNTIME / "gang.json"
 LOG = RUNTIME / "logs" / "gang.log"
 DEPOTS = ROOT / "config" / "depots.json"
 PLANS = ROOT / "plans"
+QUEUE = ROOT / "config" / "build-queue.json"
+HEAD = 10                # plans at the head of the build queue: their ground is not stood on
 
 # Read from the game (prototypes, 2.1.25): character mining_speed 0.5, ore mining_time 1,
 # stone furnace speed 1, plate recipes 3.2 s, furnace 90 kW, coal 4 MJ, reach 10, ore reach 2.7.
@@ -106,15 +110,27 @@ class Ground:
     """What the planner knows: ore {tile: (name, amount)}, blocked tiles (buildings, water,
     planned spots, trees), nests [(x, y)], and what earlier gangs took."""
 
-    def __init__(self, ore, blocked=(), nests=()):
+    def __init__(self, ore, blocked=(), nests=(), soft=(), turrets=()):
         self.ore = dict(ore)
         self.blocked = set(blocked)
+        # Planned but not built, and the plan is not among the first of the build queue: a
+        # settler may stand there (it is moved when the plan comes up), a furnace may not.
+        self.soft = set(soft) - self.blocked
+        self.turrets = [tuple(t) for t in turrets]
         self.nests = [tuple(n) for n in nests]
         self.taken = set()      # bank footprints, depot stands, settler stands
         self.claimed = {}       # ore tile -> settlers that mine it
 
     def free(self, t):
+        """Ground for a furnace or a chest."""
+        return t not in self.blocked and t not in self.taken and t not in self.soft
+
+    def standable(self, t):
         return t not in self.blocked and t not in self.taken
+
+    def guarded(self, x, y, within=150):
+        """Is a gun turret of ours within `within` tiles?"""
+        return any((x - tx) ** 2 + (y - ty) ** 2 <= within ** 2 for tx, ty in self.turrets)
 
     def safe(self, x, y):
         return all((x - nx) ** 2 + (y - ny) ** 2 >= NEST_GAP ** 2 for nx, ny in self.nests)
@@ -158,27 +174,55 @@ class Ground:
                 self.claimed[n] = self.claimed.get(n, 0) + 1
 
 
-def load_ground(skip_plans=("gang-",)):
-    """The ground from runtime/world.db and plans/ (our own gang plans are not in the way:
-    their tiles come back through the state)."""
-    from . import atlas, world
+def queue_head(count=HEAD):
+    """The plans the foreman is at: the first of config/build-queue.json."""
+    try:
+        return json.loads(QUEUE.read_text(encoding="utf-8"))[:count]
+    except (OSError, ValueError):
+        return None
+
+
+def plan_tiles(head=None, skip_plans=("gang-",)):
+    """(hard, soft) tiles of plans/: hard are those of the plans in `head` (every plan when the
+    queue cannot be read), soft those of all other plans."""
     from .oil import footprint
-    w = world.World()
-    blocked = set(w.solid) | set(w.water)
+    hard, soft = set(), set()
     for path in sorted(PLANS.glob("*.json")):
         if path.stem.startswith(skip_plans):
             continue
         try:
+            into = hard if head is None or path.stem in head else soft
             for e in json.loads(path.read_text(encoding="utf-8")).get("entities", []):
-                blocked.update(footprint(e))
+                into.update(footprint(e))
         except (ValueError, KeyError):
             continue
-    nests = [(n["x"], n["y"]) for n in atlas.nests(w.db)]
+    return hard, soft
+
+
+def load_ground():
+    """The ground from runtime/world.db and plans/ (our own gang plans are not in the way:
+    their tiles come back through the state)."""
+    from . import atlas, world
+    w = world.World()
+    hard, soft = plan_tiles(queue_head())
+    blocked = set(w.solid) | set(w.water) | hard
+    nests = [(n["x"], n["y"]) for n in live_nests(atlas.nests(w.db))]
+    turrets = [(x, y) for x, y in w.db.execute("select x, y from entity where name = 'gun-turret' and force = 'player'")]
     patches = [dict(zip(("id", "name", "amount", "x1", "y1", "x2", "y2", "cx", "cy"), row)) for row in w.db.execute(
         "select id, name, amount, x1, y1, x2, y2, cx, cy from patch where kind = 'ore' or name in "
         "('iron-ore', 'copper-ore', 'stone', 'coal')")]
     w.db.close()
-    return Ground(w.ore, blocked, nests), patches
+    return Ground(w.ore, blocked, nests, soft, turrets), patches
+
+
+def live_nests(nests):
+    """Nests bin/threat still lists (runtime/threat.json is written by the director); the map
+    database keeps spawners that were killed until the ground is scanned again."""
+    try:
+        seen = json.loads((RUNTIME / "threat-nests.json").read_text(encoding="utf-8"))
+        return [n for n in nests if any(math.dist((n["x"], n["y"]), (s["x"], s["y"])) < 40 for s in seen)] or nests
+    except (OSError, ValueError, KeyError):
+        return nests
 
 
 # --- one gang -----------------------------------------------------------------------------
@@ -194,8 +238,7 @@ def gang_at(ground, kind, cx, cy, size):
     cands = []
     for x in range(cx - 5, cx + 6):
         for y in range(cy - 5, cy + 6):
-            if ground.free((x, y)) and any(ground.ore.get((x + i, y + j), ("", 0))[0] == spec["ore"]
-                                           for i in (-1, 0, 1) for j in (-1, 0, 1)):
+            if ground.standable((x, y)) and ground.reach((x, y), spec["ore"]):
                 cands.append((x, y))
     if len(cands) < size:
         return None
@@ -203,7 +246,7 @@ def gang_at(ground, kind, cx, cy, size):
     for _ in range(size):
         best, best_ore = None, 0
         for t in cands:
-            if any(abs(t[0] - s[0]) < 2 and abs(t[1] - s[1]) < 2 for s in stands):
+            if any(abs(t[0] - s[0]) + abs(t[1] - s[1]) < 2 for s in stands):
                 continue
             amount = ground.share(t, spec["ore"], claimed)
             if amount > best_ore:
@@ -218,8 +261,16 @@ def gang_at(ground, kind, cx, cy, size):
     mx, my = sum(p[0] for p in centres) / size, sum(p[1] for p in centres) / size
     used = set(stands)
 
+    walkers = [s for s in stands if ground.open(s)]
+    if not walkers:
+        return None
+    stands.sort(key=lambda s: s != walkers[0])  # the founder walks in: it gets a stand with a way out
+    founder = stands[0]
+
     def ok(t):
-        return ground.free(t) and t not in used
+        # Not next to the founder: it walks in and stops up to 0.4 tiles off its spot, then
+        # places the furnaces. The others are spawned on the centre of their tile.
+        return ground.free(t) and t not in used and not (abs(t[0] - founder[0]) < 2 and abs(t[1] - founder[1]) < 2)
 
     def rank(tiles, p):
         return (sum(1 for t in tiles if t in ground.ore), math.dist(p, (mx, my)))
@@ -253,7 +304,7 @@ def gang_at(ground, kind, cx, cy, size):
     reachable = set(spots)
     for c in spots[:60]:
         for d in ((c[0] + 1, c[1]), (c[0] - 1, c[1]), (c[0], c[1] + 1), (c[0], c[1] - 1)):
-            if not ok(d) or all(abs(d[0] - s[0]) < 2 and abs(d[1] - s[1]) < 2 for s in stands) or not ground.open(d):
+            if not ok(d) or not ground.open(d):
                 continue
             second = [(d[0] + i, d[1] + j) for i in (-1, 0, 1) for j in (-1, 0, 1)
                       if (d[0] + i, d[1] + j) in reachable and (d[0] + i, d[1] + j) not in (c, d)]
@@ -265,10 +316,7 @@ def gang_at(ground, kind, cx, cy, size):
         return None
     used.update(chests)
     used.add(depot)
-    walkers = [s for s in stands if ground.open(s)]
-    if not walkers:
-        return None
-    stands.sort(key=lambda s: s != walkers[0])  # the founder walks in: it gets a stand with a way out
+    soft = [s for s in stands if s in ground.soft]
     things = furnaces + [(c[0] + 0.5, c[1] + 0.5) for c in chests]
     fx = sum(p[0] for p in (furnaces or things)) / len(furnaces or things)
     fy = sum(p[1] for p in (furnaces or things)) / len(furnaces or things)
@@ -277,7 +325,7 @@ def gang_at(ground, kind, cx, cy, size):
             "chests": [(c[0] + 0.5, c[1] + 0.5) for c in chests], "depot_stand": (depot[0] + 0.5, depot[1] + 0.5),
             "tiles": sorted(used - set(stands)),
             "centre": (round(fx, 2), round(fy, 2)), "radius": round(radius, 2),
-            "stands": [(s[0] + 0.5, s[1] + 0.5) for s in stands], "ore_left": total,
+            "stands": [(s[0] + 0.5, s[1] + 0.5) for s in stands], "ore_left": total, "soft": len(soft),
             "box": (min(p[0] for p in things) - 1.1, min(p[1] for p in things) - 1.1,
                     max(p[0] for p in things) + 1.1, max(p[1] for p in things) + 1.1)}
 
@@ -289,10 +337,10 @@ def plan_gangs(ground, patches, kind, settlers, size=GANG):
     for patch in patches:
         if patch["name"] != spec["ore"]:
             continue
-        y = patch["y1"] - 2
-        while y < patch["y2"] + 3 and left > 0:
-            x = patch["x1"] - 2
-            while x < patch["x2"] + 3 and left > 0:
+        y = patch["y1"] - 4
+        while y < patch["y2"] + 5 and left > 0:
+            x = patch["x1"] - 4
+            while x < patch["x2"] + 5 and left > 0:
                 n = min(size, left)
                 g = gang_at(ground, kind, x, y, n) or (n > 3 and gang_at(ground, kind, x, y, 3))
                 if g:
@@ -317,7 +365,7 @@ def side_stand(ground, name, near, need, used=()):
             continue
         if any(abs(t[0] - u[0]) < 2 and abs(t[1] - u[1]) < 2 for u in used):
             continue
-        if not ground.safe(*t) or ground.share(t, name) < need or not ground.open(t):
+        if t in ground.soft or not ground.safe(*t) or ground.share(t, name) < need or not ground.open(t):
             continue
         best, best_d = t, d
     return best and (best[0] + 0.5, best[1] + 0.5)
@@ -371,6 +419,44 @@ def chest_errand(g, stand, spot, source=None):
     return cmds
 
 
+GUARD_PER = 10           # settlers per guard at a site far from every turret
+GUARD_FAR = 150          # tiles to the nearest gun turret beyond which a site gets guards
+MAGAZINES = 20
+GUARD_IRON = 30 + 4 * MAGAZINES   # submachine gun: 10 gears + 10 plates (+ 5 copper); a magazine: 4 plates
+HOLD = {"type": "wait", "ticks": 72000}
+
+
+def guard_job(g, post, copper, armed=False):
+    """A guard: five copper plates from a depot, the iron from the gang's chest, a submachine
+    gun and magazines crafted by hand, then it stands at its post (crew.lua shoots for it)."""
+    cmds = []
+    if not armed:
+        if copper:
+            cmds += [{"type": "walk", "x": copper["stand"][0], "y": copper["stand"][1], "radius": 1},
+                     {"type": "take", "x": copper["chest"][0], "y": copper["chest"][1], "item": "copper-plate",
+                      "count": 5, "need": True}]
+        chest = g["chests"][0]
+        cmds += [{"type": "walk", "x": g["depot_stand"][0], "y": g["depot_stand"][1], "radius": 3},
+                 {"type": "take", "x": chest[0], "y": chest[1], "item": "iron-plate", "count": GUARD_IRON, "need": True},
+                 {"type": "craft", "recipe": "submachine-gun", "count": 1},
+                 {"type": "craft", "recipe": "firearm-magazine", "count": MAGAZINES},
+                 {"type": "arm"}]
+    return cmds + [{"type": "walk", "x": post[0], "y": post[1], "radius": 1}, dict(HOLD), dict(HOLD)]
+
+
+def guard_post(ground, g, used=()):
+    """A free tile with a way out, three to ten tiles from the gang's bank."""
+    cx, cy = math.floor(g["centre"][0]), math.floor(g["centre"][1])
+    best = None
+    for x in range(cx - 10, cx + 11):
+        for y in range(cy - 10, cy + 11):
+            d = math.dist((x, y), (cx, cy))
+            if 3 <= d <= 10 and ground.free((x, y)) and (x, y) not in ground.ore and (x, y) not in used \
+                    and (best is None or d < best[0]) and ground.open((x, y)):
+                best = (d, (x + 0.5, y + 0.5))
+    return best and best[1]
+
+
 def coal_numbers(coal_stand, gangs):
     """How much a carrier mines per round and how full it keeps the furnaces."""
     furnaces = sum(len(g["furnaces"]) for g in gangs)
@@ -397,10 +483,16 @@ def coal_round(coal_stand, gangs, count, keep):
     return cmds
 
 
-def coal_work(coal_stand, gangs, first=False):
+def coal_work(coal_stand, gangs, first=False, have=0):
+    """A carrier's rounds. `first`: a short round before them (three coal a furnace, less what
+    it carries already), so new furnaces do not wait a whole round for fuel."""
     n = coal_numbers(coal_stand, gangs)
     rounds = max(2, min(CYCLES, HIGH // (2 + 2 * len(gangs)) + 2))
-    cmds = coal_round(coal_stand, gangs, 3 * n["furnaces"], 3) if first else []
+    cmds = []
+    if first:
+        cmds = coal_round(coal_stand, gangs, 3 * n["furnaces"] - have, 3)
+        if have >= 3 * n["furnaces"]:
+            cmds = cmds[2:]   # it has the coal: straight to the furnaces
     return cmds + coal_round(coal_stand, gangs, n["count"], n["keep"]) * rounds
 
 
@@ -492,7 +584,7 @@ def load_state():
         return json.loads(STATE.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {"targets": {}, "gangs": [], "carriers": {}, "curve": [], "errors": [], "limit": None,
-                "history": [], "deaths": {}}
+                "history": [], "deaths": {}, "guards": {}, "avoid": []}
 
 
 def save_state(state):
@@ -510,7 +602,13 @@ def alive(pid):
 def ground_for(state):
     ground, patches = load_ground()
     for g in state["gangs"]:
-        ground.take(g)
+        if g.get("retired"):
+            ground.taken.update(map(tuple, g["tiles"]))   # its furnaces and chests still stand
+        else:
+            ground.take(g)
+    ground.taken.update(map(tuple, state.get("avoid", [])))
+    for c in state.get("guards", {}).values():
+        ground.taken.add((math.floor(c["post"][0]), math.floor(c["post"][1])))
     for c in state["carriers"].values():
         ground.taken.add((math.floor(c["stand"][0]), math.floor(c["stand"][1])))
     for g in state["gangs"]:
@@ -553,6 +651,21 @@ def register_depot(g, chest):
     return True
 
 
+def known_names():
+    """Names other parts of the crew use."""
+    from . import assault, build, quartermaster
+    roster = json.loads((ROOT / "config" / "roster.json").read_text(encoding="utf-8"))
+    return set(build.NAMES) | set(build.HELPERS) | set(roster) | set(quartermaster.HAULERS) \
+        | set(assault.NAMES) | set(assault.WAVE_NAMES)
+
+
+def copper_depot():
+    """A builders' depot that holds copper plates (not one of the old ones)."""
+    for d in json.loads(DEPOTS.read_text(encoding="utf-8")):
+        if d.get("item") == "copper-plate" and not d.get("old"):
+            return {"chest": d["chest"], "stand": d["stand"]}
+
+
 # --- the supervisor -------------------------------------------------------------------------
 
 class Supervisor:
@@ -589,11 +702,8 @@ class Supervisor:
             self.note(("ground", kind), f"{kind}: no free ore tiles left for another gang on the patches {wanted or 'charted'}")
             return 0
         status = crew.status()
-        from . import build, quartermaster, assault
-        roster = json.loads((ROOT / "config" / "roster.json").read_text(encoding="utf-8"))
-        taken = set(status) | set(build.NAMES) | set(build.HELPERS) | set(roster) | set(quartermaster.HAULERS) \
-            | set(assault.NAMES) | set(assault.WAVE_NAMES) | {n for _, _, n in self.members()} | set(state["carriers"]) \
-            | set(state["deaths"])
+        taken = set(status) | known_names() | {n for _, _, n in self.members()} | set(state["carriers"]) \
+            | set(state["deaths"]) | set(state.get("guards", {}))
         pool = names(sum(len(g["stands"]) for g in gangs) + len(gangs), taken)
         used_stone = [(math.floor(g["stone_stand"][0]), math.floor(g["stone_stand"][1]))
                       for g in state["gangs"] if g.get("stone_stand")]
@@ -603,6 +713,7 @@ class Supervisor:
             state["next_id"] = g["id"] + 1
             g["members"] = [pool.pop(0) for _ in g["stands"]]
             g["born"] = time.time()
+            g["far"] = not ground.guarded(*g["centre"], within=GUARD_FAR)
             if g["furnaces"]:
                 stone = side_stand(ground, "stone", g["centre"], 5 * len(g["furnaces"]) + 100, used_stone)
                 if not stone:
@@ -712,12 +823,20 @@ class Supervisor:
                 if errand or broken:
                     if w.get("error"):
                         g["restarts"] = g.get("restarts", 0) + 1
+                        if w["error"].startswith("walk:"):   # no path, or blocked: the spot cannot be reached
+                            g["walk_fails"] = g.get("walk_fails", 0) + 1
                         self.note(("error", name), f"{name} (gang {g['id']}) stopped: {w['error']}; restarted", every=120)
                     crew.order(name, errand + work(g, stand), True)
                 elif w["queued"] < HIGH:
                     crew.order(name, work(g, stand))
             if not missing:
                 g["founding"] = False
+            if g.get("walk_fails", 0) >= 3:
+                self.note(("walk", g["id"]), f"gang {g['id']}: its ground cannot be walked to; the gang goes home and the spot is left")
+                state.setdefault("avoid", []).extend([math.floor(s[0]), math.floor(s[1])] for s in g["stands"])
+                retire_gang(g)
+        self.clear_plans(gangs)
+        self.guards(gangs, status)
         by_id = {g["id"]: g for g in gangs}
         for name, c in list(state["carriers"].items()):
             served = [by_id[i] for i in c["gangs"] if i in by_id]
@@ -729,7 +848,8 @@ class Supervisor:
             elif w.get("error") or w["queued"] < 2 or c.pop("reissue", None):
                 if w.get("error"):
                     self.note(("error", name), f"coal carrier {name} stopped: {w['error']}; restarted", every=120)
-                crew.order(name, coal_work(c["stand"], served, first=bool(w.get("error")) or w["queued"] < 2), True)
+                items = w.get("items") if isinstance(w.get("items"), dict) else {}
+                crew.order(name, coal_work(c["stand"], served, first=True, have=items.get("coal", 0)), True)
             elif w["queued"] < 2 + 2 * (2 + 2 * len(served)):
                 crew.order(name, coal_work(c["stand"], served))
         history = state["history"]
@@ -737,6 +857,82 @@ class Supervisor:
         del history[:-720]
         save_state(state)
         return status
+
+    def clear_plans(self, gangs):
+        """Settlers who stand on the ground of a plan that has come to the head of the build
+        queue go home (a builder cannot place on a character); the next batch stands elsewhere."""
+        now = time.time()
+        if now < self.next_note.get("plans", 0) or not any(g.get("soft") for g in gangs):
+            return
+        self.next_note["plans"] = now + 30
+        head = queue_head()
+        if head is None:
+            return
+        hot, _ = plan_tiles(head)
+        for g in gangs:
+            if g.get("soft") and not g.get("retired") and any((math.floor(s[0]), math.floor(s[1])) in hot for s in g["stands"]):
+                log(f"gang {g['id']} stands where a plan at the head of the queue builds: it goes home")
+                retire_gang(g)
+        retire_carriers(self.state)
+
+    def guards(self, gangs, status):
+        """Armed workers at the sites far from every turret: one per `guard_per` settlers."""
+        from . import crew
+        state = self.state
+        per = state.get("guard_per", GUARD_PER)
+        guards = state.setdefault("guards", {})
+        by_id = {g["id"]: g for g in gangs if not g.get("retired")}
+        now = time.time()
+        for name, c in list(guards.items()):
+            g = by_id.get(c["gang"])
+            w = status.get(name)
+            if g is None:
+                if w is not None:
+                    crew.order(name, [{"type": "leave", "force": False}], True)   # the director takes its kit home
+                del guards[name]
+            elif w is None:
+                if now - c["born"] > 20 and state["deaths"].get(name, 0) < MAX_DEATHS:
+                    state["deaths"][name] = state["deaths"].get(name, 0) + 1
+                    c["armed"], c["born"] = False, now
+                    spawn_with(name, c["spawn"], guard_job(g, c["post"], c.get("copper")))
+                    log(f"guard {name} was gone: a new one sets out for gang {g['id']}")
+            else:
+                if w.get("doing") == "wait" and not w.get("error"):
+                    c["armed"] = True
+                if (w.get("error") or not (w.get("doing") or w["queued"])) and now >= c.get("next", 0):
+                    c["next"] = now + 60
+                    if w.get("error"):
+                        self.note(("error", name), f"guard {name} stopped: {w['error']}; sent again", every=300)
+                    here = math.dist((w["x"], w["y"]), g["centre"]) < 60
+                    crew.order(name, guard_job(g, c["post"], None if here else c.get("copper"), c.get("armed")), True)
+                elif w["queued"] < 1 and w.get("doing") == "wait":
+                    crew.order(name, [dict(HOLD), dict(HOLD)])
+        if not per or self.next_note.get("guards", 0) > now:
+            return
+        self.next_note["guards"] = now + 60
+        far = {}
+        ground = None
+        for g in by_id.values():
+            if g["kind"] == "iron" and g.get("far") and g.get("stock", 0) >= GUARD_IRON:
+                far.setdefault(g["patch"], []).append(g)
+        for patch, hosts in far.items():
+            settlers = sum(len(g["members"]) for g in by_id.values() if g["patch"] == patch)
+            have = sum(1 for c in guards.values() if c.get("patch") == patch)
+            if have >= math.ceil(settlers / per):
+                continue
+            ground = ground or ground_for(state)[0]
+            g = hosts[have % len(hosts)]
+            post = guard_post(ground, g)
+            copper = copper_depot()
+            if not post or not copper:
+                self.note("guard", "no post or no copper depot for a guard")
+                continue
+            taken = set(status) | set(guards) | set(state["carriers"]) | {n for _, _, n in self.members()} | set(state["deaths"])
+            name = names(1, taken | known_names())[0]
+            guards[name] = {"gang": g["id"], "patch": patch, "post": post, "copper": copper,
+                            "spawn": copper["stand"], "born": now, "armed": False}
+            out = spawn_with(name, copper["stand"], guard_job(g, post, copper))
+            log(f"guard {name} for patch {patch} (gang {g['id']}, post {post[0]:.0f},{post[1]:.0f}): {out}")
 
     def plates_near(self, g):
         """The chest of an iron gang that holds eight plates, nearest first."""
@@ -886,7 +1082,7 @@ def parse(argv):
     opts, rest = {}, []
     it = iter(argv)
     for a in it:
-        if a in ("--ore", "--patch", "--step-to"):
+        if a in ("--ore", "--patch", "--step-to", "--guards"):
             opts[a] = next(it)
         else:
             rest.append(a)
@@ -894,7 +1090,8 @@ def parse(argv):
     if kind not in KINDS:
         raise SystemExit(f"--ore is one of {', '.join(KINDS)}")
     patches = [int(v) for v in opts["--patch"].split(",")] if "--patch" in opts else None
-    return rest, kind, patches, int(opts["--step-to"]) if "--step-to" in opts else None
+    return rest, kind, patches, int(opts["--step-to"]) if "--step-to" in opts else None, \
+        int(opts["--guards"]) if "--guards" in opts else None
 
 
 def cmd_plan(n, kind, wanted):
@@ -905,6 +1102,7 @@ def cmd_plan(n, kind, wanted):
     placed = sum(len(g["stands"]) for g in gangs)
     print(f"{kind}: {placed} of {n} settlers in {len(gangs)} gangs")
     for g in gangs:
+        far = "" if ground.guarded(*g["centre"], within=GUARD_FAR) else "  FAR from turrets: guards"
         line = (f"  patch {g['patch']:>2}  bank {g['centre'][0]:7.1f},{g['centre'][1]:7.1f}  {len(g['stands'])} settlers  "
                 f"{len(g['furnaces'])} furnaces  {g['ore_left']:>7} ore in reach "
                 f"({g['ore_left'] / len(g['stands']) / (MINE_PER_S * 3600):.1f} h)")
@@ -913,6 +1111,7 @@ def cmd_plan(n, kind, wanted):
             coal = side_stand(ground, "coal", g["centre"], 5000)
             line += (f"  stone {math.dist(stone, g['centre']):.0f} tiles" if stone else "  NO STONE") \
                 + (f"  coal {math.dist(coal, g['centre']):.0f} tiles" if coal else "  NO COAL")
+        line += far + (f"  {g['soft']} on planned ground" if g.get("soft") else "")
         print(line)
     print(f"per settler: {num['ore']} ore/min mined, {num['product']} {spec['product'] or spec['ore']}/min into the chest; "
           f"a gang of {GANG}: {num['furnaces']} stone furnaces ({num['stone']} stone, mined by the founder), "
@@ -925,7 +1124,7 @@ def cmd_plan(n, kind, wanted):
     return gangs
 
 
-def cmd_start(n, kind, wanted, step_to):
+def cmd_start(n, kind, wanted, step_to, guard_per=None):
     state = load_state()
     if alive(state.get("pid")):
         os.kill(int(state["pid"]), signal.SIGTERM)
@@ -935,6 +1134,8 @@ def cmd_start(n, kind, wanted, step_to):
     if wanted:
         state.setdefault("patches", {})[kind] = wanted
     state["step_to"] = step_to
+    if guard_per is not None:
+        state["guard_per"] = guard_per   # settlers per guard at far sites; 0: no guards
     state["limit"] = None
     state["stop"] = False
     save_state(state)
@@ -980,7 +1181,8 @@ def cmd_status(live=True):
     up = alive(state.get("pid"))
     settlers = sum(len(g["members"]) for g in gangs)
     print(f"supervisor {'running' if up else 'NOT RUNNING'}; targets {state['targets']}; limit {state.get('limit')}; "
-          f"{settlers} settlers in {len(gangs)} gangs, {len(state['carriers'])} coal carriers")
+          f"{settlers} settlers in {len(gangs)} gangs, {len(state['carriers'])} coal carriers, "
+          f"{len(state.get('guards', {}))} guards")
     h = state["history"]
     for label, seconds in (("2 min", 120), ("10 min", 600)):
         r = rate(h, seconds, 2)
@@ -1020,12 +1222,12 @@ def cmd_status(live=True):
 
 def main():
     argv = sys.argv[1:]
-    rest, kind, wanted, step_to = parse(argv)
+    rest, kind, wanted, step_to, guard_per = parse(argv)
     cmd = rest[0] if rest else ""
     if cmd == "plan":
         cmd_plan(int(rest[1]) if len(rest) > 1 else GANG, kind, wanted)
     elif cmd == "start" and len(rest) == 2:
-        cmd_start(int(rest[1]), kind, wanted, step_to)
+        cmd_start(int(rest[1]), kind, wanted, step_to, guard_per)
     elif cmd == "supervise":
         Supervisor(load_state()).run()
     elif cmd == "status":

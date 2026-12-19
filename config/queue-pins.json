@@ -3,18 +3,15 @@
  "manual": false,
  "builder": "walk",
  "first": [
-  "builder-iron",
-  "mine-stone-1",
+  "factory",
+  "x-chain-01",
   "oil-refinery",
   "oil-chemistry",
-  "blue-labs",
-  "radar-2-ssw",
   "mall-1",
   "power-4",
   "east-iron-1",
   "mine-copper-2",
   "steel-2",
-  "coal-nw-guard",
   "coal-nw-1"
  ],
  "after": {

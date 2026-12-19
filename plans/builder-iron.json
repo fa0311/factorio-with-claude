@@ -23,39 +23,6 @@
    "x": 7.5,
    "y": -55.5,
    "drop": "west"
-  },
-  {
-   "item": "iron-chest",
-   "x": 6.5,
-   "y": -53.5
-  },
-  {
-   "item": "fast-inserter",
-   "x": 7.5,
-   "y": -53.5,
-   "drop": "west"
-  },
-  {
-   "item": "iron-chest",
-   "x": 6.5,
-   "y": -52.5
-  },
-  {
-   "item": "fast-inserter",
-   "x": 7.5,
-   "y": -52.5,
-   "drop": "west"
-  },
-  {
-   "item": "iron-chest",
-   "x": 6.5,
-   "y": -47.5
-  },
-  {
-   "item": "fast-inserter",
-   "x": 7.5,
-   "y": -47.5,
-   "drop": "west"
   }
  ]
 }
