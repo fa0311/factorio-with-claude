@@ -652,14 +652,14 @@ def forced(name, why="", drop=False):
 
 def perimeter(state):
     """Every 5 minutes: the turret ring around the factory outline (agent/perimeter.py). Ring
-    sectors that face a hot nest go second in the queue. Outgrown turrets are never picked up
-    from here: they are listed in runtime/attention.json for the operator."""
+    sectors that face a hot nest go second in the queue. Outgrown turrets (inside the ring, others
+    in range) are picked up by helpers and leave their plans."""
     from . import attention, perimeter as ring
     now = time.time()
     if now < state.get("perimeter", 0):
         return
     state["perimeter"] = now + 300
-    out = ring.tick(state, act=False)
+    out = ring.tick(state, act=True)   # turrets the ring has made useless are picked up at once: they cost factory density
     for note in out.get("notes") or []:
         log("perimeter: " + note)
     hot = out.get("hot") or []

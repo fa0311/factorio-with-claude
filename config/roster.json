@@ -1,6 +1,6 @@
 {
  "あやめ": {
-  "role": "弾の補給(砲塔 36 基、bin/quartermaster)",
+  "role": "弾の補給(砲塔 52 基、bin/quartermaster)",
   "spawn": [
    -0.5,
    -16.5
@@ -25,6 +25,745 @@
     "y": -16.5,
     "item": "firearm-magazine",
     "count": 300
+   },
+   {
+    "type": "walk",
+    "x": -35,
+    "y": -19,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": -35.0,
+    "y": -21.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -30,
+    "y": -8,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": -30.0,
+    "y": -10.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -37,
+    "y": 7,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": -37.0,
+    "y": 5.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -61,
+    "y": 9,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": -61.0,
+    "y": 7.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -70,
+    "y": 0,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": -69.7,
+    "y": -1.7,
+    "radius": 7.2,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -94,
+    "y": -32,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": -92.0,
+    "y": -34.0,
+    "radius": 3.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -70,
+    "y": -48,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": -68.0,
+    "y": -50.0,
+    "radius": 3.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -53,
+    "y": -49,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": -53.0,
+    "y": -51.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -42,
+    "y": -60,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": -42.0,
+    "y": -62.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -30,
+    "y": -73,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": -30.0,
+    "y": -75.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -26,
+    "y": -92,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": -26.0,
+    "y": -91.5,
+    "radius": 4.0,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -46,
+    "y": -112,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": -44.7,
+    "y": -114.0,
+    "radius": 8.2,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -46,
+    "y": -124,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": -46.0,
+    "y": -126.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -34,
+    "y": -140,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": -32.0,
+    "y": -142.0,
+    "radius": 3.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -50,
+    "y": -144,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": -50.0,
+    "y": -144.0,
+    "radius": 3.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -82,
+    "y": -124,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": -82.0,
+    "y": -126.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -92,
+    "y": -136,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": -92.0,
+    "y": -138.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -94,
+    "y": -151,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": -94.0,
+    "y": -153.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -74,
+    "y": -160,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": -74.0,
+    "y": -162.0,
+    "radius": 9.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -23,
+    "y": -171,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": -23.0,
+    "y": -171.0,
+    "radius": 3.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -18,
+    "y": -180,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": -18.0,
+    "y": -182.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": 16,
+    "y": -181,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": 19.0,
+    "y": -183.0,
+    "radius": 4.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": 59,
+    "y": -177,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": 57.5,
+    "y": -177.0,
+    "radius": 4.0,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": 62,
+    "y": -164,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": 62.0,
+    "y": -166.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": 68,
+    "y": -156,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": 68.0,
+    "y": -158.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": 98,
+    "y": -155,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": 97.3,
+    "y": -155.7,
+    "radius": 6.0,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": 102,
+    "y": -123,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": 102.0,
+    "y": -125.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": 205,
+    "y": -141,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": 205.0,
+    "y": -143.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": 254,
+    "y": -12,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": 256.0,
+    "y": -14.0,
+    "radius": 3.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": 166,
+    "y": -47,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": 166.0,
+    "y": -49.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": 163,
+    "y": -91,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": 163.0,
+    "y": -93.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": 152,
+    "y": -91,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": 152.0,
+    "y": -93.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": 134,
+    "y": -92,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": 134.0,
+    "y": -94.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": 118,
+    "y": -92,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": 118.0,
+    "y": -94.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": 102,
+    "y": -100,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": 102.0,
+    "y": -102.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": -0.5,
+    "y": -16.5,
+    "radius": 1
+   }
+  ]
+ },
+ "すみれ": {
+  "role": "弾の補給(砲塔 35 基、bin/quartermaster)",
+  "spawn": [
+   -0.5,
+   -16.5
+  ],
+  "job": [
+   {
+    "type": "walk",
+    "x": -0.5,
+    "y": -16.5,
+    "radius": 1
+   },
+   {
+    "type": "store",
+    "x": 0.5,
+    "y": -16.5,
+    "item": "firearm-magazine",
+    "skip": true
+   },
+   {
+    "type": "take",
+    "x": 0.5,
+    "y": -16.5,
+    "item": "firearm-magazine",
+    "count": 300
+   },
+   {
+    "type": "walk",
+    "x": 31,
+    "y": -37,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": 31.0,
+    "y": -39.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": 44,
+    "y": -45,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": 44.0,
+    "y": -47.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": 57,
+    "y": -43,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": 57.0,
+    "y": -45.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": 57,
+    "y": -31,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": 57.0,
+    "y": -33.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": 70,
+    "y": -4,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": 70.0,
+    "y": -6.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": 70,
+    "y": 12,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": 70.0,
+    "y": 10.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": 70,
+    "y": 32,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": 70.0,
+    "y": 30.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": 70,
+    "y": 48,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": 70.0,
+    "y": 46.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": 23,
+    "y": 47,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": 23.0,
+    "y": 45.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
    },
    {
     "type": "walk",
@@ -68,22 +807,6 @@
     "type": "feed",
     "x": 12.0,
     "y": 52.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": 23,
-    "y": 47,
-    "radius": 2
-   },
-   {
-    "type": "feed",
-    "x": 23.0,
-    "y": 45.0,
     "radius": 1.5,
     "entity": "gun-turret",
     "item": "firearm-magazine",
@@ -172,102 +895,6 @@
    },
    {
     "type": "walk",
-    "x": 70,
-    "y": 48,
-    "radius": 2
-   },
-   {
-    "type": "feed",
-    "x": 70.0,
-    "y": 46.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": 70,
-    "y": 32,
-    "radius": 2
-   },
-   {
-    "type": "feed",
-    "x": 70.0,
-    "y": 30.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": 70,
-    "y": 12,
-    "radius": 2
-   },
-   {
-    "type": "feed",
-    "x": 70.0,
-    "y": 10.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": 70,
-    "y": -4,
-    "radius": 2
-   },
-   {
-    "type": "feed",
-    "x": 70.0,
-    "y": -6.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": 94,
-    "y": 4,
-    "radius": 2
-   },
-   {
-    "type": "feed",
-    "x": 94.0,
-    "y": 2.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": 94,
-    "y": 16,
-    "radius": 2
-   },
-   {
-    "type": "feed",
-    "x": 94.0,
-    "y": 14.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
     "x": 118,
     "y": 52,
     "radius": 2
@@ -332,54 +959,6 @@
    },
    {
     "type": "walk",
-    "x": 254,
-    "y": -12,
-    "radius": 2
-   },
-   {
-    "type": "feed",
-    "x": 256.0,
-    "y": -14.0,
-    "radius": 3.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": 205,
-    "y": -141,
-    "radius": 2
-   },
-   {
-    "type": "feed",
-    "x": 205.0,
-    "y": -143.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": 166,
-    "y": -47,
-    "radius": 2
-   },
-   {
-    "type": "feed",
-    "x": 166.0,
-    "y": -49.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
     "x": 122,
     "y": -11,
     "radius": 2
@@ -389,6 +968,38 @@
     "x": 120.0,
     "y": -11.5,
     "radius": 4.0,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": 94,
+    "y": 16,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": 94.0,
+    "y": 14.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": 94,
+    "y": 4,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": 94.0,
+    "y": 2.0,
+    "radius": 1.5,
     "entity": "gun-turret",
     "item": "firearm-magazine",
     "give": 10,
@@ -412,113 +1023,14 @@
    },
    {
     "type": "walk",
-    "x": 57,
-    "y": -31,
+    "x": 102,
+    "y": -88,
     "radius": 2
    },
    {
     "type": "feed",
-    "x": 57.0,
-    "y": -33.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": 57,
-    "y": -43,
-    "radius": 2
-   },
-   {
-    "type": "feed",
-    "x": 57.0,
-    "y": -45.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": 44,
-    "y": -45,
-    "radius": 2
-   },
-   {
-    "type": "feed",
-    "x": 44.0,
-    "y": -47.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": 31,
-    "y": -37,
-    "radius": 2
-   },
-   {
-    "type": "feed",
-    "x": 31.0,
-    "y": -39.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -0.5,
-    "y": -16.5,
-    "radius": 1
-   }
-  ]
- },
- "すみれ": {
-  "role": "弾の補給(砲塔 48 基、bin/quartermaster)",
-  "spawn": [
-   -0.5,
-   -16.5
-  ],
-  "job": [
-   {
-    "type": "walk",
-    "x": -0.5,
-    "y": -16.5,
-    "radius": 1
-   },
-   {
-    "type": "store",
-    "x": 0.5,
-    "y": -16.5,
-    "item": "firearm-magazine",
-    "skip": true
-   },
-   {
-    "type": "take",
-    "x": 0.5,
-    "y": -16.5,
-    "item": "firearm-magazine",
-    "count": 300
-   },
-   {
-    "type": "walk",
-    "x": 46,
-    "y": -62,
-    "radius": 2
-   },
-   {
-    "type": "feed",
-    "x": 46.0,
-    "y": -64.0,
+    "x": 102.0,
+    "y": -90.0,
     "radius": 1.5,
     "entity": "gun-turret",
     "item": "firearm-magazine",
@@ -543,478 +1055,14 @@
    },
    {
     "type": "walk",
-    "x": 102,
-    "y": -88,
+    "x": 46,
+    "y": -62,
     "radius": 2
    },
    {
     "type": "feed",
-    "x": 102.0,
-    "y": -90.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": 102,
-    "y": -100,
-    "radius": 2
-   },
-   {
-    "type": "feed",
-    "x": 102.0,
-    "y": -102.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": 118,
-    "y": -92,
-    "radius": 2
-   },
-   {
-    "type": "feed",
-    "x": 118.0,
-    "y": -94.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": 134,
-    "y": -92,
-    "radius": 2
-   },
-   {
-    "type": "feed",
-    "x": 134.0,
-    "y": -94.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": 152,
-    "y": -91,
-    "radius": 2
-   },
-   {
-    "type": "feed",
-    "x": 152.0,
-    "y": -93.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": 163,
-    "y": -91,
-    "radius": 2
-   },
-   {
-    "type": "feed",
-    "x": 163.0,
-    "y": -93.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": 102,
-    "y": -123,
-    "radius": 2
-   },
-   {
-    "type": "feed",
-    "x": 102.0,
-    "y": -125.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": 98,
-    "y": -155,
-    "radius": 2
-   },
-   {
-    "type": "feed",
-    "x": 97.3,
-    "y": -155.7,
-    "radius": 6.0,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": 68,
-    "y": -156,
-    "radius": 2
-   },
-   {
-    "type": "feed",
-    "x": 68.0,
-    "y": -158.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": 62,
-    "y": -164,
-    "radius": 2
-   },
-   {
-    "type": "feed",
-    "x": 62.0,
-    "y": -166.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": 59,
-    "y": -177,
-    "radius": 2
-   },
-   {
-    "type": "feed",
-    "x": 57.5,
-    "y": -177.0,
-    "radius": 4.0,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": 16,
-    "y": -181,
-    "radius": 2
-   },
-   {
-    "type": "feed",
-    "x": 19.0,
-    "y": -183.0,
-    "radius": 4.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -18,
-    "y": -180,
-    "radius": 2
-   },
-   {
-    "type": "feed",
-    "x": -18.0,
-    "y": -182.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -23,
-    "y": -171,
-    "radius": 2
-   },
-   {
-    "type": "feed",
-    "x": -23.0,
-    "y": -171.0,
-    "radius": 3.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -74,
-    "y": -160,
-    "radius": 2
-   },
-   {
-    "type": "feed",
-    "x": -74.0,
-    "y": -162.0,
-    "radius": 9.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -50,
-    "y": -144,
-    "radius": 2
-   },
-   {
-    "type": "feed",
-    "x": -50.0,
-    "y": -144.0,
-    "radius": 3.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -34,
-    "y": -140,
-    "radius": 2
-   },
-   {
-    "type": "feed",
-    "x": -32.0,
-    "y": -142.0,
-    "radius": 3.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -46,
-    "y": -124,
-    "radius": 2
-   },
-   {
-    "type": "feed",
-    "x": -46.0,
-    "y": -126.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -46,
-    "y": -112,
-    "radius": 2
-   },
-   {
-    "type": "feed",
-    "x": -44.7,
-    "y": -114.0,
-    "radius": 8.2,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -26,
-    "y": -92,
-    "radius": 2
-   },
-   {
-    "type": "feed",
-    "x": -26.0,
-    "y": -91.5,
-    "radius": 4.0,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -30,
-    "y": -73,
-    "radius": 2
-   },
-   {
-    "type": "feed",
-    "x": -30.0,
-    "y": -75.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -42,
-    "y": -60,
-    "radius": 2
-   },
-   {
-    "type": "feed",
-    "x": -42.0,
-    "y": -62.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -35,
-    "y": -19,
-    "radius": 2
-   },
-   {
-    "type": "feed",
-    "x": -35.0,
-    "y": -21.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -53,
-    "y": -49,
-    "radius": 2
-   },
-   {
-    "type": "feed",
-    "x": -53.0,
-    "y": -51.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -70,
-    "y": -48,
-    "radius": 2
-   },
-   {
-    "type": "feed",
-    "x": -68.0,
-    "y": -50.0,
-    "radius": 3.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -94,
-    "y": -32,
-    "radius": 2
-   },
-   {
-    "type": "feed",
-    "x": -92.0,
-    "y": -34.0,
-    "radius": 3.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -70,
-    "y": 0,
-    "radius": 2
-   },
-   {
-    "type": "feed",
-    "x": -69.7,
-    "y": -1.7,
-    "radius": 7.2,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -61,
-    "y": 9,
-    "radius": 2
-   },
-   {
-    "type": "feed",
-    "x": -61.0,
-    "y": 7.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -37,
-    "y": 7,
-    "radius": 2
-   },
-   {
-    "type": "feed",
-    "x": -37.0,
-    "y": 5.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": -30,
-    "y": -8,
-    "radius": 2
-   },
-   {
-    "type": "feed",
-    "x": -30.0,
-    "y": -10.0,
+    "x": 46.0,
+    "y": -64.0,
     "radius": 1.5,
     "entity": "gun-turret",
     "item": "firearm-magazine",

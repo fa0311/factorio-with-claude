@@ -924,7 +924,7 @@ def numbers(tiles=266, wagons=4, stack=100):
     load, _, run, _ = cycle(tiles, wagons, stack=stack)
     print(f"train 1-{wagons}-1: {wagons} wagons x {WAGON_SLOTS} stacks x {stack} = {load} items; "
           f"platform {PITCH * (wagons + 2) + 2} tiles of straight track; station 10 rows (both sides), 6 (one side)")
-    print(f"run of {tiles} tiles: {run:.0f} s each way (top speed is not reached under about 1,500 tiles)")
+    print(f"run of {tiles} tiles: {run:.0f} s each way")
     print(f"{'inserters (12 a wagon)':34} {'items/s a wagon':>15} {'stand s':>8} {'round trip s':>12} {'trips/h':>8} {'items/min':>10}")
     for label, name, hand in (("inserter", "inserter", 1), ("long-handed", "long-handed-inserter", 1),
                               ("fast-inserter", "fast-inserter", 1), ("bulk-inserter, hand 2", "bulk-inserter", 2),
