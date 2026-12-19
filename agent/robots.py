@@ -28,6 +28,9 @@
   bin/robots fab [--dry] [-q]         plans/robots-fab.json: the robot factory (frames, electric engines,
                                       batteries, circuits, advanced circuits for roboports) east of the
                                       bus; robots go by inserter into its roboport
+  bin/robots cloud [--save] [--max=N] the cloud rule: polluted chunks (+ one spacing) outside the construction area and
+                                      the next ring of roboports that covers them (--save: plans/robots-ring-NN.json)
+  bin/robots fab2 [--dry] [-q]        plans/robots-fab-2.json: the 18 robots/min block (own input lanes)
   bin/robots depot [--dry] [-q]       plans/robots-depot.json: barred depot chests tapped off the plastic and
                                       advanced-circuit lanes (roboports are hand-crafted from them)
   bin/robots link [--dry]             plans/robots-link.json: roboports joining every planned network to
@@ -654,6 +657,256 @@ def frontier(save=False, limit=12, quiet=False):
     return p, rep
 
 
+# --- the cloud rule (2026-12-20) ------------------------------------------------------------
+# The user's standing rule: the network's construction area is always larger than the pollution
+# cloud. Biters attack only what the cloud reaches, so every polluted chunk lies inside some
+# roboport's construction square, and the cover reaches one roboport spacing beyond the cloud:
+# robots repair and rebuild every spot that can be hit. cloud_cover() reads the polluted chunks
+# (one get_pollution per generated chunk inside the factory box plus a margin: bounded), lays
+# roboports on a lattice of SPACING from the fab's roboport outward (each within LINK of one
+# placed before it: one network, and the robots build it), a medium pole each wired to the
+# nearest pole (a pole line where the cloud is far from power), and writes the next ring plan.
+# A roboport is never placed inside a nest's circle (agent/safepath.py): those chunks are the
+# assault's job and are reported. The director calls it every few minutes; uncovered chunks
+# raise an attention item.
+CLOUD_LUA = r"""
+local a = helpers.json_to_table([==[%s]==])
+local s = game.surfaces[1]
+local out = {chunks = {}, radius = prototypes.entity["roboport"].construction_radius,
+             logistic = prototypes.entity["roboport"].logistic_radius}
+for cx = a[1], a[3] do
+  for cy = a[2], a[4] do
+    if s.is_chunk_generated{cx, cy} and s.get_pollution{cx * 32 + 16, cy * 32 + 16} > 0 then
+      out.chunks[#out.chunks + 1] = {cx, cy}
+    end
+  end
+end
+rcon.print(helpers.table_to_json(out))
+"""
+CLOUD_MARGIN = 64        # tiles round the factory box (world.db meta base_box) that are read
+CLOUD_ANCHOR = (108, -194)   # the fab's roboport: the lattice runs through it
+CLOUD_PLAN_MAX = 30      # roboports in one ring plan (the scheduler puts robots-ring-* first)
+CLOUD_SAMPLE = 8         # tiles between the points that stand for a chunk (and the margin round it)
+
+
+def cloud_chunks():
+    """(polluted chunks [(cx, cy)], roboport construction radius, logistic radius) from the game."""
+    from .rcon import lua
+    db = _db()
+    row = db.execute("select value from meta where key = 'base_box'").fetchone()
+    db.close()
+    x1, y1, x2, y2 = (float(v) for v in row[0].split()) if row else (-512, -512, 512, 512)
+    box = [math.floor((x1 - CLOUD_MARGIN) / 32), math.floor((y1 - CLOUD_MARGIN) / 32),
+           math.floor((x2 + CLOUD_MARGIN) / 32), math.floor((y2 + CLOUD_MARGIN) / 32)]
+    if (box[2] - box[0] + 1) * (box[3] - box[1] + 1) > 20000:
+        raise SystemExit(f"cloud: the box {box} is too large for one call")
+    got = json.loads(lua(CLOUD_LUA % json.dumps(box), timeout=30))
+    return [tuple(c) for c in got.get("chunks") or []], got.get("radius", ROBOPORT["construction_radius"]), \
+        got.get("logistic", ROBOPORT["logistic_radius"] if "logistic_radius" in ROBOPORT else 25)
+
+
+def chunk_points(chunks, margin):
+    """Sample tiles of the chunks grown by `margin` on every side (CLOUD_SAMPLE apart)."""
+    pts = set()
+    for cx, cy in chunks:
+        x0, y0 = cx * 32 - margin, cy * 32 - margin
+        n = (32 + 2 * margin) // CLOUD_SAMPLE
+        for i in range(n + 1):
+            for j in range(n + 1):
+                pts.add((x0 + min(i * CLOUD_SAMPLE, 32 + 2 * margin), y0 + min(j * CLOUD_SAMPLE, 32 + 2 * margin)))
+    return pts
+
+
+def chunk_covered(c, sites, reach):
+    x0, y0 = c[0] * 32, c[1] * 32
+    corners = [(x0, y0), (x0 + 31, y0), (x0, y0 + 31), (x0 + 31, y0 + 31), (x0 + 16, y0 + 16)]
+    return all(any(abs(x - sx) <= reach and abs(y - sy) <= reach for sx, sy in sites) for x, y in corners)
+
+
+def cloud_cover(save=False, limit=CLOUD_PLAN_MAX, quiet=False, chunks=None):
+    """The next ring plan that brings the polluted chunks (plus one SPACING) inside the network's
+    construction area. Returns a report dict; with `save`, writes plans/robots-ring-NN.json."""
+    from collections import deque
+    from . import safepath
+    from .layout import Plan
+    if chunks is None:
+        chunks, radius, _ = cloud_chunks()
+    else:
+        radius = ROBOPORT["construction_radius"]
+    reach = radius - 2
+    nests = safepath.load()
+    sites = roboport_sites()
+    standing = []
+    try:
+        db = _db()
+        standing = [tuple(r) for r in db.execute("select x, y from entity where name = 'roboport' and force = 'player'")]
+        db.close()
+    except sqlite3.Error:
+        pass
+    rep = {"chunks": len(chunks), "uncovered_now": [c for c in chunks if not chunk_covered(c, standing, reach)],
+           "uncovered_planned": [c for c in chunks if not chunk_covered(c, sites, reach)], "added": [], "nest_chunks": [],
+           "plan": None, "radius": radius}
+    points = {q for q in chunk_points(chunks, SPACING)
+              if not any(abs(q[0] - sx) <= reach and abs(q[1] - sy) <= reach for sx, sy in sites)}
+    in_nest = {q for q in points if safepath.near(q, nests)}
+    rep["nest_chunks"] = sorted({(math.floor(q[0] / 32), math.floor(q[1] / 32)) for q in in_nest} & set(chunks))
+    points -= in_nest
+    ax, ay = CLOUD_ANCHOR
+    node_of = lambda q: (round((q[0] - ax) / SPACING), round((q[1] - ay) / SPACING))
+    centre = lambda n: (ax + n[0] * SPACING, ay + n[1] * SPACING)
+    need = {node_of(q) for q in points}
+    if not need:
+        rep["left"] = 0
+        _cloud_attention(rep)
+        return rep
+    # Lattice nodes, breadth first from the nodes that link to a roboport standing or planned.
+    lo_i, hi_i = min(n[0] for n in need) - 3, max(n[0] for n in need) + 3
+    lo_j, hi_j = min(n[1] for n in need) - 3, max(n[1] for n in need) + 3
+    for sx, sy in sites:
+        n = node_of((sx, sy))
+        lo_i, hi_i, lo_j, hi_j = min(lo_i, n[0]), max(hi_i, n[0]), min(lo_j, n[1]), max(hi_j, n[1])
+    taken = lambda n: any(abs(centre(n)[0] - sx) < SPACING / 2 and abs(centre(n)[1] - sy) < SPACING / 2 for sx, sy in sites)
+    roots = {}
+    for i in range(lo_i, hi_i + 1):
+        for j in range(lo_j, hi_j + 1):
+            n = (i, j)
+            if taken(n):
+                continue
+            c = centre(n)
+            near = [sxy for sxy in sites if abs(c[0] - sxy[0]) <= LINK - SNAP and abs(c[1] - sxy[1]) <= LINK - SNAP]
+            if near:
+                roots[n] = min(near, key=lambda sxy: math.dist(c, sxy))
+    parent, depth = {}, {}
+    queue = deque()
+    for n, s_ in roots.items():
+        if not safepath.near(centre(n), nests):
+            parent[n], depth[n] = ("site", s_), 0
+            queue.append(n)
+    while queue:
+        n = queue.popleft()
+        for dx, dy in DIRS8:
+            m = (n[0] + dx, n[1] + dy)
+            if m in parent or not (lo_i <= m[0] <= hi_i and lo_j <= m[1] <= hi_j) or taken(m):
+                continue
+            if safepath.near(centre(m), nests):
+                continue
+            parent[m], depth[m] = ("node", n), depth[n] + 1
+            queue.append(m)
+    want = set()
+    for n in need:
+        if n not in parent:
+            continue
+        while n is not None and n not in want:
+            want.add(n)
+            kind, up = parent[n]
+            n = up if kind == "node" else None
+    rep["unreachable"] = len([n for n in need if n not in parent])
+    order = sorted(want, key=lambda n: (depth[n], math.dist(centre(n), CLOUD_ANCHOR)))
+    name = next_ring_name()
+    p = Plan(name, "")
+    mine = set()
+    if (PLANS / f"{name}.json").exists():   # our own last version is not another plan's pole
+        mine = {(math.floor(e["x"]), math.floor(e["y"])) for e in json.loads((PLANS / f"{name}.json").read_text())["entities"]}
+    poles = [t for t, nm in p.world.solid.items() if nm in POLES] + sorted(t for t in planned_poles() if t not in mine)
+    size = ROBOPORT["size"]
+    placed = {}
+    # Other plans' poles are walls for our lines (see below): never shared.
+    for t, (owner, item) in list(p.reserved.items()):
+        if item in POLES:
+            p.reserved[t] = (owner, "pole:" + item)
+    for n in order:
+        if len(rep["added"]) >= limit:
+            break
+        kind, up = parent[n]
+        anchor = up if kind == "site" else placed.get(up)
+        if anchor is None:
+            continue            # its parent did not fit: the next call tries again from what stands
+        cx, cy = centre(n)
+        best = None
+        for dx in range(-SNAP, SNAP + 1):
+            for dy in range(-SNAP, SNAP + 1):
+                x, y = cx - 2 + dx, cy - 2 + dy
+                c = (x + 2, y + 2)
+                if abs(c[0] - anchor[0]) > LINK or abs(c[1] - anchor[1]) > LINK or safepath.near(c, nests):
+                    continue
+                if not all(p._can(x + i, y + j) for i in range(size) for j in range(size)):
+                    continue
+                pole = next(((x + i, y + j) for i, j in ((-1, 0), (size, 0), (-1, size - 1), (size, size - 1),
+                                                         (0, -1), (0, size), (size - 1, -1), (size - 1, size))
+                             if p._can(x + i, y + j)), None)
+                if pole is None:
+                    continue
+                score = math.hypot(dx, dy) + 0.5 * sum(1 for i in range(size) for j in range(size) if (x + i, y + j) in p.world.ore)
+                if best is None or score < best[0]:
+                    best = (score, x, y, pole)
+        if best is None:
+            rep.setdefault("no_ground", []).append((cx, cy))
+            continue
+        _, x, y, pole = best
+        p.add("roboport", x, y)
+        q = min(poles, key=lambda t: abs(t[0] - pole[0]) + abs(t[1] - pole[1])) if poles else None
+        # Medium poles of this plan only: the line ends on a free tile within 7 of the nearest
+        # pole (a small one wires 7.5) and joins it there, so no tile is shared with another
+        # plan (generators upgrade their poles at different times: a shared tile overlapped).
+        p.add("medium-electric-pole", *pole)
+        if q and math.dist(q, pole) > 7:
+            ends = [(q[0] + dx, q[1] + dy) for dx in range(-7, 8) for dy in range(-7, 8)
+                    if 0 < math.hypot(dx, dy) <= 7 and p._can(q[0] + dx, q[1] + dy)]
+            end = min(ends, key=lambda t: math.dist(t, pole), default=None)
+            if end is None:
+                p.problems.append(f"no free tile within 7 of the pole {q} for the line from {pole}")
+            elif end != pole:
+                p.wire(pole, end, reach=7, item="medium-electric-pole")
+        poles.append(pole)
+        if (n[0] + n[1]) % 3 == 0:     # a storage chest at every third port: room for what robots take down
+            for t in ((x - 1, y + size - 1), (x + size, y + size - 1), (x, y + size), (x + size - 1, y - 1)):
+                if p._can(*t) and t != pole:
+                    stand = next((u for u in ((t[0], t[1] + 1), (t[0], t[1] - 1), (t[0] + 1, t[1]), (t[0] - 1, t[1]))
+                                  if p._can(*u) and not (x <= u[0] < x + size and y <= u[1] < y + size)), None)
+                    if stand:
+                        p.add("storage-chest", *t, role="hub", stand=[stand[0] + 0.5, stand[1] + 0.5])
+                        p.held.add(stand)
+                        break
+        placed[n] = (x + 2, y + 2)
+        rep["added"].append((x + 2, y + 2))
+    rep["left"] = len(want) - len(rep["added"])
+    p.description = (f"Cloud cover (rule of 2026-12-20): {len(rep['added'])} roboports bring the pollution cloud "
+                     f"({len(chunks)} chunks, {len(rep['uncovered_planned'])} outside the planned cover) plus {SPACING} tiles "
+                     f"inside the construction area; lattice {SPACING} through {CLOUD_ANCHOR}, each within {LINK} of one placed "
+                     f"before it, a medium pole wired to the nearest pole. {rep['left']} more lattice ports to come. "
+                     f"agent/robots.py cloud_cover()")
+    if not quiet:
+        print(f"cloud: {len(chunks)} polluted chunks, {len(rep['uncovered_now'])} outside the standing cover, "
+              f"{len(rep['uncovered_planned'])} outside the planned; {name} adds {len(rep['added'])} roboports, "
+              f"{rep['left']} more to come" + (f"; {rep['unreachable']} lattice cells cut off" if rep["unreachable"] else "")
+              + (f"; no ground at {rep['no_ground'][:5]}" if rep.get("no_ground") else "")
+              + (f"; in nest circles (assault): {rep['nest_chunks'][:12]}" if rep["nest_chunks"] else ""))
+        if p.problems:
+            print("problems:\n  " + "\n  ".join(p.problems[:10]))
+    p.tiers = False     # the poles are chosen above: a pole shared with another plan keeps that plan's kind
+    if save and rep["added"] and not p.problems:
+        print(p.save()) if not quiet else p.save()
+        rep["plan"] = name
+    _cloud_attention(rep)
+    return rep
+
+
+def _cloud_attention(rep):
+    from . import attention
+    if rep["uncovered_planned"] and not rep.get("plan"):
+        attention.note("robots", "cloud", f"{len(rep['uncovered_planned'])} polluted chunks lie outside every roboport's "
+                       f"construction area, planned or standing (first {rep['uncovered_planned'][:4]})"
+                       + (f"; {len(rep['nest_chunks'])} of them in nest circles: assault" if rep["nest_chunks"] else ""),
+                       "bin/robots cloud --save")
+    else:
+        attention.clear("robots", "cloud")
+    if rep["nest_chunks"]:
+        attention.note("robots", "cloud-nests", f"{len(rep['nest_chunks'])} polluted chunks inside nest circles get no "
+                       f"roboport: clear the nests (first {rep['nest_chunks'][:4]})", "bin/assault")
+    else:
+        attention.clear("robots", "cloud-nests")
+
+
 # --- robots-1: the first network ----------------------------------------------------------
 
 ROBOTS_1 = ["factory", "steel-1", "brick-1", "blue-pipe", "blue-cable", "blue-engine", "blue-labs",
@@ -1007,11 +1260,23 @@ def fab_rates(units):
             "advanced": 60 * CRAFT_SPEED_AM2 / t["advanced-circuit"]}
 
 
-def fab(units=None, save=True):
+def fab(units=None, save=True, name=FAB_NAME, dx=0, dy=0, inputs=None, advanced=True, ports=1,
+        water_box=(40, -160, 90, -120), margin=30, tiers=False):
     """plans/robots-fab.json (see the comment above). `units`: frame units, default as many as
-    the frame band holds between FAB_WEST and FAB_EAST."""
+    the frame band holds between FAB_WEST and FAB_EAST.
+
+    The same block elsewhere (robots-fab-2, FAB2 below): `dx`, `dy` shift it; `inputs` =
+    {item: (x, y)} are its own input lanes (a north belt starting at (x, y), fed from the south
+    by whoever supplies the block) instead of the bus lane heads; `advanced` adds the
+    advanced-circuit unit; `ports` roboports take the robots (a column south of the first,
+    each holds 350); `tiers` lays the best researched tiers (fast belts and inserters, medium poles)."""
     from . import late, oil
     from .layout import STEP
+    FAB_TOP = {k: v + dy for k, v in globals()["FAB_TOP"].items()}
+    FAB_EAST, FAB_WEST = globals()["FAB_EAST"] + dx, globals()["FAB_WEST"] + dx
+    FAB_LANES = {k: v + dx for k, v in globals()["FAB_LANES"].items()}
+    FAB_NAME = name
+    own = {name} if inputs else {name, *late.NAMES}
     units = units or (FAB_EAST - FAB_WEST + 1) // FAB_UNIT
     rates = fab_rates(units)
     oil.register_sizes([late.CHEM, AM2, late.FAST, "iron-chest", "roboport", "pump"])
@@ -1024,7 +1289,7 @@ def fab(units=None, save=True):
         def _foreign(self):
             # Pipes of every plan but ours and the late science plans (they are generated after
             # this one); of a plan and the plans it replaces, the later version (oil-advanced).
-            skip = {FAB_NAME, *late.NAMES}
+            skip = own
             ents = [e for _, e in oil.load([n for n in late.context(*skip)])]
             nets, _ = oil.fluid_networks(ents)
             fluid_of = {}
@@ -1055,7 +1320,7 @@ def fab(units=None, save=True):
                             self.dive[(x + dx * j, y + dy * j)].update("xy")
                         break
 
-    reserve = [q.stem for q in PLANS.glob("*.json") if q.stem not in {FAB_NAME, *late.NAMES}]
+    reserve = [q.stem for q in PLANS.glob("*.json") if q.stem not in own]
     p = FabPlan(FAB_NAME, "", reserve=reserve)
 
     class FabBand(late.Band):
@@ -1119,6 +1384,8 @@ def fab(units=None, save=True):
                 heads[xx] = min(heads.get(xx, 0), yy)
     heads = {x: heads[x] - 1 if x in heads else late.UNLAID for x in late.SOURCE.values()}
     yard.lanes = {item: [x, heads[x]] for item, x in late.SOURCE.items() if x in heads}
+    if inputs:
+        yard.lanes = {item: [x, y] for item, (x, y) in inputs.items()}
     for x, head in yard.lanes.values():
         p.held.update((x, y) for y in range(head - 120, head + 1))
     gate = FAB_WEST - 1
@@ -1129,7 +1396,7 @@ def fab(units=None, save=True):
         the band's `belt` row, then straight along the row to the band's last inserter on it."""
         x, head = yard.lanes[name]
         row = b.rows[belt]
-        for at in range(head, head - 12, -1):        # the first row where the splitter fits
+        for at in range(head, head - (12 if not inputs else 40), -1):   # the first row where the splitter fits
             if all(p._can(*t) or t in {(x, yy) for yy in range(at, head + 1)}
                    for t in ((x, at), (x + 1, at), (x + 1, at - 1))):
                 break
@@ -1152,6 +1419,11 @@ def fab(units=None, save=True):
         p.route((int(west), row), (lane - 1, row), straight=True)
 
     grid = p.nearest_pole(FAB_EAST, FAB_TOP["circuits"] + 10, built=True)   # a pole that stands: no island
+    robot_row = FAB_TOP["frames"] + 8                 # the frame band's S2 row: robots east to the ports
+    if ports > 1:   # the port column (belt x+2, inserters x+3, ports x+4..x+7) stays free for the frames band
+        if ports > 3:
+            p.problems.append("ports: at most 3 fit between the frame band and the chem band's product row")
+        p.held.update((FAB_EAST + i, yy) for i in range(1, 8) for yy in range(robot_row - 1, robot_row + 4 * ports - 1))
     # --- circuits
     p.phase = 1
     b = FabBand(FAB_TOP["circuits"], east=FAB_LANES[CHIP] - 4)     # this band has no roboport beside it
@@ -1162,22 +1434,25 @@ def fab(units=None, save=True):
         b.take("N2", x + 1), b.take("N2", x + 9)
         b.take("N1", x + 5, late.FAST)
         b.give("S1", x + 5, late.FAST)
-    # Advanced circuits for roboports (45 each; a roboport is hand-craftable, an advanced circuit
-    # is not made anywhere but for the blue packs): [cable > circuit > ADVANCED < cable], the
-    # product into a chest on the S1 row (free west of the circuit unit) = a depot.
-    x = b.unit(FAB_UNIT + 4, gap=1)
-    b.machine(x, CABLE), b.machine(x + 4, CHIP), b.machine(x + 8, AC), b.machine(x + 12, CABLE)
-    b.pass_(x + 3, "east", late.FAST), b.pass_(x + 7, "east"), b.pass_(x + 11, "west", late.FAST)
-    b.take("N2", x + 1), b.take("N2", x + 13)
-    b.take("N1", x + 5, late.FAST)
-    b.take("S2", x + 9)
-    p.add(late.INS, x + 8, b.y + 6, drop="south")
-    p.add("iron-chest", x + 8, b.y + 7, role="fab-depot")
-    p.held.add((x + 9, b.y + 7))                        # where a builder stands to take from it
-    fab_depots = [{"item": AC, "chest": [x + 8.5, b.y + 7.5], "stand": [x + 9.5, b.y + 7.5]}]
+    fab_depots = []
+    if advanced:
+        # Advanced circuits for roboports (45 each; a roboport is hand-craftable, an advanced circuit
+        # is not made anywhere but for the blue packs): [cable > circuit > ADVANCED < cable], the
+        # product into a chest on the S1 row (free west of the circuit unit) = a depot.
+        x = b.unit(FAB_UNIT + 4, gap=1)
+        b.machine(x, CABLE), b.machine(x + 4, CHIP), b.machine(x + 8, AC), b.machine(x + 12, CABLE)
+        b.pass_(x + 3, "east", late.FAST), b.pass_(x + 7, "east"), b.pass_(x + 11, "west", late.FAST)
+        b.take("N2", x + 1), b.take("N2", x + 13)
+        b.take("N1", x + 5, late.FAST)
+        b.take("S2", x + 9)
+        p.add(late.INS, x + 8, b.y + 6, drop="south")
+        p.add("iron-chest", x + 8, b.y + 7, role="fab-depot")
+        p.held.add((x + 9, b.y + 7))                        # where a builder stands to take from it
+        fab_depots = [{"item": AC, "chest": [x + 8.5, b.y + 7.5], "stand": [x + 9.5, b.y + 7.5]}]
     tap(CU, b, "N2")
     tap(FE, b, "N1")
-    tap(late.PLASTIC, b, "S2")
+    if advanced:
+        tap(late.PLASTIC, b, "S2")
     out(b, "S1", FAB_LANES[CHIP])
     yard.start(CHIP, FAB_LANES[CHIP], b.rows["S1"])
     grid = b.poles(grid)
@@ -1226,8 +1501,8 @@ def fab(units=None, save=True):
     p.phase += 1
     lanes_x = {x for x, _ in yard.lanes.values()} | set(FAB_LANES.values())
     avoid = {(x, yy) for x in lanes_x for yy in range(-215, -140)}
-    p.connect(((ax + 2, y + 10), None), p.network_goals("water", foreign="only", box=(40, -160, 90, -120)),
-              "water", avoid=avoid, margin=30)
+    p.connect(((ax + 2, y + 10), None), p.network_goals("water", foreign="only", box=water_box),
+              "water", avoid=avoid, margin=margin)
     # --- frames: [electric engine > frame > robot], robots east into the roboport
     p.phase = 5
     b = FabBand(FAB_TOP["frames"])
@@ -1247,14 +1522,24 @@ def fab(units=None, save=True):
     yard.tap_w("battery|engine-unit", b.rows["N2"], b.west)
     row = b.rows["S2"]
     west = min(x + 9 for x in [b.west])
-    p.route((b.west + 9, row), (FAB_EAST + 1, row), straight=True, last="east")
-    port = (FAB_EAST + 3, row - 1)                    # top-left of the roboport: rows row-1 .. row+2
-    p.add(late.INS, FAB_EAST + 2, row, drop="east")
-    # The roboport last of all (phase 9): it is the one piece that waits for advanced circuits,
-    # and the plan is built in order, so before it the frame band's poles and the lubricant
-    # line waited with it (2026-12-20: 50 entities, the frame machines unpowered).
+    if ports > 1:
+        p.held.difference_update((FAB_EAST + i, yy) for i in range(1, 8) for yy in range(row - 1, row + 4 * ports - 1))
+        p.route((b.west + 9, row), (FAB_EAST + 1, row), straight=True, last="east")
+        p.belt([(FAB_EAST + 2, row), (FAB_EAST + 2, row + 4 * (ports - 1))])
+        sites = [(FAB_EAST + 4, row - 1 + 4 * k) for k in range(ports)]
+        for k in range(ports):
+            p.add(late.INS, FAB_EAST + 3, row + 4 * k, drop="east")
+    else:
+        p.route((b.west + 9, row), (FAB_EAST + 1, row), straight=True, last="east")
+        sites = [(FAB_EAST + 3, row - 1)]             # top-left of the roboport: rows row-1 .. row+2
+        p.add(late.INS, FAB_EAST + 2, row, drop="east")
+    port = sites[0]
+    # The roboports last of all (phase 9): they are the pieces that wait for advanced circuits,
+    # and the plan is built in order, so before them the frame band's poles and the lubricant
+    # line waited with them (2026-12-20: 50 entities, the frame machines unpowered).
     keep, p.phase = p.phase, 9
-    p.add("roboport", *port, role="fab")
+    for site in sites:
+        p.add("roboport", *site, role="fab")
     p.phase = keep + 1
     for x in lube:
         late.riser(p, x, y + 2, y - 1, "lubricant")
@@ -1264,18 +1549,62 @@ def fab(units=None, save=True):
     p.phase += 1
     late.header(p, sorted(lube, reverse=True), y - 2, "lubricant")
     p.connect(((min(lube) - 1, y - 2), "east"), p.network_goals("lubricant", foreign="only"), "lubricant",
-              avoid=avoid, margin=40)
+              avoid=avoid, margin=max(40, margin))
+    where = ("Input lanes start at " + ", ".join(f"{k} ({x},{y})" for k, (x, y) in inputs.items())
+             + " going north: the supplier brings each belt to that tile from the south" if inputs
+             else "Taps bus lanes iron 59, copper 11, steel 41, sulfur 38")
     p.description = (f"Robot fab: {units} x [electric engine > frame > construction robot] = {rates['robots']:.2f} robots/min "
-                     f"({rates['robots'] * 60:.0f}/h) into the roboport at ({port[0] + 2},{port[1] + 2}); "
+                     f"({rates['robots'] * 60:.0f}/h) into {len(sites)} roboport(s) at "
+                     + ", ".join(f"({a + 2},{b_ + 2})" for a, b_ in sites) + "; "
                      f"{rates['batteries']} battery + 1 acid plant, {rates['engines']} engine and {rates['circuit_units']} "
-                     f"circuit units. Taps bus lanes iron 59, copper 11, steel 41, sulfur 38; lubricant from oil-advanced. "
-                     f"Regenerate the late plans after it (bin/late all): it takes the lane heads. agent/robots.py fab()")
+                     f"circuit units. {where}; lubricant from oil-advanced's network, water from the oil block. "
+                     + ("Regenerate the late plans after it (bin/late all): it takes the lane heads. " if not inputs else "")
+                     + "agent/robots.py fab()")
+    if tiers:
+        upgrade_tiers(p)
+        p.tiers = False     # upgrade_tiers keeps another plan's shared pieces as that plan lays them
     if p.problems:
         print(p.draw(margin=1))
-        raise SystemExit("robots-fab: cannot lay this out:\n  " + "\n  ".join(p.problems))
+        raise SystemExit(f"{name}: cannot lay this out:\n  " + "\n  ".join(p.problems))
     if save:
         print(p.save(depots=fab_depots))
     return p, rates
+
+
+# robots-fab-2: the 1,000-robot stage (2026-12-20: 1,000 first, 10,000 in the end). 8 frame units
+# = 18 robots/min (frames are 20 s, 2.25/min in an assembling machine 2), 1,000 in 56 minutes,
+# with fab-1's 6.75/min on top when its lanes run. The block is 117 x 50 tiles; the first free
+# ground that wide (world.db, 2026-12-20): x 179..295, y -354..-304, north of the cliffs at
+# (146..158, -293..-290) and the backbone poles at x 254 (y -290, -264), 60 tiles east of the
+# north-east nests' circle (safepath: centre (-10,-460), radius 155). Its own input lanes
+# start at y -304 and go north; the supplier brings the belts there from the south.
+FAB2 = {"name": "robots-fab-2", "units": 8, "dx": 177, "dy": -149, "advanced": False, "ports": 3, "tiers": True,
+        "margin": 120, "water_box": (40, -200, 120, -120)}
+FAB2_LANES = {"iron-plate": 179, "copper-plate": 182, "steel-plate": 185, "sulfur": 188}
+
+
+def fab2(save=True, **over):
+    cfg = {**FAB2, **over}
+    south = FAB_TOP["circuits"] + cfg["dy"] + 12
+    inputs = {item: (x, south) for item, x in FAB2_LANES.items()}
+    return fab(save=save, inputs=inputs, **cfg)
+
+
+TIERS = {"transport-belt": "fast-transport-belt", "underground-belt": "fast-underground-belt",
+         "splitter": "fast-splitter", "inserter": "fast-inserter", "small-electric-pole": "medium-electric-pole"}
+
+
+def upgrade_tiers(p):
+    """Every piece of a lower tier in the plan becomes the best researched one (same footprint:
+    a fast underground reaches 6 where a yellow one reaches 4, a medium pole covers 7x7 and wires
+    9 where a small one covers 5x5 and wires 7.5, so the layout stays valid)."""
+    for e in p.entities:
+        if e["item"] not in TIERS:
+            continue
+        tile = (math.floor(e["x"]), math.floor(e["y"]))
+        if tile in p.reserved or p.world.solid.get(tile) == e["item"]:
+            continue        # another plan's piece (or one that stands) shared by this plan: keep its tier
+        e["item"] = TIERS[e["item"]]
 
 
 # --- builders' depots for roboport materials ----------------------------------------------
@@ -1684,6 +2013,8 @@ def print_verify(path):
     return result
 
 
+ROBOT_TARGET, ROBOT_GOAL = 1000, 10000   # the user's order (2026-12-20): 1,000 first, 10,000 in the end
+ROBOT_RATE = 6.75 + 18                  # robots-fab + robots-fab-2 at design, robots a minute
 STATUS_LUA = r'''
 local p = helpers.json_to_table([==[%s]==])
 local s = game.surfaces[1]
@@ -1731,6 +2062,15 @@ if first and first.logistic_network then
   out.stock["construction-robot"] = first.logistic_network.get_item_count("construction-robot")
   out.stock["repair-pack"] = first.logistic_network.get_item_count("repair-pack")
 end
+-- Robots made: the force's production statistics (what every assembler finished), all time
+-- and over the last ten minutes, for the 1,000 / 10,000 target.
+local ok, st = pcall(function() return f.get_item_production_statistics(s) end)
+if ok and st then
+  out.made = st.get_input_count("construction-robot")
+  local ok2, ten = pcall(function() return st.get_flow_count{name = "construction-robot", category = "input",
+                                                              precision_index = defines.flow_precision_index.ten_minutes, count = true} end)
+  if ok2 then out.made_10min = ten end
+end
 rcon.print(helpers.table_to_json(out))
 '''
 
@@ -1750,6 +2090,13 @@ def print_status():
     for n in r["nets"] if isinstance(r["nets"], list) else []:
         print(f"  network {n['id']}: {n['ports']} roboports, robots {n['all']} ({n['free']} free), "
               f"charging {n['charging']}, waiting to charge {n['waiting']}")
+    if r.get("made") is not None:
+        rate = r.get("made_10min", 0) / 10
+        total = sum(n["all"] for n in r["nets"]) if isinstance(r["nets"], list) else 0
+        left = ROBOT_TARGET - r["made"]
+        eta = f", {ROBOT_TARGET} in {left / rate:.0f} min at this rate" if rate > 0 and left > 0 else ""
+        print(f"  robots made {r['made']} of {ROBOT_TARGET} ({100 * r['made'] / ROBOT_TARGET:.1f}%), "
+              f"{rate:.1f}/min over 10 min (design {ROBOT_RATE:.0f}/min){eta}; in networks {total}; final target {ROBOT_GOAL}")
     need = r["need"] if isinstance(r["need"], dict) else {}
     stock = r["stock"] if isinstance(r["stock"], dict) else {}
     short = {k: v - stock.get(k, 0) for k, v in need.items() if v > stock.get(k, 0)}
@@ -1760,25 +2107,84 @@ def print_status():
 
 # --- the foreman's ghost mode -------------------------------------------------------------
 
-def deconstruct(doomed, dry=False):
-    """Deconstruction orders for [{name, x, y}] inside coverage (robots carry the items to storage
-    chests). Returns the ones outside coverage, for the walkers."""
+DECON_LUA = r'''
+local a = helpers.json_to_table([==[%s]==])
+local s, f = game.surfaces[1], game.forces.player
+local out = {ordered = {}, declined = {}, gone = {}, researched = f.technologies["construction-robotics"].researched}
+if not out.researched then rcon.print(helpers.table_to_json(out)) return end
+local budget = a.budget          -- network id (as a string) -> orders it may still take
+for k, e in ipairs(a.items) do
+  local t = s.find_entity(e.name, {e.x, e.y})
+  if not t or t.force ~= f then
+    out.gone[#out.gone + 1] = k
+  elseif t.to_be_deconstructed() then
+    out.ordered[#out.ordered + 1] = k             -- ordered before: still the robots' job
+  else
+    local took = false
+    for _, n in pairs(s.find_logistic_networks_by_construction_area(t.position, f) or {}) do
+      local id = tostring(n.network_id)
+      if budget[id] == nil then budget[id] = n.available_construction_robots * a.per_robot end
+      if budget[id] > 0 then
+        t.order_deconstruction(f)
+        budget[id] = budget[id] - 1
+        out.ordered[#out.ordered + 1] = k
+        took = true
+        break
+      end
+    end
+    if not took then out.declined[#out.declined + 1] = k end
+  end
+end
+out.budget = budget
+rcon.print(helpers.table_to_json(out))
+'''
+DECON_BATCH = 250        # entities per RCON call (every one is looked at: none is dropped)
+DECON_PER_ROBOT = 2      # orders a call may give a network per free construction robot
+
+
+def split_deconstruct(results):
+    """(for robots, for walkers, gone) from the per-batch Lua results [(batch, result)]: every
+    entity lands in exactly one list. A batch with no answer goes to the walkers."""
+    robots_, walkers, gone = [], [], []
+    for batch, got in results:
+        if not got or not got.get("researched"):
+            walkers += batch
+            continue
+        seen = set()
+        for key, into in (("ordered", robots_), ("declined", walkers), ("gone", gone)):
+            for k in got.get(key) or []:
+                if 1 <= k <= len(batch) and k not in seen:
+                    seen.add(k)
+                    into.append(batch[k - 1])
+        walkers += [e for k, e in enumerate(batch, 1) if k not in seen]   # unanswered: walkers
+    return robots_, walkers, gone
+
+
+def deconstruct(doomed, dry=False, call=None):
+    """Deconstruction orders for [{name, x, y}] where a covering network has free construction
+    robots: at most DECON_PER_ROBOT orders per free robot of each network (read in the game),
+    in batches of DECON_BATCH, every entity looked at. Returns the ones the walkers take down:
+    outside coverage, or where the network has no robot to spare (2026-12-20: 1,061 entities
+    were marked under a network with 0 robots, and all past the first 500 were dropped)."""
     from .build import lua_json
+    call = call or (lambda payload: lua_json(DECON_LUA % json.dumps(payload)))
     sites = roboport_sites()
     inside = [e for e in doomed if covered(e["x"], e["y"], sites)]
     outside = [e for e in doomed if not covered(e["x"], e["y"], sites)]
-    if inside and not dry:
-        got = lua_json(r'''
-local s, f, n = game.surfaces[1], game.forces.player, 0
-if not f.technologies["construction-robotics"].researched then rcon.print("0") return end
-for _, e in ipairs(helpers.json_to_table([==[''' + json.dumps(inside[:500]) + r''']==])) do
-  local t = s.find_entity(e.name, {e.x, e.y})
-  if t and t.force == f and not t.to_be_deconstructed() then t.order_deconstruction(f) n = n + 1 end
-end
-rcon.print(tostring(n))''')
-        if not got:
-            return doomed
-    return outside
+    if not inside:
+        return outside
+    if dry:
+        return doomed
+    budget, results = {}, []
+    for k in range(0, len(inside), DECON_BATCH):
+        batch = inside[k:k + DECON_BATCH]
+        got = call({"items": [{"name": e["name"], "x": e["x"], "y": e["y"]} for e in batch],
+                    "budget": budget, "per_robot": DECON_PER_ROBOT})
+        if isinstance(got, dict) and isinstance(got.get("budget"), dict):
+            budget = got["budget"]
+        results.append((batch, got if isinstance(got, dict) else None))
+    _, walkers, _ = split_deconstruct(results)
+    return outside + walkers
 
 
 def _cut_stock(stock, taken=None, floor=None, budget=None):
@@ -1950,6 +2356,16 @@ def main():
         print(p.description if not p.problems else "problems:\n  " + "\n  ".join(p.problems))
         for d in deps:
             print("  " + json.dumps(d) + ",")
+    elif cmd == "cloud":
+        cloud_cover(save="--save" in flags, limit=int(opt.get("--max", CLOUD_PLAN_MAX)))
+    elif cmd == "fab2":
+        p, rates = fab2(save="--dry" not in flags)
+        if "-q" not in flags:
+            print(p.draw(margin=1))
+        print(f"{p.name}: {len(p.entities)} entities; " + ", ".join(f"{k} {v:g}" for k, v in rates.items()))
+        if "--dry" not in flags:
+            from . import oil
+            oil.check([p.name])
     elif cmd == "link":
         p, rep = link(save="--dry" not in flags)
         print(f"{p.name}: roboports {rep['added']}; joins {rep['joined']}" + (f"; problems {p.problems}" if p.problems else ""))

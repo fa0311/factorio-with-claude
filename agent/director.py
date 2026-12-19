@@ -729,13 +729,18 @@ def robot_frontier(state):
     if now < state.get("ring_next", 0):
         return
     state["ring_next"] = now + 300
-    if pipeline() != "robots":
-        return
     from . import robots
     if not robots.techs().get("construction-robotics", {}).get("done"):
         return
     pending = [q for q in (ROOT / "plans").glob("robots-ring-*.json") if q.stem not in state.get("stands", {})]
-    if not pending:
+    if pending:
+        return
+    # The roboport cover is always wider than the pollution cloud (user, 2026-12-20; docs/robots.md 4.6).
+    rep = robots.cloud_cover(save=True, quiet=True)
+    if rep.get("plan"):
+        log(f"robots: cloud cover {rep['plan']}: {len(rep['added'])} roboports, {len(rep['uncovered_planned'])} chunks outside")
+        return
+    if pipeline() == "robots":
         robots.frontier(save=True, quiet=True)
         log("robots: the next roboport ring is laid out")
 

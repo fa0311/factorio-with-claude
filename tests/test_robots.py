@@ -53,3 +53,61 @@ class Ghosts(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Deconstruct(unittest.TestCase):
+    """robots.deconstruct: robots only where the network has free robots; nothing dropped."""
+
+    def setUp(self):
+        self._sites = r.roboport_sites
+        r.roboport_sites = lambda: [(0, 0)]
+
+    def tearDown(self):
+        r.roboport_sites = self._sites
+
+    def fake_game(self, free):
+        """A game where every covered entity stands under one network with `free` robots."""
+        calls = []
+
+        def call(payload):
+            calls.append(len(payload["items"]))
+            budget = dict(payload["budget"])
+            budget.setdefault("2", free * payload["per_robot"])
+            out = {"researched": True, "ordered": [], "declined": [], "gone": []}
+            for k, _ in enumerate(payload["items"], 1):
+                if budget["2"] > 0:
+                    budget["2"] -= 1
+                    out["ordered"].append(k)
+                else:
+                    out["declined"].append(k)
+            out["budget"] = budget
+            return out
+        return call, calls
+
+    def doomed(self, n, x=5):
+        return [{"name": "transport-belt", "x": x + k // 50 + 0.5, "y": k % 50 + 0.5} for k in range(n)]
+
+    def test_no_free_robots_all_to_walkers(self):
+        call, _ = self.fake_game(0)
+        items = self.doomed(30)
+        self.assertEqual(r.deconstruct(items, call=call), items)
+
+    def test_budget_sized_to_robots_and_nothing_dropped(self):
+        call, calls = self.fake_game(100)
+        items = self.doomed(1061)                    # the 2026-12-20 case: past 500 were dropped
+        walk = r.deconstruct(items, call=call)
+        self.assertEqual(len(walk), 1061 - 100 * r.DECON_PER_ROBOT)
+        self.assertEqual(sum(calls), 1061)            # every entity looked at, in batches
+        self.assertTrue(all(c <= r.DECON_BATCH for c in calls))
+
+    def test_outside_cover_and_failed_calls_go_to_walkers(self):
+        items = self.doomed(3) + self.doomed(2, x=500)
+        walk = r.deconstruct(items, call=lambda payload: None)
+        self.assertEqual(sorted(map(str, walk)), sorted(map(str, items)))
+
+    def test_split_puts_each_entity_in_one_list(self):
+        batch = self.doomed(4)
+        got = {"researched": True, "ordered": [1], "declined": [2], "gone": [3]}   # 4 unanswered
+        robots_, walkers, gone = r.split_deconstruct([(batch, got)])
+        self.assertEqual((robots_, gone), ([batch[0]], [batch[2]]))
+        self.assertEqual(walkers, [batch[1], batch[3]])

@@ -1454,6 +1454,21 @@
    },
    "by": "electric-mining-drill",
    "note": "bin/cellfeed: 13 drills on patch 11's free edges, 14 electric furnaces, to v2-cell-1a's copper gates; 595 entities, iron 7660, 5.4 MW, 3.1 min"
+  },
+  "robots-fab-2": {
+   "class": "supply",
+   "tech": [
+    "construction-robotics",
+    "battery",
+    "lubricant",
+    "electric-engine"
+   ],
+   "gives": {},
+   "uses": {
+    "iron-plate": 248,
+    "copper-plate": 225
+   },
+   "note": "robot fab 2: 18 robots/min into 3 roboports; input lanes iron 179, copper 182, steel 185, sulfur 188 at y -304 from the south; bin/robots fab2"
   }
  }
 }
