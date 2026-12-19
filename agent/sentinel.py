@@ -486,14 +486,14 @@ rcon.print(helpers.table_to_json(out))"""
     return sorted(((c["x"], c["y"], c["n"]) for c in cells if c["n"] >= 10), key=lambda t: -t[2])
 
 
-def fuel_run(boilers, sources=None, depots=None, desperate=True):
+def fuel_run(boilers, sources=None, depots=None, desperate=True, _one=False):
     """Commands for one worker to bring fuel to every boiler below TOP: coal from chests,
     else (only when `desperate`) wood from chests, else coal dug by hand next to the plant.
     Returns (commands, note)."""
     needy = [b for b in boilers if b["fuel"] < TOP]
     if not needy:
         return None, "nothing to do"
-    if desperate and sources is None:
+    if desperate and sources is None and not _one:
         # In a blackout one plant at a time, the one nearest the base centre first (inside the
         # turret ring): fuel spread over every plant, or dug halfway between two plants 400
         # tiles apart, started none of them (2026-12-20: the NW plant under attack, the home
@@ -506,7 +506,16 @@ def fuel_run(boilers, sources=None, depots=None, desperate=True):
                     break
             else:
                 groups.append([b])
-        needy = min(groups, key=lambda g: math.dist((sum(b["x"] for b in g) / len(g), sum(b["y"] for b in g) / len(g)), (0, 0)))
+        # The nearest plant that has fuel within reach (a chest, a stopped belt, ore to dig):
+        # with the home coal gone the home plant has none, the NW plant stands on its patch.
+        groups.sort(key=lambda g: math.dist((sum(b["x"] for b in g) / len(g), sum(b["y"] for b in g) / len(g)), (0, 0)))
+        notes = []
+        for g in groups:
+            cmds, note = fuel_run(g, depots=depots, desperate=True, _one=True)
+            if cmds:
+                return cmds, note
+            notes.append(note)
+        return None, "; ".join(dict.fromkeys(notes))
     if sources is None:
         sources = fuel_sources((sum(b["x"] for b in needy) / len(needy), sum(b["y"] for b in needy) / len(needy)))
     chests, ore = sources
