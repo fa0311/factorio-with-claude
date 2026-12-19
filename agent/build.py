@@ -164,7 +164,7 @@ for i, ent in ipairs(p.entities) do
       local area = {{ent.x + l, ent.y + t}, {ent.x + r_, ent.y + d}}
       for _, o in pairs(s.find_entities_filtered{area = area}) do
         -- Not in the way: corpses and remnants; handled below: trees, rocks, people, litter.
-        local skip = {corpse = true, tree = true, ["simple-entity"] = true, character = true, ["item-entity"] = true}
+        local skip = {corpse = true, resource = true, tree = true, ["simple-entity"] = true, character = true, ["item-entity"] = true}
         if not skip[o.type] then
           table.insert(what, o.name)
           if o.force == f and o.minable then
