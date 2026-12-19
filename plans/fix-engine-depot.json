@@ -1,0 +1,9 @@
+{
+ "name": "fix-engine-depot",
+ "description": "A chest of engine units for the builders, filled from the corner of the engine lane.",
+ "entities": [
+  {"item": "inserter", "x": 54.5, "y": -165.5, "drop": "east"},
+  {"item": "iron-chest", "x": 55.5, "y": -165.5, "bar": 1},
+  {"item": "small-electric-pole", "x": 54.5, "y": -166.5}
+ ]
+}

@@ -83,8 +83,8 @@ class Data:
     def __init__(self):
         db = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
         self.recipes = {}
-        for name, cat, seconds in db.execute("select name, category, seconds from recipe"):
-            self.recipes[name] = {"category": cat, "seconds": seconds, "in": {}, "out": {}}
+        for name, cat, seconds, on in db.execute("select name, category, seconds, enabled from recipe"):
+            self.recipes[name] = {"category": cat, "seconds": seconds, "in": {}, "out": {}, "enabled": bool(on)}
         for recipe, item, amount in db.execute("select recipe, item, amount from ingredient"):
             self.recipes[recipe]["in"][item] = amount
         for recipe, item, amount in db.execute("select recipe, item, amount from product"):
@@ -95,6 +95,8 @@ class Data:
         self.machines, self.inserters = cache["machines"], cache["inserters"]
         self.belts = {k: v * 480 for k, v in cache["belts"].items()}          # items per second, both lanes
         self.boiler_watts, self.coal_joules = cache["boiler_watts"], cache["coal_joules"]
+        self.force = cache.get("force", {})
+        self.db = db
 
 
 def machine_for(d, recipe, level):
@@ -178,6 +180,13 @@ def _oil(d, raw, crafts, level):
     if not (h or l or g):
         return
     R = d.recipes
+    if level.get("oil") == "basic" and not (h or l):
+        # Before advanced-oil-processing: gas only, 45 from 100 crude.
+        bop = R["basic-oil-processing"]
+        n = g / (bop["out"]["petroleum-gas"] * (1 + effects(d, "basic-oil-processing", level)[2]))
+        crafts["basic-oil-processing"] = n
+        raw["crude-oil"] = raw.get("crude-oil", 0) + n * bop["in"]["crude-oil"]
+        return
     yld = lambda name: 1 + effects(d, name, level)[2]
     aop, hc, lc = R["advanced-oil-processing"], R["heavy-oil-cracking"], R["light-oil-cracking"]
     H, L, G = (aop["out"][k] * yld("advanced-oil-processing") for k in OIL)
@@ -646,6 +655,292 @@ def print_grid(d):
                   f"power {s['watts'] / 1e6:5,.0f} MW, plate trains {trains:4.1f}/min, cells ~{math.ceil(n / (150 if key == 'A' else 40))}")
 
 
+# ---------------------------------------------------------------- science blocks (the unit that tiles)
+#
+# One block makes one pack at a rate that one belt of each plate feeds: its raw lanes start at
+# gate tiles on its south edge (one belt a gate: one lane of a smelt array of agent/expand.py),
+# every intermediate is made inside, the pack leaves north on the block's last lane. Blocks do not
+# depend on each other: builders raise as many at once as there are crews.
+
+STEEL, PLASTIC, SULFUR = "steel-plate", "plastic-bar", "sulfur"
+PIPE, ENGINE, RCHIP, BLUE = "pipe", "engine-unit", "advanced-circuit", "chemical-science-pack"
+BLOCK_BELT = "transport-belt"       # the belt of lanes and rows (what bin/integrate and bin/lint model today)
+GATE_ROWS = 15                      # rows between a block's gates and its first band (Bus: taps of the first band)
+# Per pack: the raw lanes in gate order (west to east) and the rows south to north:
+# (recipe, belts of the inputs, options of Bus.row). A lane must stand west of the lane that shares
+# its side further out (N1 west of N2): the order below keeps that.
+TEMPLATE = {
+    RED: {"unit": 300, "raw": [FE, CU], "rows": [
+        (GEAR, {"N1": FE}, {"double": ("N1",)}),
+        (RED, {"N1": CU, "N2": GEAR}, {})]},
+    GREEN: {"unit": 150, "raw": [FE, CU], "rows": [
+        (GEAR, {"N1": FE}, {"double": ("N1",)}),
+        (CHIP, {"S1": FE}, {"feeder": {"recipe": CABLE, "inputs": {"N1": CU}}}),
+        (INS, {"N1": GEAR, "N2": CHIP, "S2": FE}, {}),
+        (BELT, {"N1": FE, "N2": GEAR}, {}),
+        (GREEN, {"N1": INS, "N2": BELT}, {})]},
+    BLUE: {"unit": 100, "raw": [CU, FE, STEEL, PLASTIC, SULFUR], "rows": [
+        (GEAR, {"N1": FE}, {"double": ("N1",)}),
+        (PIPE, {"N1": FE}, {}),
+        (ENGINE, {"N1": STEEL, "N2": GEAR, "S2": PIPE}, {}),
+        (CABLE, {"N1": CU}, {"double": ("S1",)}),
+        (CHIP, {"S1": FE}, {"feeder": {"recipe": CABLE, "inputs": {"N1": CU}}}),
+        (RCHIP, {"N1": PLASTIC, "N2": CABLE, "S2": CHIP}, {}),
+        (BLUE, {"N1": SULFUR, "N2": ENGINE, "S2": RCHIP}, {})]},
+}
+DEPOT_STOCK = {FE: 16, CU: 16, GEAR: 8, CHIP: 8, INS: 8, BELT: 8, CABLE: 0, PIPE: 4, STEEL: 8}   # stacks; 0 = no chest
+
+
+def _game(level):
+    from . import ratio
+    return ratio.Game(ratio.load(offline=True), machine=level["assembler"],
+                      inserters="fast" if level["near"] == "fast-inserter" else "basic", belt=BLOCK_BELT)
+
+
+def block_design(d, pack, spm, level=None, g=None):
+    """The rows of one block at `spm` packs a minute: machines per row exact for its inserters
+    and belts (agent/ratio.per_machine), what every gate must bring, the load on every lane.
+    Returns {"rows": [...], "gates": {item: per minute}, "lanes": {item: per minute}, "problems": [...]}."""
+    from . import ratio
+    level = level or level_now(d)
+    g = g or _game(level)
+    t = TEMPLATE[pack]
+    crafts, raw = expand(d, {pack: spm / 60}, level, HANDOVER)
+    cap_belt = g.belt * 60
+    rows, lanes, problems = [], {}, []
+    made = {}
+    for recipe, inputs, opt in t["rows"]:
+        fd = opt.get("feeder")      # a feeder's machines make what their row eats: that part needs no row of its own
+        if fd:
+            eaten = crafts.get(recipe, 0) * d.recipes[recipe]["in"][fd["recipe"]] / d.recipes[fd["recipe"]]["out"][fd["recipe"]]
+            crafts[fd["recipe"]] = crafts.get(fd["recipe"], 0) - eaten
+    for recipe, inputs, opt in t["rows"]:
+        per = dict(d.recipes[recipe]["in"])
+        out_n = d.recipes[recipe]["out"][recipe]
+        want = crafts.get(recipe, 0) * 60                      # crafts a minute of this recipe in the whole block
+        fd = opt.get("feeder")
+        eaten = want * per[fd["recipe"]] / d.recipes[fd["recipe"]]["out"][fd["recipe"]] if fd else 0
+        kw = {k: v for k, v in opt.items() if k in ("double", "feeder")}
+        cap, why = ratio.per_machine(g, recipe, level["assembler"], inputs, near=level["near"], **kw)
+        n = math.ceil(want / (cap * 60) - 1e-9)
+        use = {i: want * per[i] for i in inputs.values()}
+        if fd:
+            for i in fd["inputs"].values():
+                use[i] = use.get(i, 0) + eaten * d.recipes[fd["recipe"]]["in"][i]
+        for i, v in use.items():
+            lanes[i] = lanes.get(i, 0) + v
+            if v > cap_belt + 1e-6:
+                problems.append(f"{SHORT.get(pack, pack)} {spm:g}: the {recipe} row takes {v:.0f} {i}/min from one branch belt ({cap_belt:.0f})")
+        made[recipe] = want * out_n
+        rows.append({"recipe": recipe, "n": n, "inputs": inputs, "opt": opt, "crafts": want, "cap": cap * 60, "why": why,
+                     "makes": want * out_n, "load": want / (n * cap * 60) if n else 0})
+    for i, v in lanes.items():
+        if v > cap_belt + 1e-6:
+            problems.append(f"{SHORT.get(pack, pack)} {spm:g}: lane {i} carries {v:.0f}/min, a {BLOCK_BELT} takes {cap_belt:.0f}")
+        if i in made and abs(made[i] - v) > 1e-6 * max(1, v):
+            problems.append(f"{SHORT.get(pack, pack)} {spm:g}: {i} made {made[i]:.1f}/min, used {v:.1f}/min")
+    gates = {i: lanes.get(i, 0) for i in t["raw"]}
+    for i, v in raw.items():
+        if abs(gates.get(i, 0) - v * 60) > 1e-6 * max(1, v * 60):
+            problems.append(f"{SHORT.get(pack, pack)} {spm:g}: the recipe tree wants {v * 60:.1f} {i}/min, the rows take {gates.get(i, 0):.1f}")
+    return {"pack": pack, "spm": spm, "rows": rows, "gates": gates, "lanes": lanes, "problems": problems,
+            "machines": sum(r["n"] * (2 if r["opt"].get("feeder") else 1) for r in rows)}
+
+
+def block(name, pack, spm, x0, gate_y, d, reserve=None, level=None, save=True, world=None):
+    """One science block as a plan. x0 = column of its first (westmost) raw lane, gate_y = the row
+    of the gate tiles (first belt of every raw lane, north-facing). The rows stand west of the lanes.
+    Returns (plan, info): info has the gates, the pack's exit tile, the box, the depots."""
+    from .layout import Bus, Plan
+    level = level or level_now(d)
+    des = block_design(d, pack, spm, level)
+    t = TEMPLATE[pack]
+    p = Plan(name, "", world=world, reserve=others() if reserve is None else reserve)
+    p.problems += des["problems"]
+    bus = Bus(p, x0, top=gate_y - GATE_ROWS, row_east=x0 - 4)
+    gates = {}
+    for item in t["raw"]:
+        gates[item] = [bus.lane(item, gate_y), gate_y]
+    for r in des["rows"]:
+        opt = dict(r["opt"])
+        bus.row(r["recipe"], r["n"], r["inputs"], r["recipe"], level["assembler"],
+                stock=DEPOT_STOCK.get(r["recipe"], 0) if r["recipe"] != pack else 0, near=level["near"], **opt)
+    # The builders' depot row: a chest on each plate lane just north of its gate (filled first,
+    # then its inserter stops at the bar: 16 stacks), the product chests stand beside their lanes.
+    p.phase = 0
+    for item in t["raw"]:
+        if DEPOT_STOCK.get(item):
+            x = gates[item][0]
+            p.add("small-electric-pole", x - 1, gate_y - 5)
+            p.add(level["near"], x - 1, gate_y - 3, drop="west")
+            p.add("iron-chest", x - 2, gate_y - 3, bar=DEPOT_STOCK[item])
+            bus.depots.append({"item": item, "chest": [x - 1.5, gate_y - 2.5], "stand": [x - 1.5, gate_y - 0.5]})
+    px, head = bus.lanes[pack]
+    xs = [c[0] for c in p.tiles]
+    ys = [c[1] for c in p.tiles]
+    info = {"name": name, "pack": pack, "spm": spm, "gates": {i: {"at": at, "dir": "north", "per_min": round(des["gates"][i], 1)} for i, at in gates.items()},
+            "exit": [px, head], "box": [min(xs), min(ys), max(xs) + 1, max(ys) + 1], "depots": bus.depots,
+            "machines": des["machines"], "rows": [(r["recipe"], r["n"], round(r["load"], 3)) for r in des["rows"]]}
+    p.description = (f"v2 science block: {SHORT[pack]} {spm:g}/min, {des['machines']} {level['assembler']} ("
+                     + ", ".join(f"{r['recipe']} {r['n']}" + (f"+{r['n']} {r['opt']['feeder']['recipe']} feeding them directly" if r["opt"].get("feeder") else "")
+                                 for r in des["rows"]) + "). Gates (north-facing belts): "
+                     + ", ".join(f"{i} {v['per_min']:g}/min at ({v['at'][0]},{v['at'][1]})" for i, v in info["gates"].items())
+                     + f". The pack leaves north at ({px},{head}). agent/scale.py")
+    if save:
+        p.save(x={"kind": "block", **{k: v for k, v in info.items() if k != "depots"}}, depots=bus.depots)
+    return p, info
+
+
+# ---------------------------------------------------------------- need: the arithmetic of "big"
+
+NOW_PACKS = ["automation-science-pack", "logistic-science-pack", "chemical-science-pack",
+             "production-science-pack", "utility-science-pack"]
+ORES = ("iron-ore", "copper-ore", "coal", "stone")
+MOVED = ("iron-ore", "copper-ore", "iron-plate", "copper-plate", "steel-plate", "coal", "stone", "stone-brick",
+         "plastic-bar", "sulfur", "copper-cable", "electronic-circuit", "iron-gear-wheel", "advanced-circuit", "engine-unit")
+DRILL_WATTS, PUMPJACK_WATTS = 90000, 90000
+INSERTERS_PER_MACHINE, INSERTER_DUTY = 3, 0.3      # an estimate: the plans' own bill is exact (bin/scale wave)
+
+
+def level_now(d):
+    """The technology level of today, read from the recipe table (what is enabled) and the
+    force bonuses in the ratio cache: nothing assumed."""
+    on = lambda r: d.recipes.get(r, {}).get("enabled")
+    lv = {"assembler": next(m for m in ("assembling-machine-3", "assembling-machine-2", "assembling-machine-1") if on(m) or m[-1] == "1"),
+          "furnace": next(f for f in ("electric-furnace", "steel-furnace", "stone-furnace") if on(f) or f[:5] == "stone"),
+          "module": None, "prod": set(), "beacons": 0, "lab_module": None,
+          "lab_speed": d.force.get("lab_speed", 0), "mining": d.force.get("mining_productivity", 0),
+          "belt": next(b for b in ("express-transport-belt", "fast-transport-belt", "transport-belt") if on(b) or b[0] == "t"),
+          "near": "fast-inserter" if on("fast-inserter") else "inserter",
+          "oil": "advanced" if on("advanced-oil-processing") else "basic"}
+    lv["label"] = (f"today: {lv['assembler']}, {lv['furnace']}, {lv['near']}, {lv['belt']}, labs +{lv['lab_speed'] * 100:.0f}%, "
+                   f"mining +{lv['mining'] * 100:.0f}%, {lv['oil']} oil processing, no modules")
+    return lv
+
+
+def packs_now(d, extra=()):
+    """The packs that can be made today (recipe enabled), in lab order; military only on request."""
+    return [p for p in NOW_PACKS + ["military-science-pack"]
+            if d.recipes[p]["enabled"] and (p != "military-science-pack" or "military" in extra)]
+
+
+def exists(d):
+    """What stands and what is charted: income of the last five minutes (sample table), the
+    patch table of bin/atlas, machines by type. Empty where the database has no such table."""
+    out = {"made": {}, "charted": {}, "machines": {}, "crude": 0.0}
+    try:
+        latest = d.db.execute("select max(time) from sample").fetchone()[0] or 0
+        for key, v in d.db.execute("select key, avg(value) from sample where time > ? group by key", (latest - 300,)):
+            if key.startswith("made:"):
+                out["made"][key[5:]] = v
+            elif key.startswith("power:"):
+                out[key[6:]] = v
+        for name, n, amount, drills, biggest in d.db.execute(
+                "select name, count(*), sum(amount), sum(drills), max(amount) from patch where kind = 'ore' group by name"):
+            out["charted"][name] = {"patches": n, "amount": amount, "drills": drills, "biggest": biggest}
+        row = d.db.execute("select sum(per_min) from patch where kind = 'oil'").fetchone()
+        out["crude"] = (row[0] or 0) / 60
+        for name, n in d.db.execute("select name, count(*) from machine group by name"):
+            out["machines"][name] = n
+    except sqlite3.OperationalError:
+        pass
+    return out
+
+
+def need(d, spm, packs, level):
+    """Everything `bin/scale need` prints for one rate: per pack and in total."""
+    def one(ps):
+        s = summary(d, spm, level, ps)
+        raw = {k: v * 60 for k, v in s["raw"].items()}
+        fuel = s["coal_fuel"] * 60
+        by = {}
+        for name, m, per_min, count, _ in s["rows"]:
+            by.setdefault(m, {})[name] = count
+        n = lambda m: sum(math.ceil(c - 1e-9) for c in by.get(m, {}).values())
+        drills = sum(raw.get(o, 0) for o in ORES) + fuel
+        drills = drills / (30 * (1 + level["mining"]))
+        machines = sum(n(m) for m in by)
+        mw = (s["machine_watts"] + drills * DRILL_WATTS + raw.get("crude-oil", 0) / 60 / 10 * PUMPJACK_WATTS
+              + machines * INSERTERS_PER_MACHINE * INSERTER_DUTY * INSERTER_WATTS[level["near"]]) / 1e6
+        return {"raw": raw, "fuel": fuel, "by": by, "furnaces": n(level["furnace"]), "assemblers": n(level["assembler"]),
+                "chem": n("chemical-plant"), "refineries": n("oil-refinery"), "mw": mw, "drills": drills,
+                "items": {k: v * 60 for k, v in s["items"].items()}, "labs": s["labs"], "lab_mw": s["lab_watts"] / 1e6}
+    out = {"spm": spm, "packs": {SHORT[p]: one([p]) for p in packs}, "total": one(packs)}
+    out["total"]["mw"] += out["total"]["lab_mw"]
+    return out
+
+
+def need_lines(d, rates, packs, level, ex=None):
+    """The tables of `bin/scale need` as markdown lines (docs/scale.md holds a copy)."""
+    ex = exists(d) if ex is None else ex
+    belt = d.belts[level["belt"]] * 60
+    f = lambda v: f"{v:,.0f}"
+    out = [f"science packs: {', '.join(SHORT[p] for p in packs)}; {level['label']}", ""]
+    out += ["| per minute | iron ore | copper ore | coal (recipes + furnaces) | stone | crude /s | steel furnaces | assemblers | "
+            "chemical plants | refineries | drills | MW (no labs) |", "| --- |" + " ---: |" * 11]
+    row = lambda label, r: (f"| {label} | {f(r['raw'].get('iron-ore', 0))} | {f(r['raw'].get('copper-ore', 0))} | "
+                            f"{f(r['raw'].get('coal', 0) + r['fuel'])} | {f(r['raw'].get('stone', 0))} | {r['raw'].get('crude-oil', 0) / 60:,.0f} | "
+                            f"{r['furnaces']:,} | {r['assemblers']:,} | {r['chem']:,} | {r['refineries']:,} | {f(r['drills'])} | {r['mw']:,.0f} |")
+    needs = [need(d, spm, packs, level) for spm in rates]
+    for nd in needs:
+        for short, r in nd["packs"].items():
+            out.append(row(f"{short} {nd['spm']:,.0f}", r))
+        out.append(row(f"**all {nd['spm']:,.0f}**", nd["total"]).replace("| ", "| **", 1).replace("****", "**"))
+    m, ch = ex["made"], ex["charted"]
+    mine = lambda o: ch.get(o, {}).get("drills", 0) * 30 * (1 + level["mining"])
+    out.append(f"| made now (5 min) | {f(m.get('iron-ore', 0))} | {f(m.get('copper-ore', 0))} | {f(m.get('coal', 0))} | {f(m.get('stone', 0))} | "
+               f"{ex['crude']:,.0f} (wells at today's yield) | {ex['machines'].get('steel-furnace', 0) + ex['machines'].get('stone-furnace', 0)} | "
+               f"{sum(v for k, v in ex['machines'].items() if k.startswith('assembling'))} | {ex['machines'].get('chemical-plant', 0)} | "
+               f"{ex['machines'].get('oil-refinery', 0)} | {ex['machines'].get('electric-mining-drill', 0)} | "
+               f"{ex.get('used_kw', 0) / 1000:,.1f} of {ex.get('capacity_kw', 0) / 1000:,.1f} |")
+    out.append(f"| every charted patch drilled | {f(mine('iron-ore'))} | {f(mine('copper-ore'))} | {f(mine('coal'))} | {f(mine('stone'))} | | | | | | "
+               f"{sum(c['drills'] for c in ch.values())} | |")
+    out += ["", f"plates and labs (a {level['belt']} carries {belt:,.0f}/min, {belt / 2:,.0f} a lane):", "",
+            "| per minute | iron plate | copper plate | steel | plastic | sulfur | belts: iron ore | copper ore | iron plate | copper plate | "
+            "cable (stays inside the blocks) | labs (60 s research) | lab MW |", "| --- |" + " ---: |" * 12]
+    for nd in needs:
+        it, t = nd["total"]["items"], nd["total"]
+        b = lambda k: f"{(it.get(k) or t['raw'].get(k, 0)) / belt:.1f}"
+        out.append(f"| all {nd['spm']:,.0f} | {f(it.get('iron-plate', 0))} | {f(it.get('copper-plate', 0))} | {f(it.get('steel-plate', 0))} | "
+                   f"{f(it.get('plastic-bar', 0))} | {f(it.get('sulfur', 0))} | {b('iron-ore')} | {b('copper-ore')} | {b('iron-plate')} | "
+                   f"{b('copper-plate')} | {b('copper-cable')} | {math.ceil(t['labs']):,} | {t['lab_mw']:.0f} |")
+    out.append(f"| made now | {f(m.get('iron-plate', 0))} | {f(m.get('copper-plate', 0))} | {f(m.get('steel-plate', 0))} | {f(m.get('plastic-bar', 0))} | "
+               f"{f(m.get('sulfur', 0))} | | | {m.get('iron-plate', 0) / belt:.1f} | {m.get('copper-plate', 0) / belt:.1f} | | {ex['machines'].get('lab', 0)} | |")
+    out += ["", "machines per recipe (exact, then rounded up per block by `bin/scale wave`):", "",
+            "| recipe | machine | " + " | ".join(f"{nd['spm']:,.0f}/min" for nd in needs) + " |", "| --- | --- |" + " ---: |" * len(needs)]
+    names = []
+    for nd in needs:
+        for mname, rs in nd["total"]["by"].items():
+            names += [(mname, r) for r in rs if (mname, r) not in names]
+    for mname, r in sorted(names, key=lambda mr: -needs[-1]["total"]["by"].get(mr[0], {}).get(mr[1], 0)):
+        out.append(f"| {r} | {mname} | " + " | ".join(f"{nd['total']['by'].get(mname, {}).get(r, 0):,.1f}" for nd in needs) + " |")
+    out += ["", "ore patches (a drill gives %.0f/min; the biggest charted patch of each ore as the yardstick):" % (30 * (1 + level["mining"])), "",
+            "| ore | " + " | ".join(f"{nd['spm']:,.0f}/min: ore/min = drills = patches of that size, hours it lasts" for nd in needs)
+            + " | charted: patches, ore, drill sites |", "| --- |" + " --- |" * (len(needs) + 1)]
+    for o in ORES:
+        c = ch.get(o, {"patches": 0, "amount": 0, "drills": 0, "biggest": 0})
+        big = c["biggest"] or 3_000_000
+        site = max(1, round(big / 80_000))                # drill sites of such a patch: the atlas counts 1 per ~80 k ore here
+        if c["drills"] and c["amount"]:
+            site = max(1, round(c["drills"] * big / c["amount"]))
+        cells = []
+        for nd in needs:
+            t = nd["total"]
+            v = t["raw"].get(o, 0) + (t["fuel"] if o == "coal" else 0)
+            dr = v / (30 * (1 + level["mining"]))
+            cells.append(f"{f(v)} = {f(dr)} = {dr / site:.1f} x ({big / 1e6:.1f} M, {site} drills), {big * (1 + level['mining']) / max(1, v / (dr / site or 1)) / 60 if v else 0:.0f} h")
+        out.append(f"| {o} | " + " | ".join(cells) + f" | {c['patches']}, {c['amount'] / 1e6:.1f} M, {c['drills']} |")
+    cr = [f"{nd['total']['raw'].get('crude-oil', 0) / 60:,.0f}/s = {nd['total']['raw'].get('crude-oil', 0) / 60 / 10:,.0f} wells at 100%" for nd in needs]
+    out.append("| crude-oil | " + " | ".join(cr) + f" | {ex['crude']:,.0f}/s today, falling to a fifth |")
+    return out
+
+
+def print_need(d, args):
+    rates = [float(a) for a in args if a.replace(".", "").isdigit()] or [300, 1000, 3000]
+    extra = [a.lstrip("+") for a in args if a.startswith("+")]
+    print("\n".join(need_lines(d, rates, packs_now(d, extra), level_now(d))))
+
+
 def main():
     args = sys.argv[1:]
     cmd = args[0] if args else "numbers"
@@ -656,6 +951,8 @@ def main():
     elif cmd == "blocks":
         print_blocks(d, float(args[1]) if len(args) > 1 and args[1][0].isdigit() else 90,
                      next((a for a in args[1:] if a in LEVELS), "A"))
+    elif cmd == "need":
+        print_need(d, args[1:])
     elif cmd == "grid":
         print_grid(d)
     elif cmd == "budget":

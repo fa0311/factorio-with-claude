@@ -498,7 +498,7 @@ def later_recipes(path):
     return out
 
 
-def prepare(path, workers=1, partial=False, taken=None):
+def prepare(path, workers=1, partial=False, taken=None, floor=None):
     """Survey the game and split the build into one job per worker.
     Returns (plan, info, jobs, left) with jobs = [(todo, kit, commands)].
     `taken`: {(chest index, item): n} that teams sent a moment ago are about to take; this
@@ -513,6 +513,12 @@ def prepare(path, workers=1, partial=False, taken=None):
     for (i, item), n in (taken or {}).items():
         if i < len(stock.chests):
             stock.chests[i][item] = max(0, stock.chests[i][item] - n)
+    for item, keep in (floor or {}).items():
+        # `floor`: {item: n} stays in the depots (repairs, defence, ammunition pay from it)
+        for chest in reversed([stock.chests[i] for i in getattr(stock, "order", range(len(stock.chests)))]):
+            cut = min(keep, chest[item])
+            chest[item] -= cut
+            keep -= cut
     jobs, left = arrange(plan, info, stock, workers, partial)
     return plan, info, jobs, left
 
@@ -766,7 +772,8 @@ def sweep(area=None, dry=False):
 # Never scrapped by area: defences, and what joins or powers things a plan cannot know about.
 KEEP = {"gun-turret", "laser-turret", "flamethrower-turret", "radar", "stone-wall", "rocket-silo",
         "big-electric-pole", "medium-electric-pole", "substation"}
-HELPERS_OUT = 2  # helpers working at once at most (sweeps, scraps, lumber together)
+HELPERS_OUT = 8  # helpers working at once at most (sweeps, scraps, lumber together)
+TRIP = 60         # inventory stacks a scrapping helper fills before it hands in (a character holds 80)
 
 
 def protected():
@@ -795,18 +802,32 @@ def protected():
     return spots
 
 
-def scrap_jobs(doomed, workers=2):
-    """Unbuild commands for the entities [{name, x, y}], split between the workers. A worker
-    mines each one into its inventory with whatever it holds (nothing drops on the ground),
-    picks up anything that did fall, and the director has it hand everything in afterwards."""
+def load_of(e):
+    """Inventory stacks an entity fills when it is mined with what it holds ("holds": {item: n})."""
+    return 0.1 + sum(math.ceil(n / 50) for n in (e.get("holds") or {}).values())
+
+
+def scrap_jobs(doomed, workers=2, hand_in=None):
+    """Unbuild commands for the entities [{name, x, y, holds?}], split between the workers. A
+    worker mines each one into its inventory with whatever it holds (nothing drops on the
+    ground) and picks up anything that did fall. Before its inventory is full (TRIP stacks,
+    counted from `holds`) it hands in and comes back: `hand_in(position, items)` gives the
+    commands (agent/handin.py); the director has it hand in what is left at the end."""
     doomed = sorted(doomed, key=lambda e: (round(e["x"] / 6), e["y"]))
+    weights = [1 + load_of(e) for e in doomed]
     jobs = []
-    for part in split(doomed, [1] * len(doomed), max(1, min(workers, HELPERS_OUT, math.ceil(len(doomed) / 5)))):
-        cmds = []
+    for part in split(doomed, weights, max(1, min(workers, HELPERS_OUT, math.ceil(len(doomed) / 5)))):
+        cmds, load, items = [], 0, Counter()
         for e in part:
+            if hand_in and load and load + load_of(e) > TRIP:
+                cmds += hand_in((e["x"], e["y"]), dict(items))
+                load, items = 0, Counter()
             cmds.append({"type": "walk", "x": e["x"], "y": e["y"], "radius": 4})
             cmds.append({"type": "unbuild", "x": e["x"], "y": e["y"], "name": e["name"]})
             cmds.append({"type": "pickup", "x": e["x"], "y": e["y"], "radius": 2})
+            load += load_of(e)
+            items[e["name"]] += 1
+            items.update(e.get("holds") or {})
         jobs.append((part, None, cmds))
     return jobs
 
@@ -829,7 +850,13 @@ def scrap(x1, y1, x2, y2, workers=2, dry=False, keep=(), turrets=False, only=Non
 local out = {{}}
 for _, e in pairs(game.surfaces[1].find_entities_filtered{{area = {{{{{x1}, {y1}}}, {{{x2}, {y2}}}}}, force = "player"}}) do
   if e.type ~= "character" and e.minable then
-    out[#out + 1] = {{name = e.name, x = e.position.x, y = e.position.y, by = e.last_user and e.last_user.name or ""}}
+    local holds = {{}}
+    for i = 1, e.get_max_inventory_index() do
+      local inv = e.get_inventory(i)
+      if inv then for _, st in pairs(inv.get_contents()) do holds[st.name] = (holds[st.name] or 0) + st.count end end
+    end
+    out[#out + 1] = {{name = e.name, x = e.position.x, y = e.position.y, by = e.last_user and e.last_user.name or "",
+                     holds = next(holds) and holds or nil}}
   end
 end
 rcon.print(helpers.table_to_json(out))""") or []
@@ -849,7 +876,10 @@ rcon.print(helpers.table_to_json(out))""") or []
     doomed = robots.deconstruct(doomed)   # robots take down what their network covers
     if not doomed:
         return []
-    return start(scrap_jobs(doomed, min(workers, free)), HELPERS)
+    from . import handin
+    depots = handin.load()
+    room = handin.room(depots)
+    return start(scrap_jobs(doomed, min(workers, free), lambda pos, items: handin.route(pos, items, depots, room)[0]), HELPERS)
 
 
 def lumber(count=30, near=(40, -20)):
@@ -948,7 +978,13 @@ def repair(workers=2, dry=False):
 NAMES = ["つむぎ", "いろは", "ここな", "めい", "りこ", "さくら", "ほのか", "あかり",
          "ひなた", "みお", "ゆい", "あおい", "はるか", "すず", "ことね", "まひろ",
          "なぎさ", "しずく", "ちはる", "わかな", "のどか", "みつき", "かんな", "ゆずは"]
-HELPERS = ["もも", "くるみ", "ちよ"]  # sweeping, lumber: the foreman does not wait for these
+# ...and beyond the first 24: names no other pool makes (gang, garrison, explore, assault;
+# tests/test_director.py checks that), so the foreman can send hundreds.
+_STEMS = ["ちえ", "すみ", "あさ", "たま", "いく", "きく", "うめ", "まつ", "たけ", "つる", "かめ", "ふさ", "とき", "みや", "やえ",
+          "ちよ", "きぬ", "しず", "たえ", "ます", "うた", "すず", "みね", "いと", "はな", "もも", "くに", "とよ", "せつ"]
+NAMES += [s + e for e in ("こ", "か", "の", "え", "み", "よ", "ほ", "ね") for s in _STEMS]
+# sweeping, scrapping, lumber: the foreman does not wait for these
+HELPERS = ["もも", "くるみ", "ちよ"] + [s + "な" for s in _STEMS]
 
 
 def start(jobs, pool=None):

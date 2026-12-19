@@ -117,7 +117,7 @@ INS, BELT, RED, GREEN = "inserter", "transport-belt", "automation-science-pack",
 # above that feeds the builders' depots, which take what the rows leave (depot="end").
 FACTORY_ROWS = [
     (GEAR, 6, {"N1": FE}, 4, {}),
-    (CABLE, 8, {"N1": CU}, 1, {}),
+    (CABLE, 8, {"N1": CU}, 1, {"double": ("S1",)}),   # one output inserter held the row at 403/min (measured 398-422); the circuit row takes 720
     (CHIP, 10, {"N1": FE, "N2": CABLE}, 4, {}),
     (INS, 1, {"N1": FE, "N2": GEAR, "S2": CHIP}, 2, {}),
     (BELT, 2, {"N1": FE, "N2": GEAR}, 8, {}),

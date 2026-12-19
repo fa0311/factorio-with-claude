@@ -37,7 +37,7 @@ import time
 from collections import Counter
 
 from . import crew, rcon
-from .build import DEPOTS, Kit, Stock
+from .build import DEPOTS, Kit, Stock, refresh_depots
 from .paths import ROOT, RUNTIME
 
 HOME = (5.0, -30.0)             # the depot: the default side to come from
@@ -126,6 +126,10 @@ def placeable(points):
 
 def depot_stock():
     """Depot chests and the recipes of the kit, in the form agent.build.Stock takes."""
+    # config/depots.json grows while a campaign runs (gang chests, expansion units). A process
+    # that kept the list of its start saw only the old, empty chests and waited for ever
+    # ("short of 649 iron-plate" beside 23,000 plates): reload it on every read.
+    refresh_depots()
     payload = json.dumps({"chests": [d["chest"] for d in DEPOTS],
                           "items": ["gun-turret", "firearm-magazine", "submachine-gun", "light-armor"]})
     info = build_json(r'''
@@ -1237,80 +1241,7 @@ def run(nest, origin, workers):
         PID.unlink(missing_ok=True)
 
 
-def affordable(nest, origin, mode, workers):
-    """(mode, workers, problem): what would run against this nest now and whether the depot can pay."""
-    sv = survey(*nest)
-    if not sv["spawners"] and not sv["worms"]:
-        return None, 0, "gone"
-    why = ""
-    if mode == "auto":
-        mode, why = choose(sv)
-    if mode == "none":
-        return mode, 0, why
-    if mode == "wave":
-        n = workers or 6
-        _, _, problem = wave_kits(n, wave_magazines(sv, n))
-    else:
-        n = workers or 2
-        _, _, problem = kit_for(n, spare_for(sv, n))
-    return mode, n, problem
-
-
-def campaign(first, origin, mode="auto", workers=None, reach=2):
-    """Keep the pollution cloud free of nests: take the nest the cloud reaches (or is nearest
-    to reaching), nearest first, until none is within `reach` chunks of the cloud. Nests given
-    in `first` go before the others. Waits when the depot cannot pay; a nest that fails twice
-    is left for a person to look at."""
-    ensure_module()
-    failures, done, waiting = Counter(), [], None
-    log(f"campaign: nests within {reach} chunks of the cloud" + (f", first {first}" if first else ""))
-    while True:
-        if state().get("active"):
-            log("an assault is still registered; waiting")
-            time.sleep(60)
-            continue
-        found = [n for n in nests() if n["cloud_gap"] <= reach or n["pollution"] > 0]
-        found.sort(key=lambda n: (0 if (n["cloud_gap"] == 0 or n["pollution"] > 0) else n["cloud_gap"], n["distance"]))
-        queue = [(round(n["x"], 1), round(n["y"], 1)) for n in found]
-        ahead = [f for f in first if any(d(f, q) < 40 for q in queue)]
-        queue = [min(queue, key=lambda q: d(q, f)) for f in ahead] + [q for q in queue if all(d(q, f) >= 40 for f in ahead)]
-        queue = [q for q in queue if failures[q] < 2]
-        if not queue:
-            log(f"campaign over: no nest within {reach} chunks of the cloud"
-                + (f" (left alone after two failures: {[q for q, c in failures.items() if c >= 2]})" if failures else "")
-                + f"; cleared {done}")
-            return
-        nest = queue[0]
-        m, n, problem = affordable(nest, origin, mode, workers)
-        if problem == "gone":
-            continue
-        if m == "none":
-            log(f"nest {nest}: no way to take it ({problem})")
-            failures[nest] = 2
-            continue
-        if problem:
-            if waiting != (nest, problem[:20]):
-                log(f"nest {nest} ({m}, {n} workers): waiting for the depot: {problem}")
-                waiting = (nest, problem[:20])
-            time.sleep(60)
-            continue
-        waiting = None
-        log(f"=== campaign: nest {nest} by {m} with {n} workers ===")
-        try:
-            ok = run_wave(nest, origin, n) if m == "wave" else run(nest, origin, n)
-        except SystemExit as e:
-            log(f"nest {nest}: not started ({e})")
-            ok = False
-            time.sleep(30)
-        sv = survey(*nest)
-        if not sv["spawners"] and not sv["worms"]:
-            done.append(nest)
-            log(f"=== NEST {nest} IS DEAD ({len(done)} cleared in this campaign) ===")
-        else:
-            failures[nest] += 1
-            log(f"=== nest {nest} still stands ({len(sv['spawners'])} spawners, {len(sv['worms'])} worms); "
-                f"attempt {failures[nest]} of 2 ===")
-            time.sleep(30)
+# (the standing campaign is the horde, below)
 
 
 def abort():

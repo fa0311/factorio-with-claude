@@ -3,9 +3,12 @@
  "manual": false,
  "builder": "walk",
  "first": [
+  "power-tie-248-160",
+  "power-tie-m430-m372",
+  "blue-labs",
   "blue-circuit",
   "blue-pack",
-  "blue-labs",
+  "fix-engine-depot",
   "defense-5-nw",
   "coal-nw-1",
   "factory",
@@ -37,7 +40,6 @@
   ]
  },
  "hold": [
-  "builder-iron",
-  "iron-first"
+  "builder-iron"
  ]
 }

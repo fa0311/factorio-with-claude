@@ -107,5 +107,11 @@
   "grid_reach": 300,
   "belt_haul_max": 400,
   "note": "belt: the band and lane belt (a band of up to 30 drills fills a yellow belt; wider patches need fast-transport-belt); belt_haul_max: beyond this distance from the base plates go by train"
+ },
+ "link": {
+  "chests": 12,
+  "bar": 16,
+  "grid_reach": 40,
+  "note": "unit tap: depot chests on a standing belt; bar = stacks a chest takes (16 = 1,600 plates)"
  }
 }

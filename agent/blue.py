@@ -59,9 +59,16 @@ DOC = {
 }
 
 
-def others():
-    """Plan files that are not ours."""
-    return sorted(q for q in PLANS.glob("*.json") if not q.stem.startswith("blue-"))
+# agent/late.py builds on our lanes and on our pack column (purple-*, yellow-*, late2-*): its
+# plans are regenerated after ours. Read as "others" they pushed every lane head to their own
+# north end (our rows lost the belts between) and held the ground of a column we had to move.
+LATER = ("purple-", "yellow-", "late2-")
+
+
+def others(later=False):
+    """Plan files that are not ours; without those of the generators that come after us."""
+    return sorted(q for q in PLANS.glob("*.json") if not q.stem.startswith("blue-")
+                  and (later or not q.stem.startswith(LATER)))
 
 
 def lane_heads():
@@ -85,6 +92,14 @@ def lab_rows():
         if e["item"] == "lab":
             bands.setdefault(round(e["y"] - 1.5) - 3, []).append(round(e["x"] - 1.5))
     return [(top, min(xs), len(xs)) for top, xs in sorted(bands.items())]
+
+
+def over_stale(p, x, y):
+    """{"replace": True} for a tile where a belt piece stands that no plan lays any more (the
+    pack column that stood at x = -21 until the lab rows grew west over it): the builder takes
+    the piece away and places ours. Anything else that stands is a problem, as always."""
+    stale = p.world.solid.get((x, y)) in ("transport-belt", "underground-belt", "splitter") and (x, y) not in p.reserved
+    return {"replace": True} if stale else {}
 
 
 def new_plan(name, done, bus):
@@ -140,8 +155,8 @@ def generate(save=True):
         s1 = top + 7
         east = x + 3 * n - 1
         for i in range(n):
-            p.add("inserter", x + 3 * i, top + 6, drop="north")
-            p.add("small-electric-pole", x + 3 * i + 2, top + 6)
+            p.add("inserter", x + 3 * i, top + 6, drop="north", **over_stale(p, x + 3 * i, top + 6))
+            p.add("small-electric-pole", x + 3 * i + 2, top + 6, **over_stale(p, x + 3 * i + 2, top + 6))
         if k == 0:
             p.belt([(cx + 1, s1), (east, s1)])                    # the splitter's east half
         else:

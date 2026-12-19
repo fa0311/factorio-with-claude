@@ -34,6 +34,7 @@ import sys
 
 from . import layout, oil
 from .layout import OPPOSITE, PLANS
+from .blue import over_stale
 from .paths import RUNTIME
 
 FE, CU, STEEL, STONE, BRICK = "iron-plate", "copper-plate", "steel-plate", "stone", "stone-brick"
@@ -422,8 +423,9 @@ def purple_labs(p, yard):
         for i in range(n):
             # (a lab whose pick-up tile on S2 is taken, e.g. by oil-west's pipe, is left out)
             if p._can(x + 3 * i + 1, s2):
-                p.add(LONG, x + 3 * i + 1, top + 6, drop="north")
-                p.add(POLE, x + 3 * i + 2, top + 6)
+                # (a piece of blue's old pack column under the inserter is taken away by the builder)
+                p.add(LONG, x + 3 * i + 1, top + 6, drop="north", **over_stale(p, x + 3 * i + 1, top + 6))
+                p.add(POLE, x + 3 * i + 2, top + 6, **over_stale(p, x + 3 * i + 2, top + 6))
             else:
                 skipped.append((x + 3 * i, top))
         end = x + 3 * n - 2

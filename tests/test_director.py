@@ -38,6 +38,8 @@ class QueueTest(unittest.TestCase):
             mock.patch("agent.perimeter.claim_posts", lambda *a, **k: []),
             mock.patch("agent.power2.watch", mock.Mock(side_effect=RuntimeError("not in tests"))),
             mock.patch.dict(director.cache, {"power2_warned": True}),
+            mock.patch.object(director, "health", lambda *a, **k: 60.0),
+            mock.patch.object(director, "FOREMAN", self.box.root / "runtime" / "foreman.json"),
         ] + sandbox_autopilot(self.box.root)
         for p in self.patches:
             p.start()
@@ -187,7 +189,7 @@ class Loop(QueueTest):
     """director.main() with `once`: every part runs even when another fails."""
 
     def run_once(self, **parts):
-        names = ["step", "watch", "guard", "defence", "ammo", "foreman", "research", "robot_frontier", "power", "perimeter", "camera",
+        names = ["step", "watch", "guard", "defence", "ammo", "foreman", "returns_room", "research", "robot_frontier", "power", "perimeter", "camera",
                  "database", "autopilot_pass", "endgame"]
         mocks = {n: mock.Mock(return_value=({}, [])) if n == "step" else mock.Mock() for n in names}
         mocks.update(parts)
@@ -224,12 +226,12 @@ class Foreman(QueueTest):
         self.set_queue(["done", "todo", "later"])
         jobs = [([0, 1, 2] * 5, None, [])]
 
-        def prepare(path, workers, partial):
+        def prepare(path, workers, partial, **kw):
             return ({}, {}, [] if "done" in str(path) else jobs, 0)
         with mock.patch.object(build, "prepare", prepare), \
                 mock.patch.object(build, "start", mock.Mock(return_value=["a"])) as start:
             director.foreman({}, self.state)
-        start.assert_called_once_with(jobs)
+        self.assertEqual(start.call_count, 2)   # todo and later, in one pass
 
     def test_a_built_plan_is_not_surveyed_again_for_a_while(self):
         self.plans("done")
@@ -241,19 +243,60 @@ class Foreman(QueueTest):
             director.foreman({}, self.state)
         self.assertEqual(prepare.call_count, 1)
 
-    def test_waits_while_builders_are_out(self):
+    def test_builders_somebody_else_sent_do_not_hold_the_foreman_up(self):
+        """Before 2026-12-19 one builder stuck on its way home (or sent by bin/build) stopped
+        every new team."""
         self.plans("todo")
         self.set_queue(["todo"])
-        with mock.patch.object(build, "prepare") as prepare:
+        with mock.patch.object(build, "prepare", mock.Mock(return_value=({}, {}, [], 0))) as prepare:
             director.foreman({build.NAMES[0]: {"doing": "walk", "queued": 3}}, self.state)
+        prepare.assert_called_once()
+
+    def test_no_new_team_while_the_server_is_slow(self):
+        self.plans("todo")
+        self.set_queue(["todo"])
+        with mock.patch.object(build, "prepare") as prepare, mock.patch.object(director, "health", lambda *a, **k: 50.0):
+            director.foreman({}, self.state)
         prepare.assert_not_called()
+        self.assertIn("server health", self.state["build_limit"])
+
+    def test_the_limit_and_the_builders_are_written_for_bin_status(self):
+        self.plans("todo")
+        self.set_queue(["todo"])
+        jobs = [([0] * 12, None, [])]
+        with mock.patch.object(build, "prepare", lambda path, workers, partial, **kw: ({}, {}, jobs, 30)), \
+                mock.patch.object(build, "start", mock.Mock(return_value=[build.NAMES[0]])):
+            director.foreman({}, self.state)
+            self.state["next"] = self.state["account_next"] = 0
+            director.foreman({build.NAMES[0]: {"doing": "walk", "queued": 3, "spent": {"walk": 50, "place": 10}}}, self.state)
+        data = json.loads((self.box.root / "runtime" / "foreman.json").read_text())
+        self.assertEqual((data["walking"], data["working"], data["plans"]), (1, 0, 1))
+        self.assertEqual(data["spent"], {"walk": 50, "place": 10})
+        self.assertIn("depot stock", self.state["build_limit"] or "")
+
+    def test_crew_size_follows_the_server(self):
+        self.assertEqual(director.crew_size(50.0, 100), 80)
+        self.assertEqual(director.crew_size(60.0, 100), 108)
+        self.assertEqual(director.crew_size(60.0, director.CREW), director.CREW)
+        self.assertEqual(director.crew_size(None, 100), 100)
+
+    def test_builder_names_are_many_and_nobody_elses(self):
+        from agent import assault, explore, gang, garrison, quartermaster, sentinel
+        mine = build.NAMES[24:] + build.HELPERS   # the first 24 are older than the other pools, which avoid them
+        self.assertEqual(len(set(build.NAMES)), len(build.NAMES))
+        self.assertEqual(len(set(mine)), len(mine))
+        self.assertGreaterEqual(len(build.NAMES), director.CREW)
+        others = set(gang.A[i] + b for i in range(len(gang.A)) for b in gang.B) | set(explore.pool()) \
+            | {a + b for a in garrison.A for b in garrison.B} | set(assault.NAMES) | set(assault.WAVE_NAMES) \
+            | set(quartermaster.HAULERS) | set(sentinel.RESCUE)
+        self.assertEqual(set(mine) & others, set())
 
     def test_a_plan_that_cannot_be_built_does_not_block_the_rest(self):
         self.plans("broken", "todo")
         self.set_queue(["broken", "todo"])
         jobs = [([0] * 12, None, [])]
 
-        def prepare(path, workers, partial):
+        def prepare(path, workers, partial, **kw):
             if "broken" in str(path):
                 raise SystemExit("cannot build: blocked")
             return ({}, {}, jobs, 0)
@@ -306,3 +349,60 @@ class ThreatBoxes(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HandIn(unittest.TestCase):
+    """agent/handin.py: where a finished worker puts what it carries."""
+    DEPOTS = [{"item": "returns", "chest": [4.5, -31.5], "stand": [3.5, -31.5], "returns": True},
+              {"item": "iron-plate", "chest": [6.5, -56.5], "stand": [5.5, -56.5]},
+              {"item": "iron-plate", "chest": [300.5, 0.5], "stand": [300.5, 1.5]},
+              {"chest": [8.5, -19.5], "stand": [7.5, -17.5]}]
+
+    def room(self, *pairs):
+        return [{"free": f, "fit": t, "there": True} for f, t in pairs]
+
+    def test_plates_go_to_the_iron_depots_on_the_way_home_and_the_rest_to_a_chest_with_room(self):
+        from agent import handin
+        room = self.room((0, 0), (8, 800), (8, 800), (5, 0))
+        cmds, left = handin.route((450, 0), {"iron-plate": 1000, "iron-ore": 100}, self.DEPOTS, room)
+        self.assertEqual(left, {})
+        stores = [(c["x"], c.get("item")) for c in cmds if c["type"] == "store"]
+        self.assertEqual(stores, [(300.5, "iron-plate"), (8.5, None), (6.5, "iron-plate")])
+        self.assertEqual(room[1]["fit"], 0)       # reserved: the next worker is sent elsewhere
+        self.assertTrue(all(c["radius"] == handin.NEAR for c in cmds if c["type"] == "walk"))   # never onto the spot itself
+
+    def test_no_room_is_said_and_nothing_is_sent_to_a_full_chest(self):
+        from agent import handin
+        cmds, left = handin.route((0, 0), {"wood": 500}, self.DEPOTS, self.room((0, 0), (8, 800), (8, 800), (0, 0)))
+        self.assertEqual((cmds, left), ([], {"wood": 500}))
+
+    def test_a_spot_that_could_not_be_reached_is_avoided(self):
+        from agent import handin
+        cmds, left = handin.route((0, 0), {"wood": 50}, self.DEPOTS, self.room((9, 0), (0, 0), (0, 0), (9, 0)), bad=[(7.5, -17.5)])
+        self.assertEqual([c["x"] for c in cmds if c["type"] == "store"], [4.5])
+
+    def test_more_chests_are_wanted_for_what_waits(self):
+        from agent import handin
+        room = self.room((0, 0), (8, 800), (8, 800), (0, 0))
+        self.assertEqual(handin.want({"iron-plate": 1600}, self.DEPOTS, room), handin.LOW)
+        self.assertEqual(handin.want({"iron-ore": 18000}, self.DEPOTS, room), 360 + handin.LOW)
+
+    def test_way_home_logs_the_reason_once_and_waits(self):
+        from agent import handin
+        logged = []
+        r = {"since": 0, "tries": 0, "next": 0}
+        worker = {"x": 6, "y": -20, "items": {"wood": 500}, "error": "leave: still carrying items", "queued": 0}
+        with mock.patch.object(handin, "load", lambda: self.DEPOTS), \
+                mock.patch.object(handin, "room", lambda *a, **k: self.room((0, 0), (0, 0), (0, 0), (0, 0))), \
+                mock.patch.object(director, "log", logged.append):
+            first = director.way_home("a", worker, r, 1000)
+            r["next"] = 0
+            director.way_home("a", worker, r, 2000)
+        self.assertEqual(first, [{"type": "walk", "x": handin.PARK[0], "y": handin.PARK[1], "radius": 8}])   # off the standing spots
+        self.assertEqual(len(logged), 1)
+
+    def test_scrap_helpers_hand_in_before_the_inventory_is_full(self):
+        doomed = [{"name": "iron-chest", "x": float(i), "y": 0.0, "holds": {"iron-plate": 1200}} for i in range(5)]
+        jobs = build.scrap_jobs(doomed, 1, lambda pos, items: [{"type": "store", "x": 0, "y": 0, "n": sum(items.values())}])
+        kinds = [c["type"] for c in jobs[0][2] if c["type"] in ("unbuild", "store")]
+        self.assertEqual(kinds, ["unbuild", "unbuild", "store", "unbuild", "unbuild", "store", "unbuild"])

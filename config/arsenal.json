@@ -1,0 +1,16 @@
+{
+ "_doc": "bin/arsenal (docs/arsenal.md). orders: item -> target count in the armoury (weight < 1 lets an order lag behind the others); floors: what the depots keep for the builders; block: north-west tile of the armoury. Read again on every pass of the supervisor.",
+ "orders": {
+  "submachine-gun": {"target": 600},
+  "firearm-magazine": {"target": 60000},
+  "piercing-rounds-magazine": {"target": 10000, "weight": 0.5},
+  "gun-turret": {"target": 400},
+  "repair-pack": {"target": 2000, "weight": 0.5},
+  "light-armor": {"target": 300, "weight": 0.3},
+  "heavy-armor": {"target": 100, "weight": 0.2},
+  "stone-wall": {"target": 4000, "weight": 0.5}
+ },
+ "floors": {"iron-plate": 5000, "copper-plate": 400, "steel-plate": 200, "stone-brick": 500, "default": 100},
+ "crew": {"start": 3, "max": 3, "trip_seconds": 180, "idle_seconds": 45, "spawn_per_pass": 12},
+ "block": {"x": -7, "y": 4}
+}

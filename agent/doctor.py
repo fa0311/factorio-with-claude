@@ -407,6 +407,7 @@ def check_power(F, R, plans=()):
                      "capacity_w": cap, "made_w": made, "used_w": used, "if_all_ran_w": want, "box": box, "_n": n})
     info.sort(key=lambda i: (-i["capacity_w"], -i["poles"]))
     main = info[0] if info else None
+    ties = []   # islands with machines on them: runtime/power-ties.json, for bin/power2 tie
     for i in info[1:]:
         n = i["_n"]
         if not n["poles"]:
@@ -437,6 +438,17 @@ def check_power(F, R, plans=()):
                          + listing([(p["x"], p["y"]) for _, p in todo], 5))
         sev = 3 if n["users"] and not i["generators"] else 1
         R.add(sev, "power", text, (i["box"][0], i["box"][1]))
+        if best and n["users"]:
+            ties.append({"box": i["box"], "poles": i["poles"], "users": len(n["users"]),
+                         "generators": i["generators"], "kinds": dict(kinds),
+                         "if_all_ran_w": i["if_all_ran_w"], "dist": round(best[0], 1),
+                         "a": [best[1]["x"], best[1]["y"], best[1]["n"]],
+                         "b": [best[2]["x"], best[2]["y"], best[2]["n"]]})
+    try:
+        from .paths import write_atomic
+        write_atomic(ROOT / "runtime" / "power-ties.json", json.dumps({"ties": ties}, indent=1))
+    except Exception:
+        pass
     if loose:
         by = Counter(e["n"] for e in loose)
         near = []

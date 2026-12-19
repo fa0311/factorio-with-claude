@@ -6,8 +6,10 @@
  "entities": [
   {"item": "gun-turret", "x": -433.0, "y": -375.0, "put": {"firearm-magazine": 20}},
   {"item": "gun-turret", "x": -417.0, "y": -410.0, "put": {"firearm-magazine": 20}},
+  {"item": "gun-turret", "x": -402.0, "y": -418.0, "put": {"firearm-magazine": 20}},
   {"item": "gun-turret", "x": -394.0, "y": -330.0, "put": {"firearm-magazine": 20}},
   {"item": "gun-turret", "x": -386.0, "y": -422.0, "put": {"firearm-magazine": 20}},
+  {"item": "gun-turret", "x": -366.0, "y": -422.0, "put": {"firearm-magazine": 20}},
   {"item": "gun-turret", "x": -358.0, "y": -322.0, "put": {"firearm-magazine": 20}},
   {"item": "gun-turret", "x": -354.0, "y": -402.0, "put": {"firearm-magazine": 20}},
   {"item": "gun-turret", "x": -354.0, "y": -398.0, "put": {"firearm-magazine": 20}},
@@ -15,8 +17,6 @@
   {"item": "gun-turret", "x": -346.0, "y": -382.0, "put": {"firearm-magazine": 20}},
   {"item": "gun-turret", "x": -346.0, "y": -374.0, "put": {"firearm-magazine": 20}},
   {"item": "gun-turret", "x": -346.0, "y": -370.0, "put": {"firearm-magazine": 20}},
-  {"item": "gun-turret", "x": -402.0, "y": -418.0, "put": {"firearm-magazine": 20}},
-  {"item": "gun-turret", "x": -366.0, "y": -422.0, "put": {"firearm-magazine": 20}},
   {"item": "gun-turret", "x": -346.0, "y": -362.0, "put": {"firearm-magazine": 20}},
   {"item": "gun-turret", "x": -346.0, "y": -346.0, "put": {"firearm-magazine": 20}},
   {"item": "gun-turret", "x": -346.0, "y": -334.0, "put": {"firearm-magazine": 20}}

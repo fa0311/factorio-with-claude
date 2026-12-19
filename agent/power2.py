@@ -1227,6 +1227,105 @@ def generate(name, dry, quiet):
     check([name], dry=dry)
 
 
+# --- ties: islands of poles wired to the main network ---------------------------------------------
+
+TIES = ROOT / "runtime" / "power-ties.json"
+REMOTE = 60          # an island farther than this from the grid with only a few machines keeps its solar
+FEW = 3
+
+
+def tie_name(t):
+    def n(v):
+        v = round(v)
+        return f"m{-v}" if v < 0 else str(v)
+    return f"power-tie-{n(t['a'][0])}-{n(t['a'][1])}"
+
+
+def wanted_ties():
+    """Islands from the last bin/doctor run (runtime/power-ties.json) that get a line to the grid.
+    Rule (user, 2026-12-19): solar only where it is remote AND the load is small; everything else is
+    powered from the main network by poles."""
+    try:
+        ties = json.loads(TIES.read_text(encoding="utf-8"))["ties"]
+    except (OSError, ValueError, KeyError):
+        return []
+    def load(t):   # machines that draw power: panels and accumulators do not count
+        return sum(c for k, c in t.get("kinds", {}).items() if k not in ("solar-panel", "accumulator"))
+    return [t for t in ties if not (t["dist"] > REMOTE and load(t) <= FEW)]
+
+
+def tie(t, dry=False):
+    """Poles from pole a (on the island) to pole b (on the main network). A short gap gets small
+    poles, a long one big poles whose first and last stand within the small pole's wire reach."""
+    from .oil import PROTOS
+    name = tie_name(t)
+    p = new_plan(name, f"Wire the pole island at x={t['box'][0]}..{t['box'][2]} y={t['box'][1]}..{t['box'][3]} "
+                       f"({t['users']} machines) to the main network: {t['dist']} tiles from "
+                       f"({t['a'][0]},{t['a'][1]}) to ({t['b'][0]},{t['b'][1]}).", dry)
+    a, b = (t["a"][0], t["a"][1]), (t["b"][0], t["b"][1])
+
+    def wire(n):
+        proto = PROTOS.entity(n)
+        return (proto["wire"] if proto else 7.5)
+    ra, rb = wire(t["a"][2]), wire(t["b"][2])
+    p.phase = 0
+    d = math.dist(a, b)
+    if d <= 2 * 7.5 * 3:
+        # small poles every <= 7 tiles on the straight line
+        steps = max(2, math.ceil(d / 6.5))
+        last = a
+        for k in range(1, steps):
+            ix, iy = a[0] + (b[0] - a[0]) * k / steps, a[1] + (b[1] - a[1]) * k / steps
+            spot = None
+            for r in range(0, 3):
+                for dx in range(-r, r + 1):
+                    for dy in range(-r, r + 1):
+                        x, y = math.floor(ix) + dx, math.floor(iy) + dy
+                        c = (x + 0.5, y + 0.5)
+                        if spot is None and p._can(x, y) and math.dist(c, last) <= min(7.5, ra if last == a else 7.5) - 0.1:
+                            spot = (x, y)
+            if spot is None:
+                p.problems.append(f"no free tile for a pole near ({ix:.0f},{iy:.0f})")
+                return p
+            p.add("small-electric-pole", *spot)
+            last = (spot[0] + 0.5, spot[1] + 0.5)
+        if math.dist(last, b) > min(7.5, rb) - 0.1:
+            p.problems.append(f"last pole {last} is out of reach of {b}")
+        return p
+    lim_a, lim_b = min(30, ra) - 0.5, min(30, rb) - 0.5
+
+    def near(c, lim, toward):
+        spots = [(x, y) for x in range(int(c[0]) - 9, int(c[0]) + 9) for y in range(int(c[1]) - 9, int(c[1]) + 9)
+                 if math.dist((x + 1, y + 1), c) <= lim and free2(p, x, y)]
+        return min(spots, key=lambda s: math.dist((s[0] + 1, s[1] + 1), toward)) if spots else None
+    s0 = near(a, lim_a, b)
+    end = near(b, lim_b, a)
+    if not s0 or not end:
+        p.problems.append("no room for a big pole beside " + ("the island's pole" if not s0 else "the grid's pole"))
+        return p
+    p.add("big-electric-pole", *s0)
+    big_line(p, [s0, end], first=(s0[0] + 1, s0[1] + 1))
+    last = [e for e in p.entities if e["item"] == "big-electric-pole"][-1]
+    if math.dist((last["x"], last["y"]), b) > lim_b:
+        p.problems.append(f"the last big pole ({last['x']},{last['y']}) is out of reach of {b}")
+    return p
+
+
+def ties_main(dry=False, quiet=False):
+    """Generate and save one plan per wanted tie; prints the plan-graph lines that are missing."""
+    out = []
+    for t in wanted_ties():
+        p = tie(t, dry)
+        if p.problems:
+            print(f"{p.name}: " + "; ".join(p.problems))
+            continue
+        save(p, dry)
+        out.append(p.name)
+        if not quiet:
+            print(f"{p.name}: {len(p.entities)} poles, {t['users']} machines, {t['dist']} tiles")
+    return out
+
+
 def main():
     args = sys.argv[1:]
     quiet, dry = "-q" in args, "--dry" in args
@@ -1252,6 +1351,8 @@ def main():
         else:
             print(r["line"])
         return
+    if cmd == "ties":
+        return ties_main(dry, quiet)
     if cmd == "check":
         names = [n for n, _, _, _ in stages() if ((DRY if dry else PLANS) / f"{n}.json").exists()]
         sys.exit(1 if check(names, dry=dry) else 0)

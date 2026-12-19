@@ -336,7 +336,9 @@ class Foreman(unittest.TestCase):
             mock.patch.object(director, "QUEUE", self.queue), mock.patch.object(director, "ROOT", self.box.root),
             mock.patch.object(director, "LOG", self.box.root / "runtime" / "logs" / "director.log"),
             mock.patch.object(director, "PINS", self.box.root / "config" / "queue-pins.json"),
-            mock.patch.object(director, "print", lambda *a, **k: None, create=True)]
+            mock.patch.object(director, "print", lambda *a, **k: None, create=True),
+            mock.patch.object(director, "health", lambda *a, **k: 60.0),
+            mock.patch.object(director, "FOREMAN", self.box.root / "runtime" / "foreman.json")]
         for p in self.patches:
             p.start()
         director.cache.pop("pipeline_at", None)
@@ -352,7 +354,7 @@ class Foreman(unittest.TestCase):
             p.stop()
         self.box.__exit__(None, None, None)
 
-    def prepare(self, path, workers, partial, taken=None):
+    def prepare(self, path, workers, partial, taken=None, floor=None):
         kit = mock.Mock()
         kit.takes = {(0, "iron-plate"): 100}
         self.calls.append((path.stem, workers, dict(taken or {})))
@@ -369,32 +371,56 @@ class Foreman(unittest.TestCase):
             for name in state["out"]:
                 status.setdefault(name, {"doing": "place", "queued": 3})
 
-    def test_one_new_team_a_pass_on_the_next_plan_each_time(self):
+    def test_every_plan_gets_its_team_in_one_pass(self):
         state, status = {}, {}
-        self.rounds(3, state, status)
-        self.assertEqual([c[0] for c in self.calls], ["a", "b", "c"])
-        self.assertEqual({v["plan"] for v in state["out"].values()}, {"a", "b", "c"})
+        self.rounds(1, state, status)
+        self.assertEqual([c[0] for c in self.calls], ["a", "b", "c", "d", "e"])
+        self.assertEqual({v["plan"] for v in state["out"].values()}, {"a", "b", "c", "d", "e"})
 
     def test_never_more_plans_than_teams(self):
         state, status = {}, {}
-        self.rounds(7, state, status)
-        self.assertEqual(len({v["plan"] for v in state["out"].values()}), director.TEAMS)
+        with mock.patch.object(director, "TEAMS", 3):
+            self.rounds(4, state, status)
+        self.assertEqual(len({v["plan"] for v in state["out"].values()}), 3)
+
+    def test_never_more_builders_than_the_crew(self):
+        state, status = {}, {}
+        with mock.patch.object(director, "CREW", 3):
+            self.rounds(4, state, status)
+        self.assertLessEqual(len(state["out"]), 3)
 
     def test_the_second_plan_is_planned_without_what_the_first_team_takes(self):
         state, status = {}, {}
-        self.rounds(2, state, status)
+        self.rounds(1, state, status)
         self.assertEqual(self.calls[0][2], {})
         self.assertEqual(self.calls[1][2], {(0, "iron-plate"): 200})
 
-    def test_a_starved_plan_holds_back_the_plans_behind_it(self):
-        def prepare(path, workers, partial, taken=None):
+    def test_a_starved_plan_holds_nobody_up_and_is_not_asked_about_every_pass(self):
+        def prepare(path, workers, partial, taken=None, floor=None):
             self.calls.append(path.stem)
-            return {}, {}, [([0], mock.Mock(takes={}), [])], 40   # one entity affordable, 40 wait
+            if path.stem == "a":
+                return {}, {}, [([0], mock.Mock(takes={}), [])], 40   # one entity affordable, 40 wait
+            return {}, {}, [(list(range(12)), mock.Mock(takes={}), [])], 0
         state = {}
         with mock.patch.object(build, "prepare", prepare), mock.patch.object(build, "start", self.start):
             director.foreman({}, state)
-        self.assertEqual(self.calls, ["a"])
-        self.assertEqual(state.get("out"), {})
+            state["next"] = 0
+            director.foreman({n: {"doing": "place", "queued": 1} for n in state["out"]}, state)
+        self.assertEqual(self.calls, ["a", "b", "c", "d", "e"])
+        self.assertEqual({v["plan"] for v in state["out"].values()}, {"b", "c", "d", "e"})
+        self.assertIn("depot stock", state["build_limit"])
+
+    def test_defence_plans_may_pay_from_the_floor(self):
+        floors = {}
+
+        def prepare(path, workers, partial, taken=None, floor=None):
+            floors[path.stem] = floor
+            return {}, {}, [], 0
+        self.box.plan_file("defense-x", [{"item": "wooden-chest", "x": 0.5, "y": 0.5}])
+        self.queue.write_text(json.dumps(["a", "defense-x"]))
+        with mock.patch.object(build, "prepare", prepare):
+            director.foreman({}, {})
+        self.assertEqual(floors, {"a": director.FLOOR, "defense-x": None})
 
     def test_taken_stock_is_not_planned_twice(self):
         stock = build.Stock({"stock": [{"iron-plate": 100}], "recipes": {}})

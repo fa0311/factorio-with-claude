@@ -1,0 +1,22 @@
+{
+ "name": "returns-1",
+ "description": "Return chests at (30,-7): where workers hand in what they carry.",
+ "entities": [
+  {"item": "wooden-chest", "x": 30.5, "y": -6.5},
+  {"item": "wooden-chest", "x": 31.5, "y": -6.5},
+  {"item": "wooden-chest", "x": 32.5, "y": -6.5},
+  {"item": "wooden-chest", "x": 33.5, "y": -6.5},
+  {"item": "wooden-chest", "x": 34.5, "y": -6.5},
+  {"item": "wooden-chest", "x": 35.5, "y": -6.5},
+  {"item": "wooden-chest", "x": 36.5, "y": -6.5},
+  {"item": "wooden-chest", "x": 37.5, "y": -6.5},
+  {"item": "wooden-chest", "x": 30.5, "y": -4.5},
+  {"item": "wooden-chest", "x": 31.5, "y": -4.5},
+  {"item": "wooden-chest", "x": 32.5, "y": -4.5},
+  {"item": "wooden-chest", "x": 33.5, "y": -4.5},
+  {"item": "wooden-chest", "x": 34.5, "y": -4.5},
+  {"item": "wooden-chest", "x": 35.5, "y": -4.5},
+  {"item": "wooden-chest", "x": 36.5, "y": -4.5},
+  {"item": "wooden-chest", "x": 37.5, "y": -4.5}
+ ]
+}

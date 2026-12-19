@@ -32,9 +32,9 @@ from .paths import ROOT, RUNTIME, write_atomic
 
 ROSTER = ROOT / "config" / "roster.json"
 QUEUE = ROOT / "config" / "build-queue.json"  # plan names, built in this order
-BUILDERS = 8      # most builders on one plan in one round
-TEAMS = 4         # plans built at the same time
-CREW = 24         # builders out at once at most (build.NAMES holds as many names)
+BUILDERS = 16     # most builders on one plan in one round
+TEAMS = 24        # plans built at the same time
+CREW = 240        # builders out at once at most (build.NAMES holds 256 names)
 HOLD = 90         # seconds a team's depot takes stay reserved (until it has fetched them)
 PINS = ROOT / "config" / "queue-pins.json"   # "builder": "robots" hands plans to agent/robots.py
 LOG = RUNTIME / "logs" / "director.log"
@@ -137,54 +137,50 @@ def look_for_threats(now):
     return threats
 
 
-def way_home(name, worker, r, now):
-    """Commands that take a finished worker home, or None to wait. A worker with nothing in
-    its hands just leaves. Otherwise it hands in at the return chests; when that walk fails it
-    starts from the next chest, then makes for the nearest chests from wherever it can reach
-    them, and after three failures it tries again only once a minute (never in a fast loop)."""
+def way_home(name, worker, r, now, status=None):
+    """Commands that take a finished worker home, or None to wait (agent/handin.py). A worker
+    with nothing in its hands just leaves. Otherwise each item goes to a chest that has room
+    for it: its own depot chests first, then the return chests, nearest first. A walk that
+    fails is tried by another standing spot; after three failures, or when no chest has room,
+    the worker waits on open ground (handin.PARK) and tries again every few minutes. The
+    reason is logged once per worker, never in a loop."""
+    from . import handin
     if now < r["next"]:
         return None
     error = worker.get("error")
-    if not worker.get("items") and error != "leave: still carrying items":
+    items = worker.get("items") or {}
+    if not items:
         if not r.get("bare"):
             r["bare"] = True
-            log(f"{name} has nothing to do" + (f" (stopped: {error})" if error else "") + ": leaving")
+            log(f"{name} has nothing to do" + (f" (stopped: {error})" if error and not r.get("told") else "") + ": leaving")
         r["next"] = now + 5
         return [{"type": "leave"}]
-    if error == "leave: still carrying items" and not r.get("full"):
-        r["full"] = True
-        r["next"] = now + 60  # try the chests again in a minute
-        log(f"{name} cannot hand in {worker.get('items')}: every return chest is full")
-        return None
-    tries = r["tries"]
+    here = (worker["x"], worker["y"])
+    if error and error.startswith("walk:") and r.get("stand"):
+        r.setdefault("bad", []).append(r["stand"])   # that spot cannot be reached from here
+    depots = handin.load()
+    room = handin.room(depots, now)
+    cmds, left = handin.route(here, items, depots, room, r.get("bad", ()))
     r["tries"] += 1
-    if tries >= 3:
-        r["next"] = now + 60
-    depots = returns()
-    cmds, at = [], None
-    if tries % 3 == 2:
-        # From wherever it gets within reach of a chest: the nearest chests first.
-        depots.sort(key=lambda d: math.dist(d["chest"], (worker["x"], worker["y"])))
-        for depot in depots[:4]:
-            cmds.append({"type": "walk", "x": depot["chest"][0], "y": depot["chest"][1], "radius": 6})
-            cmds.append({"type": "store", "x": depot["chest"][0], "y": depot["chest"][1], "skip": True})
-        how = "storing in the nearest chests and leaving"
-    else:
-        stands = []
-        for depot in depots:
-            if depot["stand"] not in stands:
-                stands.append(depot["stand"])
-        if tries % 3 == 1 and len(stands) > 1:
-            first = stands[1]  # another approach: start at the next return chest
-            depots = [d for d in depots if d["stand"] == first] + [d for d in depots if d["stand"] != first]
-        for depot in depots:
-            if depot["stand"] != at:
-                at = depot["stand"]
-                cmds.append({"type": "walk", "x": at[0], "y": at[1], "radius": 1})
-            cmds.append({"type": "store", "x": depot["chest"][0], "y": depot["chest"][1], "skip": True})
-        how = "trying the next return chest" if tries % 3 == 1 else "storing items and leaving"
-    why = f" (stopped: {error})" if error else ""
-    log(f"{name} has nothing to do{why}: {how}" + (f" (try {tries + 1})" if tries else ""))
+    r["stand"] = next(((c["x"], c["y"]) for c in cmds if c["type"] == "walk"), None)
+    stuck = len(r.get("bad", ())) >= 3 or (error and error.startswith("walk:") and not cmds)
+    if stuck or not cmds:
+        why = ("no chest has room for " + ", ".join(f"{n} {i}" for i, n in sorted(left.items())[:4])) if not stuck \
+            else f"cannot reach a chest ({error})"
+        if r.get("told") != why:
+            r["told"] = why
+            log(f"{name} cannot hand in: {why}; waiting on open ground, trying again every 3 minutes")
+        r["next"] = now + 180
+        r["bad"] = []
+        if math.dist(here, handin.PARK) > 12 and math.dist(here, handin.HOME) < 150:
+            return [{"type": "walk", "x": handin.PARK[0], "y": handin.PARK[1], "radius": 8}]
+        return None
+    r["next"] = now + (20 if r["tries"] <= 3 else 120)
+    if not r.get("said"):
+        r["said"] = True
+        log(f"{name} has nothing to do" + (f" (stopped: {error})" if error else "") + ": storing items and leaving")
+    if left:   # the chests take only a part: bring that, then wait for room
+        return cmds + [{"type": "walk", "x": handin.PARK[0], "y": handin.PARK[1], "radius": 8}]
     return cmds + [{"type": "leave"}]
 
 
@@ -297,16 +293,20 @@ def pipeline():
     return cache.get("pipeline", "walk")
 
 
-def team_prepare(path, workers, taken=None):
+def team_prepare(path, workers, taken=None, floor=None):
     """(plan, info, jobs, left) for one team, from the pipeline in charge. `taken`: what the
-    teams sent a moment ago take from the depots {(chest, item): n}; this team plans without it."""
+    teams sent a moment ago take from the depots {(chest, item): n}; this team plans without
+    it. `floor`: {item: n} that stays in the depots."""
     from . import build
     if pipeline() == "robots":
         from . import robots
         return robots.prepare(path, workers=workers, partial=True)
+    extra = {}
     if taken:
-        return build.prepare(path, workers=workers, partial=True, taken=taken)
-    return build.prepare(path, workers=workers, partial=True)
+        extra["taken"] = taken
+    if floor:
+        extra["floor"] = floor
+    return build.prepare(path, workers=workers, partial=True, **extra)
 
 
 def team_start(plan, jobs):
@@ -317,14 +317,89 @@ def team_start(plan, jobs):
     return build.start(jobs)
 
 
+FLOOR = {"iron-plate": 300, "copper-plate": 100, "repair-pack": 20}   # stays in the depots for repairs and ammunition
+EXEMPT = ("defense-", "returns-")   # plans that may pay from the floor
+PASS = 3          # seconds between two looks at the queue
+SURVEYS = 2.5     # seconds of plan surveys in one pass; the queue is taken up again where it stopped
+RETRY = 45        # seconds before a plan the depots could not pay for is surveyed again
+UPS_MIN = 57.0    # below this no new team is sent (the server is the limit)
+TEAMS_MIN = 8     # builders the server limit never goes below
+FOREMAN = RUNTIME / "foreman.json"   # what bin/status shows on its BUILD line
+WORKING = {"place", "put", "take", "fell", "unbuild", "rotate", "pickup", "repair", "store"}
+
+
+def health(state, now, tick=None):
+    """Updates per second of the game over the last 10 s or more (game ticks over wall-clock
+    time, one tiny RCON call), or None while there is no measurement yet."""
+    mark = state.get("ups_mark")
+    if mark and now - mark[0] < 10:
+        return state.get("ups")
+    if tick is None:
+        from . import rcon
+        tick = int(rcon.lua("rcon.print(game.tick)").strip())
+    if mark and now > mark[0]:
+        state["ups"] = round((tick - mark[1]) / (now - mark[0]), 1)
+    state["ups_mark"] = (now, tick)
+    return state.get("ups")
+
+
+def crew_size(ups, last):
+    """How many builders may be out: CREW while the server keeps up; when it falls below
+    UPS_MIN the limit drops to four fifths of what is out, and comes back by 8 a look."""
+    if ups is None:
+        return last
+    if ups < UPS_MIN:
+        return max(TEAMS_MIN, int(last * 0.8))
+    return min(CREW, last + 8)
+
+
+def account(state, status, out, now, limit, sent=0):
+    """What bin/status shows: builders working / walking / waiting, where their time went
+    (ticks per kind of command since the director started) and the binding limit."""
+    working = walking = waiting = 0
+    spent = state.setdefault("spent", {})
+    for name, o in out.items():
+        w = status.get(name)
+        if not w:
+            continue
+        last = o.setdefault("spent", {})
+        for kind, ticks in (w.get("spent") or {}).items():
+            spent[kind] = spent.get(kind, 0) + ticks - last.get(kind, 0)
+            last[kind] = ticks
+        if o["failed"]:
+            continue
+        doing = w.get("doing")
+        if doing == "walk":
+            walking += 1
+        elif doing in WORKING:
+            working += 1
+        else:
+            waiting += 1
+    state["build_limit"] = limit
+    if now < state.get("account_next", 0) and not sent:
+        return
+    state["account_next"] = now + 5
+    data = {"time": now, "working": working, "walking": walking, "waiting": waiting,
+            "homebound": sum(1 for n, o in out.items() if o["failed"] and n in status),
+            "plans": len({o["plan"] for n, o in out.items() if not o["failed"] and n in status}),
+            "limit": limit, "ups": state.get("ups"), "crew": state.get("crew_cap", CREW),
+            "spent": spent, "since": state.setdefault("spent_since", now)}
+    try:
+        write_atomic(FOREMAN, json.dumps(data, ensure_ascii=False) + "\n")
+    except OSError:
+        pass
+
+
 def foreman(status, state):
-    """Work through config/build-queue.json in order, several plans at a time: up to TEAMS
-    plans each get a team (at most BUILDERS on one plan, CREW in all), one new team every 20 s
-    so the depot stands do not jam. A team's takes stay reserved for HOLD seconds: the next
-    plan is planned on what is left, so a plan further down never takes what a plan before it
-    was promised. A plan that cannot pay for a worthwhile round holds the plans behind it back
-    for STARVED seconds (running teams go on). A plan that fails twice the same way sits out
-    for ten minutes; the plans behind it go on."""
+    """Work through config/build-queue.json in order, as many plans at a time as the depots
+    can pay for: every plan with something affordable to place gets a team (at most BUILDERS
+    on one plan, TEAMS plans and CREW builders in all). Several teams are sent in one pass;
+    a pass spends at most SURVEYS seconds asking the game and the next one goes on where it
+    stopped. A team's takes stay reserved for HOLD seconds, so a plan further down never takes
+    what a plan before it was promised; FLOOR stays in the depots for repairs and defence.
+    A plan the depots cannot pay a worthwhile round for is looked at again after RETRY
+    seconds and holds nobody up. A plan that fails twice the same way sits out for ten
+    minutes. No new team is sent while the game runs below UPS_MIN."""
     from collections import Counter
     from . import build
     now = time.time()
@@ -337,27 +412,42 @@ def foreman(status, state):
             out[name]["failed"] = True  # its work is over: what happens on the way home does not count
             if worker.get("error"):
                 failure(out[name]["plan"], worker["error"], state, now, out[name]["round"])
-    # A builder that has not got home a minute after finishing no longer holds anything up.
-    busy = [n for n in build.NAMES if n in status
-            and not (n in retire and now - retire[n]["since"] > RETIRE_GRACE)]
-    if any(n not in out for n in busy):
-        return  # builders somebody else sent (bin/build, or before a restart): wait for them
     if now < state.get("next", 0) or not QUEUE.exists():
-        return
-    room = min(sum(1 for n in build.NAMES if n not in status), CREW - len(busy))
-    active = {out[n]["plan"] for n in busy if not out[n]["failed"]}
-    if room <= 0 or len(active) >= TEAMS:
-        return
+        return account(state, status, out, now, state.get("build_limit"))
+    state["next"] = now + PASS
+    names = set(build.NAMES)
+    here = sum(1 for n in status if n in names)            # every builder in the game, also on its way home
+    busy = [n for n in out if n in status and not out[n]["failed"]]
+    try:
+        ups = health(state, now)
+    except (OSError, ValueError):
+        ups = None
+    cap = state.get("crew_cap", CREW)
+    if state.get("ups_mark") and state["ups_mark"][0] != state.get("ups_used"):
+        state["ups_used"] = state["ups_mark"][0]   # one step per measurement
+        cap = state["crew_cap"] = crew_size(ups, cap)
+    active = {out[n]["plan"] for n in busy}
+    room = min(len(build.NAMES) - here, cap - len(busy))
+    if ups is not None and ups < UPS_MIN:
+        return account(state, status, out, now, f"server health ({ups:g} UPS)")
+    if room <= 0:
+        return account(state, status, out, now, f"builders ({len(busy)} of {cap} out)")
+    if len(active) >= TEAMS:
+        return account(state, status, out, now, f"teams ({TEAMS} plans at once)")
     queue = json.loads(QUEUE.read_text(encoding="utf-8"))
-    state["next"] = now + 20
     held = state.setdefault("held", [])   # [(until, takes)] of the teams sent a moment ago
     held[:] = [h for h in held if h[0] > now]
     taken = Counter()
     for _, takes in held:
         taken.update(takes)
     stands, skip, starved = state.setdefault("stands", {}), state.setdefault("skip", {}), state.setdefault("starved", {})
-    for name in queue:
-        if name in active or skip.get(name, 0) > now:
+    started, sent, short, deadline = 0, 0, 0, time.time() + SURVEYS
+    order = [n for n in queue if n not in active and skip.get(n, 0) <= now]
+    for name in order:
+        if room <= 0 or len(active) >= TEAMS:
+            break
+        if starved.get(name, 0) > now:
+            short += 1
             continue
         path = ROOT / "plans" / f"{name}.json"
         try:
@@ -365,7 +455,10 @@ def foreman(status, state):
             seen = stands.get(name)
             if seen and seen[0] == stamp and now - seen[1] < STANDS:
                 continue
-            plan, info, jobs, left = team_prepare(path, min(BUILDERS, room), taken)
+            if time.time() > deadline:
+                break   # the next pass goes on: what was looked at is remembered (stands, starved, active)
+            floor = None if name.startswith(EXEMPT) else FLOOR
+            plan, info, jobs, left = team_prepare(path, min(BUILDERS, room), taken, floor)
         except (SystemExit, OSError, ValueError, KeyError, RuntimeError) as problem:
             if failure(name, problem, state, now):
                 log(f"build {name}: {' '.join(str(problem).split())[:300]}")
@@ -382,32 +475,64 @@ def foreman(status, state):
             starved.pop(name, None)
             continue  # this plan stands; look at the next one
         if placing < min(10, placing + left):
-            # Wait until the depots can pay for a worthwhile round; but not for ever.
-            since = starved.setdefault(name, now)
-            if now - since < STARVED:
-                return
-            if since > 0:
-                starved[name] = -1  # logged
-                log(f"build {name}: waiting for materials for {STARVED // 60} minutes; the plans behind it go on")
+            # The depots cannot pay for a worthwhile round: look again in a while, go on with the rest.
+            if name not in state.setdefault("starved_told", set()):
+                state["starved_told"].add(name)
+                log(f"build {name}: waiting for materials ({placing} of {placing + left} affordable); the plans behind it go on")
+            starved[name] = now + RETRY
+            short += 1
             continue
-        starved.pop(name, None)
+        state.setdefault("starved_told", set()).discard(name)
         state.setdefault("unfinished", set()).add(name)
         try:
-            names = team_start(plan, jobs)
+            team = team_start(plan, jobs)
         except SystemExit as problem:
             log(f"build {name}: {' '.join(str(problem).split())[:300]}")
-            return
+            break
         state["round"] = state.get("round", 0) + 1
-        for n in names:
+        for n in team:
             out[n] = {"plan": name, "round": state["round"], "failed": False}
         takes = Counter()
         for _, kit, _ in jobs:
             takes.update(getattr(kit, "takes", None) or {})
         if takes:
             held.append((now + HOLD, takes))
+            taken.update(takes)
+        active.add(name)
+        room -= len(team)
+        started += 1
+        sent += len(team)
+        state.setdefault("lefts", {})[name] = left
         log(f"build {name}: {len(jobs)} builders placing {placing}, {left} left for later"
-            + (f" ({len(active) + 1} plans at once)" if active else ""))
-        return  # one new team a pass: the next plan is looked at in 20 s
+            + (f" ({len(active)} plans at once)" if len(active) > 1 else ""))
+    short += sum(1 for n in active if state.get("lefts", {}).get(n))
+    if room <= 0:
+        limit = f"builders ({cap} out)"
+    elif short:
+        limit = f"depot stock ({short} plans wait for materials)"
+    elif started or active:
+        limit = None
+    else:
+        limit = "no buildable plan"
+    account(state, status, out, now, limit, sent)
+
+
+def returns_room(status, state):
+    """Every 30 s: enough room for what finished workers carry? If not, blocks of return
+    chests are planned and queued first (agent/handin.py), sized from what waits."""
+    from collections import Counter
+    from . import handin
+    now = time.time()
+    if now < state.get("returns_next", 0):
+        return
+    state["returns_next"] = now + 30
+    carried = Counter()
+    for name in retire:
+        carried.update((status.get(name) or {}).get("items") or {})
+    depots = handin.load()
+    need = handin.want(carried, depots, handin.room(depots, now, fresh=True))
+    if need > 0:
+        handin.more_room(log, forced, need)
 
 
 def guards_pass(status, state):
@@ -763,6 +888,7 @@ def main():
         part("ammo", ammo, building)
         if ok:
             part("foreman", foreman, status, building)
+            part("returns", returns_room, status, building)
         part("research", research, building)
         part("frontier", robot_frontier, building)
         part("power", power, building)

@@ -118,7 +118,6 @@
   {"item": "transport-belt", "x": -13.5, "y": -171.5, "dir": "west"},
   {"item": "transport-belt", "x": -14.5, "y": -171.5, "dir": "west"},
   {"item": "transport-belt", "x": -15.5, "y": -171.5, "dir": "west"},
-  {"item": "transport-belt", "x": 41.5, "y": -141.5, "dir": "north"},
   {"item": "transport-belt", "x": 41.5, "y": -142.5, "dir": "north"},
   {"item": "transport-belt", "x": 41.5, "y": -143.5, "dir": "north"},
   {"item": "transport-belt", "x": 41.5, "y": -144.5, "dir": "north"},
