@@ -340,7 +340,7 @@ class Foreman(unittest.TestCase):
             mock.patch.object(director, "health", lambda *a, **k: 60.0),
             mock.patch.object(director, "FOREMAN", self.box.root / "runtime" / "foreman.json"),
             mock.patch.object(director, "depot_floor", lambda: {"iron-plate": 300}),
-            mock.patch.object(director, "allocation", lambda *a: None),   # the queue path; runtime/world.db stays out
+            mock.patch.object(director, "allocation", lambda state, now, room: self.alloc(room)),   # runtime/world.db stays out
             mock.patch("agent.perf.ups_ok", lambda *a, **k: True)]
         for p in self.patches:
             p.start()
@@ -356,6 +356,12 @@ class Foreman(unittest.TestCase):
         for p in reversed(self.patches):
             p.stop()
         self.box.__exit__(None, None, None)
+
+    def alloc(self, room):
+        """schedule.allocation as the foreman gets it: the plans of the list, in its order by weight."""
+        names = json.loads(self.queue.read_text())
+        return {"builders": {n: room for n in names}, "weights": {n: len(names) - i for i, n in enumerate(names)},
+                "urgent": [], "short": {}}
 
     def prepare(self, path, workers, partial, taken=None, floor=None):
         kit = mock.Mock()

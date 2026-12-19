@@ -3,18 +3,33 @@
   bin/rcon '/players online'              run a console command
   bin/rcon -l 'rcon.print(game.tick)'     run Lua (wrapped in /sc)
   bin/rcon -f lua/observe/resources.lua   run a Lua file
+
+Every call has one deadline (`timeout` seconds) for the whole exchange: connect, login, send
+and every read. A stuck read hung the director once (2026-12-19): a per-recv timeout alone
+restarts with each byte that trickles in, and a reply that never comes blocked a pass for good.
+On the deadline the call raises TimeoutError (an OSError, which the callers already handle).
+
+Calls that take SLOW_MS or longer, and calls that fail, are logged to runtime/logs/rcon-slow.log:
+time, tool (program/thread), caller, ms, first 100 characters of the command.
 """
 import os
 import socket
 import struct
 import sys
+import threading
+import time
 
-from .paths import SECRETS
+from .paths import RUNTIME, SECRETS
 
 HOST = os.environ.get("RCON_HOST", "127.0.0.1")
 PORT = int(os.environ.get("RCON_PORT", "27015"))
+SLOW_MS = float(os.environ.get("RCON_SLOW_MS", "250"))
+SLOW_LOG = RUNTIME / "logs" / "rcon-slow.log"
+SLOW_LOG_MAX = 5 * 1024 * 1024   # bytes; the log is rotated once to .1 beyond this
+MAX_PACKET = 64 * 1024 * 1024    # a length field above this is a broken stream, not a reply
 
 _AUTH, _EXEC = 3, 2
+_log_lock = threading.Lock()
 
 
 def _send(sock, req_id, kind, body):
@@ -22,32 +37,99 @@ def _send(sock, req_id, kind, body):
     sock.sendall(struct.pack("<i", len(payload)) + payload)
 
 
-def _recv(sock):
+def _recv(sock, deadline=None):
+    """One packet. `deadline` (time.monotonic()) bounds the whole read, not each recv."""
     def read(n):
-        buf = b""
+        buf = bytearray()
         while len(buf) < n:
-            chunk = sock.recv(n - len(buf))
+            if deadline is not None:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    raise TimeoutError(f"RCON reply not complete in time ({len(buf)} of {n} bytes)")
+                sock.settimeout(left)
+            chunk = sock.recv(min(n - len(buf), 1 << 20))
             if not chunk:
                 raise ConnectionError("RCON connection closed")
             buf += chunk
-        return buf
+        return bytes(buf)
 
     (size,) = struct.unpack("<i", read(4))
+    if size < 10 or size > MAX_PACKET:
+        raise ConnectionError(f"RCON packet of {size} bytes: the stream is out of step")
     data = read(size)
     req_id, kind = struct.unpack("<ii", data[:8])
     return req_id, kind, data[8:-2].decode("utf-8", "replace")
 
 
+def _caller():
+    """module.function of the first frame outside this file and crew.py (who asked)."""
+    f = sys._getframe(2)
+    while f and os.path.basename(f.f_code.co_filename) in ("rcon.py", "crew.py"):
+        f = f.f_back
+    if not f:
+        return "?"
+    return f"{os.path.splitext(os.path.basename(f.f_code.co_filename))[0]}.{f.f_code.co_name}"
+
+
+_last_error = {}
+
+
+def _log_slow(command, ms, error=None):
+    try:
+        if error:   # a server that is down fails every call: one line per kind of error a minute
+            now = time.monotonic()
+            if now - _last_error.get(error, -1e9) < 60:
+                return
+            _last_error[error] = now
+        tool = os.path.basename(sys.argv[0] or "?") or "?"
+        thread = threading.current_thread().name
+        if thread != "MainThread":
+            tool += "/" + thread
+        text = " ".join(command.split())
+        if text.startswith("/sc "):
+            text = text[4:]
+        line = (f"{time.strftime('%Y-%m-%d %H:%M:%S')}\t{tool}\t{_caller()}\t{ms:.0f} ms"
+                + (f"\t{error}" if error else "") + f"\t{text[:100]}\n")
+        with _log_lock:
+            SLOW_LOG.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                if SLOW_LOG.stat().st_size > SLOW_LOG_MAX:
+                    os.replace(SLOW_LOG, SLOW_LOG.with_suffix(".log.1"))
+            except FileNotFoundError:
+                pass
+            with SLOW_LOG.open("a", encoding="utf-8") as f:
+                f.write(line)
+    except Exception:
+        pass  # the log must never break a call
+
+
 def run(command, timeout=30):
-    """Send one console command and return the server's reply."""
+    """Send one console command and return the server's reply. `timeout` bounds the whole call."""
     password = (SECRETS / "rcon-password").read_text().strip()
-    with socket.create_connection((HOST, PORT), timeout=timeout) as sock:
-        _send(sock, 1, _AUTH, password)
-        req_id, _, _ = _recv(sock)
-        if req_id == -1:
-            raise PermissionError("RCON authentication failed")
-        _send(sock, 2, _EXEC, command)
-        return _recv(sock)[2]
+    began = time.monotonic()
+    deadline = began + timeout
+    error = None
+    try:
+        with socket.create_connection((HOST, PORT), timeout=timeout) as sock:
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            sock.settimeout(max(0.001, deadline - time.monotonic()))
+            _send(sock, 1, _AUTH, password)
+            req_id, _, _ = _recv(sock, deadline)
+            if req_id == -1:
+                raise PermissionError("RCON authentication failed")
+            sock.settimeout(max(0.001, deadline - time.monotonic()))
+            _send(sock, 2, _EXEC, command)
+            return _recv(sock, deadline)[2]
+    except socket.timeout as e:   # the same class as TimeoutError since 3.10; named for clarity
+        error = f"timeout after {timeout} s"
+        raise TimeoutError(f"RCON call took more than {timeout} s") from e
+    except Exception as e:
+        error = type(e).__name__
+        raise
+    finally:
+        ms = (time.monotonic() - began) * 1000
+        if error or ms >= SLOW_MS:
+            _log_slow(command, ms, error)
 
 
 def lua(code, timeout=30):

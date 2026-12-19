@@ -3,26 +3,41 @@
   bin/world scan                 refresh the base area (our entities' bounding box plus a margin)
   bin/world scan --all           copy every charted chunk into runtime/world.db
   bin/world scan X1 Y1 X2 Y2     refresh only that area
-  bin/world sync                 refresh the live tables (machines, stocks) and add a sample of all flows
+  bin/world sync                 refresh the live tables for the next strip of the base box (machines, stocks)
+                                 and add a sample of all flows when the last is 15 s old
   bin/world static               refresh recipes and technologies
   bin/world sql 'select ...'     query the database
+  bin/world explain 'select ...' its query plan (which index) and its time
   bin/world patches              resource patches: kind, tiles, amount, bounding box
   bin/world map X1 Y1 X2 Y2      draw an area as text
 
 Map tables (scan): resource(x, y, name, amount) one row per ore tile; water(x, y);
-entity(name, type, x, y, dir, force, x1, y1, x2, y2) everything that stands.
-Live tables (sync): machine(id, name, type, x, y, recipe, status, made); stock(x, y, holder,
-item, count) for chests, turrets and workers; sample(time, tick, key, value) is the history,
+water_chunk(cx, cy, n) water tiles per chunk; entity(name, type, x, y, dir, force, x1, y1, x2,
+y2) everything that stands.
+Live tables (sync, one STRIP-wide strip of the base box per call, so a row is at most one round
+of strips old): machine(id, name, type, x, y, recipe, status, made); stock(x, y, holder, item,
+count) for chests, turrets and workers; generator(id, x, y, net, kw); sample(time, tick, key, value) is the history,
 keys made:ITEM / used:ITEM (per minute), power:used_kw, power:capacity_kw, research:progress,
 evolution. Static tables: recipe, ingredient, product, tech. The director keeps all of it fresh:
 `scan()` refreshes the base area every time and the whole charted map at most every 30 minutes;
 every RCON call covers at most one 32 x 256 tile block. The base box is kept in meta 'base_box'
 and also bounds the live sync.
 `World` wraps the queries the layout generators need.
+
+Database rules: every query that is run in a loop or by the director
+uses an index (see SCHEMA; `bin/world explain 'select ...'` shows the plan); box queries on
+entities go through `overlapping()` (an entity's bounding box reaches at most REACH tiles from
+its centre, so the x/y index bounds the search); values are always bound as parameters; writes
+are batched with executemany in one transaction; connections are closed (use `with
+world.reading() as db:` for a read-only look). The live sync covers one strip of the base box
+per call (`sync_live`), the water per chunk is kept in water_chunk (no group-by over every
+water tile).
 """
+import contextlib
 import math
 import sqlite3
 import sys
+import time
 from collections import defaultdict
 
 from . import rcon
@@ -33,83 +48,151 @@ ORE_GLYPH = {"iron-ore": "i", "copper-ore": "c", "coal": "k", "stone": "s", "cru
 
 SCHEMA = """
 create table if not exists resource(x int, y int, name text, amount int, primary key (x, y));
+create index if not exists resource_name on resource(name, x, y);
 create table if not exists water(x int, y int, primary key (x, y));
+-- water tiles per chunk (cx = floor(x / 32)), kept by scan_area: no group-by over every tile
+create table if not exists water_chunk(cx int, cy int, n int, primary key (cx, cy));
 create table if not exists entity(name text, type text, x real, y real, dir int, force text,
                                   x1 real, y1 real, x2 real, y2 real);
 create index if not exists entity_xy on entity(x, y);
+create index if not exists entity_type on entity(type, force);
+create index if not exists entity_force on entity(force, type);
+create index if not exists entity_name on entity(name, force);
 create table if not exists meta(key text primary key, value text);
--- live state, replaced by every `sync`
+-- live state, kept by `sync_live` one strip of the base box at a time
 create table if not exists machine(id int primary key, name text, type text, x real, y real, recipe text,
                                    status text, made int);
+create index if not exists machine_type on machine(type, status);
+create index if not exists machine_x on machine(x);
 create table if not exists stock(x real, y real, holder text, item text, count int);
 create index if not exists stock_item on stock(item);
+create index if not exists stock_x on stock(x);
+-- generators by electric network (net) and their most output in kW: the main network's capacity
+create table if not exists generator(id int primary key, x real, y real, net int, kw real);
 -- history: one row per sync and key (flows per minute, power, research, counts)
 create table if not exists sample(time int, tick int, key text, value real);
 create index if not exists sample_key on sample(key, time);
+create index if not exists sample_time on sample(time);
 -- what the game can make; refreshed by `static` (and when a research finishes)
 create table if not exists recipe(name text primary key, category text, seconds real, enabled int);
 create table if not exists ingredient(recipe text, item text, amount real, fluid int);
+create index if not exists ingredient_recipe on ingredient(recipe);
+create index if not exists ingredient_item on ingredient(item);
 create table if not exists product(recipe text, item text, amount real, fluid int);
+create index if not exists product_recipe on product(recipe);
 create table if not exists tech(name text primary key, researched int, units int, seconds real,
                                 packs text, requires text, trigger text);
 """
 
-# The live sync searches only the base box (AREA is prepended by sync_live).
+REACH = 8   # tiles: no entity's bounding box reaches further from its centre (the widest is 15.6)
+
+# The live sync: one strip of the base box per call (sync_live prepends AREA = the strip,
+# BOX = the base box, GEN = {x, y} and NET of a generator of the main network as last seen,
+# ALL_GENS = look at every generator of the box, SAMPLE = add the flows, power and research).
+# Machines and chests are reported only when their centre is in the strip, so an entity that
+# straddles two strips is counted once. The workers' inventories come from the crew's own list.
 LIVE = r'''
 local s, f = game.surfaces[1], game.forces.player
 local names = {}
 for k, v in pairs(defines.entity_status) do names[v] = k end
+local ax1, ax2, by1, by2 = AREA[1][1], AREA[2][1], BOX[1][2], BOX[2][2]
+local function inside(p) return p.x >= ax1 and p.x < ax2 and p.y >= by1 and p.y < by2 end
 local out = {}
+local function gen_line(g, all)
+  out[#out + 1] = string.format("%s %d %.1f %.1f %d %.1f", all and "G" or "g", g.unit_number, g.position.x, g.position.y,
+    g.electric_network_id or -1, g.prototype.get_max_power_output() * 60 / 1000)
+end
 for _, e in pairs(s.find_entities_filtered{area = AREA, force = f, type = {"mining-drill", "furnace", "assembling-machine",
     "lab", "generator", "boiler", "inserter", "rocket-silo", "ammo-turret", "electric-turret", "radar", "offshore-pump"}}) do
-  local recipe = (e.type == "assembling-machine" or e.type == "furnace" or e.type == "rocket-silo") and e.get_recipe()
-  out[#out + 1] = string.format("m %d %s %s %.1f %.1f %s %s %d", e.unit_number, e.name, e.type, e.position.x, e.position.y,
-    recipe and recipe.name or "-", names[e.status] or "-", (e.type == "assembling-machine" or e.type == "furnace") and e.products_finished or 0)
+  local p = e.position
+  if inside(p) then
+    local t = e.type
+    local crafter = t == "assembling-machine" or t == "furnace"
+    local recipe = (crafter or t == "rocket-silo") and e.get_recipe()
+    out[#out + 1] = string.format("m %d %s %s %.1f %.1f %s %s %d", e.unit_number, e.name, t, p.x, p.y,
+      recipe and recipe.name or "-", names[e.status] or "-", crafter and e.products_finished or 0)
+    if t == "generator" and not ALL_GENS then gen_line(e, false) end
+  end
 end
-for _, e in pairs(s.find_entities_filtered{area = AREA, force = f, type = {"container", "ammo-turret", "character"}}) do
-  local inv = e.get_inventory(e.type == "container" and defines.inventory.chest or e.type == "character" and defines.inventory.character_main or defines.inventory.turret_ammo)
-  if inv then
-    for _, st in pairs(inv.get_contents()) do
-      out[#out + 1] = string.format("c %.1f %.1f %s %s %d", e.position.x, e.position.y, e.name, st.name, st.count)
+for _, e in pairs(s.find_entities_filtered{area = AREA, force = f, type = {"container", "ammo-turret"}}) do
+  local p = e.position
+  if inside(p) then
+    local inv = e.get_inventory(e.type == "container" and defines.inventory.chest or defines.inventory.turret_ammo)
+    if inv then
+      for _, st in pairs(inv.get_contents()) do
+        out[#out + 1] = string.format("c %.1f %.1f %s %s %d", p.x, p.y, e.name, st.name, st.count)
+      end
     end
   end
 end
-local minute = defines.flow_precision_index.one_minute
-local items = f.get_item_production_statistics(s)
-for name in pairs(items.input_counts) do
-  out[#out + 1] = string.format("s made:%s %.2f", name, items.get_flow_count{name = name, category = "input", precision_index = minute})
-end
-for name in pairs(items.output_counts) do
-  out[#out + 1] = string.format("s used:%s %.2f", name, items.get_flow_count{name = name, category = "output", precision_index = minute})
-end
--- Power of the main network: the one with the most generator capacity (an arbitrary pole
--- found first was often on a small island: "0.2 of 39.6 MW" while the plant made 17 MW).
-local nets, gens = {}, {}
-for _, g in pairs(s.find_entities_filtered{area = AREA, force = f, type = "generator"}) do
-  local id = g.electric_network_id
-  if id then
-    nets[id] = (nets[id] or 0) + g.prototype.get_max_power_output()
-    gens[id] = gens[id] or g
+-- Characters move between strips: every call, all of them in the base box (workers and players).
+local seen = {}
+local function carried(e)
+  if not (e and e.valid) or seen[e.unit_number] then return end
+  seen[e.unit_number] = true
+  local p = e.position
+  if p.x < BOX[1][1] or p.x >= BOX[2][1] or p.y < by1 or p.y >= by2 then return end
+  local inv = e.get_inventory(defines.inventory.character_main)
+  if inv then
+    for _, st in pairs(inv.get_contents()) do
+      out[#out + 1] = string.format("k %.1f %.1f %s %s %d", p.x, p.y, e.name, st.name, st.count)
+    end
   end
 end
-local main, cap = nil, 0
-for id, c in pairs(nets) do if c > cap then main, cap = id, c end end
-local pole
-if main then
-  for _, q in pairs(s.find_entities_filtered{position = gens[main].position, radius = 16, type = "electric-pole", force = f}) do
+local crew = storage.claude and storage.claude.crew
+if crew and crew.workers then
+  for _, w in pairs(crew.workers) do carried(w.entity) end
+end
+for _, player in pairs(game.connected_players) do carried(player.character) end
+if SAMPLE then
+  local minute = defines.flow_precision_index.one_minute
+  local items = f.get_item_production_statistics(s)
+  for name in pairs(items.input_counts) do
+    out[#out + 1] = string.format("s made:%s %.2f", name, items.get_flow_count{name = name, category = "input", precision_index = minute})
+  end
+  for name in pairs(items.output_counts) do
+    out[#out + 1] = string.format("s used:%s %.2f", name, items.get_flow_count{name = name, category = "output", precision_index = minute})
+  end
+end
+-- Power of the main network: the one with the most generator capacity (an arbitrary pole was
+-- often on a small island: "0.2 of 39.6 MW" while the plant made 17 MW). The generator of the
+-- main network last seen is looked up by position; every generator of the box only when it is
+-- gone, its network changed, or ALL_GENS (once per round of strips).
+local g = (SAMPLE or ALL_GENS) and GEN and s.find_entities_filtered{position = GEN, radius = 0.5, type = "generator", force = f, limit = 1}[1]
+local main = g and g.electric_network_id
+if ALL_GENS or ((SAMPLE) and (not main or main ~= NET)) then
+  local nets, first = {}, {}
+  for _, q in pairs(s.find_entities_filtered{area = BOX, force = f, type = "generator"}) do
+    gen_line(q, true)
+    local id = q.electric_network_id
+    if id then
+      nets[id] = (nets[id] or 0) + q.prototype.get_max_power_output()
+      first[id] = first[id] or q
+    end
+  end
+  local cap = 0
+  main = nil
+  for id, c in pairs(nets) do if c > cap then main, cap = id, c end end
+  g = main and first[main]
+end
+if SAMPLE and g then
+  local pole
+  for _, q in pairs(s.find_entities_filtered{position = g.position, radius = 16, type = "electric-pole", force = f}) do
     if q.electric_network_id == main then pole = q break end
   end
-end
-if pole then
-  local stats, used = pole.electric_network_statistics, 0
-  for name in pairs(stats.input_counts) do
-    used = used + stats.get_flow_count{name = name, category = "input", precision_index = defines.flow_precision_index.five_seconds}
+  if pole then
+    local stats, used = pole.electric_network_statistics, 0
+    for name in pairs(stats.input_counts) do
+      used = used + stats.get_flow_count{name = name, category = "input", precision_index = defines.flow_precision_index.five_seconds}
+    end
+    out[#out + 1] = string.format("s power:used_kw %.1f", used * 60 / 1000)
   end
-  out[#out + 1] = string.format("s power:used_kw %.1f", used * 60 / 1000)
-  out[#out + 1] = string.format("s power:capacity_kw %.1f", cap * 60 / 1000)
 end
-out[#out + 1] = string.format("s research:progress %.4f", f.current_research and f.research_progress or 0)
-out[#out + 1] = "s evolution " .. game.forces.enemy.get_evolution_factor(s)
+if g then out[#out + 1] = string.format("n %d %.1f %.1f", main, g.position.x, g.position.y) end
+if SAMPLE then
+  out[#out + 1] = string.format("s research:progress %.4f", f.current_research and f.research_progress or 0)
+  out[#out + 1] = "s evolution " .. game.forces.enemy.get_evolution_factor(s)
+end
 out[#out + 1] = "r " .. (f.current_research and f.current_research.name or "-")
 out[#out + 1] = "t " .. game.tick
 rcon.print(table.concat(out, "\n"))
@@ -173,72 +256,182 @@ rcon.print(table.concat(out, "\n"))
 
 
 def connect():
+    """A connection that may write. WAL: readers never block the writer and the writer never
+    blocks them; timeout=30 is SQLite's busy_timeout for the rare writer-writer wait."""
     db = sqlite3.connect(DB, timeout=30)
-    db.execute("pragma journal_mode = wal")  # readers (other tools, agents) never block the sync
+    db.execute("pragma journal_mode = wal")
+    db.execute("pragma synchronous = normal")          # safe with WAL; no fsync per commit
+    db.execute("pragma journal_size_limit = 33554432")  # the WAL file shrinks back to 32 MB after a checkpoint
+    fresh = not db.execute("select 1 from sqlite_master where name = 'water_chunk'").fetchone()
     db.executescript(SCHEMA)
+    if fresh or not db.execute("select 1 from sqlite_master where name = 'sqlite_stat1'").fetchone():
+        with db:
+            if fresh:
+                rebuild_water_chunks(db)
+            db.execute("analyze")   # the planner's statistics (0.15 s), so it picks the right index
     return db
 
 
-def sync_live(db):
-    """Replace the live tables (machines, stocks) and append one sample of every flow."""
-    import time
-    x1, y1, x2, y2 = base_box(db) or FALLBACK_BOX
-    area = f"local AREA = {{{{{x1}, {y1}}}, {{{x2}, {y2}}}}}\n"
-    rows = [line.split(" ") for line in rcon.lua(area + LIVE, timeout=60).split("\n") if line]
+@contextlib.contextmanager
+def reading(timeout=10):
+    """`with world.reading() as db:` a read-only connection that is always closed."""
+    db = sqlite3.connect(f"file:{DB}?mode=ro", uri=True, timeout=timeout)
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+def overlapping(db, box, columns="name, type, x, y, x1, y1, x2, y2, force", where="", params=()):
+    """Entities whose bounding box overlaps box = (x1, y1, x2, y2), through the x/y index: the
+    centre of such an entity lies within REACH of the box. `where` adds conditions (bound by
+    `params`), e.g. where="force = ?", params=("player",)."""
+    x1, y1, x2, y2 = box
+    sql = (f"select {columns} from entity where x between ? and ? and y between ? and ? "
+           "and x2 > ? and x1 < ? and y2 > ? and y1 < ?" + (f" and ({where})" if where else ""))
+    return db.execute(sql, (x1 - REACH, x2 + REACH, y1 - REACH, y2 + REACH, x1, x2, y1, y2, *params)).fetchall()
+
+
+def water_chunks(db):
+    """{(cx, cy): water tiles} of every scanned chunk with water (cx = floor(x / 32))."""
+    return {(cx, cy): n for cx, cy, n in db.execute("select cx, cy, n from water_chunk where n > 0")}
+
+
+def rebuild_water_chunks(db, box=None):
+    """Recount water_chunk for the chunks that overlap box (x1, y1, x2, y2), or all of them."""
+    if box is None:
+        db.execute("delete from water_chunk")
+        db.execute("insert into water_chunk select (x + 1048576) / 32 - 32768, (y + 1048576) / 32 - 32768, count(*) "
+                   "from water group by 1, 2")
+        return
+    x1, y1, x2, y2 = box
+    rows = []
+    for cx in range(math.floor(x1 / 32), math.floor((x2 - 1) / 32) + 1):
+        for cy in range(math.floor(y1 / 32), math.floor((y2 - 1) / 32) + 1):
+            n = db.execute("select count(*) from water where x >= ? and x < ? and y >= ? and y < ?",
+                           (cx * 32, cx * 32 + 32, cy * 32, cy * 32 + 32)).fetchone()[0]
+            rows.append((cx, cy, n))
+    db.executemany("insert or replace into water_chunk values (?, ?, ?)", rows)
+
+
+STRIP = 256          # tiles: the width of the part of the base box one live sync looks at
+SAMPLE_EVERY = 15    # seconds between two samples of the flows, power and research
+SAMPLE_KEEP = 48 * 3600
+
+
+def strips(box):
+    x1, y1, x2, y2 = box
+    return [(x, min(x + STRIP, x2)) for x in range(x1, x2, STRIP)] or [(x1, x2)]
+
+
+def sync_live(db, now=None):
+    """One strip of the base box (STRIP tiles wide, in turn from west to east): replace its
+    machines, chest and turret contents and generators; the workers' inventories every call; one
+    sample of every flow, the power and the research when the last is SAMPLE_EVERY old. A full
+    round of strips refreshes everything (the whole box in one call took 40-60 ms of game time,
+    every client's frame, 2026-12-19; a strip takes a fifth of it). Returns the tick."""
+    now = int(now or time.time())
+    box = base_box(db) or FALLBACK_BOX
+    x1, y1, x2, y2 = box
+    parts = strips(box)
+    i = int(meta(db, "live_strip") or 0) % len(parts)
+    sx1, sx2 = parts[i]
+    sample = now - int(meta(db, "sampled") or 0) >= SAMPLE_EVERY
+    gen = (meta(db, "power_gen") or "").split()
+    all_gens = i == 0 or len(gen) != 3
+    head = (f"local AREA = {{{{{sx1}, {y1}}}, {{{sx2}, {y2}}}}}\n"
+            f"local BOX = {{{{{x1}, {y1}}}, {{{x2}, {y2}}}}}\n"
+            + (f"local GEN, NET = {{{float(gen[1])}, {float(gen[2])}}}, {int(gen[0])}\n" if len(gen) == 3 else "local GEN, NET = nil, nil\n")
+            + f"local SAMPLE, ALL_GENS = {'true' if sample else 'false'}, {'true' if all_gens else 'false'}\n")
+    rows = [line.split(" ") for line in rcon.lua(head + LIVE, timeout=30).split("\n") if line]
     tick = next(int(r[1]) for r in rows if r[0] == "t")
-    now = int(time.time())
+    machines, stock, gens, gens_all, samples, main = [], [], [], [], [], None
+    for r in rows:
+        kind = r[0]
+        if kind == "m":
+            machines.append((int(r[1]), r[2], r[3], float(r[4]), float(r[5]), None if r[6] == "-" else r[6], r[7], int(r[8])))
+        elif kind in ("c", "k"):
+            stock.append((float(r[1]), float(r[2]), r[3], r[4], int(r[5])))
+        elif kind in ("g", "G"):
+            (gens_all if kind == "G" else gens).append((int(r[1]), float(r[2]), float(r[3]), int(r[4]), float(r[5])))
+        elif kind == "s":
+            samples.append((now, tick, r[1], float(r[2])))
+        elif kind == "n":
+            main = (int(r[1]), r[2], r[3])
+    research = next((r[1] for r in rows if r[0] == "r"), None)
     with db:
-        db.execute("delete from machine")
-        db.execute("delete from stock")
-        for r in rows:
-            if r[0] == "m":
-                db.execute("insert or replace into machine values (?, ?, ?, ?, ?, ?, ?, ?)",
-                           (int(r[1]), r[2], r[3], float(r[4]), float(r[5]), None if r[6] == "-" else r[6], r[7], int(r[8])))
-            elif r[0] == "c":
-                db.execute("insert into stock values (?, ?, ?, ?, ?)", (float(r[1]), float(r[2]), r[3], r[4], int(r[5])))
-            elif r[0] == "s":
-                db.execute("insert into sample values (?, ?, ?, ?)", (now, tick, r[1], float(r[2])))
-            elif r[0] == "r":
-                db.execute("insert or replace into meta values ('research', ?)", (r[1],))
-        db.execute("insert or replace into meta values ('tick', ?)", (str(tick),))
-        db.execute("insert or replace into meta values ('synced', ?)", (str(now),))
-        db.execute("delete from sample where time < ?", (now - 48 * 3600,))
+        db.execute("delete from machine where x >= ? and x < ?", (sx1, sx2))
+        db.execute("delete from stock where x >= ? and x < ? and holder != 'character'", (sx1, sx2))
+        db.execute("delete from stock where holder = 'character'")
+        if i == 0:   # the box moved or shrank: what lies outside it is not seen any more
+            for table in ("machine", "stock"):
+                db.execute(f"delete from {table} where x < ? or x >= ? or y < ? or y >= ?", (x1, x2, y1, y2))
+        if all_gens or gens_all:   # every generator of the box was looked at
+            db.execute("delete from generator")
+            db.executemany("insert or replace into generator values (?, ?, ?, ?, ?)", gens_all)
+        else:
+            db.execute("delete from generator where x >= ? and x < ?", (sx1, sx2))
+            db.executemany("insert or replace into generator values (?, ?, ?, ?, ?)", gens)
+        db.executemany("insert or replace into machine values (?, ?, ?, ?, ?, ?, ?, ?)", machines)
+        db.executemany("insert into stock values (?, ?, ?, ?, ?)", stock)
+        if main:
+            db.execute("insert or replace into meta values ('power_gen', ?)", (" ".join(map(str, main)),))
+        if sample:
+            if main:
+                cap = db.execute("select coalesce(sum(kw), 0) from generator where net = ?", (main[0],)).fetchone()[0]
+                samples.append((now, tick, "power:capacity_kw", round(cap, 1)))
+            db.executemany("insert into sample values (?, ?, ?, ?)", samples)
+            db.execute("insert or replace into meta values ('sampled', ?)", (str(now),))
+            db.execute("delete from sample where time < ?", (now - SAMPLE_KEEP,))
+        if research:
+            db.execute("insert or replace into meta values ('research', ?)", (research,))
+        db.executemany("insert or replace into meta values (?, ?)",
+                       [("tick", str(tick)), ("synced", str(now)), ("live_strip", str((i + 1) % len(parts)))])
     return tick
 
 
 def sync_static(db):
     """Recipes and technologies as the game has them now."""
     rows = [line.split(" ") for line in rcon.lua(STATIC, timeout=60).split("\n") if line]
+    recipes, ingredients, products, techs = [], [], [], []
+    for r in rows:
+        if r[0] == "R":
+            recipes.append((r[1], r[2], float(r[3]), int(r[4])))
+        elif r[0] in ("I", "P"):
+            (ingredients if r[0] == "I" else products).append((r[1], r[2], float(r[3]), int(r[4])))
+        elif r[0] == "T":
+            techs.append((r[1], int(r[2]), int(r[3]), float(r[4]), r[5], r[6], r[7]))
     with db:
-        for table in ("recipe", "ingredient", "product", "tech"):
+        for table in ("recipe", "ingredient", "product", "tech"):   # constant names, never input
             db.execute(f"delete from {table}")
-        for r in rows:
-            if r[0] == "R":
-                db.execute("insert into recipe values (?, ?, ?, ?)", (r[1], r[2], float(r[3]), int(r[4])))
-            elif r[0] in "IP":
-                db.execute(f"insert into {'ingredient' if r[0] == 'I' else 'product'} values (?, ?, ?, ?)",
-                           (r[1], r[2], float(r[3]), int(r[4])))
-            elif r[0] == "T":
-                db.execute("insert into tech values (?, ?, ?, ?, ?, ?, ?)", (r[1], int(r[2]), int(r[3]), float(r[4]), r[5], r[6], r[7]))
+        db.executemany("insert into recipe values (?, ?, ?, ?)", recipes)
+        db.executemany("insert into ingredient values (?, ?, ?, ?)", ingredients)
+        db.executemany("insert into product values (?, ?, ?, ?)", products)
+        db.executemany("insert into tech values (?, ?, ?, ?, ?, ?, ?)", techs)
     return len(rows)
 
 
 def scan_area(db, x1, y1, x2, y2):
-    """Replace what the database knows about [x1,x2) x [y1,y2)."""
-    lines = rcon.lua(SCAN % (x1, y1, x2, y2), timeout=120).split("\n")
-    db.execute("delete from resource where x >= ? and x < ? and y >= ? and y < ?", (x1, x2, y1, y2))
-    db.execute("delete from water where x >= ? and x < ? and y >= ? and y < ?", (x1, x2, y1, y2))
-    db.execute("delete from entity where x >= ? and x < ? and y >= ? and y < ?", (x1, x2, y1, y2))
+    """Replace what the database knows about [x1,x2) x [y1,y2), in one transaction."""
+    lines = rcon.lua(SCAN % (x1, y1, x2, y2), timeout=60).split("\n")
+    ore, water, ents = [], [], []
     for line in lines:
         p = line.split(" ")
         if p[0] == "r":
-            db.execute("insert or replace into resource values (?, ?, ?, ?)", (int(p[2]), int(p[3]), p[1], int(p[4])))
+            ore.append((int(p[2]), int(p[3]), p[1], int(p[4])))
         elif p[0] == "w":
-            db.execute("insert or replace into water values (?, ?)", (int(p[1]), int(p[2])))
+            water.append((int(p[1]), int(p[2])))
         elif p[0] == "e":
-            db.execute("insert into entity values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                       (p[1], p[2], float(p[3]), float(p[4]), int(p[5]), p[6], *map(float, p[7:11])))
-    db.commit()
+            ents.append((p[1], p[2], float(p[3]), float(p[4]), int(p[5]), p[6], *map(float, p[7:11])))
+    box = (x1, x2, y1, y2)
+    with db:
+        db.execute("delete from resource where x >= ? and x < ? and y >= ? and y < ?", box)
+        db.execute("delete from water where x >= ? and x < ? and y >= ? and y < ?", box)
+        db.execute("delete from entity where x >= ? and x < ? and y >= ? and y < ?", box)
+        db.executemany("insert or replace into resource values (?, ?, ?, ?)", ore)
+        db.executemany("insert or replace into water values (?, ?)", water)
+        db.executemany("insert into entity values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", ents)
+        rebuild_water_chunks(db, (x1, y1, x2, y2))
 
 
 COLUMN, BLOCK = 32, 256      # the largest area one SCAN call covers
@@ -304,7 +497,6 @@ def scan(area=None, full=None):
     Otherwise the base area (see base_box), and the whole charted map too when full=True, or
     when full is None (the director's call) and the last full scan is FULL_EVERY old or there is
     no base box yet. full=False never scans the whole map."""
-    import time
     db = connect()
     now = int(time.time())
     if area:
@@ -422,6 +614,14 @@ def main():
     elif args[0] == "sql":
         for row in connect().execute(" ".join(args[1:])):
             print("\t".join("" if v is None else str(v) for v in row))
+    elif args[0] == "explain":   # the query plan and the time of one query (read-only)
+        with reading() as db:
+            query = " ".join(args[1:])
+            for row in db.execute("explain query plan " + query):
+                print("plan:", row[3])
+            began = time.perf_counter()
+            n = len(db.execute(query).fetchall())
+            print(f"{n} rows in {(time.perf_counter() - began) * 1000:.1f} ms")
     elif args[0] == "patches":
         for p in World().patches():
             if p["tiles"] >= 20:

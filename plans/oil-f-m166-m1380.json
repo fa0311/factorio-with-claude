@@ -1,6 +1,6 @@
 {
  "name": "oil-f-m166-m1380",
- "description": "Oil field oil-f-m166-m1380 (atlas id 95, agent/oil_fields.py): 11 pumpjacks, 2297% = 229.8 crude/s now (+20% productivity), 104.3 after 10 h, floor 22.0; trunk of 393 pipe tiles in 6 legs with 5 pumps (1,200/s each) to the crude header of oil-block-1; 262 poles along it from oil-block-1. Nearest nest 112 tiles (14 spawners): clear it before building (bin/assault).",
+ "description": "Oil field oil-f-m166-m1380 (atlas id 95, agent/oil_fields.py): 11 pumpjacks, 2297% = 229.8 crude/s now by the wells' yield, 275.7 with mining productivity +20%; 125.1 after 10 h, floor 26.4; trunk of 393 pipe tiles in 6 legs with 5 pumps (1,200/s each) to the crude header of oil-block-1; 262 poles along it from oil-block-1. Nearest nest 112 tiles (14 spawners): clear it before building (bin/assault).",
  "x": {"kind": "oil-field", "field": "oil-f-m166-m1380", "to": "oil-block-1", "pumps": [[-112, -1170], [-78, -912], [-144, -658], [-240, -402], [-240, -146]], "legs": [[72, 227], [86, 256], [77, 255], [97, 254], [2, 254], [117, 228]], "crude_now": 229.8},
  "entities": [
   {"item": "pump", "x": -111.5, "y": -1168.0, "dir": "south", "fluid": "crude-oil"},

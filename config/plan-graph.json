@@ -1155,8 +1155,7 @@
    "class": "power",
    "gives": {
     "mw": 0
-   },
-   "note": "big-pole line, north steam site to the base (bin/power2 steam 1)"
+   }
   },
   "power2-steam-north-1": {
    "class": "power",
@@ -1166,7 +1165,7 @@
    "gives": {
     "mw": 144
    },
-   "note": "4 steam blocks on the north coal (bin/power2 steam 1); coal from the expander's drills"
+   "by": "steam-engine"
   },
   "x-patch-01": {
    "class": "supply",
@@ -1313,6 +1312,98 @@
     "construction-robotics"
    ],
    "gives": {}
+  },
+  "power2-line-north-2": {
+   "class": "power",
+   "gives": {
+    "mw": 0
+   }
+  },
+  "power2-steam-north-2": {
+   "class": "power",
+   "needs": [
+    "power2-line-north-2"
+   ],
+   "gives": {
+    "mw": 36
+   },
+   "by": "steam-engine"
+  },
+  "power2-line-west": {
+   "class": "power",
+   "gives": {
+    "mw": 0
+   }
+  },
+  "power2-steam-west-2": {
+   "class": "power",
+   "needs": [
+    "power2-line-west"
+   ],
+   "gives": {
+    "mw": 36
+   },
+   "by": "steam-engine"
+  },
+  "power2-line-far-east": {
+   "class": "power",
+   "gives": {
+    "mw": 0
+   }
+  },
+  "power2-steam-far-east-2": {
+   "class": "power",
+   "needs": [
+    "power2-line-far-east"
+   ],
+   "gives": {
+    "mw": 72
+   },
+   "by": "steam-engine"
+  },
+  "power2-line-wsw": {
+   "class": "power",
+   "gives": {
+    "mw": 0
+   }
+  },
+  "power2-steam-wsw-2": {
+   "class": "power",
+   "needs": [
+    "power2-line-wsw"
+   ],
+   "gives": {
+    "mw": 144
+   },
+   "by": "steam-engine"
+  },
+  "power2-backbone-east": {
+   "class": "power",
+   "gives": {
+    "mw": 0
+   }
+  },
+  "power2-backbone-v2": {
+   "class": "power",
+   "needs": [
+    "power2-backbone-east"
+   ],
+   "gives": {
+    "mw": 0
+   }
+  },
+  "power2-line-uranium": {
+   "class": "power",
+   "gives": {
+    "mw": 0
+   }
+  },
+  "power2-uranium-mine": {
+   "class": "supply",
+   "needs": [
+    "power2-line-uranium"
+   ],
+   "note": "after bin/assault at (848,838); acid barrels by hand-off"
   }
  }
 }

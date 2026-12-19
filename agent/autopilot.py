@@ -1,8 +1,9 @@
 """The director's autopilot: what the operator used to do by hand (docs/autopilot.md).
 
-  schedule   run agent/schedule.py every few minutes and on events, merge the proposal with
-             config/queue-pins.json and what defence and power forced, write the build queue
-             and runtime/budget.json atomically
+  schedule   run agent/schedule.py every few minutes and on events (the builders follow its
+             allocation, which takes config/queue-pins.json and the forced plans through
+             `wanted`); write runtime/allocation.json, runtime/budget.json and, for readers
+             only (status, narrator, mall, robots), the order as config/build-queue.json
   heal       a plan that fails to place: take away the inserters that litter an empty spot
              ("blocked at"), or regenerate the plan with its generator after a fresh scan
   assault    start and stop `bin/assault campaign` as a child, by budget and threat
@@ -107,11 +108,28 @@ def _forced():
     return data.get("forced", {}), data.get("dropped", {})
 
 
-def force(name, why=""):
-    """Defence, power and the guard call this when they put a plan at the head of the queue:
-    the scheduler keeps it there until it stands."""
+def wanted(pins=None, now=None):
+    """What the operator and the director's parts asked for, as the scheduler takes it:
+    {"admit": plans taken in even when config/plan-graph.json does not list them,
+     "urgent": plans built before the rest (pins "first", then urgent forced ones),
+     "hold": plans never built (pins "hold")}. config/build-queue.json plays no part."""
+    pins = read_pins() if pins is None else pins
+    now = time.time() if now is None else now
+    forced, _ = _forced()
+    live = {n: f for n, f in forced.items() if f.get("until", 0) > now}
+    first = [n for n in pins.get("first") or [] if isinstance(n, str)]
+    after = [n for names in (pins.get("after") or {}).values() for n in names if isinstance(n, str)]
+    urgent = list(dict.fromkeys(first + [n for n, f in live.items() if f.get("urgent", True)]))
+    hold = {n for n in pins.get("hold") or [] if isinstance(n, str)}
+    return {"admit": set(first) | set(after) | set(live), "urgent": [n for n in urgent if n not in hold], "hold": hold}
+
+
+def force(name, why="", urgent=True):
+    """Power, the guard, the perimeter and the return chests call this for a plan they want:
+    the scheduler takes it in (even one not in config/plan-graph.json) and, when `urgent`,
+    builds it before the rest (schedule.assess), until it stands or FORCE_FOR runs out."""
     forced, dropped = _forced()
-    forced[name] = {"until": int(time.time()) + FORCE_FOR, "why": why}
+    forced[name] = {"until": int(time.time()) + FORCE_FOR, "why": why, "urgent": bool(urgent)}
     dropped.pop(name, None)
     write_atomic(FORCED, json.dumps({"forced": forced, "dropped": dropped}, ensure_ascii=False) + "\n")
 
@@ -173,7 +191,7 @@ def schedule_pass(state, log):
             write_atomic(FORCED, json.dumps({"forced": {n: forced[n] for n in live},
                                              "dropped": {n: dropped[n] for n in out}}, ensure_ascii=False) + "\n")
         current = _json(QUEUE, [])
-        new = merge(order, pins, live, out, set(plans), urgent=a["urgent"])
+        new = merge(order, pins, [n for n in live if forced[n].get("urgent", True)], out, set(plans), urgent=a["urgent"])
         manual = bool(pins.get("manual"))
         if pins.get("_error"):
             attention.note("director", "pins", f"config/queue-pins.json does not parse ({pins['_error']}): "

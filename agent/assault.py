@@ -2170,15 +2170,19 @@ class Horde:
             march = march_seconds(w["rally"], G["run"]) + G["kit_s"] + w["mags"] * 1.0
             # members that do not arrive in their march time leave the wave (ready never sticks below members)
             for m in self.members(region, rows, "rally"):
-                rec = self.s["workers"][m]
-                if m in ready:
+                rec, r = self.s["workers"][m], rows[m]
+                if d((r["x"], r["y"]), w["rally"]) < near:
                     rec.pop("sent", None)
+                    if r["doing"] == "wait" and (not r["gun"] or r["mags"] < low_mark(w["mags"])) and not self.can_rearm(w, r):
+                        # at the rally point and dry, with nothing to rearm from: of no use here, hands in and leaves
+                        rec.update(role="home", dropped=True)
+                        log(f"  [{region}] {m} leaves the wave: {r['mags']} magazines and no iron or magazines to rearm")
                     continue
                 rec.setdefault("sent", now)
                 if overdue(rec["sent"], now, march):
                     rec.update(role="home", dropped=True)
                     log(f"  [{region}] {m} leaves the wave: not at the rally point after {now - rec['sent']:.0f} s "
-                        f"(march {march:.0f} s; at ({rows[m]['x']:.0f},{rows[m]['y']:.0f}), {rows[m]['doing'] or 'idle'})")
+                        f"(march {march:.0f} s; at ({r['x']:.0f},{r['y']:.0f}), {r['doing'] or 'idle'})")
             # never stand still under fire: go if the need is covered, else fall back to a safer rally point
             hit = under_fire([rows[m]["hp"] for m in ready], G["hp"], w.get("muster_deaths", 0))
             w["muster_deaths"] = 0
@@ -2208,6 +2212,13 @@ class Horde:
                 self.retarget(region, rows, w, ready, now)
         elif w["phase"] == "attack":
             self.fight(region, rows, w, now)
+
+    def can_rearm(self, w, r):
+        """Whether a rearm trip could be paid now (armoury magazines, or plates within the share)."""
+        mags = w.get("mags") or G["stack"]
+        have = {i: sum(c["n"] for c in self.chests if c["item"] == i) for i in ("firearm-magazine", "iron-plate")}
+        return have["firearm-magazine"] >= mags or (have["iron-plate"] >= G["mag_iron"] * mags
+                                                   and self.s["tokens"]["iron-plate"] >= G["mag_iron"] * mags)
 
     def rally_point(self, c, toward, sv, turn=0, extra=0):
         """SAFE_CHUNKS (+ extra) chunks from every spawner of this nest and every other nest known."""

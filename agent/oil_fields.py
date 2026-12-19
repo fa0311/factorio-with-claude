@@ -632,9 +632,10 @@ def field_plan(f, to, quiet=True):
         if max(boxes[-1]) > EXTENT:
             p.problems.append(f"leg {i} spans {boxes[-1]}, over the pipeline extent {EXTENT}")
     am = [w[2] for w in f["wells"]]
+    mp = mining_productivity(p.world.db)
     p.description = (f"Oil field {f['name']} (atlas id {f['id']}, agent/oil_fields.py): {n} pumpjacks, {total}% = "
-                     f"{rate(am):.1f} crude/s now (+{mining_productivity(p.world.db) * 100:.0f}% productivity), "
-                     f"{rate(am, 10):.1f} after 10 h, floor {rate(am, 1e6):.1f}; trunk of {len(route)} pipe tiles in "
+                     f"{rate(am):.1f} crude/s now by the wells' yield, {rate(am, 0, mp):.1f} with mining productivity "
+                     f"+{mp * 100:.0f}%; {rate(am, 10, mp):.1f} after 10 h, floor {rate(am, 1e6, mp):.1f}; trunk of {len(route)} pipe tiles in "
                      f"{len(legs)} legs with {len(pumps)} pumps (1,200/s each) to the crude header of {to}; "
                      f"{len(line)} poles along it from {to}. Nearest nest {f['nest_dist']:.0f} tiles ({f['spawners']} spawners)"
                      + (": clear it before building (bin/assault)." if f["nest_dist"] < guard else "."))
