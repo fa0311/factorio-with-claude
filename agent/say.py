@@ -1,4 +1,4 @@
-"""Show what Claude is thinking: on the stream overlay and in the in-game chat.
+"""Show and speak what Claude is thinking: stream overlay, Zundamon voice, in-game chat.
 
   bin/say 鉄鉱石の採掘ラインを作ります   show a message
   bin/say --clear                       hide the panel
@@ -67,6 +67,13 @@ def redact(message):
 def say(message):
     message = redact(message)
     write_overlay(wrap(PREFIX + message))
+    try:
+        from . import voice
+
+        if voice.running():
+            voice.speak_in_background(message)
+    except OSError:
+        pass
     escaped = message.replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ")
     try:
         rcon.lua(f'game.print("[color=1,0.6,0.2]Claude[/color] {escaped}")')

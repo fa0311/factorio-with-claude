@@ -12,7 +12,7 @@
 ## ディレクトリ構成
 
 ```
-bin/        実行するコマンド(server / client / display / obs / rcon / say / body / bake-scenario)
+bin/        実行するコマンド(server / client / display / obs / voice / rcon / say / body / bake-scenario)
 agent/      Claude 側の Python パッケージ(標準ライブラリのみ)
 lua/        RCON で送る Lua スクリプト。observe/ は読み取り専用の調査
 scenario/   セーブに組み込むスクリプト(実行中に差し替えできるモジュールの土台)
@@ -50,7 +50,8 @@ bin/client                          # 配信用クライアントを専用の仮
 bin/rcon '/players online'          # コンソールコマンド
 bin/rcon -l 'rcon.print(game.tick)' # Lua を実行
 bin/rcon -f lua/observe/resources.lua
-bin/say 鉄鉱石の採掘ラインを作ります  # 字幕パネルとゲーム内チャットに表示
+bin/voice start                     # 音声合成エンジン(VOICEVOX)を起動
+bin/say 鉄鉱石の採掘ラインを作るのだ  # 字幕・ずんだもんの声・ゲーム内チャットに出す
 bin/obs setup                       # OBS のシーンと配信設定を作る(OBS 起動後に 1 回)
 bin/obs start                       # YouTube Live に配信開始
 bin/obs status                      # 配信の状態
@@ -58,5 +59,8 @@ bin/obs stop                        # 配信停止
 ```
 
 Lua コマンドはセーブごとに初回だけ「実績が無効になります」という警告で止まるので、もう一度送ります。
+
+音声は [VOICEVOX](https://voicevox.hiroshiba.jp/) のずんだもんです。エンジンは `runtime/voicevox/` に展開します。
+配信や動画には「VOICEVOX:ずんだもん」のクレジット表記が必要です。
 
 外から参加する方法とポートは [docs/networking.md](docs/networking.md) にあります。
