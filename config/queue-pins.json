@@ -19,7 +19,9 @@
   "mine-stone-1",
   "oil-advanced",
   "military-coal",
-  "military-pack"
+  "military-pack",
+  "v2-feed-iron-1",
+  "v2-feed-copper-1"
  ],
  "after": {
   "fix-engine-depot": [
@@ -39,10 +41,12 @@
    "robots-ring-03",
    "robots-ring-02",
    "military-pack"
+  ],
+  "v2-feed-copper-1": [
+   "v2-cell-1a"
   ]
  },
  "hold": [
-  "red-science",
   "v2-cell-1a",
   "v2-cell-1b",
   "v2-cell-1c",

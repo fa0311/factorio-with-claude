@@ -74,6 +74,15 @@ class Model:
         self.names = list(names or scope())
         self.world = World()
         raw = oil.load(self.names)
+        # Belt tiers (fast, express, turbo) carry items the same way: the model knows them by the
+        # base name; an underground keeps its own reach.
+        mapped = []
+        for plan, e in raw:
+            b = layout.base(e["item"])
+            if b != e["item"] and b in ("transport-belt", "underground-belt", "splitter"):
+                e = {**e, "item": b, "reach": layout.UG_REACH.get(e["item"], 5)}
+            mapped.append((plan, e))
+        raw = mapped
         PROTOS.need({e["item"] for _, e in raw}, {e["recipe"] for _, e in raw if e.get("recipe")})
         # One entity a tile: the same belt or pole laid by two plans is one thing with two
         # owners; a `replace` entity stands instead of what is under it.
@@ -124,6 +133,8 @@ class Model:
         added = []
         for name, typ, x, y, d in rows:
             e = {"item": name, "x": x, "y": y, "dir": oil.DIRS[(d or 0) // 4 % 4]}
+            if typ in ("transport-belt", "underground-belt", "splitter"):
+                e = {**e, "item": typ, "reach": layout.UG_REACH.get(name, 5)}
             if typ == "inserter":
                 e["drop"] = layout.OPPOSITE[e.pop("dir")]
             if (x, y) in recipes:
@@ -145,7 +156,7 @@ class Model:
             e = self.ents[n]
             dx, dy = VEC[e["dir"]]
             t = (math.floor(e["x"]), math.floor(e["y"]))
-            ahead = next((spot[(t[0] + dx * k, t[1] + dy * k)] for k in range(1, 6)
+            ahead = next((spot[(t[0] + dx * k, t[1] + dy * k)] for k in range(1, e.get("reach", 5) + 1)
                           if (t[0] + dx * k, t[1] + dy * k) in spot
                           and self.ents[spot[(t[0] + dx * k, t[1] + dy * k)]]["item"] == "underground-belt"), None)
             e["ug"] = "input" if ahead is not None and self.ents[ahead].get("dir") == e["dir"] and self.ents[ahead].get("ug") != "input" else "output"
@@ -161,7 +172,7 @@ class Model:
         d = e.get("dir", "north")
         dx, dy = VEC[d]
         if e["item"] == "underground-belt" and e.get("ug") == "input":
-            for k in range(1, 6):
+            for k in range(1, e.get("reach", 5) + 1):
                 u = (t[0] + dx * k, t[1] + dy * k)
                 if u in self.belts:
                     o = self.ents[self.belts[u]]

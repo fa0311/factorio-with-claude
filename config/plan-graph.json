@@ -373,12 +373,8 @@
    "class": "defence",
    "gives": {
     "covers": [
-     "blue-pack",
      "blue-circuit",
-     "blue-engine",
-     "purple-circuits",
-     "purple-pack",
-     "yellow-pack"
+     "blue-engine"
     ]
    }
   },
@@ -483,14 +479,6 @@
    },
    "note": "bin/links: stone from mine-stone-1's belt to brick-1 (bricks into bus lane 44), coal to mine-stone-1's own brick furnaces"
   },
-  "stone-north": {
-   "class": "science",
-   "needs": [
-    "stone-link"
-   ],
-   "gives": {},
-   "note": "bin/links: half of that stone to (62,-210), the stone lane of the purple pack's rails"
-  },
   "steel-2": {
    "class": "supply",
    "needs": [
@@ -547,31 +535,6 @@
    "by": "pumpjack",
    "note": "the first pumpjack sets off oil-processing: everything blue waits for it"
   },
-  "oil-refinery": {
-   "class": "science",
-   "needs": [
-    "oil-east"
-   ],
-   "tech": [
-    "oil-processing"
-   ],
-   "gives": {}
-  },
-  "oil-chemistry": {
-   "class": "science",
-   "needs": [
-    "oil-refinery",
-    "oil-water"
-   ],
-   "tech": [
-    "plastics",
-    "sulfur-processing"
-   ],
-   "gives": {
-    "plastic-bar": 60,
-    "sulfur": 30
-   }
-  },
   "blue-pipe": {
    "class": "science",
    "needs": [
@@ -607,19 +570,11 @@
     "iron-plate": 150
    }
   },
-  "blue-labs": {
-   "class": "science",
-   "needs": [
-    "factory"
-   ],
-   "gives": {},
-   "note": "useful once blue packs come"
-  },
   "blue-circuit": {
    "class": "science",
    "needs": [
     "blue-engine",
-    "oil-chemistry",
+    "oil-advanced",
     "mine-copper-2"
    ],
    "tech": [
@@ -630,35 +585,28 @@
     "copper-plate": 135
    }
   },
-  "blue-pack": {
-   "class": "science",
-   "needs": [
-    "blue-circuit",
-    "blue-labs"
-   ],
-   "tech": [
-    "chemical-science-pack"
-   ],
-   "gives": {
-    "pack": "chemical-science-pack",
-    "science": 30
-   }
-  },
   "oil-advanced": {
    "class": "science",
    "needs": [
-    "oil-chemistry"
+    "oil-east",
+    "oil-water"
    ],
    "tech": [
     "advanced-oil-processing",
-    "lubricant"
+    "lubricant",
+    "oil-processing",
+    "plastics",
+    "sulfur-processing"
    ],
-   "gives": {}
+   "gives": {
+    "plastic-bar": 60,
+    "sulfur": 30
+   }
   },
   "oil-west": {
    "class": "expansion",
    "needs": [
-    "oil-refinery",
+    "oil-advanced",
     "defense-g-oil-west",
     "fix-engine-depot"
    ],
@@ -721,96 +669,6 @@
    "by": "pumpjack",
    "optional": true
   },
-  "purple-circuits": {
-   "class": "science",
-   "needs": [
-    "blue-pack",
-    "mine-copper-2",
-    "mine-iron-3",
-    "east-iron-1"
-   ],
-   "tech": [
-    "advanced-circuit",
-    "fast-inserter"
-   ],
-   "gives": {},
-   "uses": {
-    "iron-plate": 100,
-    "copper-plate": 300
-   }
-  },
-  "purple-pack": {
-   "class": "science",
-   "needs": [
-    "purple-circuits",
-    "steel-2",
-    "stone-north"
-   ],
-   "tech": [
-    "production-science-pack"
-   ],
-   "gives": {
-    "pack": "production-science-pack",
-    "science": 19
-   },
-   "uses": {
-    "iron-plate": 400
-   }
-  },
-  "purple-labs": {
-   "class": "science",
-   "needs": [
-    "blue-labs"
-   ],
-   "tech": [
-    "production-science-pack"
-   ],
-   "gives": {}
-  },
-  "yellow-lds": {
-   "class": "science",
-   "needs": [
-    "purple-pack",
-    "steel-2"
-   ],
-   "tech": [
-    "low-density-structure"
-   ],
-   "gives": {},
-   "uses": {
-    "copper-plate": 400
-   }
-  },
-  "yellow-chem": {
-   "class": "science",
-   "needs": [
-    "purple-pack",
-    "oil-advanced"
-   ],
-   "tech": [
-    "battery",
-    "sulfur-processing"
-   ],
-   "gives": {}
-  },
-  "yellow-pack": {
-   "class": "science",
-   "needs": [
-    "yellow-lds",
-    "yellow-chem",
-    "purple-labs"
-   ],
-   "tech": [
-    "utility-science-pack"
-   ],
-   "gives": {
-    "pack": "utility-science-pack",
-    "science": 19
-   },
-   "uses": {
-    "iron-plate": 200
-   }
-  },
   "rocket-water": {
    "class": "science",
    "gives": {}
@@ -833,7 +691,11 @@
     "power-5",
     "oil-east",
     "rocket-feed",
-    "purple-circuits"
+    "blue-circuit",
+    "factory",
+    "mine-copper-2",
+    "mine-iron-3",
+    "east-iron-1"
    ],
    "tech": [
     "advanced-material-processing-2",
@@ -932,26 +794,6 @@
     "rocket-silo"
    ],
    "note": "after the first launch: landing pad, space science to (101,-209)"
-  },
-  "late2-military": {
-   "class": "expansion",
-   "needs": [
-    "yellow-pack",
-    "rocket-pad"
-   ],
-   "tech": [
-    "military-science-pack"
-   ],
-   "note": "after the first launch; carries lane x = 101 (space science) north. Its own coal lane (92,-210) is not designed"
-  },
-  "late2-labs": {
-   "class": "expansion",
-   "needs": [
-    "late2-military",
-    "blue-pack",
-    "rocket-satellite"
-   ],
-   "note": "after the first launch: 32 labs that take all seven packs"
   },
   "ammo-depot": {
    "class": "defence",
@@ -1551,7 +1393,8 @@
    "class": "science",
    "needs": [
     "military-coal",
-    "blue-pack",
+    "blue-circuit",
+    "factory",
     "robots-fab",
     "brick-1"
    ],
@@ -1588,6 +1431,29 @@
     "iron-plate": 450
    },
    "note": "east ore (rocket-feed bands C/D) split into iron-1's ore trunk at (-25,-15) (agent/smelting.py)"
+  },
+  "v2-feed-iron-1": {
+   "class": "supply",
+   "needs": [
+    "x-iron-01"
+   ],
+   "gives": {
+    "iron-plate": 330
+   },
+   "by": "x-iron-01",
+   "note": "bin/cellfeed: x-iron-01's plate belt on to v2-cell-1a's iron gates; 109 entities, iron 1512, 0.6 min"
+  },
+  "v2-feed-copper-1": {
+   "class": "supply",
+   "needs": [],
+   "tech": [
+    "advanced-material-processing-2"
+   ],
+   "gives": {
+    "copper-plate": 468
+   },
+   "by": "electric-mining-drill",
+   "note": "bin/cellfeed: 13 drills on patch 11's free edges, 14 electric furnaces, to v2-cell-1a's copper gates; 595 entities, iron 7660, 5.4 MW, 3.1 min"
   }
  }
 }
