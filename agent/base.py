@@ -7,7 +7,8 @@
 
 Geography (see docs/base.md): iron ore comes from the west, coal and copper ore from the
 east, and both are smelted in one line of furnaces along y = -30..-24. The plates leave in
-the middle and run south as the main bus (x = 8 iron, x = 9 copper).
+the middle and run north as the main bus (x = 8 iron, x = 11 copper, then one lane every
+three tiles for each product), with the production rows on its west side.
 """
 import sys
 
@@ -15,7 +16,7 @@ from .layout import Plan
 
 ROW_Y = -30          # top row (coal belt) of the furnace line
 IRON_X = -23         # west end of the iron furnaces; they end at the bus
-BUS_IRON, BUS_COPPER = 8, 9
+BUS_IRON, BUS_COPPER = 8, 11   # bus lanes are three tiles apart
 PLANT_POLE = (-8, 37)  # the pole next to the steam engines
 
 
@@ -98,19 +99,11 @@ def power_2():
 
 
 def copper_1():
-    """Drills on the copper patch, a belt to 12 furnaces east of the bus, plates into chests."""
+    """Drills on the copper patch and a belt to 12 furnaces east of the bus."""
     p = stage("copper-1", copper_1)
-    ends = p.furnace_row(BUS_COPPER + 1, ROW_Y, 6, ore_from="east", coal_from="east", plates_to="west")
-    # The copper lane of the bus takes the place of the iron depot's east chest.
-    p.add("transport-belt", BUS_COPPER, ROW_Y + 6, dir="south")
-    p.add("transport-belt", BUS_COPPER, ROW_Y + 7, dir="south")
-    p.add("transport-belt", BUS_COPPER, ROW_Y + 8, dir="south", replace=True)
-    p.belt([(BUS_COPPER, ROW_Y + 9), (BUS_COPPER, ROW_Y + 13)])
-    p.add("iron-chest", BUS_COPPER + 1, ROW_Y + 8, replace=True)  # stays, now unused
-    for dx, dy, side in ((1, 0, "east"), (0, 1, "south")):
-        p.add("inserter", BUS_COPPER + dx, ROW_Y + 13 + dy, drop=side)
-        p.add("iron-chest", BUS_COPPER + 2 * dx, ROW_Y + 13 + 2 * dy)
-    p.add("small-electric-pole", BUS_COPPER + 1, ROW_Y + 14)
+    ends = p.furnace_row(BUS_COPPER + 2, ROW_Y, 6, ore_from="east", coal_from="east", plates_to="west")
+    p.add("transport-belt", BUS_COPPER + 1, ROW_Y + 6, dir="west")
+    p.add("transport-belt", BUS_COPPER, ROW_Y + 6, dir="north")  # the copper lane of the bus
     p.phase = 1
     drills, end = p.mine_band("copper-ore", -55, 50, 72, flow="west")
     p.route((end[0] - 1, -55), (ends["ore"][0] + 1, ROW_Y + 1), last="west")
@@ -118,7 +111,32 @@ def copper_1():
     return p
 
 
-STAGES = {"iron-1": iron_1, "coal-1": coal_1, "power-2": power_2, "copper-1": copper_1}
+def factory():
+    """The main bus north of the furnaces: gears, circuits, inserters, belts, science, labs."""
+    from .layout import Bus
+    p = stage("factory", factory)
+    fe, cu, gear, cable, chip = "iron-plate", "copper-plate", "iron-gear-wheel", "copper-cable", "electronic-circuit"
+    ins, belt, red, green = "inserter", "transport-belt", "automation-science-pack", "logistic-science-pack"
+    bus = Bus(p, BUS_IRON, top=ROW_Y - 11, row_east=4)
+    bus.lane(fe, ROW_Y + 6)      # the iron plate belt turns north here
+    bus.lane(cu, ROW_Y + 6)
+    y = bus.row(gear, 2, {"N1": fe}, gear)
+    bus.depot(fe, y + 5)
+    bus.depot(cu, y + 5)
+    p.wire((6, ROW_Y + 2), (BUS_IRON - 1, y + 4))
+    bus.row(cable, 1, {"N1": cu}, cable)
+    bus.row(chip, 6, {"N1": fe, "N2": cable}, chip)
+    bus.row(ins, 1, {"N1": fe, "N2": gear, "S2": chip}, ins)
+    bus.row(belt, 1, {"N1": fe, "N2": gear}, belt)
+    bus.row(red, 5, {"N1": cu, "N2": gear}, red)
+    bus.row(green, 6, {"N1": ins, "N2": belt}, green)
+    bus.row(None, 6, {"N1": red, "N2": green}, machine="lab")
+    bus.row(None, 6, {"N1": red, "N2": green}, machine="lab")
+    return p
+
+
+STAGES = {"iron-1": iron_1, "coal-1": coal_1, "power-2": power_2, "copper-1": copper_1,
+          "factory": factory}
 
 
 def main():

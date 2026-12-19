@@ -7,6 +7,7 @@ Runs as a long-lived process (a tmux window started by bin/up). Every second it:
   - sends home any worker that is off the roster and idle, after it stores its items;
   - builds the plans named in config/build-queue.json, round after round, as fast as the
     depots can pay for them (see build.py);
+  - keeps the research queue full (see techplan.py);
   - logs deaths and enemy sightings to runtime/logs/director.log.
 
 Per-tick reactions (shooting back, running from enemies) live in lua/modules/crew.lua;
@@ -29,7 +30,14 @@ LOG = RUNTIME / "logs" / "director.log"
 RESPAWN_DELAY = 20  # seconds a worker stays gone before being replaced
 SAFE_DISTANCE = 45  # do not respawn into a fight
 PLAYERS = {"Claude"}  # the streamed player is never dismissed
-HOME = {"stand": (-33, -15.5), "chest": (-33.5, -17.5)}  # where idle workers hand in items
+DEPOTS = ROOT / "config" / "depots.json"  # where builders fetch and idle workers hand in items
+stuck = {}
+
+
+def returns():
+    """Chests to hand items in to: those marked "returns" first, then the other depots."""
+    depots = json.loads(DEPOTS.read_text())
+    return sorted(depots, key=lambda d: not d.get("returns"))
 
 
 def log(message):
@@ -91,13 +99,19 @@ def step(roster, missing_since, known):
     for name, worker in status.items():
         if name in roster or name in PLAYERS or worker.get("doing") or worker["queued"]:
             continue
-        x, y = HOME["stand"]
-        cx, cy = HOME["chest"]
-        crew.order(name, [
-            {"type": "walk", "x": x, "y": y, "radius": 1},
-            {"type": "store", "x": cx, "y": cy},
-            {"type": "leave"},
-        ])
+        if worker.get("error") == "leave: still carrying items":
+            if name not in stuck:
+                log(f"{name} cannot hand in {worker.get('items')}: every return chest is full")
+            if now - stuck.setdefault(name, now) < 60:
+                continue  # try the chests again in a minute
+            stuck[name] = now
+        cmds, at = [], None
+        for depot in returns():
+            if depot["stand"] != at:
+                at = depot["stand"]
+                cmds.append({"type": "walk", "x": at[0], "y": at[1], "radius": 1})
+            cmds.append({"type": "store", "x": depot["chest"][0], "y": depot["chest"][1]})
+        crew.order(name, cmds + [{"type": "leave"}], True)
         why = f" (stopped: {worker['error']})" if worker.get("error") else ""
         log(f"{name} has nothing to do{why}: storing items and leaving")
 
@@ -135,6 +149,18 @@ def foreman(status, state):
         return
 
 
+def research(state):
+    """Keep the research queue full, following the plan in techplan.py."""
+    from . import techplan
+    now = time.time()
+    if now < state.get("research", 0):
+        return
+    state["research"] = now + 60
+    added, _ = techplan.fill_queue(techplan.fetch_tree())
+    if added:
+        log("research queued: " + ", ".join(added))
+
+
 def main():
     once = sys.argv[1:] == ["once"]
     building = {}
@@ -148,6 +174,7 @@ def main():
                 log(f"roster loaded: {len(roster)} workers")
             status, _ = step(roster, missing_since, known)
             foreman(status, building)
+            research(building)
         except Exception as error:  # the server may be restarting; keep going
             log(f"error: {error}")
         if once:

@@ -8,6 +8,8 @@
 --                                    recipe sets an assembler, drop turns an inserter to drop
 --                                    toward that side (north/east/south/west)
 --   unbuild {x, y, name?}            mine our own building at x,y back into the inventory
+--   rotate {x, y, dir}               turn a building that stands
+--   fell {x, y}                      cut down the tree or rock at x,y
 --   pickup {x, y, radius?}           pick up items lying on the ground
 --   put   {x, y, item, count}        move items into the entity at x,y
 --   take  {x, y}                     empty the entity at x,y into the inventory
@@ -181,6 +183,14 @@ handlers.place = function(w, cmd)
     local passer = e.surface.find_entities_filtered{type = "character", position = position, radius = 2.5}
     cmd.waited = (cmd.waited or 0) + 1
     if #passer > 0 and cmd.waited < 600 then return end
+    -- Items lying on the spot: pick them up and try again.
+    local b = prototypes.entity[name].collision_box
+    local litter = e.surface.find_entities_filtered{type = "item-entity", area = {
+      {position.x + b.left_top.x, position.y + b.left_top.y}, {position.x + b.right_bottom.x, position.y + b.right_bottom.y}}}
+    if #litter > 0 and cmd.waited < 600 then
+      for _, item in pairs(litter) do e.mine_entity(item, true) end
+      return
+    end
     return fail(w, "blocked at " .. cmd.x .. "," .. cmd.y)
   end
   e.remove_item{name = cmd.item, count = 1}
@@ -200,6 +210,34 @@ handlers.place = function(w, cmd)
     if not right() then built.direction = defines.direction[OPPOSITE[cmd.drop]] end
     if not right() then built.direction = defines.direction[cmd.drop] end
   end
+  done(w)
+end
+
+-- Cut down the tree or break the rock at x,y, taking the time a player would.
+handlers.fell = function(w, cmd)
+  local e = w.entity
+  local target = cmd.target
+  if not (target and target.valid) then
+    if cmd.progress then return done(w) end -- somebody else got it
+    target = e.surface.find_entities_filtered{type = {"tree", "simple-entity"}, position = {cmd.x, cmd.y}, radius = 0.6}[1]
+    if not target then return done(w) end
+    cmd.target, cmd.progress = target, 0
+  end
+  if dist(e.position, target.position) > e.reach_distance then return fail(w, "too far") end
+  cmd.progress = cmd.progress + 1
+  local props = target.prototype.mineable_properties
+  if cmd.progress >= (props.mining_time or 1) / e.prototype.mining_speed * 60 then
+    e.mine_entity(target, true)
+    done(w)
+  end
+end
+
+-- Turn a building that already stands (a belt laid the wrong way round).
+handlers.rotate = function(w, cmd)
+  local target = entity_at(w, cmd.x, cmd.y)
+  if not target then return fail(w, "no entity") end
+  if not w.entity.can_reach_entity(target) then return fail(w, "too far") end
+  target.direction = defines.direction[cmd.dir]
   done(w)
 end
 
@@ -273,7 +311,7 @@ handlers.store = function(w, cmd)
   if not e.can_reach_entity(target) then return fail(w, "too far") end
   for _, stack in pairs(e.get_main_inventory().get_contents()) do
     if not cmd.item or cmd.item == stack.name then
-      local moved = target.insert{name = stack.name, count = stack.count}
+      local moved = target.can_insert{name = stack.name} and target.insert{name = stack.name, count = stack.count} or 0
       if moved > 0 then e.remove_item{name = stack.name, count = moved} end
     end
   end
@@ -391,10 +429,12 @@ handlers.loot = function(w)
   done(w)
 end
 
-handlers.leave = function(w)
+handlers.leave = function(w, cmd)
   local e = w.entity
   if e.player then return done(w) end
-  e.surface.spill_inventory{position = e.position, inventory = e.get_main_inventory()}
+  -- Whoever sends a worker away has it store its items first; a worker that still carries
+  -- something stays, so nothing is ever thrown on the ground.
+  if not cmd.force and not e.get_main_inventory().is_empty() then return fail(w, "still carrying items") end
   if w.label then w.label.destroy() end
   e.destroy()
   state().workers[w.name] = nil

@@ -42,6 +42,7 @@ class Plan:
         self.order = []
         self.tiles = {}  # tile -> index of the entity standing on it
         self.problems = []
+        self.held = set()  # tiles kept free for a belt that a Net lays later
         # Other plans that are not (completely) built yet keep their ground.
         self.reserved = {}
         for path in sorted(PLANS.glob("*.json")):
@@ -79,7 +80,7 @@ class Plan:
                     return True  # the same belt or pole twice: keep the first
                 self.problems.append(f"{item} at {x},{y} overlaps {other['item']} in the plan")
                 return False
-            if not self.world.free(*c):
+            if not self.world.buildable(*c):
                 standing = self.world.solid.get(c, "water")
                 if extra.get("replace") and standing not in ("water",):
                     continue
@@ -110,11 +111,12 @@ class Plan:
                 x, y = x + dx, y + dy
         self.add(item, *points[-1], dir=last or direction)
 
-    def route(self, a, b, last=None, avoid=(), reach=4):
+    def route(self, a, b, last=None, avoid=(), reach=4, straight=False):
         """A belt from tile a to tile b found by search: around everything that stands or
         is planned, preferring straight runs, diving under obstacles with underground
         belts where that is shorter (at most `reach` tiles covered). `avoid` is a set of
         tiles to keep off as well. The belt on b points to `last` (default: straight on).
+        With `straight` the belt stays on the line from a to b and can only dive.
         """
         import heapq
         a, b = tuple(a), tuple(b)
@@ -125,7 +127,8 @@ class Plan:
             return
         lo = (min(a[0], b[0]) - 40, min(a[1], b[1]) - 40)
         hi = (max(a[0], b[0]) + 40, max(a[1], b[1]) + 40)
-        start = (a, None, False)  # tile, heading we arrived with, is an underground exit
+        only = heading(a, b) if straight and a != b else None
+        start = (a, only, False)  # tile, heading we arrived with, is an underground exit
         best, prev, heap, goal, n = {start: 0}, {}, [(0, 0, start)], None, 0
         while heap:
             _, cost, node = heapq.heappop(heap)
@@ -137,7 +140,7 @@ class Plan:
                 continue
             moves = []
             for d, (dx, dy) in STEP.items():
-                if came and (d == OPPOSITE[came] or (exit_ and d != came)):
+                if (only and d != only) or (came and (d == OPPOSITE[came] or (exit_ and d != came))):
                     continue
                 to = (x + dx, y + dy)
                 if ok(to):
@@ -229,7 +232,8 @@ class Plan:
                 self.add(item, *t)
 
     def _can(self, x, y):
-        return (x, y) not in self.tiles and (x, y) not in self.reserved and self.world.free(x, y)
+        return ((x, y) not in self.tiles and (x, y) not in self.reserved and (x, y) not in self.held
+                and self.world.buildable(x, y))
 
     # --- mining ---------------------------------------------------------------------------
 
@@ -303,6 +307,43 @@ class Plan:
         self.belt([(ends[OPPOSITE[plates_to]], y + 6), (out_b, y + 6)])
         return {"ore": (ore_a, y + 1), "coal": (coal_a, y), "plates": (out_b, y + 6)}
 
+    # --- production -----------------------------------------------------------------------
+
+    def machine_row(self, x, y, n, machine="assembling-machine-1", recipe=None, lanes=None):
+        """n machines side by side with up to four belts along them. Nine rows deep:
+
+            y      N2  far north belt    (reached by long-handed inserters)
+            y+1    N1  near north belt
+            y+2    inserters and one pole per machine
+            y+3..5 machines
+            y+6    inserters and poles
+            y+7    S1  near south belt
+            y+8    S2  far south belt
+
+        `lanes` says what each belt carries: {"N1": ("in", "iron-plate"), "S1": ("out",
+        "iron-gear-wheel"), ...}. The machines and inserters are placed now; the belts are
+        only kept free, and laid when a Net runs through the row. Returns a Row.
+        """
+        lanes = lanes or {}
+        width = n * 3
+        rows = {"N2": y, "N1": y + 1, "S1": y + 7, "S2": y + 8}
+        for i in range(n):
+            mx = x + i * 3
+            extra = {"recipe": recipe} if recipe else {}
+            self.add(machine, mx, y + 3, **extra)
+            for side, slot_y, toward in (("N", y + 2, "south"), ("S", y + 6, "north")):
+                used = False
+                for k, (lane, item) in enumerate(((side + "1", "inserter"), (side + "2", "long-handed-inserter"))):
+                    if lane in lanes:
+                        drop = toward if lanes[lane][0] == "in" else OPPOSITE[toward]
+                        self.add(item, mx + k, slot_y, drop=drop)
+                        used = True
+                if used or side == "N":
+                    self.add("small-electric-pole", mx + 2, slot_y)
+        for lane in lanes:
+            self.held.update((x + i, rows[lane]) for i in range(width))
+        return Row(self, x, width, {lane: (rows[lane], *spec) for lane, spec in lanes.items()})
+
     # --- output ---------------------------------------------------------------------------
 
     def bill(self):
@@ -327,7 +368,8 @@ class Plan:
                  "underground-belt": "u", "splitter": "S",
                  "electric-mining-drill": "D", "stone-furnace": "F", "inserter": "i",
                  "long-handed-inserter": "l", "small-electric-pole": "+", "wooden-chest": "c",
-                 "iron-chest": "c", "steam-engine": "E", "boiler": "B"}
+                 "iron-chest": "c", "steam-engine": "E", "boiler": "B", "assembling-machine-1": "A",
+                 "assembling-machine-2": "A", "lab": "L", "pipe": "=", "offshore-pump": "P"}
         marks = {}
         for cell, i in self.tiles.items():
             e = self.entities[i]
@@ -335,3 +377,101 @@ class Plan:
             marks[cell] = g[e.get("dir", "north")] if isinstance(g, dict) else g
         xs, ys = [c[0] for c in marks], [c[1] for c in marks]
         return self.world.draw(min(xs) - margin, min(ys) - margin, max(xs) + margin + 1, max(ys) + margin + 1, marks)
+
+
+class Row:
+    """The belts of a machine row, waiting to be connected (see Plan.machine_row)."""
+
+    def __init__(self, plan, x, width, lanes):
+        self.plan, self.x, self.width, self.lanes = plan, x, width, lanes
+
+    def lane(self, item, kind):
+        for name, (y, k, carried) in self.lanes.items():
+            if carried == item and k == kind:
+                return name, y
+        raise KeyError(f"row at {self.x} has no {kind} belt for {item}")
+
+
+class Bus:
+    """A main bus: one belt per item, three tiles apart, running north; production rows
+    hang off its west side, one band of twelve tiles after another.
+
+    A row takes an item by a splitter on that item's lane; the branch turns west and dives
+    under the lanes in its way (the two free tiles between lanes are where it surfaces).
+    What a row makes runs east along the row and starts a new lane on the bus's east edge.
+    Every lane gets a chest filled by an inserter next to where it starts, so builders can
+    fetch any bus item, and each band has a line of poles across the bus.
+    """
+    PITCH, BAND, FAR = 3, 12, 400
+
+    def __init__(self, plan, x, top, row_east):
+        self.p, self.next_x, self.top, self.row_east = plan, x, top, row_east
+        self.lanes = {}   # item -> [x, y of the next tile north]
+        self.bands = 0
+        self.depots = []  # (item, chest tile)
+
+    def lane(self, item, start):
+        """Register a lane whose first belt is at (x, start); returns x."""
+        x = self.next_x
+        self.next_x += self.PITCH
+        self.p.held.update((x, y) for y in range(start - self.FAR, start))
+        self.p.held.discard((x, start))
+        self.p.add("transport-belt", x, start, dir="north")
+        self.lanes[item] = [x, start - 1]
+        return x
+
+    def extend(self, item, to):
+        """Lay the lane north up to row `to` (inclusive)."""
+        x, head = self.lanes[item]
+        if to > head:
+            return
+        self.p.held.difference_update((x, y) for y in range(to, head + 1))
+        self.p.route((x, head), (x, to), straight=True)
+        self.lanes[item][1] = to - 1
+
+    def depot(self, item, y):
+        """A chest beside the lane at row y, filled by an inserter."""
+        x = self.lanes[item][0]
+        self.extend(item, y - 1)
+        self.p.add("inserter", x - 1, y, drop="west")
+        self.p.add("iron-chest", x - 2, y)
+        self.depots.append((item, (x - 2, y)))
+
+    def tap(self, item, line_y, row):
+        """Split `item` off its lane and run it west along row line_y through `row`."""
+        p = self.p
+        x = self.lanes[item][0]
+        self.extend(item, line_y + 2)
+        p.held.discard((x, line_y + 1))
+        p.add("splitter", x - 1, line_y + 1, dir="north")
+        self.lanes[item][1] = line_y
+        p.held.difference_update((row.x + i, line_y) for i in range(row.width))
+        p.route((x - 1, line_y), (row.x, line_y), last="west", straight=True)
+
+    def row(self, recipe, n, inputs, output=None, machine="assembling-machine-1"):
+        """One band: n machines making `recipe` from `inputs` ({"N1": item, ...}), their
+        product (if `output` is true) going onto a new lane. Returns the band's top row."""
+        p = self.p
+        y = self.top - self.BAND * self.bands
+        self.bands += 1
+        p.phase = self.bands
+        lanes = {lane: ("in", item) for lane, item in inputs.items()}
+        out_lane = next(l for l in ("S1", "N1", "S2", "N2") if l not in lanes) if output else None
+        if output:
+            lanes[out_lane] = ("out", output)
+        row = p.machine_row(self.row_east - 3 * n + 1, y, n, machine, recipe, lanes)
+        for lane, item in inputs.items():
+            self.tap(item, row.lanes[lane][0], row)
+        if output:
+            line = row.lanes[out_lane][0]
+            p.held.difference_update((row.x + i, line) for i in range(row.width))
+            x = self.next_x
+            p.route((row.x, line), (x - 1, line), straight=True)
+            self.lane(output, line)
+            self.depot(output, y + 5)
+        # Poles across the bus on the band's middle row, and one further north to link bands.
+        first = min(l[0] for l in self.lanes.values())
+        for lx, _ in self.lanes.values():
+            p.add("small-electric-pole", lx - 1, y + 4)
+        p.add("small-electric-pole", first - 1, y - 2)
+        return y

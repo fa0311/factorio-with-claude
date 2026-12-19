@@ -3,6 +3,8 @@
   bin/build check PLAN [N]        check placeability and print each worker's bill of materials
   bin/build run PLAN [N]          build with N temporary workers at once (default 1) and follow them
   bin/build verify PLAN           report which entities of the plan are missing in the game
+  bin/build sweep                 send a worker to pick up everything lying on the ground
+  bin/build scrap X1 Y1 X2 Y2 [N] take down what stands in the area and is in no plan (--dry to list)
 
   --partial   build as far as the depot stock reaches instead of refusing (run again later)
   --detach    start the workers and return
@@ -81,12 +83,17 @@ for i, ent in ipairs(p.entities) do
     local here = s.find_entities_filtered{name = result.name, position = {ent.x, ent.y}, force = f}
     if #here > 0 and math.abs(here[1].position.x - ent.x) < 0.01 and math.abs(here[1].position.y - ent.y) < 0.01 then
       r.exists = true
+      if ent.dir and here[1].direction ~= dir and (here[1].type == "transport-belt" or here[1].type == "splitter") then
+        r.rotate = true
+      end
     elseif not s.can_place_entity{name = result.name, position = {ent.x, ent.y}, direction = dir, force = f} then
-      local what, ours = {}, {}
+      local what, ours, wild = {}, {}, {}
       local b = result.collision_box
       local area = {{ent.x + b.left_top.x, ent.y + b.left_top.y}, {ent.x + b.right_bottom.x, ent.y + b.right_bottom.y}}
       for _, o in pairs(s.find_entities_filtered{area = area}) do
-        if o.type ~= "character" and o.type ~= "item-entity" then
+        if o.type == "tree" or o.type == "simple-entity" then
+          table.insert(wild, {x = o.position.x, y = o.position.y})
+        elseif o.type ~= "character" and o.type ~= "item-entity" then
           table.insert(what, o.name)
           if o.force == f and o.minable then
             table.insert(ours, {x = o.position.x, y = o.position.y, name = o.name})
@@ -94,9 +101,12 @@ for i, ent in ipairs(p.entities) do
         end
       end
       -- replace: our own buildings in the way are mined first (the worker keeps the items).
-      local people = s.count_entities_filtered{area = area, type = "character"}
+      local people = s.count_entities_filtered{area = area, type = {"character", "item-entity"}}
+      if #wild > 0 then r.clear = wild end -- trees and rocks are cut down first
       if ent.replace and #what > 0 and #ours == #what then
         r.replace = ours
+      elseif #what == 0 and #wild > 0 then
+        -- nothing else in the way
       elseif #what == 0 and people > 0 and s.count_tiles_filtered{area = area, collision_mask = "water_tile"} == 0 then
         r.waiting = true -- only somebody standing there: the worker waits for them to move on
       else
@@ -228,6 +238,8 @@ class Kit:
     def add(self, ent):
         """Reserve the materials for one entity. Returns a problem, or None; on a problem
         nothing is reserved."""
+        if ent.get("_rotate"):
+            return None  # it stands already and only has to be turned
         saved = (self.stock.copy(), Counter(self.takes), Counter(self.crafts), Counter(self.spare))
         wanted = [(ent["item"], 1)] + list((ent.get("put") or {}).items())
         for item, n in wanted:
@@ -301,10 +313,15 @@ def orders(plan, info, kit, todo, spots):
         if spots[i] != current:
             current = spots[i]
             cmds.append({"type": "walk", "x": current[0], "y": current[1], "radius": 0.3})
+        for wild in info["entities"][i].get("clear") or []:
+            cmds.append({"type": "fell", "x": wild["x"], "y": wild["y"]})
         for old in info["entities"][i].get("replace") or []:
             cmds.append({"type": "unbuild", "x": old["x"], "y": old["y"], "name": old["name"]})
         if info["entities"][i].get("replace"):
             cmds.append({"type": "pickup", "x": ent["x"], "y": ent["y"], "radius": 2})
+        if ent.get("_rotate"):
+            cmds.append({"type": "rotate", "x": ent["x"], "y": ent["y"], "dir": ent["dir"]})
+            continue
         cmd = {"type": "place", "item": ent["item"], "x": ent["x"], "y": ent["y"]}
         for key in ("dir", "recipe", "drop", "ug"):
             if key in ent:
@@ -350,7 +367,10 @@ def prepare(path, workers=1, partial=False):
     errors = [r["error"] for r in info["entities"] if r.get("error")]
     if errors:
         raise SystemExit("cannot build:\n  " + "\n  ".join(errors))
-    todo = [i for i, r in enumerate(info["entities"]) if not r.get("exists")]
+    todo = [i for i, r in enumerate(info["entities"]) if not r.get("exists") or r.get("rotate")]
+    for i in todo:
+        if info["entities"][i].get("rotate"):
+            plan["entities"][i]["_rotate"] = True
     # How far does the depot stock reach?
     probe, afford = Kit(Stock(info)), len(todo)
     for k, i in enumerate(todo):
@@ -410,6 +430,60 @@ rcon.print(helpers.table_to_json(out))
     return lua_json(code)
 
 
+def sweep():
+    """Send one worker to pick up everything that lies on the ground."""
+    spots = lua_json(r'''
+local cells = {}
+for _, e in pairs(game.surfaces[1].find_entities_filtered{type = "item-entity"}) do
+  local k = math.floor(e.position.x / 8) .. "," .. math.floor(e.position.y / 8)
+  cells[k] = (cells[k] or 0) + 1
+end
+local out = {}
+for k, n in pairs(cells) do out[#out + 1] = {k, n} end
+rcon.print(helpers.table_to_json(out))''')
+    if not spots:
+        print("nothing on the ground")
+        return
+    cells = sorted(tuple(map(int, k.split(","))) for k, _ in spots)
+    cmds = []
+    for cx, cy in cells:
+        x, y = cx * 8 + 4, cy * 8 + 4
+        cmds.append({"type": "walk", "x": x, "y": y, "radius": 3})
+        cmds.append({"type": "pickup", "x": x, "y": y, "radius": 8})
+    print(f"{sum(n for _, n in spots)} items in {len(cells)} places")
+    return start([(None, None, cmds)])
+
+
+def scrap(x1, y1, x2, y2, workers=2, dry=False):
+    """Take down everything of ours in the area that no plan file accounts for."""
+    planned = set()
+    for path in (ROOT / "plans").glob("*.json"):
+        for e in json.loads(path.read_text(encoding="utf-8"))["entities"]:
+            planned.add((e["item"], round(e["x"] * 2), round(e["y"] * 2)))
+    found = lua_json(f'''
+local out = {{}}
+for _, e in pairs(game.surfaces[1].find_entities_filtered{{area = {{{{{x1}, {y1}}}, {{{x2}, {y2}}}}}, force = "player"}}) do
+  if e.type ~= "character" and e.minable then
+    out[#out + 1] = {{name = e.name, x = e.position.x, y = e.position.y}}
+  end
+end
+rcon.print(helpers.table_to_json(out))''') or []
+    doomed = [e for e in found if (e["name"], round(e["x"] * 2), round(e["y"] * 2)) not in planned]
+    count = Counter(e["name"] for e in doomed)
+    print(f"scrapping {len(doomed)} of {len(found)} entities: " + ", ".join(f"{n} {name}" for name, n in count.items()))
+    if dry or not doomed:
+        return []
+    doomed.sort(key=lambda e: (round(e["x"] / 6), e["y"]))
+    jobs = []
+    for part in split(doomed, [1] * len(doomed), min(workers, math.ceil(len(doomed) / 5))):
+        cmds = []
+        for e in part:
+            cmds.append({"type": "walk", "x": e["x"], "y": e["y"], "radius": 4})
+            cmds.append({"type": "unbuild", "x": e["x"], "y": e["y"], "name": e["name"]})
+        jobs.append((part, None, cmds))
+    return start(jobs)
+
+
 NAMES = ["つむぎ", "いろは", "ここな", "めい", "りこ", "さくら", "ほのか", "あかり"]
 
 
@@ -461,8 +535,14 @@ def run(path, workers=1, partial=False, follow=True):
 
 def main():
     args = sys.argv[1:]
-    flags = {a for a in args if a.startswith("-")}
-    args = [a for a in args if not a.startswith("-")]
+    flags = {a for a in args if a.startswith("--") or a == "-v"}
+    args = [a for a in args if a not in flags]
+    if args[:1] == ["sweep"]:
+        print(sweep())
+        return
+    if args[:1] == ["scrap"]:
+        print(scrap(*map(float, args[1:5]), workers=int(args[5]) if len(args) > 5 else 2, dry="--dry" in flags))
+        return
     if len(args) < 2 or args[0] not in ("check", "run", "verify"):
         sys.exit(__doc__)
     workers = int(args[2]) if len(args) > 2 else 1

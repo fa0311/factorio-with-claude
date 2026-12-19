@@ -507,55 +507,5 @@
     "max": 30
    }
   ]
- },
- "つばき": {
-  "role": "緑パックの手作り",
-  "spawn": [
-   -31,
-   -13
-  ],
-  "job": [
-   {
-    "type": "walk",
-    "x": -33,
-    "y": -15.5,
-    "radius": 1
-   },
-   {
-    "type": "take",
-    "x": -33.5,
-    "y": -17.5,
-    "item": "iron-plate",
-    "count": 55
-   },
-   {
-    "type": "take",
-    "x": -32.5,
-    "y": -17.5,
-    "item": "copper-plate",
-    "count": 15
-   },
-   {
-    "type": "craft",
-    "recipe": "logistic-science-pack",
-    "count": 10
-   },
-   {
-    "type": "walk",
-    "x": -7.5,
-    "y": 33,
-    "radius": 1
-   },
-   {
-    "type": "feed",
-    "x": -9.5,
-    "y": 36,
-    "radius": 4,
-    "entity": "lab",
-    "item": "logistic-science-pack",
-    "give": 5,
-    "max": 10
-   }
-  ]
  }
 }

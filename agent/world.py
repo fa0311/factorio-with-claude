@@ -114,14 +114,21 @@ class World:
         self.ore = {(x, y): (name, amount) for x, y, name, amount in self.db.execute("select * from resource")}
         self.water = {(x, y) for x, y in self.db.execute("select * from water")}
         self.solid = {}  # tile -> entity name
+        self.wild = set()  # tiles under trees and rocks: a builder can clear those
         for name, kind, x1, y1, x2, y2 in self.db.execute("select name, type, x1, y1, x2, y2 from entity"):
             for tx in range(int(x1 // 1), int(-(-x2 // 1))):
                 for ty in range(int(y1 // 1), int(-(-y2 // 1))):
                     self.solid[(tx, ty)] = name
+                    if kind in ("tree", "simple-entity"):
+                        self.wild.add((tx, ty))
 
     def free(self, x, y):
         """Nothing stands on this tile and it is land (ore underneath is fine)."""
         return (x, y) not in self.water and (x, y) not in self.solid
+
+    def buildable(self, x, y):
+        """Free, or only a tree or rock in the way."""
+        return (x, y) not in self.water and ((x, y) not in self.solid or (x, y) in self.wild)
 
     def free_box(self, x1, y1, x2, y2):
         return all(self.free(x, y) for x in range(x1, x2) for y in range(y1, y2))
