@@ -914,7 +914,8 @@ def helpers_free():
 def scrap(x1, y1, x2, y2, workers=2, dry=False, keep=(), turrets=False, only=None):
     """Take down everything of ours in the area that stands on no plan's spot or on a spot
     planned for another kind of entity, except the KEEP kinds, depot and roster chests
-    (protected) and whatever is named in `keep`.
+    (protected) and whatever is named in `keep` (unless it stands on a spot a plan holds for
+    another kind).
     `turrets` lets gun turrets be taken too (the ones a plan no longer lists: take the turret
     out of its plan file first, or the foreman builds it again). `only` limits the scrap to
     those exact (name, x, y). The list is always printed; `dry` stops there."""
@@ -937,7 +938,11 @@ for _, e in pairs(game.surfaces[1].find_entities_filtered{{area = {{{{{x1}, {y1}
 end
 rcon.print(helpers.table_to_json(out))""") or []
     wanted = None if only is None else {(n, round(x * 2), round(y * 2)) for n, x, y in only}
-    doomed = [e for e in found if not kept(spots, e["name"], e["x"], e["y"]) and e["name"] not in spare
+    # `keep` spares a kind only where no plan wants something else: a kept pole on a spot that
+    # a plan holds for a belt would block that plan for good (x-east-plant, 2026-12-20)
+    claimed = lambda e: (round(e["x"] * 2), round(e["y"] * 2)) in spots
+    doomed = [e for e in found if not kept(spots, e["name"], e["x"], e["y"])
+              and (e["name"] not in spare or (e["name"] in set(keep) - KEEP and claimed(e)))
               and (wanted is None or (e["name"], round(e["x"] * 2), round(e["y"] * 2)) in wanted)]
     count = Counter(e["name"] for e in doomed)
     print(f"scrapping {len(doomed)} of {len(found)} entities: " + ", ".join(f"{n} {name}" for name, n in count.items()))
