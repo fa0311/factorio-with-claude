@@ -14,9 +14,9 @@ on a public YouTube stream and a director process is building the factory while 
 - Recipe times differ from older versions: always read them from the game or `bin/world sql`
   (tables recipe, ingredient, product, tech, machine, stock, sample, entity, resource, water).
 - Rows are limited by single inserters (about 50 items/min each), see `bin/doctor`.
-- The bus runs north from (8,-24), lanes 3 tiles apart; next free lane x is 41 (35 plastic,
+- The bus runs north from (8,-24), lanes 3 tiles apart; next free lane x is 59 (35 plastic, 41 steel, 44 bricks, 47-56 blue science,
   38 sulfur are taken). Rows sit west of the bus in 12-tile bands; the last band's top is
-  y=-137 (labs); new bands go further north. Enemy nest at about (108,-148).
+  y=-197 (blue pack); the next band top is y=-209. Enemy nest at about (108,-148).
 - Plans are JSON in `plans/`; `bin/build check plans/X.json --partial` asks the game whether
   everything can be placed (read-only). `bin/oil check PLAN...` checks overlaps, fluids, power.
 

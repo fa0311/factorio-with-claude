@@ -3,12 +3,16 @@
 -- Each worker has a queue of commands that run one at a time, a tick at a time:
 --   walk  {x, y, radius?}            path-find and walk there
 --   mine  {name, item?, count}       hand-mine the nearest `name` entity in reach
---   craft {recipe, count}            hand-craft and wait for it to finish
---   place {item, x, y, dir?, recipe?, drop?, ug?, bar?}  build from the inventory, within build reach;
---                                    recipe sets an assembler, drop turns an inserter to drop
---                                    toward that side (north/east/south/west)
+--   craft {recipe, count, bg?}       hand-craft and wait for it to finish; with bg the crafting
+--                                    runs while the next commands go on (place and put wait
+--                                    for an item that is still being made)
+--   place {item, x, y, dir?, recipe?, drop?, ug?, bar?, upgrade?}  build from the inventory,
+--                                    within build reach; recipe sets an assembler, drop turns an
+--                                    inserter to drop toward that side (north/east/south/west);
+--                                    upgrade fast-replaces the lower tier standing there
 --   unbuild {x, y, name?}            mine our own building at x,y back into the inventory
---   rotate {x, y, dir}               turn a building that stands
+--   rotate {x, y, dir?, recipe?}     turn a building that stands, or give it another recipe
+--   repair {x, y}                    mend the entity at x,y with repair packs from the inventory
 --   fell {x, y}                      cut down the tree or rock at x,y
 --   pickup {x, y, radius?}           pick up items lying on the ground
 --   put   {x, y, item, count}        move items into the entity at x,y
@@ -56,12 +60,57 @@ local function fail(w, message)
   w.cmd = nil
   w.queue = {}
   w.loop = nil
+  w.crafts = nil
 end
 
 local function entity_at(w, x, y)
   local e = w.entity
   for _, found in pairs(e.surface.find_entities_filtered{position = {x, y}, force = e.force}) do
     if found.type ~= "character" then return found end
+  end
+end
+
+-- Hand item stacks to the worker; what does not fit is laid at its feet.
+local function hand(w, stacks)
+  local e = w.entity
+  for _, stack in pairs(stacks) do
+    local moved = e.insert(stack)
+    if moved < stack.count then
+      e.surface.spill_item_stack{position = e.position,
+        stack = {name = stack.name, count = stack.count - moved, quality = stack.quality}}
+    end
+  end
+end
+
+-- Give a machine its recipe. The worker takes what the old recipe leaves behind: the
+-- finished products and the ingredients the game hands back.
+local function set_recipe(w, machine, recipe)
+  local now = machine.get_recipe()
+  if now and now.name == recipe then return end
+  local output = machine.get_output_inventory()
+  if output then
+    hand(w, output.get_contents())
+    output.clear()
+  end
+  hand(w, machine.set_recipe(recipe))
+end
+
+-- Background crafting (craft with bg): is something still being made or waiting its turn?
+local function crafting(w)
+  return w.crafts ~= nil or w.entity.crafting_queue_size > 0
+end
+
+-- Start the next background craft when the last one is finished. One recipe at a time, so
+-- the crafting queue never takes finished items of the same kind as ingredients.
+local function craft_on(w)
+  local e = w.entity
+  if not w.crafts or e.crafting_queue_size > 0 then return end
+  local job = table.remove(w.crafts, 1)
+  if not job then
+    w.crafts = nil
+  elseif (e.player or e).begin_crafting{recipe = job.recipe, count = job.count} == 0 then
+    w.crafts = nil
+    w.error = "craft: cannot craft " .. job.recipe
   end
 end
 
@@ -157,7 +206,11 @@ end
 
 handlers.craft = function(w, cmd)
   local e = w.entity
-  if not cmd.started then
+  if cmd.bg then
+    w.crafts = w.crafts or {}
+    table.insert(w.crafts, {recipe = cmd.recipe, count = cmd.count})
+    done(w)
+  elseif not cmd.started then
     -- Research triggers only count crafts made by a player, so craft as one when we can.
     local queued = (e.player or e).begin_crafting{recipe = cmd.recipe, count = cmd.count}
     if queued == 0 then return fail(w, "cannot craft " .. cmd.recipe) end
@@ -176,9 +229,17 @@ handlers.place = function(w, cmd)
   local direction = defines.direction[cmd.dir or "north"]
   local result = prototypes.item[cmd.item] and prototypes.item[cmd.item].place_result
   local name = result and result.name or cmd.item
-  if e.get_item_count(cmd.item) < 1 then return fail(w, "no " .. cmd.item) end
+  if e.get_item_count(cmd.item) < 1 then
+    if crafting(w) then return end
+    return fail(w, "no " .. cmd.item)
+  end
   if dist(e.position, position) > e.build_distance then return fail(w, "too far") end
-  if not e.surface.can_place_entity{name = name, position = position, direction = direction, force = e.force} then
+  -- upgrade: the lower tier standing here is fast-replaced. It keeps its contents and recipe
+  -- (and its direction, unless the command names one); the old piece comes into the inventory.
+  local old = cmd.upgrade and entity_at(w, cmd.x, cmd.y)
+  if old and old.name == name then return done(w) end -- somebody else did it
+  if old and not cmd.dir then direction = old.direction end
+  if not old and not e.surface.can_place_entity{name = name, position = position, direction = direction, force = e.force} then
     -- Another worker passing by may be standing on the spot: give it a few seconds.
     local passer = e.surface.find_entities_filtered{type = "character", position = position, radius = 2.5}
     cmd.waited = (cmd.waited or 0) + 1
@@ -193,12 +254,14 @@ handlers.place = function(w, cmd)
     end
     return fail(w, "blocked at " .. cmd.x .. "," .. cmd.y)
   end
-  e.remove_item{name = cmd.item, count = 1}
   local built = e.surface.create_entity{
     name = name, position = position, direction = direction, force = e.force, raise_built = true,
     type = cmd.ug, -- underground belts: "input" or "output"
+    fast_replace = old ~= nil, character = old and e or nil,
   }
-  if cmd.recipe and built.type == "assembling-machine" then built.set_recipe(cmd.recipe) end
+  if not built then return fail(w, "cannot build " .. name .. " at " .. cmd.x .. "," .. cmd.y) end
+  e.remove_item{name = cmd.item, count = 1}
+  if cmd.recipe and built.type == "assembling-machine" then set_recipe(w, built, cmd.recipe) end
   -- bar {slots}: a chest that an inserter fills takes only this many stacks.
   if cmd.bar and built.type == "container" then built.get_inventory(defines.inventory.chest).set_bar(cmd.bar + 1) end
   -- drop {side}: turn an inserter so that it drops toward that side, whatever the
@@ -234,13 +297,29 @@ handlers.fell = function(w, cmd)
   end
 end
 
--- Turn a building that already stands (a belt laid the wrong way round).
+-- Set a building that already stands right: a belt laid the wrong way round, a machine
+-- with another recipe.
 handlers.rotate = function(w, cmd)
   local target = entity_at(w, cmd.x, cmd.y)
   if not target then return fail(w, "no entity") end
   if not w.entity.can_reach_entity(target) then return fail(w, "too far") end
-  target.direction = defines.direction[cmd.dir]
+  if cmd.dir then target.direction = defines.direction[cmd.dir] end
+  if cmd.recipe then set_recipe(w, target, cmd.recipe) end
   done(w)
+end
+
+-- Mend the entity at x,y: every tick the repair pack gives its speed in health and wears
+-- by as much.
+handlers.repair = function(w, cmd)
+  local e = w.entity
+  local target = entity_at(w, cmd.x, cmd.y)
+  if not (target and target.health) or target.health >= target.max_health then return done(w) end
+  if not e.can_reach_entity(target) then return fail(w, "too far") end
+  local pack = e.get_main_inventory().find_item_stack("repair-pack")
+  if not pack then return fail(w, "no repair-pack") end
+  local amount = math.min(pack.prototype.speed, target.max_health - target.health)
+  target.health = target.health + amount
+  pack.drain_durability(amount)
 end
 
 -- Mine one of our own buildings back into the inventory, taking the time a player would.
@@ -278,6 +357,7 @@ handlers.put = function(w, cmd)
   local target = entity_at(w, cmd.x, cmd.y)
   if not target then return fail(w, "no entity") end
   if not e.can_reach_entity(target) then return fail(w, "too far") end
+  if e.get_item_count(cmd.item) < cmd.count and crafting(w) then return end
   local count = math.min(cmd.count, e.get_item_count(cmd.item))
   if count > 0 then
     local moved = target.insert{name = cmd.item, count = count}
@@ -312,6 +392,7 @@ handlers.store = function(w, cmd)
   if not target and cmd.skip then return done(w) end -- a chest that is not built yet
   if not target then return fail(w, "no entity") end
   if not e.can_reach_entity(target) then return fail(w, "too far") end
+  if crafting(w) then return end -- the items being made are handed in too
   for _, stack in pairs(e.get_main_inventory().get_contents()) do
     if not cmd.item or cmd.item == stack.name then
       local moved = target.can_insert{name = stack.name} and target.insert{name = stack.name, count = stack.count} or 0
@@ -435,6 +516,7 @@ end
 handlers.leave = function(w, cmd)
   local e = w.entity
   if e.player then return done(w) end
+  if crafting(w) then return end
   -- Whoever sends a worker away has it store its items first; a worker that still carries
   -- something stays, so nothing is ever thrown on the ground.
   if not cmd.force and not e.get_main_inventory().is_empty() then return fail(w, "still carrying items") end
@@ -516,7 +598,11 @@ M.on_tick = function()
       flee(w)
       if not w.cmd and #w.queue == 0 and w.loop then w.queue = helpers.json_to_table(w.loop) end
       if not w.cmd and #w.queue > 0 then w.cmd = table.remove(w.queue, 1) end
+      craft_on(w)
       if w.cmd then
+        -- spent: ticks per kind of command, to see where a worker's time goes.
+        w.spent = w.spent or {}
+        w.spent[w.cmd.type] = (w.spent[w.cmd.type] or 0) + 1
         handlers[w.cmd.type](w, w.cmd)
       elseif w.follow then
         local leader = state().workers[w.follow]
@@ -607,7 +693,7 @@ M.order = function(name, json, replace, loop)
   if not w then return "unknown" end
   w.loop = loop and json or nil
   if replace or loop then
-    w.queue, w.cmd = {}, nil
+    w.queue, w.cmd, w.crafts = {}, nil, nil
     stop(w)
   end
   w.error = nil
@@ -647,7 +733,7 @@ M.status = function()
     out[name] = {
       x = math.floor(w.entity.position.x * 10) / 10, y = math.floor(w.entity.position.y * 10) / 10,
       doing = w.cmd and w.cmd.type or nil, queued = #w.queue, error = w.error, items = items,
-      job = w.loop and true or nil,
+      job = w.loop and true or nil, spent = w.spent,
     }
   end
   return helpers.table_to_json(out)
