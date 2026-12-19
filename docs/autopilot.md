@@ -90,7 +90,7 @@ user.** `bin/watchdog once` shows what it sees without acting.
 | --- | --- |
 | trigger technologies (oil-processing after oil-east's first pumpjack runs) | checked every scheduler pass; ATTENTION if the plan works for 5 minutes and the technology has not come |
 | first rocket | when the silo stands the director asks it every 30 s and launches the moment the rocket is ready. UNVERIFIED (no silo yet): an ATTENTION item tells you to watch and gives the manual launch command |
-| later rockets | launched when a satellite is in the rocket; ready for 2 minutes without one: ATTENTION. TODO: carrying a satellite to the silo by worker is not implemented (the rocket-satellite plan's inserter must load it) |
+| later rockets | launched when a satellite is in the rocket; ready for 2 minutes without one: ATTENTION. Loading satellites and the rest of the endgame is `agent/rocket.py` `tick` (director part `endgame`, see docs/rocket.md). `bin/rocket hold` (file `runtime/rocket-hold`) stops both from launching |
 | launches | recorded in `runtime/milestones.json`, shown by `bin/status` |
 
 ## When something is wrong

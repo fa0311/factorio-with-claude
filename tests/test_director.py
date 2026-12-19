@@ -187,7 +187,7 @@ class Loop(QueueTest):
 
     def run_once(self, **parts):
         names = ["step", "watch", "guard", "defence", "ammo", "foreman", "research", "robot_frontier", "power", "perimeter", "camera",
-                 "database", "autopilot_pass"]
+                 "database", "autopilot_pass", "endgame"]
         mocks = {n: mock.Mock(return_value=({}, [])) if n == "step" else mock.Mock() for n in names}
         mocks.update(parts)
         (self.box.root / "config" / "roster.json").write_text("{}")

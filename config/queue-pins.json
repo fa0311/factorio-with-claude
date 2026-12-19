@@ -3,7 +3,14 @@
  "manual": false,
  "builder": "walk",
  "first": [
-  "power-link"
+  "oil-east",
+  "oil-water",
+  "oil-refinery",
+  "oil-chemistry",
+  "blue-pipe",
+  "blue-engine",
+  "blue-cable",
+  "blue-labs"
  ],
  "after": {
   "steel-1": [

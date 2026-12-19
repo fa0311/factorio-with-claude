@@ -708,6 +708,18 @@ def autopilot_pass(status, state):
     autopilot.tick(status, state, log, leaving)
 
 
+def endgame(state):
+    """Every minute: the rocket block's own one-off steps (agent/rocket.py tick: satellites,
+    launches it holds or releases, see docs/rocket.md)."""
+    now = time.time()
+    if now < state.get("endgame_next", 0):
+        return
+    state["endgame_next"] = now + 60
+    from . import rocket
+    for line in rocket.tick(state) or []:
+        log("rocket: " + line)
+
+
 def part(name, fn, *args):
     """Run one part of the pass. A part that fails never stops the others."""
     try:
@@ -753,6 +765,7 @@ def main():
             part("camera", camera, status, building, threats)
         part("database", database, building)
         part("autopilot", autopilot_pass, status if ok else None, building)
+        part("endgame", endgame, building)
         if once:
             return
         time.sleep(1 if not known else 2)

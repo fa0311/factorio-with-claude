@@ -235,8 +235,8 @@ GENERATORS = [
     (r"oil-(refinery|chemistry)", ["bin/oil", "oil-refinery", "-q"], r"oil-(refinery|chemistry)"),
     (r"oil-(east|water|advanced)", ["bin/oil", "{name}", "-q"], None),
     (r"oil-west", ["bin/oil-west", "-q"], None),
-    (r"rocket-(satellite|pad)", ["bin/rocket", "stage2", "-q"], r"rocket-(satellite|pad)"),
-    (r"rocket-.+", ["bin/rocket", "stage1", "-q"], r"rocket-(?!satellite|pad).+"),
+    (r"rocket-(satellite|crack|pad)", ["bin/rocket", "stage2", "-q"], r"rocket-(satellite|crack|pad)"),
+    (r"rocket-.+", ["bin/rocket", "stage1", "-q"], r"rocket-(?!satellite|crack|pad).+"),
     (r"power-[345]", ["bin/power", "{name}", "-q"], None),
     (r"(east-iron-\d+|coal-2-.+|coal-nw-\d+)", ["bin/outposts", "{name}", "-q"], None),
     (r"defense-g-(.+)", ["bin/defense", "guard", "{group}"], None),
@@ -618,13 +618,15 @@ def rocket(state, log, lua=None):
     game on 2026-12-19; launch_rocket() has not run yet): the operator is told to watch."""
     silo = state.get("silo")
     now = time.time()
+    # `bin/rocket hold` (runtime/rocket-hold) keeps this launcher's hands off; agent/rocket.py
+    # tick (director.endgame) loads the satellites.
     if not silo or now < state.get("rocket_next", 0):
         return
     state["rocket_next"] = now + 30
     if lua is None:
         from . import rcon
         lua = rcon.lua
-    o = json.loads(lua(SILO_LUA % (silo[0], silo[1], "true"), timeout=10) or "{}")
+    o = json.loads(lua(SILO_LUA % (silo[0], silo[1], "false" if (RUNTIME / "rocket-hold").exists() else "true"), timeout=10) or "{}")
     state["rocket"] = o
     m = _milestones()
     by_hand = LAUNCH_BY_HAND % silo
