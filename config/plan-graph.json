@@ -1404,6 +1404,153 @@
     "power2-line-uranium"
    ],
    "note": "after bin/assault at (848,838); acid barrels by hand-off"
+  },
+  "oil-block-0": {
+   "class": "science",
+   "needs": [
+    "v2-cell-1a"
+   ],
+   "tech": [
+    "advanced-oil-processing",
+    "plastics",
+    "sulfur-processing",
+    "fast-inserter"
+   ],
+   "gives": {
+    "plastic-bar": 315,
+    "sulfur": 52.5
+   },
+   "by": "oil-refinery",
+   "note": "100 blue/min refinery unit (bin/oil2 block 0)"
+  },
+  "oil-block-1": {
+   "class": "science",
+   "needs": [
+    "v2-cell-1b"
+   ],
+   "tech": [
+    "advanced-oil-processing",
+    "plastics",
+    "sulfur-processing",
+    "fast-inserter"
+   ],
+   "gives": {
+    "plastic-bar": 315,
+    "sulfur": 52.5
+   },
+   "by": "oil-refinery",
+   "note": "100 blue/min refinery unit (bin/oil2 block 1)"
+  },
+  "oil-block-2": {
+   "class": "science",
+   "needs": [
+    "v2-cell-1c"
+   ],
+   "tech": [
+    "advanced-oil-processing",
+    "plastics",
+    "sulfur-processing",
+    "fast-inserter"
+   ],
+   "gives": {
+    "plastic-bar": 315,
+    "sulfur": 52.5
+   },
+   "by": "oil-refinery",
+   "note": "100 blue/min refinery unit (bin/oil2 block 2)"
+  },
+  "oil-f-1298-693": {
+   "class": "expansion",
+   "needs": [
+    "oil-block-0"
+   ],
+   "tech": [
+    "fluid-handling",
+    "oil-gathering"
+   ],
+   "gives": {
+    "crude": 112
+   },
+   "by": "pumpjack"
+  },
+  "oil-f-m166-m1380": {
+   "class": "expansion",
+   "needs": [
+    "oil-block-1"
+   ],
+   "tech": [
+    "fluid-handling",
+    "oil-gathering"
+   ],
+   "gives": {
+    "crude": 276
+   },
+   "by": "pumpjack"
+  },
+  "oil-f-m325-1263": {
+   "class": "expansion",
+   "needs": [
+    "oil-block-2"
+   ],
+   "tech": [
+    "fluid-handling",
+    "oil-gathering"
+   ],
+   "gives": {
+    "crude": 123
+   },
+   "by": "pumpjack"
+  },
+  "v2-cell-1a": {
+   "class": "science",
+   "needs": [],
+   "tech": [
+    "chemical-science-pack"
+   ],
+   "gives": {
+    "science": 105
+   },
+   "uses": {
+    "iron-plate": 1522.5,
+    "copper-plate": 1050,
+    "steel-plate": 105,
+    "plastic-bar": 315,
+    "sulfur": 52.5
+   }
+  },
+  "v2-cell-1b": {
+   "class": "science",
+   "needs": [],
+   "tech": [
+    "chemical-science-pack"
+   ],
+   "gives": {
+    "science": 105
+   },
+   "uses": {
+    "iron-plate": 1522.5,
+    "copper-plate": 1050,
+    "steel-plate": 105,
+    "plastic-bar": 315,
+    "sulfur": 52.5
+   }
+  },
+  "v2-cell-1c": {
+   "class": "science",
+   "needs": [],
+   "tech": [
+    "chemical-science-pack"
+   ],
+   "gives": {
+    "science": 105
+   },
+   "uses": {
+    "iron-plate": 1522.5,
+    "copper-plate": 1050,
+    "steel-plate": 105,
+    "plastic-bar": 315,
+    "sulfur": 52.5
+   }
   }
  }
 }

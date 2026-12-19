@@ -333,7 +333,7 @@ class Foreman(unittest.TestCase):
         self.box = Sandbox(FakeWorld()).__enter__()
         self.queue = self.box.root / "config" / "build-queue.json"
         self.patches = sandbox_autopilot(self.box.root) + [
-            mock.patch.object(director, "QUEUE", self.queue), mock.patch.object(director, "ROOT", self.box.root),
+            mock.patch.object(director, "QUEUE", self.queue, create=True), mock.patch.object(director, "ROOT", self.box.root),
             mock.patch.object(director, "LOG", self.box.root / "runtime" / "logs" / "director.log"),
             mock.patch.object(director, "PINS", self.box.root / "config" / "queue-pins.json"),
             mock.patch.object(director, "print", lambda *a, **k: None, create=True),

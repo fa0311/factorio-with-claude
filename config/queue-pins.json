@@ -39,7 +39,10 @@
   ]
  },
  "hold": [
-  "red-science"
+  "red-science",
+  "v2-cell-1a",
+  "v2-cell-1b",
+  "v2-cell-1c"
  ],
  "weights": {}
 }

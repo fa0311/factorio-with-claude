@@ -17,7 +17,7 @@ the base. Now:
     depot chests, kept for 10 s);
   - nobody walks onto a standing spot: within 2.5 tiles of it is close enough (reach is 10);
   - when the return chests run low, a block of 16 wooden chests is planned on free ground,
-    put first in the build queue and written into config/depots.json (`more_room`), sized
+    handed to the scheduler as urgent and written into config/depots.json (`more_room`), sized
     from what the waiting workers carry.
 
   route(pos, items, depots, room, bad, ovens)   -> (commands, items with no place yet)
@@ -251,12 +251,8 @@ def block_entries(x, y, name=None):
                    for tx, ty in tiles]
 
 
-def _queue_first(name, force, why):
-    queue_file = ROOT / "config" / "build-queue.json"
-    queue = json.loads(queue_file.read_text(encoding="utf-8")) if queue_file.exists() else []
-    if name not in queue:
-        queue.insert(0, name)
-        write_atomic(queue_file, json.dumps(queue, ensure_ascii=False) + "\n")
+def _want_first(name, force, why):
+    """The scheduler builds the block before the rest (director.forced -> autopilot.force)."""
     if force:
         force(name, why)
 
@@ -291,16 +287,16 @@ def adopt(log=print, force=None):
             if tuple(d["chest"]) in mine:
                 d["plan"] = plan.name
         _save_depots(depots)
-        _queue_first(plan.name, force, "return chests counted on but never planned")
+        _want_first(plan.name, force, "return chests counted on but never planned")
         planned |= {(tx + 0.5, ty + 0.5) for tx, ty in tiles}
         made.append(plan.name)
-        log(f"handin: return chests at {x},{y} were registered without a plan; {plan.name} is queued first")
+        log(f"handin: return chests at {x},{y} were registered without a plan; {plan.name} is wanted first")
     return made
 
 
 def more_room(log=print, force=None, need=0):
     """Plan blocks of return chests for `need` more stacks (one block at least) on the first
-    free sites, put them first in the build queue and register their chests as depots (a
+    free sites, hand them to the scheduler as urgent and register their chests as depots (a
     chest that is not built yet is skipped by `store` and holds no stock). Returns the plan
     names (none when no site is free)."""
     from .layout import Plan
@@ -319,10 +315,10 @@ def more_room(log=print, force=None, need=0):
                 continue
             plan.save()
             _save_depots(depots + entries)
-            _queue_first(plan.name, force, "the return chests are full")
+            _want_first(plan.name, force, "the return chests are full")
             _cache.clear()
             made.append(plan.name)
-            log(f"handin: the return chests are nearly full; {plan.name} (16 wooden chests at {x},{y}) is queued first")
+            log(f"handin: the return chests are nearly full; {plan.name} (16 wooden chests at {x},{y}) is wanted first")
             break
         else:
             log("handin: the return chests are nearly full and no site for more is free (agent/handin.py sites)")

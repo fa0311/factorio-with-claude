@@ -7,8 +7,8 @@
                              fell inside, list the turrets to pick up (--apply writes the ring files)
   bin/perimeter pickup       pick up the turrets that `update` lists as ready (--dry lists only):
                              takes them (and their feeding inserters) out of the owning plan
-                             files, deletes a plan that becomes empty and drops it from the
-                             build queue, then sends one helper to unbuild them
+                             files, deletes a plan that becomes empty (the scheduler forgets
+                             it with its file), then sends one helper to unbuild them
   bin/perimeter tick         what the director runs every few minutes (prints the result)
 
 Enemies never spawn inside the factory, so the turrets belong on its edge (docs/defense.md,
@@ -37,7 +37,6 @@ import time
 from .paths import ROOT, RUNTIME, write_atomic
 
 PLANS = ROOT / "plans"
-QUEUE = ROOT / "config" / "build-queue.json"
 STATE = RUNTIME / "perimeter.json"
 NESTS = RUNTIME / "threat-nests.json"
 PREFIX = "defense-ring-"
@@ -48,18 +47,18 @@ CELL = 4            # tiles a side of the coarse grid
 CLOSE = 3           # cells: gaps up to 2 * CLOSE cells between buildings belong to the factory
 OPEN = 1            # cells: parts under 2 * OPEN + 1 cells thick are links, not bulk
 MARGIN = 2          # cells the outline stands off the bulk
-OUTPOST_MIN = 12    # cells of bulk before a separate piece gets its own ring
-RANGE = 18          # gun turret range
-DESIGN = 16         # posts are spaced as if the range were this
+OUTPOST_MIN = 12    # layout: cells of bulk (192 tiles) before a separate piece gets its own ring; an outpost does not shrink as the base grows
+RANGE = 18          # game: gun turret range
+DESIGN = 16         # physics: posts are spaced as if the range were this
 NEED, NEED_HOT = 2, 3
-HOT_ANGLE = 40      # degrees either side of a hot nest's bearing
-HOT_CLOUD, HOT_NEAR = 1, 150   # a nest is hot when the cloud is this many chunks away, or it is this close
-INSIDE = 22         # a turret this far inside the outline defends nothing on the edge
-DEEP = 40           # ...and this far in, it may go even with no other turret near it
-NEAR_RING = 40      # the stretch of outline that must stand before a turret behind it is taken
-BAND = 8            # an old post within this of the outline stays where it is
-FILL = 20           # magazines a post is placed with
-EMERGENCY = 30      # an emergency turret goes to a ring post at most this far from the enemies
+HOT_ANGLE = 40      # geometry: degrees either side of a hot nest's bearing
+HOT_CLOUD, HOT_NEAR = 1, 150   # physics: a nest is hot when the pollution cloud is this many chunks away, or it is this close (biters' reach, not the base's size)
+INSIDE = RANGE + 4  # physics: a turret this far inside the outline defends nothing on the edge
+DEEP = 2 * RANGE + 4   # physics: ...and this far in, it may go even with no other turret near it
+NEAR_RING = 2.5 * DESIGN   # physics: the stretch of outline (posts each side) that must stand before a turret behind it is taken
+BAND = DESIGN // 2  # physics: an old post within half a post spacing of the outline stays where it is
+FILL = 20           # game: magazines a post is placed with (one inserter-free load; the quartermaster's loop tops it up)
+EMERGENCY = RANGE + 12  # physics: an emergency turret goes to a ring post at most this far from the enemies (range + its own footprint)
 IRON = {"gun-turret": 40, "firearm-magazine": 4}
 COPPER = {"gun-turret": 10}
 NOT_FACTORY = {"ammo-turret", "electric-turret", "fluid-turret", "wall", "gate", "radar", "character"}
@@ -611,15 +610,9 @@ def release(picks, dry=False):
                 meta = {k: v for k, v in plan.items() if k not in ("name", "description", "entities")}
                 write_atomic(path, plan_text(plan.get("name", name), plan.get("description", ""), meta, plan["entities"]))
         else:
-            notes.append(f"{name}: empty, deleted and dropped from the build queue")
+            notes.append(f"{name}: empty, deleted")
             if not dry:
                 path.unlink(missing_ok=True)
-                try:
-                    queue = json.loads(QUEUE.read_text(encoding="utf-8"))
-                except (OSError, ValueError):
-                    queue = None
-                if queue is not None and name in queue:
-                    write_atomic(QUEUE, json.dumps([q for q in queue if q != name], ensure_ascii=False) + "\n")
     return gone, notes
 
 

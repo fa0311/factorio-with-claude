@@ -521,16 +521,15 @@ class HandIn(unittest.TestCase):
             depots = box.root / "config" / "depots.json"
             _, entries = handin.block_entries(20, -7)
             depots.write_text(json.dumps(self.DEPOTS + entries))
-            queue = box.root / "config" / "build-queue.json"
-            queue.write_text("[]")
+            wanted = []
             with mock.patch.object(handin, "DEPOTS", depots), mock.patch.object(handin, "PLANS", box.plans), \
                     mock.patch.object(handin, "ROOT", box.root):
-                made = handin.adopt(lambda m: None)
-                again = handin.adopt(lambda m: None)
+                made = handin.adopt(lambda m: None, lambda name, why: wanted.append(name))
+                again = handin.adopt(lambda m: None, lambda name, why: wanted.append(name))
             self.assertEqual((made, again), (["returns-1"], []))
             plan = json.loads((box.plans / "returns-1.json").read_text())
             self.assertEqual(len(plan["entities"]), 16)
-            self.assertEqual(json.loads(queue.read_text()), ["returns-1"])
+            self.assertEqual(wanted, ["returns-1"])   # handed to the scheduler as urgent, no queue file
             self.assertTrue(all(d.get("plan") == "returns-1" for d in json.loads(depots.read_text()) if d.get("returns")
                                 and d["chest"][1] in (-6.5, -4.5)))
 
