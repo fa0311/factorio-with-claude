@@ -62,6 +62,78 @@ def patch_built():
         print(f"patched {path.name}: {old['item']} at ({old['x']}, {old['y']}) -> {new['item']}")
 
 
+# Plans whose pole line reaches the standing network only over poles that another unbuilt plan
+# lays: (plan, the other plan). The poles on the way are written into the plan's own file too
+# (the same pole in two plans is one pole), so either can be built first. A regeneration of the
+# plan does the same by itself (layout.Plan.wire); this is for plans that are slow to regenerate.
+SHARED_POLES = [("coal-nw-1", "oil-west")]
+
+
+def share_poles():
+    import math
+    import sqlite3
+    db = sqlite3.connect(ROOT / "runtime" / "world.db")
+    live = [(x, y) for x, y in db.execute("select x, y from entity where type = 'electric-pole'")]
+    reach = 7.5
+
+    def poles(data):
+        return [(e["x"], e["y"]) for e in data["entities"] if e["item"] == "small-electric-pole"]
+
+    for name, other in SHARED_POLES:
+        path = PLANS / f"{name}.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        mine = set(poles(data))
+        theirs = [t for t in poles(json.loads((PLANS / f"{other}.json").read_text(encoding="utf-8")))
+                  if t not in mine]
+
+        def stands(t):
+            return any(abs(t[0] - c[0]) <= reach and math.dist(t, c) <= reach for c in live)
+
+        # From the poles of this plan that already reach a standing one, outwards.
+        lit = {t for t in mine if stands(t)}
+        todo = list(lit)
+        while todo:
+            a = todo.pop()
+            for b in mine - lit:
+                if math.dist(a, b) <= reach:
+                    lit.add(b)
+                    todo.append(b)
+        dark = mine - lit
+        if not dark:
+            print(f"{name}: its poles reach the network by themselves")
+            continue
+        # Breadth first from the dark poles over the other plan's, to a lit or standing pole.
+        prev, todo, goal = {t: None for t in dark}, list(dark), None
+        while todo and goal is None:
+            step = []
+            for a in todo:
+                for b in theirs:
+                    if b in prev or math.dist(a, b) > reach:
+                        continue
+                    prev[b] = a
+                    step.append(b)
+                    if stands(b) or any(math.dist(b, c) <= reach for c in lit):
+                        goal = b
+                        break
+                if goal:
+                    break
+            todo = step
+        if goal is None:
+            print(f"{name}: no way to a standing pole over the poles of {other}")
+            continue
+        add, at = [], goal
+        while at is not None and at not in mine:
+            add.append(at)
+            at = prev[at]
+        text = path.read_text(encoding="utf-8")
+        cut = text.rindex("\n ]")
+        lines = "".join(",\n  " + json.dumps({"item": "small-electric-pole", "x": x, "y": y})
+                        for x, y in reversed(add))
+        write_atomic(path, text[:cut] + lines + text[cut:])
+        json.loads(path.read_text(encoding="utf-8"))
+        print(f"{name}: {len(add)} poles of {other}'s line are now in its own file too")
+
+
 def pole_for(p, x, y, near):
     """A small pole on the first free tile of `near` and a wire to the nearest pole."""
     for t in near:
@@ -110,9 +182,13 @@ COAL_OFF = (101, -29)        # two inserters here take coal off the trunk's coal
 
 
 def rocket_feed():
-    """Iron ore for the rocket block: bands C and D of the east iron patch (17 drills, 510 ore/min), west along y = -22 south of the east trunk and down to the inlet (108,-16). Coal for its plastic: a third inserter at coal-1's belt, two inserters off the trunk's coal belt at x = 101..102, south along x = 100 to the inlet (110,47)."""
+    """Iron ore for the rocket block: bands C and D of the east iron patch (15 drills, 450 ore/min; two more sites have a tree on the ore), west along y = -22 south of the east trunk and down to the inlet (108,-16). Coal for its plastic: a third inserter at coal-1's belt, two inserters off the trunk's coal belt at x = 101..102, south along x = 100 to the inlet (110,47)."""
     from . import outposts as op
     p = op.stage("rocket-feed", rocket_feed)
+    # A tree that stands on ore: the builder's placement test (agent/build.py) names the ore under
+    # it as the thing in the way and refuses the piece instead of cutting the tree. Until that is
+    # mended nothing of this plan goes on such a tile.
+    p.world.wild -= {t for t in p.world.wild if t in p.world.ore}
     p.description = rocket_feed.__doc__
     # Phase 0: coal (short, and the plastic of the block waits for nothing else).
     p.phase = 0
@@ -209,8 +285,10 @@ def main():
         return
     oil.register_sizes(oil.OIL_ITEMS)
     patch_built()
+    if args[0] in ("all", "poles"):
+        share_poles()
     bad = 0
-    for name in (STAGES if args[0] == "all" else args):
+    for name in (STAGES if args[0] == "all" else [a for a in args if a != "poles"]):
         p = STAGES[name]()
         if p.problems:
             print(f"{name}: cannot lay this out:\n  " + "\n  ".join(p.problems))

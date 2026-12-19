@@ -257,7 +257,7 @@ def step(roster, missing_since, known):
 
 SKIP = 600      # seconds a plan sits out after failing the same way twice
 STANDS = 300    # seconds a plan found complete is not asked about again (a loss ends that at once)
-STARVED = 300   # seconds a plan may wait for materials before the plans behind it get a turn
+STARVED = 60  # seconds a plan short of materials holds up the plans behind it (was 300: three such plans idled everyone for 15 minutes)
 
 
 def failure(plan, error, state, now, round_=None):

@@ -46,7 +46,7 @@ OPTIONAL = {
     "nuclear-power": (True, "480 MW per 2x2 block; steam ends at about 60 MW"),
     "circuit-network": (True, "the light-oil cracker pump of rocket-crack is switched by wire (docs/rocket.md)"),
     "mining-productivity-2": (True, "+10% more from every drill and pumpjack without draining the wells faster (docs/oil2.md); blue-stage"),
-    "military-science-pack": (False, "late2-military (optional, after the launch) and the damage upgrades past level 4 (docs/roadmap.md)"),
+    "military-science-pack": (True, "30 units: late2-military carries the space science lane to the new labs and does not build with its recipe locked (docs/roadmap.md)"),
     "construction-robotics": (True, "blue-stage; robots build blueprints with one command instead of worker walk-and-place"),
 }
 

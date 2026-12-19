@@ -345,6 +345,18 @@
   {"item": "small-electric-pole", "x": -99.5, "y": -165.5},
   {"item": "small-electric-pole", "x": -99.5, "y": -158.5},
   {"item": "small-electric-pole", "x": -99.5, "y": -155.5},
-  {"item": "small-electric-pole", "x": -30.5, "y": -138.5}
+  {"item": "small-electric-pole", "x": -30.5, "y": -138.5},
+  {"item": "small-electric-pole", "x": -94.5, "y": -155.5},
+  {"item": "small-electric-pole", "x": -89.5, "y": -155.5},
+  {"item": "small-electric-pole", "x": -84.5, "y": -155.5},
+  {"item": "small-electric-pole", "x": -84.5, "y": -148.5},
+  {"item": "small-electric-pole", "x": -84.5, "y": -141.5},
+  {"item": "small-electric-pole", "x": -84.5, "y": -134.5},
+  {"item": "small-electric-pole", "x": -81.5, "y": -134.5},
+  {"item": "small-electric-pole", "x": -74.5, "y": -134.5},
+  {"item": "small-electric-pole", "x": -67.5, "y": -134.5},
+  {"item": "small-electric-pole", "x": -60.5, "y": -134.5},
+  {"item": "small-electric-pole", "x": -54.5, "y": -134.5},
+  {"item": "small-electric-pole", "x": -47.5, "y": -134.5}
  ]
 }

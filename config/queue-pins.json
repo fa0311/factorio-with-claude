@@ -3,13 +3,10 @@
  "manual": false,
  "builder": "walk",
  "first": [
-  "oil-east",
-  "oil-water",
+  "stone-link",
+  "mine-stone-1",
   "oil-refinery",
   "oil-chemistry",
-  "blue-pipe",
-  "blue-engine",
-  "blue-cable",
   "blue-labs"
  ],
  "after": {

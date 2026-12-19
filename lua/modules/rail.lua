@@ -14,7 +14,8 @@
 --   put      {x, y, item, count}                     fuel (or cargo) into the rolling stock at x,y
 --   name     {x, y, station}                         rename the train stop at x,y
 --   schedule {x, y, home?, records, manual?}         give the train of the rolling stock at x,y (or,
---            when it has left, a train that calls at station `home`) its schedule and start it
+--            when it has left, a train that calls at station `home`) its schedule and start it,
+--            once all its stations stand and nobody else is at work along the line
 --
 -- Read-only remote functions (bin/rail, agent/rail.py): survey(json), verify(json), trains(json).
 local M = {}
@@ -55,28 +56,34 @@ local function standing(s, proto, ent)
   end
 end
 
--- Rolling stock moves: a carriage also counts as standing when trains that call at its `home`
--- station hold enough carriages of its kind. Returns {entity name -> count}.
-local function fleet(s, home, cache)
-  if cache[home] then return cache[home] end
-  local counts, seen = {}, {}
-  for _, stop in pairs(game.train_manager.get_train_stops{station_name = home, surface = s, force = "player"}) do
-    for _, train in pairs(stop.get_train_stop_trains()) do
-      if not seen[train.id] then
-        seen[train.id] = true
-        for _, c in pairs(train.carriages) do counts[c.name] = (counts[c.name] or 0) + 1 end
+-- The trains whose schedule names the station `home` (whether or not that stop is built yet).
+local function trains_of(s, home)
+  local out = {}
+  for _, train in pairs(game.train_manager.get_trains{surface = s, force = "player"}) do
+    for _, rec in pairs(train.schedule and train.schedule.records or {}) do
+      if rec.station == home then
+        out[#out + 1] = train
+        break
       end
     end
+  end
+  return out
+end
+
+-- Rolling stock moves: a carriage also counts as standing when the trains that call at its
+-- `home` station hold enough carriages of its kind. Returns {entity name -> count}.
+local function fleet(s, home, cache)
+  if cache[home] then return cache[home] end
+  local counts = {}
+  for _, train in pairs(trains_of(s, home)) do
+    for _, c in pairs(train.carriages) do counts[c.name] = (counts[c.name] or 0) + 1 end
   end
   cache[home] = counts
   return counts
 end
 
--- A train that calls at `home`, if any.
 local function train_of(s, home)
-  for _, stop in pairs(game.train_manager.get_train_stops{station_name = home, surface = s, force = "player"}) do
-    for _, train in pairs(stop.get_train_stop_trains()) do return train end
-  end
+  return trains_of(s, home)[1]
 end
 
 -- The footprint of the entity as it would stand, as an axis-aligned box around x,y.
@@ -337,7 +344,12 @@ ops.name = function(w, r)
   return "no train stop at " .. r.x .. "," .. r.y
 end
 
-ops.schedule = function(w, r)
+-- A train that starts runs over whoever stands on its line, so the schedule is given only when
+-- every station of it stands and no other worker is still at work inside the box around the
+-- train and its stations (24 tiles wider). Checked once a second, for five minutes at most;
+-- after that the job fails and a later round (the survey sees a train without a schedule)
+-- tries again.
+ops.schedule = function(w, r, cmd)
   local s = w.entity.surface
   local train
   for _, c in pairs(s.find_entities_filtered{type = {"locomotive", "cargo-wagon", "fluid-wagon"}, position = {r.x, r.y},
@@ -347,6 +359,31 @@ ops.schedule = function(w, r)
   end
   if not train and r.home then train = train_of(s, r.home) end
   if not train then return "no train at " .. r.x .. "," .. r.y end
+  cmd.waited = (cmd.waited or 0) + 1
+  if cmd.waited % 60 == 1 then
+    local x1, y1, x2, y2 = 1e9, 1e9, -1e9, -1e9
+    local function grow(p)
+      x1, y1, x2, y2 = math.min(x1, p.x), math.min(y1, p.y), math.max(x2, p.x), math.max(y2, p.y)
+    end
+    for _, c in pairs(train.carriages) do grow(c.position) end
+    cmd.missing = nil
+    for _, rec in pairs(r.records) do
+      local stops = rec.station and game.train_manager.get_train_stops{station_name = rec.station, surface = s, force = "player"} or {}
+      if rec.station and #stops == 0 then cmd.missing = "station " .. rec.station .. " is not built" end
+      for _, stop in pairs(stops) do grow(stop.position) end
+    end
+    for _, other in pairs(storage.claude.crew.workers) do
+      local e = other.entity
+      if other ~= w and e and e.valid and not other.loop and (other.cmd or #other.queue > 0)
+          and e.position.x > x1 - 24 and e.position.x < x2 + 24 and e.position.y > y1 - 24 and e.position.y < y2 + 24 then
+        cmd.missing = cmd.missing or (other.name .. " is still at work on the line")
+      end
+    end
+  end
+  if cmd.missing then
+    if cmd.waited > 18000 then return cmd.missing end
+    return nil
+  end
   train.schedule = {current = 1, records = r.records}
   train.manual_mode = r.manual and true or false
   return true

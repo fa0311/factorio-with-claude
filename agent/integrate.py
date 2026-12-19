@@ -189,7 +189,14 @@ class Model:
 
     def _flow(self):
         ents, belts, at = self.ents, self.belts, self.at
-        self.nxt = {t: [o for o in self.outs(t) if self.accepts(o, t)] for t in belts}
+        self.nxt = {}
+        for t in belts:
+            e = ents[belts[t]]
+            if e["item"] == "splitter":   # either input reaches both outputs
+                dx, dy = VEC[e.get("dir", "north")]
+                self.nxt[t] = [(u[0] + dx, u[1] + dy) for u in footprint(e) if self.accepts((u[0] + dx, u[1] + dy), u)]
+            else:
+                self.nxt[t] = [o for o in self.outs(t) if self.accepts(o, t)]
         self.prev = defaultdict(list)
         for t, os_ in self.nxt.items():
             for o in os_:

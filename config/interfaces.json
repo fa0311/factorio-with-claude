@@ -39,7 +39,7 @@
   "crude oil per second": {"cap": 1200, "gives": {"oil-east": 40.8, "oil-west": 81.7, "oil2-ne-well": 7.4},
                            "takes": {"oil-refinery": 40, "oil-refinery-2": 40, "rocket-oil": 58},
                            "note": "wells lose about 12% an hour (docs/oil2.md): 138 -> 109 after 2 h -> 80 after 4 h"},
-  "rocket block iron ore": {"cap": 900, "gives": {"rocket-feed": 510}, "takes": {"rocket-smelt": 684}},
+  "rocket block iron ore": {"cap": 900, "gives": {"rocket-feed": 450}, "takes": {"rocket-smelt": 684}},
   "rocket block coal": {"cap": 450, "gives": {"rocket-feed": 100}, "takes": {"rocket-oil": 90}},
   "east trunk coal": {"cap": 450, "gives": {"east-iron-1": 100, "rocket-feed": 50}, "takes": {"east-iron-1": 51, "rocket-oil": 90},
                       "note": "three inserters at coal-1's column x = 55"}
@@ -73,7 +73,7 @@
   {"id": "red-chip-lane", "item": "advanced-circuit", "from": "blue-circuit", "to": "blue-pack", "at": [56, -179], "dir": "north", "rate": 45, "need": 45},
   {"id": "blue-to-labs", "item": "chemical-science-pack", "from": "blue-pack", "to": "blue-labs", "at": [-21, -132], "rate": 30, "need": 24},
   {"id": "yellow-to-trunk", "item": "utility-science-pack", "from": "yellow-pack", "to": "purple-pack", "at": [-70, -237], "rate": 19.3, "need": 0},
-  {"id": "rocket-ore", "item": "iron-ore", "from": "rocket-feed", "to": "rocket-smelt", "at": [108, -16], "dir": "east", "rate": 510, "need": 510},
+  {"id": "rocket-ore", "item": "iron-ore", "from": "rocket-feed", "to": "rocket-smelt", "at": [108, -16], "dir": "east", "rate": 450, "need": 450},
   {"id": "rocket-coal", "item": "coal", "from": "rocket-feed", "to": "rocket-rows", "at": [110, 47], "dir": "east", "rate": 100, "need": 90},
   {"id": "rocket-copper", "item": "copper-plate", "from": "rocket-smelt", "to": "rocket-rows", "at": [192, 4], "rate": 292, "need": 292},
   {"id": "rocket-parts", "item": "low-density-structure", "from": "rocket-rows", "to": "rocket-silo", "at": [126, 34], "rate": 2.4, "need": 2},
@@ -107,7 +107,7 @@
   {"in": "lanes", "match": "copper-plate x=11", "why": "OPEN, the pace of purple and yellow: 630 copper/min against 1,632 at 19.3 packs/min. With red, green and blue running, about 330/min is left = about 5 purple + 5 yellow packs/min (docs/roadmap.md, risk 1)"},
   {"in": "lanes", "match": "iron-plate x=59", "why": "375 of 595/min once east-iron-2 stands; copper holds the rows to a third of their design pace, which 188/min covers"},
   {"in": "lanes", "match": "steel-plate x=41", "why": "195 of 242/min; purple at the copper-bound pace takes a third of its 150"},
-  {"in": "lanes", "match": "rocket block iron ore", "why": "510 of 684 ore/min (17 drills on bands C and D): 0.025 rocket parts/s = 100 parts in 67 min instead of 51; parts pile up in the chests long before the silo research ends"},
+  {"in": "lanes", "match": "rocket block iron ore", "why": "450 of 684 ore/min (15 drills on bands C and D; two more sites have a tree on the ore, see docs/roadmap.md): 100 rocket parts in 78 min instead of 51; parts pile up in the chests long before the silo research ends"},
   {"in": "lanes", "match": "crude oil per second", "why": "after oil-west"},
   {"in": "lanes", "match": "east trunk coal", "why": "150/min by three inserters against 141 at full load; the rocket block's plastic alone decides the pace of nothing (4,500 coal a rocket)"}
  ]
