@@ -12,11 +12,11 @@
 ## ディレクトリ構成
 
 ```
-bin/        実行するコマンド(server / client / display / up / obs / voice / crew / rcon / say / body / bake-scenario / techplan / build)
+bin/        実行するコマンド(server / client / display / up / obs / voice / crew / rcon / say / body / bake-scenario / techplan / world / plan / build / director)
 agent/      Claude 側の Python パッケージ(標準ライブラリのみ)
 lua/        RCON で送る Lua スクリプト。observe/ は読み取り専用の調査
 scenario/   セーブに組み込むスクリプト(実行中に差し替えできるモジュールの土台)
-plans/      配置図(bin/build で建てるレイアウト)
+plans/      配置図(bin/plan が生成し、bin/build が建てる)
 config/     サーバー設定・MOD 一覧・管理者一覧(秘密は含めない)
 docs/       設計とネットワークのメモ
 assets/     画像
@@ -59,9 +59,15 @@ bin/crew load                       # 作業者モジュールをゲームに読
 bin/crew spawn こはる 0 0            # 作業者を追加
 bin/crew order こはる '[{"type":"walk","x":10,"y":5}]'
 bin/crew status                     # 作業者の位置・持ち物・作業中の命令
-bin/build check plans/red-science.json  # 配置図を置けるか調べ、必要な材料を出す
-bin/build run plans/red-science.json    # 臨時の作業者が材料を集め、クラフトして建てる
-bin/build verify plans/red-science.json # 配置図どおりに建っているか、動いているか
+bin/world scan                      # マップを runtime/world.db に写す
+bin/world map -70 -30 -20 10        # 範囲を文字の地図で見る
+bin/plan factory                    # 段階の配置図を生成して絵と必要資材を出す(一覧は bin/plan)
+bin/build check plans/factory.json 6 --partial  # 何人でどこまで建てられるか
+bin/build run plans/factory.json 6 --partial    # 6 人で、在庫で払える所まで建てる
+bin/build verify plans/factory.json # 配置図のうち、まだ建っていないもの
+bin/build scrap -45 -30 -20 5       # 範囲内の、配置図に無い建物を撤去
+bin/build sweep                     # 地面のアイテムを拾う
+bin/director                        # 作業者の補充・建設キュー・研究キューを回し続ける
 bin/techplan status                 # 研究の進み具合(計画は docs/plan.md)
 bin/techplan queue                  # 研究キューを計画順に補充(毎分呼んでよい)
 bin/obs setup                       # OBS のシーンと配信設定を作る(OBS 起動後に 1 回)
