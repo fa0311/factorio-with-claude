@@ -15,7 +15,8 @@
   "ammo_carrier_max": 100,
   "shares": {"builders": 0.7, "assault": 0.2, "ammo": 0.1},
   "science_iron": 7.5,
-  "science_target": 30
+  "science_target": 30,
+  "growth": 3.0
  },
  "plans": {
   "defense-0-iron": {"class": "defence", "gives": {"covers": ["iron-1", "iron-2", "mine-iron-3", "mine-iron-4"]}},

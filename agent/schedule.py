@@ -381,8 +381,13 @@ def binding(world, graph, plans, inc):
         tap = graph["depots"][item]["tap"]
         want = inc["demand"].get(item, 0) + tap
         have = inc["made"][item]
-        if have < want * 1.05 and world.depot[item] < graph["depots"][item]["cap"] * 0.5:
-            out[item] = f"{have:.0f}/min made, rows {inc['demand'].get(item, 0):.0f} + builders {tap} wanted, depots hold {world.depot[item]}"
+        # Growth is the standing order (CLAUDE.md "Judge for yourself"): income is short until it
+        # is `growth` times what today's rows and builders take, so the next mine and furnace
+        # column are always being built and nobody has to ask for them.
+        growth = graph["budget"].get("growth", 1.0)
+        if have < want * growth or (have < want * 1.05 and world.depot[item] < graph["depots"][item]["cap"] * 0.5):
+            out[item] = (f"{have:.0f}/min made, rows {inc['demand'].get(item, 0):.0f} + builders {tap} wanted"
+                         f" x{growth:g} growth, depots hold {world.depot[item]}")
     return out
 
 

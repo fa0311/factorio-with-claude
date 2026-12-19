@@ -22,6 +22,24 @@ research, then an extremely large factory. Reply to the user in Japanese.
 - Commit and push working states often (`git add -A && git commit && git push`), after
   checking no secret is in the diff.
 
+## Judge for yourself
+The user should never have to point out that the factory is too small, idle or badly placed.
+Every 10-15 minutes ask, and act without being told:
+- Is anyone building? If `bin/status` says "nobody building" for more than two minutes, find
+  what everything waits for (GATE lines, depots, a plan at the queue head) and remove it.
+- Is supply the right order of magnitude? Compare income with what the next stage needs
+  (`bin/atlas need`, `bin/expand status`, `bin/techplan rates`). The standing target is about
+  100 times the factory of 2026-12-19 (840 iron/min, 45 science/min); a plan that adds 20% is
+  not an answer when the gap is 10x: design a bigger unit or more of them.
+- What will be the bottleneck after this one? Builder supply, ore charted, power, research:
+  start the fix before it binds (exploration, rail, robots, nuclear take hours).
+- Is anything standing where it lowers density or blocks a plan (old turrets, radars, hand-placed
+  pieces)? Remove or move it by tool.
+- When something behaves in an unintended way, find the cause and fix the tool or the rule for
+  good; no one-off workaround.
+`config/plan-graph.json` budget `growth` makes the scheduler treat income as short until it is
+that many times the present demand; raise it rather than pinning plans by hand.
+
 ## Look first
 - `bin/status` – one screen: stage, research, income, power, builds, threats, attention items
   with the command to run for each. Read it every 10-15 minutes.

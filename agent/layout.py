@@ -50,6 +50,10 @@ SIZE.update({item: (1, 1) for item in (
     "top-up-valve", "infinity-chest", "infinity-pipe", "simple-entity-with-force",
     "simple-entity-with-owner",
 )})
+# The rail family (agent/rail.py). Curves, signals and rolling stock are not w x h boxes:
+# footprint() asks rail.cells for their tiles; the sizes here only keep Plan.size from raising.
+RAIL_ITEMS = {"rail", "rail-signal", "rail-chain-signal", "train-stop", "locomotive", "cargo-wagon", "fluid-wagon"}
+SIZE.update({"rail": (2, 2), "locomotive": (2, 6), "cargo-wagon": (2, 6), "fluid-wagon": (2, 6)})
 BELTS = {"transport-belt", "underground-belt", "splitter"}
 STEP = {"north": (0, -1), "south": (0, 1), "east": (1, 0), "west": (-1, 0)}
 OPPOSITE = {"north": "south", "south": "north", "east": "west", "west": "east"}
@@ -78,9 +82,7 @@ class Plan:
         mine = PLANS / f"{name}.json"
         if mine.exists():
             for e in json.loads(mine.read_text(encoding="utf-8"))["entities"]:
-                w, h = self.size(e["item"], e.get("dir", "north"))
-                x, y = round(e["x"] - w / 2), round(e["y"] - h / 2)
-                cells = [(x + i, y + j) for i in range(w) for j in range(h)]
+                cells = self.footprint(e)
                 # ...and a belt piece of ours where another kind belongs gets swapped by the builder.
                 if all(self.world.solid.get(c) == e["item"] or
                        (e["item"] in BELTS and self.world.solid.get(c) in BELTS) for c in cells):
@@ -97,13 +99,19 @@ class Plan:
             if path.stem == name or (reserve is not None and path.stem not in reserve):
                 continue
             for e in json.loads(path.read_text(encoding="utf-8"))["entities"]:
-                w, h = self.size(e["item"], e.get("dir", "north"))
-                x, y = round(e["x"] - w / 2), round(e["y"] - h / 2)
-                for i in range(w):
-                    for j in range(h):
-                        self.reserved[(x + i, y + j)] = (path.stem, e["item"])
-                        if e["item"] in BELTS:
-                            self.reserved_dir[(x + i, y + j)] = (e.get("dir", "north"), e.get("ug"))
+                for c in self.footprint(e):
+                    self.reserved[c] = (path.stem, e["item"])
+                    if e["item"] in BELTS:
+                        self.reserved_dir[c] = (e.get("dir", "north"), e.get("ug"))
+
+    def footprint(self, e):
+        """The tiles a saved plan entity stands on."""
+        if e["item"] in RAIL_ITEMS:
+            from . import rail
+            return rail.cells(e)
+        w, h = self.size(e["item"], e.get("dir", "north"))
+        x, y = round(e["x"] - w / 2), round(e["y"] - h / 2)
+        return [(x + i, y + j) for i in range(w) for j in range(h)]
 
     def size(self, item, direction="north"):
         if item not in SIZE:

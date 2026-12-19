@@ -142,6 +142,9 @@ def rot(direction_value, facing):
 
 def footprint(ent):
     """Tiles an entity of a plan covers (plan entities store centres)."""
+    if ent["item"] in layout.RAIL_ITEMS:      # curves, signals, rolling stock: agent/rail.py knows
+        from . import rail
+        return rail.cells(ent)
     w, h = PROTOS.size(ent["item"], ent.get("dir", "north"))
     x, y = round(ent["x"] - w / 2), round(ent["y"] - h / 2)
     return [(x + i, y + j) for i in range(w) for j in range(h)]
@@ -152,7 +155,7 @@ def connections(ent):
     The neighbour tile is own tile + direction; for an underground connection the partner
     is up to `max` tiles away along it."""
     p = PROTOS.entity(ent["item"])
-    if not p:
+    if not p or not p["fluidboxes"]:
         return []
     facing = ent.get("dir", "north")
     k = DIRS.index(facing)
@@ -403,6 +406,9 @@ def check(names, verbose=True, exclude=()):
                 turned = same and ((ents[m].get("dir", "north"), ents[m].get("ug"))
                                    != (e.get("dir", "north"), e.get("ug")))   # one belt laid two ways
                 same = (same and not turned) or e.get("replace") or ents[m].get("replace")  # built over the other on purpose
+                if not same and layout.RAIL_ITEMS & {e["item"], ents[m]["item"]}:
+                    from . import rail
+                    same = rail.shares(e, ents[m])      # rails cross rails, carriages stand on them
                 if (n in mine or m in mine) and not same:
                     if turned:
                         problems.append(f"direction at {t}: {e['item']} faces {ents[m].get('dir', 'north')} in "
