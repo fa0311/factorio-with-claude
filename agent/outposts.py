@@ -182,6 +182,58 @@ NW_LINE = [(-366, -415), (-180, -415), (-180, -200), (-100, -200)]   # poles to 
 NW_BASE_POLE = (-31, -139)    # a pole that stands (bands, north-west)
 
 
+NOT_IN_THE_WAY = ("entity-ghost", "item-request-proxy")   # crew.lua: a ghost never blocks a build
+
+
+def regenerable(p):
+    """Let a FluidPlan be laid again over its own standing (or destroyed) last version.
+    Ghosts are not in the way: the crew builds over them (lua/modules/crew.lua), and a plant that
+    was overrun is all ghosts. FluidPlan._foreign marks every pipe, boiler and engine on the map
+    as a pipe of unknown fluid, our own standing pieces too, so no pipe of ours could reach our
+    own boilers' ports again (coal-nw-1: "no water pipe ... to (-384, -412)"): those marks go
+    where the last version of this plan stands (layout.Plan.ignore)."""
+    p.ignore.update(t for t, n in p.world.solid.items() if n in NOT_IN_THE_WAY)
+    mine = set(p.ignore)
+    # The map's box of a piece can be a tile off the plan's footprint (power2-nw-3's offshore
+    # pump also covers (-423, -384), beside its first pipe): a tile next to one of our own
+    # pieces holding that same piece is ours too.
+    path = PLANS / f"{p.name}.json"
+    if path.exists():
+        for e in json.loads(path.read_text(encoding="utf-8"))["entities"]:
+            for x, y in p.footprint(e):
+                mine.update(c for c in ((x + i, y + j) for i in (-1, 0, 1) for j in (-1, 0, 1))
+                            if p.world.solid.get(c) == e["item"])
+    for t in [t for t, v in p.pipe.items() if t in mine and v == ("?", "pipe", "north")]:
+        del p.pipe[t]
+    return p
+
+
+def keep_old_pipes(name, cost=0.5):
+    """A `penalty` for FluidPlan.connect: every tile off the pipes of this plan's last version
+    costs a little more, so a plan generated again keeps the pipe run that stands (power2-nw-3
+    otherwise found another run of the same length from its pump)."""
+    path = PLANS / f"{name}.json"
+    old = set()
+    if path.exists():
+        for e in json.loads(path.read_text(encoding="utf-8"))["entities"]:
+            if e["item"] in ("pipe", "pipe-to-ground"):
+                old.add((int(e["x"] // 1), int(e["y"] // 1)))
+    return lambda t: 0 if t in old else cost
+
+
+def poles_sharing(p, points, item="small-electric-pole"):
+    """Plan.poles, where a pole another plan lays on the same tile is not in the way (it is
+    the same pole: robots-ring-02 shares coal-nw-1's line, and Plan.poles stepped every pole
+    beside it back a tile)."""
+    shared = {t: v for t, v in p.reserved.items() if v[1] == item}
+    for t in shared:
+        del p.reserved[t]
+    try:
+        p.poles(points, item=item)
+    finally:
+        p.reserved.update(shared)
+
+
 def nw_stage(name):
     from .oil import FluidPlan, offshore_spots, register_sizes
     register_sizes(["boiler", "steam-engine", "offshore-pump", "pipe", "pipe-to-ground", "electric-mining-drill"])
@@ -193,7 +245,7 @@ def nw_stage(name):
            "North-west coal, stage 2: the band y=-371 and 10 more boilers / 20 engines on the same pump "
            "and trunk (36 MW in all).")
     others = {q.stem for q in PLANS.glob("*.json") if not q.stem.startswith("coal-2") and q.stem != name}
-    p = FluidPlan(name, doc, reserve=others)
+    p = regenerable(FluidPlan(name, doc, reserve=others))
     tx = NW_TRUNK_X
     if first:
         # The trunk: collector north, across, and south past every boiler of both stages.
@@ -208,7 +260,10 @@ def nw_stage(name):
             continue
         p.machine("steam-engine", tx + 4, top, dir="east")
         p.machine("steam-engine", tx + 9, top, dir="east")
-        p.add(BOILER_FEED, tx + 1, top + 1, drop="east")   # agent/power.py: a dry plant starts again
+        # agent/power.py: a dry plant starts again. `replace`: the builder mines an electric
+        # inserter standing there and puts this one down (a burner inserter is no tier of it,
+        # so without it the spot counts as blocked and the plan, or the piece, is never built).
+        p.add(BOILER_FEED, tx + 1, top + 1, drop="east", replace=True)
         if i < 19:
             p.lay_pipe((tx + 2, top + 3), "water")
         for x in (tx + 1, tx + 8):
@@ -223,11 +278,11 @@ def nw_stage(name):
         top_port = (tx + 2, NW_TOP - 1)
         for land, d, back in offshore_spots(p, (-420, -400))[:1]:
             p.machine("offshore-pump", *land, dir=d)
-            p.connect((back, d), {top_port: "south"}, "water", margin=40)
+            p.connect((back, d), {top_port: "south"}, "water", margin=40, penalty=keep_old_pipes(name))
         # The pole line to the base.
         p.phase = 31
         p.wire((tx + 8, NW_TOP + 3), NW_LINE[0])
-        p.poles(NW_LINE)
+        poles_sharing(p, NW_LINE)
         p.wire(NW_LINE[-1], NW_BASE_POLE)
     p.drills = drills
     return p

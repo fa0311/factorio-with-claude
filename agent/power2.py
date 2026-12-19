@@ -532,8 +532,8 @@ NW3_OFFSETS = (18, 20, 22, 24, 26, 28, 30)
 
 def nw_3_at(off, dry):
     from .oil import offshore_spots
-    from .outposts import NW_BOILERS, NW_TOP, NW_TRUNK_X
-    p = new_plan("power2-nw-3", nw_3.__doc__, dry)
+    from .outposts import NW_BOILERS, NW_TOP, NW_TRUNK_X, keep_old_pipes, regenerable
+    p = regenerable(new_plan("power2-nw-3", nw_3.__doc__, dry))   # it stands (or its ghosts do)
     last_top = NW_TOP + 4 * max(NW_BOILERS["coal-nw-2"])           # -335: their southmost boiler
     end = (NW_TRUNK_X, last_top + 3)                               # their trunk's last belt (south)
     tx = NW_TRUNK_X + off                                          # my trunk column (north-flowing)
@@ -547,7 +547,7 @@ def nw_3_at(off, dry):
             continue
         p.machine("steam-engine", tx + 4, top, dir="east")
         p.machine("steam-engine", tx + 9, top, dir="east")
-        p.add(BOILER_FEED, tx + 1, top + 1, drop="east")
+        p.add(BOILER_FEED, tx + 1, top + 1, drop="east", replace=True)
         if k:
             p.lay_pipe((tx + 2, top + 3), "water")
         for x in (tx + 1, tx + 8):
@@ -565,7 +565,8 @@ def nw_3_at(off, dry):
     goals = {(tx + 2, min(tops) - 1): "south", (tx + 2, last_top + 3): "north"}
     for land, d, back in offshore_spots(p, (tx + 2, min(tops) - 1))[:4]:
         p.problems, saved = [], p.problems
-        if p.machine("offshore-pump", *land, dir=d) is not None and p.connect((back, d), goals, "water", margin=45):
+        if p.machine("offshore-pump", *land, dir=d) is not None and p.connect(
+                (back, d), goals, "water", margin=45, penalty=keep_old_pipes(p.name)):
             p.problems = saved
             break
         p.problems = saved
@@ -1342,11 +1343,11 @@ def steam_block(p, bx, y0, pairs=BLOCK_PAIRS):
             p.machine("boiler", bx + 2, top, dir="east")
             p.machine("steam-engine", bx + 4, top, dir="east")
             p.machine("steam-engine", bx + 9, top, dir="east")
-            p.add(BOILER_FEED, bx + 1, top + 1, drop="east")
+            p.add(BOILER_FEED, bx + 1, top + 1, drop="east", replace=True)
             p.machine("boiler", bx - 3, top, dir="west")
             p.machine("steam-engine", bx - 8, top, dir="west")
             p.machine("steam-engine", bx - 13, top, dir="west")
-            p.add(BOILER_FEED, bx - 1, top + 1, drop="west")
+            p.add(BOILER_FEED, bx - 1, top + 1, drop="west", replace=True)
         gap = top0 + 6
         if k < pairs - 1:
             for dy in range(3):

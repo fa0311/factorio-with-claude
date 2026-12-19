@@ -571,7 +571,7 @@ def a_column(p, x):
     p.machine("boiler", x, A_Y, dir="north")
     p.machine("steam-engine", x, A_Y - 5, dir="north")
     p.machine("steam-engine", x, A_Y - 10, dir="north")
-    p.add(BOILER_FEED, x + 1, A_Y + 2, drop="north")
+    p.add(BOILER_FEED, x + 1, A_Y + 2, drop="north", replace=True)
     for y in (A_Y - 8, A_Y - 3, A_Y + 2):
         p.add("small-electric-pole", x + 3, y)
 
@@ -583,7 +583,7 @@ def adopt_a(p):
     p.machine("boiler", 18, A_Y, dir="north")
     p.machine("steam-engine", 18, A_Y - 5, dir="north")
     p.machine("steam-engine", 18, A_Y - 10, dir="north")
-    p.add(BOILER_FEED, 19, A_Y + 2, drop="north")
+    p.add(BOILER_FEED, 19, A_Y + 2, drop="north", replace=True)
     for y in (A_Y - 8, A_Y - 3, A_Y + 2):
         p.add("small-electric-pole", 17, y)
     p.machine("offshore-pump", 0, 43, dir="south")
