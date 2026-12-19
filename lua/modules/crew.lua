@@ -8,7 +8,12 @@
 --   put   {x, y, item, count}        move items into the entity at x,y
 --   take  {x, y}                     empty the entity at x,y into the inventory
 --   wait  {ticks}
+--   take  {x, y, item, count}        take only that much of one item
+--   store {x, y}                     put the whole inventory into the entity at x,y
+--   give  {to, item, count}          hand items to another worker within reach
 --   refuel {x, y, radius?, min?, give?, item?}   top up every burner machine around x,y
+--   feed  {x, y, entity, item, radius?, give?, max?}  share an ingredient among machines
+--   collect {x, y, entity, radius?, min?}  empty the output of every such machine
 -- A queue sent with loop=true starts over whenever it runs out, so a worker can hold a job.
 -- Everything is paid for from the worker's own inventory and respects reach.
 local M = {}
@@ -94,7 +99,7 @@ handlers.walk = function(w, cmd)
   if last and dist(last, e.position) < 0.01 then
     cmd.stuck = (cmd.stuck or 0) + 1
     if cmd.stuck > 45 then
-      if cmd.requests >= 4 then
+      if cmd.requests >= 15 then
         stop(w)
         return fail(w, "blocked")
       end
@@ -123,7 +128,7 @@ handlers.mine = function(w, cmd)
   if not (target and target.valid) then
     local found = e.surface.find_entities_filtered{
       name = cmd.name, type = cmd.entity_type, position = e.position,
-      radius = e.resource_reach_distance - 0.3,
+      radius = (cmd.entity_type and e.reach_distance or e.resource_reach_distance) - 0.3,
     }
     if #found == 0 then return fail(w, "nothing to mine in reach") end
     target = e.surface.get_closest(e.position, found)
@@ -143,7 +148,8 @@ end
 handlers.craft = function(w, cmd)
   local e = w.entity
   if not cmd.started then
-    local queued = e.begin_crafting{recipe = cmd.recipe, count = cmd.count}
+    -- Research triggers only count crafts made by a player, so craft as one when we can.
+    local queued = (e.player or e).begin_crafting{recipe = cmd.recipe, count = cmd.count}
     if queued == 0 then return fail(w, "cannot craft " .. cmd.recipe) end
     cmd.started = true
   elseif e.crafting_queue_size == 0 then
@@ -188,11 +194,97 @@ handlers.take = function(w, cmd)
   local inventory = target.get_output_inventory() or target.get_inventory(defines.inventory.chest)
   if inventory then
     for _, stack in pairs(inventory.get_contents()) do
-      local moved = e.insert{name = stack.name, count = stack.count}
-      if moved > 0 then inventory.remove{name = stack.name, count = moved} end
+      if not cmd.item or cmd.item == stack.name then
+        local moved = e.insert{name = stack.name, count = math.min(stack.count, cmd.count or stack.count)}
+        if moved > 0 then inventory.remove{name = stack.name, count = moved} end
+      end
+    end
+  end
+  if cmd.item and cmd.count and cmd.need and e.get_item_count(cmd.item) < cmd.count then
+    return fail(w, "not enough " .. cmd.item)
+  end
+  done(w)
+end
+
+handlers.store = function(w, cmd)
+  local e = w.entity
+  local target = entity_at(w, cmd.x, cmd.y)
+  if not target then return fail(w, "no entity") end
+  if not e.can_reach_entity(target) then return fail(w, "too far") end
+  for _, stack in pairs(e.get_main_inventory().get_contents()) do
+    if not cmd.item or cmd.item == stack.name then
+      local moved = target.insert{name = stack.name, count = stack.count}
+      if moved > 0 then e.remove_item{name = stack.name, count = moved} end
     end
   end
   done(w)
+end
+
+handlers.give = function(w, cmd)
+  local e = w.entity
+  local other = state().workers[cmd.to]
+  if not (other and other.entity.valid) then return fail(w, "no worker " .. tostring(cmd.to)) end
+  if dist(other.entity.position, e.position) > 10 then return fail(w, "too far") end
+  local count = math.min(cmd.count or 100000, e.get_item_count(cmd.item))
+  if count > 0 then
+    local moved = other.entity.insert{name = cmd.item, count = count}
+    if moved > 0 then e.remove_item{name = cmd.item, count = moved} end
+  end
+  done(w)
+end
+
+-- Shared by feed and collect: visit the best machine around x,y, walking there if needed.
+local function visit(w, cmd, score, act)
+  local e = w.entity
+  cmd.skip = cmd.skip or {}
+  local best, best_score
+  for _, machine in pairs(e.surface.find_entities_filtered{
+    force = e.force, position = {cmd.x, cmd.y}, radius = cmd.radius or 20, name = cmd.entity,
+  }) do
+    if not cmd.skip[machine.unit_number] then
+      local value = score(machine)
+      if value then
+        value = value * 1000 + dist(machine.position, e.position)
+        if not best or value < best_score then best, best_score = machine, value end
+      end
+    end
+  end
+  if not best then return done(w) end
+  if e.can_reach_entity(best) then
+    if not act(best) then cmd.skip[best.unit_number] = true end
+  else
+    table.insert(w.queue, 1, cmd)
+    w.cmd = {type = "walk", x = best.position.x, y = best.position.y, radius = 2}
+  end
+end
+
+handlers.feed = function(w, cmd)
+  local e = w.entity
+  if e.get_item_count(cmd.item) == 0 then return done(w) end
+  visit(w, cmd, function(machine)
+    local held = machine.get_item_count(cmd.item)
+    if held < (cmd.max or 20) then return held end -- emptiest first
+  end, function(machine)
+    local count = math.min(cmd.give or 10, e.get_item_count(cmd.item))
+    local moved = machine.insert{name = cmd.item, count = count}
+    if moved > 0 then e.remove_item{name = cmd.item, count = moved} end
+    return moved > 0
+  end)
+end
+
+handlers.collect = function(w, cmd)
+  local e = w.entity
+  visit(w, cmd, function(machine)
+    local output = machine.get_output_inventory()
+    if output and output.get_item_count() >= (cmd.min or 1) then return 0 end -- nearest first
+  end, function(machine)
+    local output = machine.get_output_inventory()
+    for _, stack in pairs(output.get_contents()) do
+      local moved = e.insert{name = stack.name, count = stack.count}
+      if moved > 0 then output.remove{name = stack.name, count = moved} end
+    end
+    return false -- one visit per machine per round
+  end)
 end
 
 handlers.refuel = function(w, cmd)

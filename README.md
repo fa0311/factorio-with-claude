@@ -12,7 +12,7 @@
 ## ディレクトリ構成
 
 ```
-bin/        実行するコマンド(server / client / display / obs / voice / crew / rcon / say / body / bake-scenario)
+bin/        実行するコマンド(server / client / display / up / obs / voice / crew / rcon / say / body / bake-scenario)
 agent/      Claude 側の Python パッケージ(標準ライブラリのみ)
 lua/        RCON で送る Lua スクリプト。observe/ は読み取り専用の調査
 scenario/   セーブに組み込むスクリプト(実行中に差し替えできるモジュールの土台)
@@ -45,7 +45,9 @@ runtime/    ゲーム本体・セーブ・ログ・字幕ファイル(git 管理
 ## 使い方
 
 ```sh
-bin/server                          # サーバーを起動
+bin/up                              # サーバー・音声・OBS・クライアントを tmux でまとめて起動
+tmux attach -t factorio             # 各サービスの画面を見る
+bin/server                          # サーバーだけ起動
 bin/client                          # 配信用クライアントを専用の仮想画面で起動して参加
 bin/rcon '/players online'          # コンソールコマンド
 bin/rcon -l 'rcon.print(game.tick)' # Lua を実行

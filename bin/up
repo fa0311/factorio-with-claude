@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Start everything in one tmux session ("factorio"), one window per service, so each
+# can be watched (tmux attach -t factorio) and restarted on its own.
+#   bin/up            start whatever is not running yet
+#   bin/up down       stop the whole session
+set -euo pipefail
+cd "$(dirname "$0")/.."
+session=factorio
+mkdir -p runtime/logs
+
+if [ "${1:-}" = down ]; then
+  tmux kill-session -t "$session" 2>/dev/null || true
+  exit 0
+fi
+
+tmux has-session -t "$session" 2>/dev/null || tmux new-session -d -s "$session" -n shell
+
+# window NAME PROCESS-PATTERN COMMAND: open the window unless the process already runs.
+window() {
+  local name="$1" pattern="$2" command="$3"
+  if pgrep -f "$pattern" >/dev/null || tmux list-windows -t "$session" -F '#W' | grep -qx "$name"; then
+    return
+  fi
+  tmux new-window -d -t "$session" -n "$name" "$command 2>&1 | tee runtime/logs/$name.log"
+}
+
+window server 'x64/factorio --start-server' 'bin/server'
+window voicevox 'voicevox/linux-cpu-x64/run' 'runtime/voicevox/linux-cpu-x64/run --host 127.0.0.1 --port 50021'
+window obs '^obs ' 'DISPLAY=:1 vglrun -d egl obs --disable-shutdown-check --disable-missing-files-check'
+sleep 8 # let the server open its port before the client connects
+window client 'x64/factorio --mp-connect' 'bin/client'
+tmux list-windows -t "$session" -F '#I #W'
