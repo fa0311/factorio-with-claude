@@ -1,0 +1,11 @@
+{
+ "name": "power-tie-m248-148",
+ "description": "Wire the pole island at x=-467.5..-248.5 y=46.5..147.5 (100 machines) to the main network: 114.4 tiles from (-248.5,147.5) to (-137,173).",
+ "entities": [
+  {"item": "big-electric-pole", "x": -242.0, "y": 150.0},
+  {"item": "big-electric-pole", "x": -218.0, "y": 154.0},
+  {"item": "big-electric-pole", "x": -193.0, "y": 157.0},
+  {"item": "big-electric-pole", "x": -169.0, "y": 161.0},
+  {"item": "big-electric-pole", "x": -145.0, "y": 165.0}
+ ]
+}

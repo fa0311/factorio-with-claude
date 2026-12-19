@@ -388,44 +388,80 @@ def check_plans(F, plans, R, state):
 
 # --- power -----------------------------------------------------------------------------------
 
-def check_power(F, R, plans=()):
-    poles = [e for e in F.ents if e["t"] == "electric-pole"]
+GENERATING = ("generator", "solar-panel", "burner-generator")   # a network with one of these makes its own power
+
+
+def networks(ents, protos, flows=None):
+    """Electric networks of a scan: ([info, main network first (largest capacity)], entities
+    outside any pole's supply area). Solar panels count as generators: a remote radar on its
+    own panels is not a dead island."""
     nets = defaultdict(lambda: {"poles": [], "gens": [], "users": []})
-    for e in poles:
-        nets[e.get("en", 0)]["poles"].append(e)
     loose = []
-    for e in F.ents:
+    for e in ents:
+        if e["t"] == "electric-pole":
+            nets[e.get("en", 0)]["poles"].append(e)
+            continue
         if "conn" not in e:
             continue
         if not e.get("en"):
             loose.append(e)
             continue
-        nets[e["en"]]["gens" if e["t"] == "generator" else "users"].append(e)
-    flows = {n["id"]: n for n in F.summary.get("networks") or []}
+        nets[e["en"]]["gens" if e["t"] in GENERATING else "users"].append(e)
+    flows = {n["id"]: n for n in flows or []}
     info = []
     for nid, n in nets.items():
-        cap = sum(F.protos.get(g["n"], {}).get("gen_w", 0) for g in n["gens"])
+        cap = sum(protos.get(g["n"], {}).get("gen_w", 0) for g in n["gens"])
         made = sum(as_dict(flows.get(nid, {}).get("made")).values())
         used = sum(as_dict(flows.get(nid, {}).get("used")).values())
-        want = sum(F.protos.get(u["n"], {}).get("max_w", 0) for u in n["users"])
+        want = sum(protos.get(u["n"], {}).get("max_w", 0) for u in n["users"])
         pts = n["poles"] or n["users"] or n["gens"]
         box = (min(p["x"] for p in pts), min(p["y"] for p in pts), max(p["x"] for p in pts), max(p["y"] for p in pts))
         info.append({"id": nid, "poles": len(n["poles"]), "generators": len(n["gens"]), "users": len(n["users"]),
                      "capacity_w": cap, "made_w": made, "used_w": used, "if_all_ran_w": want, "box": box, "_n": n})
     info.sort(key=lambda i: (-i["capacity_w"], -i["poles"]))
+    return info, loose
+
+
+def nearest_poles(n, main):
+    """(distance, island pole, main-network pole) of the closest pair, or None."""
+    best = None
+    for a in n["poles"]:
+        for b in main["_n"]["poles"]:
+            d = dist(a, b)
+            if best is None or d < best[0]:
+                best = (d, a, b)
+    return best
+
+
+def island_ties(info):
+    """Islands with machines on them (not the main network) and the pole pair that would join
+    each: what runtime/power-ties.json holds for bin/power2 ties."""
+    main, out = (info[0] if info else None), []
+    for i in info[1:]:
+        n = i["_n"]
+        if not n["poles"] or not n["users"]:
+            continue
+        best = nearest_poles(n, main)
+        if not best:
+            continue
+        out.append({"box": i["box"], "poles": i["poles"], "users": len(n["users"]),
+                    "generators": i["generators"], "kinds": dict(Counter(u["n"] for u in n["users"])),
+                    "if_all_ran_w": i["if_all_ran_w"], "dist": round(best[0], 1),
+                    "a": [best[1]["x"], best[1]["y"], best[1]["n"]],
+                    "b": [best[2]["x"], best[2]["y"], best[2]["n"]]})
+    return out
+
+
+def check_power(F, R, plans=()):
+    poles = [e for e in F.ents if e["t"] == "electric-pole"]
+    info, loose = networks(F.ents, F.protos, F.summary.get("networks"))
     main = info[0] if info else None
-    ties = []   # islands with machines on them: runtime/power-ties.json, for bin/power2 tie
+    ties = island_ties(info)   # islands with machines on them: runtime/power-ties.json, for bin/power2 ties
     for i in info[1:]:
         n = i["_n"]
         if not n["poles"]:
             continue
-        # nearest pair of poles between this island and the main network
-        best = None
-        for a in n["poles"]:
-            for b in main["_n"]["poles"]:
-                d = dist(a, b)
-                if best is None or d < best[0]:
-                    best = (d, a, b)
+        best = nearest_poles(n, main)   # nearest pair of poles between this island and the main network
         kinds = Counter(u["n"] for u in n["users"])
         users = ", ".join(f"{c} {k}" for k, c in kinds.most_common(4)) or "nothing"
         text = (f"network of {i['poles']} poles at x={num(i['box'][0])}..{num(i['box'][2])} "
@@ -445,12 +481,6 @@ def check_power(F, R, plans=()):
                          + listing([(p["x"], p["y"]) for _, p in todo], 5))
         sev = 3 if n["users"] and not i["generators"] else 1
         R.add(sev, "power", text, (i["box"][0], i["box"][1]))
-        if best and n["users"]:
-            ties.append({"box": i["box"], "poles": i["poles"], "users": len(n["users"]),
-                         "generators": i["generators"], "kinds": dict(kinds),
-                         "if_all_ran_w": i["if_all_ran_w"], "dist": round(best[0], 1),
-                         "a": [best[1]["x"], best[1]["y"], best[1]["n"]],
-                         "b": [best[2]["x"], best[2]["y"], best[2]["n"]]})
     try:
         from .paths import write_atomic
         write_atomic(ROOT / "runtime" / "power-ties.json", json.dumps({"ties": ties}, indent=1))

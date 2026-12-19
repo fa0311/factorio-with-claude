@@ -21,6 +21,10 @@
   "defense-auto-": {
    "class": "defence",
    "note": "guard turrets the director orders where enemies reach our buildings (director.guard_spot)"
+  },
+  "power-tie-": {
+   "class": "power",
+   "note": "pole line from an island with machines to the main network (bin/power2 tick, director power_ties)"
   }
  },
  "depots": {

@@ -766,6 +766,24 @@ def power(state):
         log(f"power: wanted {w['queue']}" + (" first" if w["urgent"] else "") + f" ({w['why']})")
 
 
+def power_ties(state):
+    """Every 10 minutes, in its own thread (the scan is the doctor's bounded strips, ~15 s): every
+    pole island with machines on it gets a tie plan to the main network (power2.ties_tick; the
+    rule leaves remote small loads on solar) and the scheduler is asked for each tie that does
+    not stand yet, urgent: an island is machines standing idle."""
+    from . import power2
+    out = power2.ties_tick(state)
+    if not out:
+        return
+    for name in out["pending"]:
+        forced(name, "pole island with machines on it: tie to the main network (bin/power2 tick)", urgent=True)
+    news = (tuple(out["pending"]), tuple(out["skipped"]))
+    if news != state.get("ties_news"):
+        state["ties_news"] = news
+        log(f"power ties: {out['islands']} islands with machines; building {', '.join(out['pending']) or 'none'}"
+            + (f"; {'; '.join(out['skipped'])}" if out["skipped"] else ""))
+
+
 def defence(state):
     """Every minute: bin/threat's observation (agent/threat.py). It writes
     runtime/threat-nests.json and runtime/threat.json, which the perimeter ring, the atlas, the
@@ -1030,6 +1048,7 @@ def main():
         part("research", research, building)
         part("frontier", robot_frontier, building)
         part("power", power, building)
+        aside("ties", power_ties, building)
         aside("perimeter", perimeter, building)
         if ok:
             part("camera", camera, status, building, threats)

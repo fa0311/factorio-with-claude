@@ -46,7 +46,12 @@
   "red-science",
   "v2-cell-1a",
   "v2-cell-1b",
-  "v2-cell-1c"
+  "v2-cell-1c",
+  "power2-steam-north-1",
+  "power2-steam-north-2",
+  "power2-steam-west-2",
+  "power2-steam-far-east-2",
+  "power2-steam-wsw-2"
  ],
  "weights": {}
 }

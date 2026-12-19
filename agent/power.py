@@ -484,7 +484,9 @@ def watch(live=True):
     starving = [b for b in plant["boilers"] if b["fuel"] == 0 and b["burning"] <= 0]
     thin = [b for b in plant["boilers"] if b["fuel"] <= 1 and b not in starving]
     stages = stage_status((names, keys))
-    nxt = next((s for s, share in stages if share < 0.98), None)
+    # The next stage makes power: a pole line or a tie (power-tie-*, power2-line-*) adds no capacity.
+    makes = {n for n, d in plans.items() if any(e["item"] in SUPPLY for e in d.get("entities", []))}
+    nxt = next((s for s, share in stages if share < 0.98 and s in makes), None)
     r.update(now_w=now_w, peak_w=peak_w, capacity_w=cap, full_capacity_w=full_cap, made_w=plant.get("made_w"),
              committed_w=committed, standing_w=stand_d, queued_w=queued_d, low_power=low,
              boiler_list=plant["boilers"], boilers=n_boilers, engines=n_engines, pumps=plant.get("pumps"), starving=len(starving), thin=len(thin),
@@ -666,16 +668,53 @@ def power_5():
     p.wire((TRUNK_X - 8, B_TOP + 4 * (B_BOILERS - 1) + 3), (49, A_Y - 8))
     # Water: an offshore pump on the shore nearest the bottom boiler's south port.
     bottom = (TRUNK_X - 2, B_TOP + 4 * (B_BOILERS - 1) + 3)
-    for land, d, back in offshore_spots(p, bottom)[:1]:
-        p.machine("offshore-pump", *land, dir=d)
-        p.connect((back, d), {bottom: "north"}, "water", margin=30)
+    water_pump(p, bottom, {bottom: "north"})
     return p
+
+
+def _pump_clear(p, land, d):
+    """An offshore pump's box is wider than its tile: a pump or pipe on either side of `land`
+    (across the facing) collides with it in the game although the tile check passes (power-5's
+    pump at (31.5,53.5) against rocket-water's at (31.5,54.5), 2026-12-20)."""
+    from .oil import STEP
+    fx, fy = STEP[d]
+    for side in ((-fy, fx), (fy, -fx)):
+        t = (land[0] + side[0], land[1] + side[1])
+        if t in p.reserved or p.world.solid.get(t) or t in p.tiles:
+            return False
+    return True
+
+
+def water_pump(p, near, goals, tries=12):
+    """An offshore pump on the shore nearest `near` and a pipe from it to `goals`: the nearest
+    shore spot whose pump fits and whose pipe finds a way (one blocked spot does not sink the
+    plan). Returns the pump's tile or None (with a problem)."""
+    from .oil import offshore_spots
+    fields = {k: v for k, v in vars(p).items() if isinstance(v, (list, dict, set)) and k not in ("reserved", "reserved_dir")}
+    import copy
+    snap = {k: copy.copy(v) for k, v in fields.items()}
+    why = []
+    for land, d, back in [s for s in offshore_spots(p, near) if _pump_clear(p, s[0], s[1])][:tries]:
+        n = p.machine("offshore-pump", *land, dir=d)
+        if n is not None and p.connect((back, d), goals, "water", margin=30) is not None:
+            return land
+        why.append(f"{land}: " + (p.problems[-1] if len(p.problems) > len(snap["problems"]) else "cannot place"))
+        for k, v in snap.items():   # undo this try
+            setattr(p, k, copy.copy(v))
+    p.problems.append(f"no offshore pump near {near} with a pipe to the boilers ({len(why)} shore spots tried): " + "; ".join(why[:3]))
+    return None
 
 
 def stage(name, fn):
     from .oil import FluidPlan, register_sizes
     register_sizes(["boiler", "steam-engine", "offshore-pump", "pipe", "pipe-to-ground", "electric-mining-drill"])
-    return FluidPlan(name, fn.__doc__)
+    p = FluidPlan(name, fn.__doc__)
+    # What stands of this plan's last version is relaid by the plan itself: FluidPlan._foreign
+    # marks every standing pipe and boiler as a pipe of unknown fluid, so a regenerated plan
+    # could not join its own half-built pipe (power-5, 2026-12-20: "no water pipe ...").
+    for t in [t for t, v in p.pipe.items() if v[0] == "?" and t in p.ignore]:
+        del p.pipe[t]
+    return p
 
 
 STAGES = {"power-3": power_3, "power-4": power_4, "power-5": power_5}

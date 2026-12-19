@@ -1139,7 +1139,11 @@ def watch(live=True):
     # big-pole line, so the base's power never hangs on shared coal or one small-pole line.
     nw = [(n, built_share(n, keys)) for n in NW_FIRST]
     waves = [(0, with_needs(nw, keys))] + [(n, with_needs(wave_status(n, keys), keys)) for n in sorted(STEAM_WAVES)]
-    rule_pick, rule_why = capacity_rule(cap, w["committed_w"], waves, queue, gated=lambda n: bool(gate(n)))
+    unfed = unfed_sites()
+    rule_pick, rule_why = capacity_rule(cap, w["committed_w"], waves, queue,
+                                        gated=lambda n: bool(gate(n)) or n in unfed)
+    if unfed:
+        why.append("steam sites without a coal feed plan wait (bin/power2 feeds): " + ", ".join(sorted(unfed)))
     if not pick and rule_pick:
         pick, urgent = rule_pick, True
         why.append(rule_why)
@@ -1184,12 +1188,13 @@ def watch(live=True):
     r.update(coal=clock, capacity2_w=cap, need_w=need, roadmap=status, design_all_w=design,
              queue=pick, urgent=urgent, why="; ".join(why), research=research, scout_uranium=scout, generate=generate,
              rule={"ok": not rule_why, "pin": rule_pick, "why": rule_why, "x": RULE_X})
-    if not pick and w.get("queue") and not (home_dying and w["queue"].startswith("power-")):
+    if not pick and w.get("queue") and w["queue"] not in unfed and not (home_dying and w["queue"].startswith("power-")):
         r["queue"], r["urgent"], r["why"] = w["queue"], w["urgent"], w["why"]
     hh = f"{home_h:.1f} h" if home_h is not None else "?"
     r["line"] = (f"power2: {w['now_w'] / 1e6:.1f} MW now, capacity {cap / 1e6:.1f} MW, need {need / 1e6:.1f} MW; home coal "
                  f"{clock['home_coal']:,} = {hh}; NW coal {clock['nw_coal']:,} ({clock['nw_drills']} drills)"
                  + (f" | queue {r['queue']}" + (" FIRST" if r["urgent"] else "") + f" ({r['why']})" if r["queue"] else " | nothing to queue")
+                 + (f" | steam sites wait for coal feeds: {', '.join(sorted(n for n in unfed if 'steam' in n))}" if unfed else "")
                  + (f" | research {', '.join(research)}" if research else "")
                  + (" | scout for uranium ore" if scout else "")
                  + (f" | generate {', '.join(generate)}" if generate else ""))
@@ -1841,6 +1846,53 @@ def steam_wave(wave, save_=False, quiet=False):
     return made, bad
 
 
+def feed_status():
+    """{steam site plan: [(feed tile, the plan whose belt ends on it, or None)]}. A steam site
+    takes its coal from a belt someone else lays into each block's feed tile (steam_site); a site
+    whose feed tiles no plan reaches would stand cold: 80 boilers of power2-steam-north-1 were
+    queued first with nothing to fuel them (lint, 2026-12-20)."""
+    belts = {}
+    for path in PLANS.glob("*.json"):
+        if path.stem.startswith("power2-steam-"):
+            continue
+        try:
+            ents = json.loads(path.read_text(encoding="utf-8"))["entities"]
+        except (OSError, ValueError, KeyError):
+            continue
+        for e in ents:
+            if "belt" in e["item"]:
+                belts.setdefault((math.floor(e["x"]), math.floor(e["y"])), path.stem)
+    out = {}
+    for path in sorted(PLANS.glob("power2-steam-*.json")):
+        try:
+            feeds = json.loads(path.read_text(encoding="utf-8")).get("feeds") or []
+        except (OSError, ValueError):
+            continue
+        out[path.stem] = [((f["feed"][0], f["feed"][1]), belts.get((f["feed"][0], f["feed"][1]))) for f in feeds]
+    return out
+
+
+def unfed_sites():
+    """Steam site plans (and their big-pole lines) to hold back: a block of the site has no
+    coal belt planned into its feed tile. The line is useless before the site, so it waits too."""
+    out = set()
+    for site, feeds in feed_status().items():
+        if not feeds or any(by is None for _, by in feeds):
+            out.add(site)
+            parts = site[len("power2-steam-"):].rsplit("-", 1)
+            if len(parts) == 2 and parts[1].isdigit() and any(n == parts[0] for n, _, _ in STEAM_WAVES.get(int(parts[1]), [])):
+                out.add(line_name(parts[0], int(parts[1])))
+    return out
+
+
+def print_feeds():
+    for site, feeds in feed_status().items():
+        ok = sum(1 for _, by in feeds if by)
+        print(f"{site}: {ok} of {len(feeds)} feed tiles reached by a coal belt"
+              + "".join(f"\n  block feed {t}: " + (by or "NOTHING (expand request: a coal belt heading north into it)")
+                        for t, by in feeds))
+
+
 def wave_status(wave, keys=None):
     """[(plan, built share or None)] of a wave's plans in build order (line first, then the site)."""
     out = []
@@ -2175,6 +2227,59 @@ def ties_main(dry=False, quiet=False):
     return out
 
 
+TIES_EVERY = 600     # seconds between two island scans (the scan is the doctor's bounded strips, ~15 s)
+
+
+def ties_tick(state=None, log=print):
+    """Every TIES_EVERY s (director, in its own thread): scan the power networks (doctor.fetch,
+    bounded strips), write runtime/power-ties.json, generate a power-tie plan for every island
+    with machines on it that the rule does not leave on solar, and return the tie plans that
+    do not stand yet: the director asks the scheduler for each (autopilot.force, urgent).
+    Returns {"islands": n, "wanted": [plan names], "skipped": [why], "pending": [plan names]}."""
+    import time
+    from . import doctor
+    state = state if state is not None else {}
+    now = time.time()
+    if now < state.get("ties_next", 0):
+        return None
+    state["ties_next"] = now + TIES_EVERY
+    summary, ents, _ = doctor.fetch()
+    if not ents:
+        return None
+    info, _ = doctor.networks(ents, as_protos(summary), summary.get("networks"))
+    ties = doctor.island_ties(info)
+    from .paths import write_atomic
+    write_atomic(TIES, json.dumps({"ties": ties}, indent=1))
+    keys = {(e["n"], float(e["x"]), float(e["y"])) for e in ents}
+    wanted, skipped, pending, taken = [], [], [], []
+    for t in sorted(wanted_ties(), key=lambda t: (-t["users"], t["dist"])):
+        # An island nearer to another island's tie than to the grid waits for that tie: the
+        # grid comes to it (three ties of 5-7 big poles each to one pole, -288..-248 y 148).
+        near = [o for o in taken if math.dist(t["a"][:2], o["a"][:2]) < t["dist"]]
+        if near:
+            skipped.append(f"{tie_name(t)}: waits for {tie_name(near[0])} ({math.dist(t['a'][:2], near[0]['a'][:2]):.0f} tiles away)")
+            continue
+        taken.append(t)
+        p = tie(t)
+        if p.problems:
+            skipped.append(f"{p.name}: " + "; ".join(p.problems))
+            continue
+        old = PLANS / f"{p.name}.json"
+        if not old.exists() or json.loads(old.read_text(encoding="utf-8"))["entities"] != p.entities:
+            save(p, False)
+        wanted.append(p.name)
+        if any((e["item"], float(e["x"]), float(e["y"])) not in keys for e in p.entities):
+            pending.append(p.name)
+    out = {"islands": len(ties), "wanted": wanted, "skipped": skipped, "pending": pending}
+    state["ties"] = out
+    return out
+
+
+def as_protos(summary):
+    from .doctor import as_dict
+    return as_dict(summary.get("protos"))
+
+
 def main():
     args = sys.argv[1:]
     quiet, dry = "-q" in args, "--dry" in args
@@ -2202,6 +2307,11 @@ def main():
         return
     if cmd == "ties":
         return ties_main(dry, quiet)
+    if cmd == "tick":   # what the director runs every TIES_EVERY s: scan, ties, the plans still to build
+        print(json.dumps(ties_tick(), indent=1))
+        return
+    if cmd == "feeds":
+        return print_feeds()
     if cmd == "steam":
         if len(args) < 2:
             return print_steam()
