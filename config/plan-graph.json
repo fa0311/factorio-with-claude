@@ -1541,6 +1541,18 @@
     "covers": []
    },
    "note": "piercing for the haulers: 30/min off the east ammo line, steel and copper by belt (agent/defense.py)"
+  },
+  "coal-nw-export": {
+   "class": "supply",
+   "needs": [
+    "coal-nw-1",
+    "coal-nw-2",
+    "power2-nw-3"
+   ],
+   "gives": {
+    "coal": 510
+   },
+   "note": "bin/power2 coal-export: NW coal the NW boilers leave, by belt (713 pieces) to power-4's column -> coal-1's fuel belt: home rows, x-east-plant, x-coal-01"
   }
  }
 }

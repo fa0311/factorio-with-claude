@@ -2280,6 +2280,73 @@ def as_protos(summary):
     return as_dict(summary.get("protos"))
 
 
+COAL_EXPORT_START = (-364, -383)        # tile after the NW trunk's end (belt at -363.5,-381.5 heading north)
+COAL_EXPORT_GOAL = (29, -56)            # tile north of power-4's column head (29.5,-54.5); the last piece faces south
+# Waypoints along power2-nw-line's corridor (its poles run (-377,-371) -> (-96,-180) -> (-31,-139)),
+# a few tiles off the poles so the belt never needs their ground; inside the turret ring at the end.
+COAL_EXPORT_VIA = [(-340, -383), (-250, -300), (-160, -230), (-96, -186), (-31, -146), (20, -120), COAL_EXPORT_GOAL]
+
+
+def _toward(a, b):
+    """The axis direction that covers most of the way from a to b."""
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    return ("east" if dx > 0 else "west") if abs(dx) >= abs(dy) else ("south" if dy > 0 else "north")
+
+
+def _snap(t, free, r=12):
+    """The free tile nearest to waypoint t (a waypoint is only a hint)."""
+    for d in range(r + 1):
+        for c in sorted(((t[0] + i, t[1] + j) for i in range(-d, d + 1) for j in range(-d, d + 1)
+                         if max(abs(i), abs(j)) == d), key=lambda c: math.dist(c, t)):
+            if free(c):
+                return c
+    return t
+
+
+def coal_export(quiet=False, dry=False):
+    """plans/coal-nw-export.json: the north-west coal the NW boilers do not burn, by belt to the
+    home fuel belt (2026-12-20 coal study). The NW trunk (coal-nw-1/-2, ~960/min on one yellow
+    belt) passes 33 boilers in series and dead-ends at (-363.5,-381.5): 22 of 32 drills stood
+    blocked. Continuing that end keeps the boilers first (upstream); the rest lands on the top of
+    power-4's dead coal column (29.5,-54.5) and so in coal-1's fuel belt: the home rows and,
+    through the takers at (56.5,-28.5), x-east-plant and x-coal-01."""
+    from .layout import Plan, STEP
+    p = Plan("coal-nw-export", "")
+    wild = set(p.world.wild)
+    a, legs = COAL_EXPORT_START, []
+    free = lambda t: p._can(*t) and t not in p.tiles and t not in wild
+    via = [b if b == COAL_EXPORT_GOAL else _snap(b, free) for b in COAL_EXPORT_VIA]
+    for i, b in enumerate(via):
+        nxt = via[i + 1] if i + 1 < len(via) else None
+        last = _toward(b, nxt) if nxt else "south"
+        n0, k = len(p.entities), len(p.problems)
+        p.route(a, b, last=last, avoid=wild - {a, b})
+        if len(p.problems) > k:                         # through the trees after all (builders cut them)
+            del p.problems[k:]
+            p.route(a, b, last=last)
+        legs.append({"from": list(a), "to": list(b), "pieces": len(p.entities) - n0})
+        if nxt:
+            a = (b[0] + STEP[last][0], b[1] + STEP[last][1])
+    bill = p.bill()
+    belts = sum(n for i, n in bill.items() if "belt" in i)
+    iron = 1.5 * bill.get("transport-belt", 0) + 5 * bill.get("underground-belt", 0)   # 2 belts = 1 gear + 1 plate; 2 UG = 10 plates + 5 belts
+    p.description = (f"North-west coal home: the NW trunk's end at (-363.5,-381.5) continued {belts} pieces to the top "
+                     f"of power-4's coal column (29.5,-54.5) and so into coal-1's fuel belt. The 33 NW boilers stay "
+                     f"upstream and take first; the rest (900 - 15 x NW MW coal/min, ~510/min at 26 MW) feeds the home "
+                     f"furnace rows and, through the takers at (56.5,-28.5), x-east-plant and x-coal-01. agent/power2.py")
+    meta = {"x": {"kind": "fuel", "source": "coal-nw-1", "into": "coal-1", "legs": legs, "iron": round(iron),
+                  "coal_per_min": 510, "fuel_source": "belt", "needs": ["coal-nw-1", "coal-nw-2", "power2-nw-3"]}}
+    if not quiet:
+        print(p.draw() if len(p.entities) < 400 else f"({len(p.entities)} entities)")
+    print(f"{p.name}: {len(p.entities)} entities, bill {bill}, ~{iron:.0f} iron; legs {legs}")
+    if p.problems:
+        print("problems:\n  " + "\n  ".join(p.problems[:20]))
+    if not p.problems:
+        save(p, dry, **meta)
+    return p
+
+
+
 def main():
     args = sys.argv[1:]
     quiet, dry = "-q" in args, "--dry" in args
@@ -2288,6 +2355,9 @@ def main():
     if not args:
         return print_roadmap()
     cmd = args[0]
+    if cmd == "coal-export":
+        p = coal_export(quiet=quiet, dry=dry)
+        sys.exit(1 if p.problems else 0)
     if cmd == "options":
         return print_options()
     if cmd == "nuclear":

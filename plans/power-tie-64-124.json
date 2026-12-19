@@ -1,0 +1,10 @@
+{
+ "name": "power-tie-64-124",
+ "description": "Wire the pole island at x=64.5..64.5 y=119.5..123.5 (2 machines) to the main network: 32.0 tiles from (64.5,123.5) to (64.5,155.5).",
+ "entities": [
+  {"item": "small-electric-pole", "x": 64.5, "y": 129.5},
+  {"item": "small-electric-pole", "x": 64.5, "y": 136.5},
+  {"item": "small-electric-pole", "x": 64.5, "y": 142.5},
+  {"item": "small-electric-pole", "x": 64.5, "y": 149.5}
+ ]
+}
