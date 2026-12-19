@@ -60,6 +60,11 @@ class Compare(unittest.TestCase):
         self.assertIn("power-dead", ids(found))
         self.assertNotIn("power-dead", ids(A.judge_power(status(), game(plant={"generator:working": 44}))))
 
+    def test_power_fuel_bound(self):
+        g = game(consumed_kw=18000, labs={"working": 5, "low_power": 9, "no_power": 8},
+                 plant={"generator:working": 20, "generator:no_input_fluid": 38, "boiler:no_fuel": 19, "boiler:working": 10})
+        self.assertIn("power-fuel", ids(A.judge_power(status(power={"used_mw": 18, "capacity_mw": 52}), g)))
+
     def test_plant_ghosts(self):
         found = A.judge_power(status(), game(ghosts={"steam-engine": 4, "pipe": 1}))
         self.assertEqual([f["level"] for f in found if f["id"] == "plant-ghosts"], ["serious"])

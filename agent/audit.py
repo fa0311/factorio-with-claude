@@ -219,6 +219,12 @@ def judge_power(status, game):
         out.append(finding("power-dead", "serious", f"{dry} of {gens} steam engines have no steam: the grid gives {game['consumed_kw'] / 1000:.1f} MW",
                            "boilers: " + ", ".join(f"{k[7:]} {v}" for k, v in sorted(plant.items()) if k.startswith("boiler:")),
                            "power", "coal to the boilers by hand-carry (the coal drills need the power they feed); then a burner/solar start-up reserve"))
+    starved = game["labs"].get("low_power", 0) + game["labs"].get("no_power", 0)
+    if gens and starved and dry / gens > 0.3 and not any(f["id"] == "power-dead" for f in out):
+        nofuel = plant.get("boiler:no_fuel", 0)
+        out.append(finding("power-fuel", "warn", f"machines lack power ({starved} labs low/no power) while {dry} of {gens} steam engines stand without steam",
+                           f"boilers without fuel: {nofuel} of {sum(v for k, v in plant.items() if k.startswith('boiler:'))}; grid gives {game['consumed_kw'] / 1000:.1f} of {game['gen_cap_kw'] / 1000:.1f} MW",
+                           "power / base mines (coal)", "coal to the boilers: the plants are fuel-bound, not capacity-bound"))
     ghosts = game.get("ghosts") or {}
     if ghosts:
         out.append(finding("plant-ghosts", "serious" if any(k in ghosts for k in ("steam-engine", "boiler", "pipe", "offshore-pump")) else "warn",

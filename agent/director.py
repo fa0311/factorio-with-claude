@@ -554,7 +554,10 @@ def foreman(status, state):
             stands[name] = (stamp, now)
             starved.pop(name, None)
             continue  # this plan stands; look at the next one
-        if placing < min(10, placing + left):
+        # An urgent plan (pinned first, power, defence) places whatever the depots can pay for:
+        # waiting for a worthwhile round there held the robot fab and the power plants for long.
+        worthwhile = 1 if name in ((alloc or {}).get("urgent") or ()) else min(10, placing + left)
+        if placing < worthwhile:
             # The depots cannot pay for a worthwhile round: look again in a while, go on with the rest.
             if name not in state.setdefault("starved_told", set()):
                 state["starved_told"].add(name)
