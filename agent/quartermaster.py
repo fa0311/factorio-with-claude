@@ -430,18 +430,24 @@ def tour(depot, nodes):
         left.remove(i)
         at = nodes[i]
 
-    def pts(o):
-        return [depot] + [nodes[i] for i in o]
-    best = tour_length(pts(order))
+    # 2-opt on the closed walk depot -> order -> depot, by the change in length of the two
+    # edges a reversal swaps (O(1) a candidate; the full length each time took 50 s a minute
+    # with ~1000 turrets, 2026-12-20).
+    pts = [depot] + [nodes[i] for i in order]
+    n = len(pts)
+    d = math.dist
     better = True
     while better:
         better = False
-        for i in range(len(order) - 1):
-            for j in range(i + 1, len(order)):
-                cand = order[:i] + order[i:j + 1][::-1] + order[j + 1:]
-                length = tour_length(pts(cand))
-                if length < best - 1e-6:
-                    order, best, better = cand, length, True
+        for i in range(1, n - 1):
+            a, b = pts[i - 1], pts[i]
+            for j in range(i + 1, n):
+                c, e = pts[j], pts[(j + 1) % n]
+                if d(a, c) + d(b, e) < d(a, b) + d(c, e) - 1e-6:
+                    pts[i:j + 1] = pts[i:j + 1][::-1]
+                    order[i - 1:j] = order[i - 1:j][::-1]
+                    b = pts[i]
+                    better = True
     return order
 
 
