@@ -22,6 +22,7 @@ SIZE = {
     "assembling-machine-1": (3, 3), "assembling-machine-2": (3, 3), "lab": (3, 3),
     "steam-engine": (3, 5), "boiler": (3, 2), "splitter": (2, 1), "gun-turret": (2, 2), "radar": (3, 3),
 }
+BELTS = {"transport-belt", "underground-belt", "splitter"}
 STEP = {"north": (0, -1), "south": (0, 1), "east": (1, 0), "west": (-1, 0)}
 OPPOSITE = {"north": "south", "south": "north", "east": "west", "west": "east"}
 
@@ -52,7 +53,9 @@ class Plan:
                 w, h = self.size(e["item"], e.get("dir", "north"))
                 x, y = round(e["x"] - w / 2), round(e["y"] - h / 2)
                 cells = [(x + i, y + j) for i in range(w) for j in range(h)]
-                if all(self.world.solid.get(c) == e["item"] for c in cells):
+                # ...and a belt piece of ours where another kind belongs gets swapped by the builder.
+                if all(self.world.solid.get(c) == e["item"] or
+                       (e["item"] in BELTS and self.world.solid.get(c) in BELTS) for c in cells):
                     self.ignore.update(cells)
         # Other plans that are not (completely) built yet keep their ground.
         self.reserved = {}
@@ -445,12 +448,12 @@ class Bus:
         self.p.route((x, head), (x, to), straight=True, dive_first=True)
         self.lanes[item][1] = to - 1
 
-    def depot(self, item, y):
+    def depot(self, item, y, stock=None):
         """A chest beside the lane at row y, filled by an inserter."""
         x = self.lanes[item][0]
         self.extend(item, y - 1)
         self.p.add("inserter", x - 1, y, drop="west")
-        self.p.add("iron-chest", x - 2, y, bar=self.STOCK)
+        self.p.add("iron-chest", x - 2, y, bar=stock or self.STOCK)
         # Builders stand in the gap between this band and the one south of it.
         self.depots.append({"item": item, "chest": [x - 1.5, y + 0.5], "stand": [x - 1.5, y + 5.5]})
 
@@ -465,9 +468,10 @@ class Bus:
         p.held.difference_update((row.x + i, line_y) for i in range(row.width))
         p.route((x - 1, line_y), (row.x, line_y), last="west", straight=True)
 
-    def row(self, recipe, n, inputs, output=None, machine="assembling-machine-1"):
+    def row(self, recipe, n, inputs, output=None, machine="assembling-machine-1", stock=None):
         """One band: n machines making `recipe` from `inputs` ({"N1": item, ...}), their
-        product (if `output` is true) going onto a new lane. Returns the band's top row."""
+        product (if `output` is true) going onto a new lane. `stock` is how many stacks the
+        lane's depot chest holds for the builders (0: no depot). Returns the band's top row."""
         p = self.p
         y = self.top - self.BAND * self.bands
         self.bands += 1
@@ -485,7 +489,8 @@ class Bus:
             x = self.next_x
             p.route((row.x, line), (x - 1, line), straight=True)
             self.lane(output, line)
-            self.depot(output, y + 5)
+            if stock != 0:
+                self.depot(output, y + 5, stock)
         # Poles across the bus on the band's middle row, and one further north to link bands.
         first = min(l[0] for l in self.lanes.values())
         for lx, _ in self.lanes.values():

@@ -115,18 +115,19 @@ def factory():
     bus = Bus(p, BUS_IRON, top=ROW_Y - 11, row_east=4)
     bus.lane(fe, ROW_Y + 6)      # the iron plate belt turns north here
     bus.lane(cu, ROW_Y + 6)
-    y = bus.row(gear, 2, {"N1": fe}, gear)
-    bus.depot(fe, y + 5)
+    y = bus.row(gear, 3, {"N1": fe}, gear, stock=4)   # counts from bin/ratio: inserters, not crafting speed, limit
+    for dy in (5, 3, 6):          # builders eat iron: three inserters keep up with them
+        bus.depot(fe, y + dy)
     bus.depot(cu, y + 5)
     p.wire((6, ROW_Y + 2), (BUS_IRON - 1, y + 4))
-    bus.row(cable, 1, {"N1": cu}, cable)
-    bus.row(chip, 6, {"N1": fe, "N2": cable}, chip)
-    bus.row(ins, 1, {"N1": fe, "N2": gear, "S2": chip}, ins)
+    bus.row(cable, 4, {"N1": cu}, cable, stock=1)
+    bus.row(chip, 10, {"N1": fe, "N2": cable}, chip, stock=4)   # 30/min for green, the rest for builders
+    bus.row(ins, 1, {"N1": fe, "N2": gear, "S2": chip}, ins, stock=2)
     bus.row(belt, 1, {"N1": fe, "N2": gear}, belt)
-    bus.row(red, 5, {"N1": cu, "N2": gear}, red)
-    bus.row(green, 6, {"N1": ins, "N2": belt}, green)
-    bus.row(None, 6, {"N1": red, "N2": green}, machine="lab")
-    bus.row(None, 6, {"N1": red, "N2": green}, machine="lab")
+    bus.row(red, 5, {"N1": cu, "N2": gear}, red, stock=0)
+    bus.row(green, 6, {"N1": ins, "N2": belt}, green, stock=0)
+    bus.row(None, 7, {"N1": red, "N2": green}, machine="lab")
+    bus.row(None, 7, {"N1": red, "N2": green}, machine="lab")
     # Two chests where workers hand in what they carry home.
     p.phase = 1
     returns = []

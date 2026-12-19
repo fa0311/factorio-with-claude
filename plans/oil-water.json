@@ -43,9 +43,9 @@
   {"item": "pipe-to-ground", "x": 61.5, "y": -114.5, "fluid": "water", "dir": "north"},
   {"item": "pipe-to-ground", "x": 61.5, "y": -115.5, "fluid": "water", "dir": "south"},
   {"item": "pipe-to-ground", "x": 61.5, "y": -125.5, "fluid": "water", "dir": "north"},
-  {"item": "pipe", "x": 61.5, "y": -126.5, "fluid": "water"},
-  {"item": "pipe", "x": 61.5, "y": -127.5, "fluid": "water"},
-  {"item": "pipe", "x": 61.5, "y": -128.5, "fluid": "water"},
-  {"item": "pipe", "x": 62.5, "y": -128.5, "fluid": "water"}
+  {"item": "pipe-to-ground", "x": 61.5, "y": -126.5, "fluid": "water", "dir": "south"},
+  {"item": "pipe-to-ground", "x": 61.5, "y": -135.5, "fluid": "water", "dir": "north"},
+  {"item": "pipe", "x": 61.5, "y": -136.5, "fluid": "water"},
+  {"item": "pipe", "x": 62.5, "y": -136.5, "fluid": "water"}
  ]
 }

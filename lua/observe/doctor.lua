@@ -2,7 +2,7 @@ local A = {mode = "summary"} --ARGS (agent/doctor.py replaces this line)
 -- Read-only snapshot of the factory for bin/doctor. Three modes:
 --   summary            counts per 32-tile column (to page the scan), power networks, research,
 --                      item flows, losses, enemies near our buildings
---   scan x1 x2 [y1 y2] every entity of ours whose centre lies in the strip, with what the
+--   scan x1 x2 y1 y2   every entity of ours whose centre lies in the strip, with what the
 --                      diagnosis needs: status, belt links and contents, inserter targets,
 --                      machine inventories, electric network ids
 -- Nothing here changes the game or prints to the chat.
@@ -166,8 +166,13 @@ if A.mode == "summary" then
 end
 
 -- scan ----------------------------------------------------------------------------------
-local area = {{A.x1, A.y1 or -1e6}, {A.x2, A.y2 or 1e6}}
-local out = {}
+-- A huge area makes the game walk every chunk of it (a minute-long stall): refuse it.
+if not (A.x1 and A.x2 and A.y1 and A.y2) or A.x2 - A.x1 > 4000 or A.y2 - A.y1 > 4000 then
+  rcon.print('{"error":"scan needs x1 x2 y1 y2 no more than 4000 tiles apart"}')
+  return
+end
+local area = {{A.x1, A.y1}, {A.x2, A.y2}}
+local out, recipes = {}, {}
 local n = 0
 local electric = {}
 local function is_electric(e)
@@ -193,7 +198,7 @@ end
 for _, e in pairs(s.find_entities_filtered{force = f, area = area}) do
   local p = e.position
   -- An entity belongs to the strip its centre is in (the area test also catches overlaps).
-  if not skip[e.type] and p.x >= A.x1 and p.x < A.x2 and (not A.y1 or (p.y >= A.y1 and p.y < A.y2)) then
+  if not skip[e.type] and p.x >= A.x1 and p.x < A.x2 and p.y >= A.y1 and p.y < A.y2 then
     local t = e.type
     local r = {n = e.name, t = t, x = p.x, y = p.y, u = e.unit_number, st = status_name[e.status]}
     if e.health and e.max_health and e.max_health > 0 and e.health < e.max_health then
@@ -202,7 +207,10 @@ for _, e in pairs(s.find_entities_filtered{force = f, area = area}) do
     if is_electric(e) then
       r.en = e.electric_network_id or 0
       r.conn = e.is_connected_to_electric_network()
+    elseif t == "electric-pole" then
+      r.en = e.electric_network_id or 0
     end
+    if e.supports_direction and e.direction ~= 0 then r.d = e.direction end
     if t == "transport-belt" or t == "underground-belt" or t == "splitter" then
       r.d = e.direction
       local o = {}
@@ -232,11 +240,20 @@ for _, e in pairs(s.find_entities_filtered{force = f, area = area}) do
     elseif t == "assembling-machine" or t == "furnace" or t == "rocket-silo" then
       local rec = e.get_recipe()
       if not rec and t == "furnace" and e.previous_recipe then rec = e.previous_recipe.name end
-      if rec then r.recipe = rec.name end
+      if rec then
+        r.recipe = rec.name
+        if not recipes[rec.name] then
+          local q = {ing = {}, prod = {}, time = rec.energy}
+          for _, i in pairs(rec.ingredients) do q.ing[i.name] = i.amount end
+          for _, i in pairs(rec.products) do q.prod[i.name] = i.amount or 1 end
+          recipes[rec.name] = q
+        end
+      end
       r.inp = bag(e.get_inventory(defines.inventory.crafter_input))
       r.outp = bag(e.get_output_inventory())
       if e.burner then r.fuel = bag(e.get_fuel_inventory()) or {} end
       r.done = e.products_finished
+      r.cs = e.crafting_speed
       r.busy = e.is_crafting()
     elseif t == "lab" then
       r.inp = bag(e.get_inventory(defines.inventory.lab_input))
@@ -274,4 +291,4 @@ for _, e in pairs(s.find_entities_filtered{force = f, area = area}) do
     out[n] = r
   end
 end
-rcon.print(helpers.table_to_json(out))
+rcon.print(helpers.table_to_json({e = out, r = recipes}))

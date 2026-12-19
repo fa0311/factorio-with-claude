@@ -17,15 +17,16 @@ stops, and refills whatever the turrets use. Turrets are placed with 10 magazine
 work before the line arrives. Only the inserters need power: one pole per cluster, wired to
 the nearest pole of the base.
 
-Upgrades: piercing rounds need copper and steel, so the source then becomes a bus row
-(see docs/defense.md); the lines and clusters stay. Laser turrets need no line, only poles
+Upgrades: piercing rounds need copper and steel: once steel is on the bus, a second assembler
+beside this one turns its magazines into piercing rounds (docs/defense.md); the lines and
+clusters stay. Laser turrets need no line, only poles
 (and up to 1.2 MW per firing turret): `laser_row` lays them along a pole line.
 """
 import math
 import sys
 
 from . import layout
-from .layout import OPPOSITE, STEP, Plan
+from .layout import STEP, Plan
 
 layout.SIZE.update({"gun-turret": (2, 2), "laser-turret": (2, 2), "radar": (3, 3), "stone-wall": (1, 1)})
 
@@ -82,10 +83,10 @@ class Line:
         d = last or self.p.entities[-1].get("dir", "north")
         self.head = move(to, d)
 
-    def cluster(self, heading, pairs=2, sides=("left", "right"), kind="gun-turret", walls=WALLS):
+    def cluster(self, heading, pairs=2, sides=("left", "right"), walls=WALLS):
         """A straight stretch of 2*pairs belts from the head toward `heading`, a turret and
         an inserter on each chosen side every second tile, and one pole that powers all
-        the inserters of a 2-pair block. Returns the turret tiles."""
+        the inserters of a 2-pair block. Returns (turret tiles, the first pole)."""
         p = self.p
         start = self.head
         tiles = [move(start, heading, i) for i in range(2 * pairs)]
@@ -110,10 +111,7 @@ class Line:
                 if heading in ("west",):
                     tx -= 1
                 p.add("inserter", *ins, drop=side)
-                if kind == "gun-turret":
-                    p.add(kind, tx, ty, put={AMMO: FILL})
-                else:
-                    p.add(kind, tx, ty)
+                p.add("gun-turret", tx, ty, put={AMMO: FILL})
                 placed.append((tx, ty))
         # poles: between the two inserters of each 2-pair block, on the first side used
         side = (LEFT if sides[0] == "left" else RIGHT)[heading]

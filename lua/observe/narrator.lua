@@ -1,5 +1,5 @@
 -- Read-only: what the stream narrator and HUD need, as JSON (agent/narrator.py).
--- The caller prepends `local ARG = {heavy = bool, plans = {name = {{item, x, y}, ...}}}`.
+-- The caller prepends `local ARG = {heavy = bool, plans = {name = {item = {x, y, x, y, ...}}}}`.
 local s, f = game.surfaces[1], game.forces.player
 local o = {tick = game.tick, played = game.ticks_played}
 
@@ -70,15 +70,18 @@ end
 
 -- How much of each plan stands.
 o.plans = {}
-for name, ents in pairs(ARG.plans or {}) do
-  local done = 0
-  for _, ent in pairs(ents) do
-    local item = prototypes.item[ent[1]]
-    local result = item and item.place_result
-    if result and s.find_entities_filtered{name = result.name, position = {ent[2], ent[3]}, limit = 1}[1] then
-      done = done + 1
+for name, items in pairs(ARG.plans or {}) do
+  local done, total = 0, 0
+  for item, at in pairs(items) do
+    local proto = prototypes.item[item]
+    local result = proto and proto.place_result
+    for i = 1, #at, 2 do
+      total = total + 1
+      if result and s.find_entities_filtered{name = result.name, position = {at[i], at[i + 1]}, limit = 1}[1] then
+        done = done + 1
+      end
     end
   end
-  o.plans[name] = {done = done, total = #ents}
+  o.plans[name] = {done = done, total = total}
 end
 rcon.print(helpers.table_to_json(o))

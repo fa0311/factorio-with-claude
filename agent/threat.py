@@ -61,7 +61,7 @@ def analyse(obs):
     if old:
         t0, e0 = old[-1][:2]
         measured = (evo - e0) / ((obs["tick"] - t0) / TICKS_PER_HOUR)
-    # Pollution absorbed by spawners buys attackers: 4 per small biter (pollution_to_join_attack).
+    # Pollution absorbed by spawners buys attackers: 4 per small biter (absorptions_to_join_attack, read from the game).
     hour = [h for h in hist if len(h) > 2 and h[0] >= obs["tick"] - TICKS_PER_HOUR]
     if hour and hour[0][0] < obs["tick"]:
         sent = (obs["pollution"]["absorbed_by_spawners"] - hour[0][2]) / 4
