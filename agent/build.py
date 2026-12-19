@@ -53,6 +53,7 @@ from .paths import ROOT
 DEPOTS_FILE = ROOT / "config" / "depots.json"
 DEPOTS = json.loads(DEPOTS_FILE.read_text())
 _depots_stamp = DEPOTS_FILE.stat().st_mtime
+DEPOT_REACH = 300   # tiles a builder walks for materials; farther chests serve the plans out there
 _DEPOTS_LIST = DEPOTS   # the list refresh_depots keeps current (not a stand-in a test put there)
 
 
@@ -264,10 +265,21 @@ class Stock:
     def __init__(self, info):
         self.chests = [Counter(c) if isinstance(c, dict) else Counter() for c in info["stock"]]
         self.recipes = info["recipes"]
+        self.order = list(range(len(self.chests)))
+
+    def near(self, point, reach=DEPOT_REACH):
+        """Builders of a plan at POINT shop at the nearest chests first and never at one
+        farther than REACH: a chest across the map costs a walk longer than the build (and
+        may have no path at all). Chests are DEPOTS[i]; an unknown index keeps its place."""
+        def far(i):
+            return math.dist(point, DEPOTS[i]["chest"]) if i < len(DEPOTS) else 0.0
+        self.order = sorted((i for i in range(len(self.chests)) if far(i) <= reach), key=far)
+        return self
 
     def copy(self):
         other = Stock.__new__(Stock)
         other.chests, other.recipes = [Counter(c) for c in self.chests], self.recipes
+        other.order = list(self.order)
         return other
 
 
@@ -282,7 +294,8 @@ class Kit:
         self.need = Counter()
 
     def _take(self, item, n):
-        for i, chest in enumerate(self.stock.chests):
+        for i in self.stock.order:
+            chest = self.stock.chests[i]
             got = min(n, chest[item])
             if got:
                 chest[item] -= got
@@ -599,6 +612,9 @@ def arrange(plan, info, stock, workers=1, partial=False):
     for i in todo:
         if info["entities"][i].get("exists"):
             plan["entities"][i]["_adjust"] = True
+    if todo:
+        spots = [(plan["entities"][i]["x"], plan["entities"][i]["y"]) for i in todo]
+        stock.near((sum(p[0] for p in spots) / len(spots), sum(p[1] for p in spots) / len(spots)))
     # How far does the depot stock reach?
     probe, afford = Kit(stock.copy()), len(todo)
     for k, i in enumerate(todo):
