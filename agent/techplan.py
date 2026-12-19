@@ -8,8 +8,9 @@
   bin/techplan military      military packs: stock, the survival techs, when each is due by the evolution forecast,
                              and the packs/min that meets every deadline
 
-Priority (user, 2026-12-19): survival, then robots, then mining productivity, then the rocket path
-(TIERS). Research runs one technology at a time and a technology whose packs no lab holds stops all
+Priority (user, 2026-12-19): survival (gated on military packs, below), then what speeds the
+factory's growth now (mining productivity, inserter capacity, robots, electric furnaces), then the
+robot and mining techs of the purple/yellow stage, then the rocket path, then nuclear (TIERS). Research runs one technology at a time and a technology whose packs no lab holds stops all
 research, so a technology that needs military packs is queued only when the military packs made
 and not yet used cover its whole military cost; then it goes to the head of the queue (the
 interrupted research keeps its progress). The threshold is the technology's own cost, not a number.
@@ -94,9 +95,13 @@ TIERS = {
                  "weapon-shooting-speed-4", "physical-projectile-damage-5", "weapon-shooting-speed-5",
                  "laser", "laser-turret", "laser-weapons-damage-1", "laser-shooting-speed-1",
                  "laser-weapons-damage-2", "laser-shooting-speed-2", "military-3"],
-    "robots": ["bulk-inserter", "inserter-capacity-bonus-1", "inserter-capacity-bonus-2", "worker-robots-speed-2", "worker-robots-storage-1", "logistic-robotics", "worker-robots-speed-3",
-               "worker-robots-storage-2", "worker-robots-speed-4", "worker-robots-storage-3", "logistic-system"],
-    "mining": ["mining-productivity-2", "mining-productivity-3"],
+    # the user (2026-12-19): growing the factory comes before research; these speed growth now
+    "growth": ["mining-productivity-2", "bulk-inserter", "inserter-capacity-bonus-1", "inserter-capacity-bonus-2",
+               "advanced-material-processing-2", "worker-robots-speed-2", "worker-robots-storage-1",
+               "logistic-robotics"],
+    "robots": ["worker-robots-speed-3", "worker-robots-storage-2", "worker-robots-speed-4",
+               "worker-robots-storage-3", "logistic-system"],
+    "mining": ["mining-productivity-3"],
     "rocket": [],
     # power is 13% used (5 of 40 MW): nuclear after the rocket path
     "later": ["uranium-mining", "uranium-processing", "nuclear-power"],
@@ -398,14 +403,21 @@ def plan_queue(plan, live, stock, progress=0.0, size=QUEUE_SIZE):
             left -= plan.military_cost(cur, progress)
     blocked = False                                 # military techs are taken strictly in order
     for n in plan.order:
-        if n in chosen or n == demote or not plan.ready(n, chosen):
+        if n in chosen or n == demote:
             continue
         need = plan.military_cost(n)
+        if not need and plan.tier.get(n) == "survival":
+            continue            # laser and the like: only as the prerequisite of a military tech (below)
+        pre = [a for a in plan.techs[n]["prerequisites"] if not plan.techs[a]["researched"] and a not in chosen
+               and plan.tier.get(a) == "survival" and not plan.military_cost(a) and plan.ready(a, chosen)]
+        if not plan.ready(n, chosen + pre):
+            continue
         if need:
             if blocked or need > left:
                 blocked = True
                 continue
             left -= need
+            chosen += pre
         chosen.append(n)
     # the military techs go first, each behind its own prerequisites that are not researched yet
     head = []

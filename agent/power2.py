@@ -1118,6 +1118,15 @@ def watch(live=True):
                                if home_h is not None else "boilers without coal")
                     urgent = (home_h is not None and home_h < 1.5) or bool(w.get("starving"))
                 break
+    # 1b. The rule (user, 2026-12-19): capacity >= 2 x the forecast of standing + queued plans;
+    # when it fails, the next steam wave's first unbuilt plan goes first in the queue.
+    waves = [(n, with_needs(wave_status(n, keys), keys)) for n in sorted(STEAM_WAVES)]
+    rule_pick, rule_why = capacity_rule(cap, w["committed_w"], waves, queue, gated=lambda n: bool(gate(n)))
+    if not pick and rule_pick:
+        pick, urgent = rule_pick, True
+        why.append(rule_why)
+    elif rule_why and not rule_pick:
+        why.append(rule_why)
     # 2. Capacity: the next roadmap plan that exists, is researched and does not stand.
     if not pick and (need > WARN * max(cap, 1) or w.get("low_power")):
         for label, plans, _, _ in ROADMAP:
@@ -1155,7 +1164,8 @@ def watch(live=True):
             generate.append(name)
     r = dict(w)
     r.update(coal=clock, capacity2_w=cap, need_w=need, roadmap=status, design_all_w=design,
-             queue=pick, urgent=urgent, why="; ".join(why), research=research, scout_uranium=scout, generate=generate)
+             queue=pick, urgent=urgent, why="; ".join(why), research=research, scout_uranium=scout, generate=generate,
+             rule={"ok": not rule_why, "pin": rule_pick, "why": rule_why, "x": RULE_X})
     if not pick and w.get("queue") and not (home_dying and w["queue"].startswith("power-")):
         r["queue"], r["urgent"], r["why"] = w["queue"], w["urgent"], w["why"]
     hh = f"{home_h:.1f} h" if home_h is not None else "?"
@@ -1259,8 +1269,13 @@ LINE_TARGETS = {   # where each site's big-pole line joins the grid: standing po
 }
 BACKBONE_EAST = ((104, -29), (469, -28))   # base trunk pole -> the east ore's poles (x 400..470)
 V2_SPINE_X = 254                           # the v2 grid's corridor x = 255: its middle rows are 254..255
-V2_SPINE_Y = (-40, -290)                   # cells j = -1, -2 (docs/scale.md)
-RULE_X = 2.0                               # capacity >= 2 x (standing + queued design load)
+V2_SPINE_Y = (-33 - 4 - 13, -33 - 2 * 128 - 4)   # cells j = -1, -2: from the corridor edge + 13 (curves) north
+V2_GRID_Y = -33                            # grid lines y = -33 + 128 j (docs/scale.md)
+RULE_X = 2.0                               # capacity >= 2 x (standing + queued design load): the user's rule
+SITE_AROUND = 3.0                          # a steam site's blocks stand within 3 patch-widths of the patch
+NEST_SHARE = 0.03                          # blocks keep this share of the factory's span from a nest
+LINE_NEST_SHARE = 0.05                     # big-pole lines pay for passing within this share of the span of a nest
+JOIN_SHARE = 0.03                          # a line ends at poles within this share of the span of its target
 
 
 def steam_ratio():
@@ -1360,13 +1375,16 @@ def steam_site(name, point, blocks, wave, dry=False):
         p.problems.append("no coal patch in world.db (bin/atlas build)")
         return p
     cx, cy = patch["cx"], patch["cy"]
-    bounds = (int(patch["x1"]) - 160, int(patch["y1"]) - 160, int(patch["x2"]) + 160, int(patch["y2"]) + 160)
+    from .extent import frac
+    around = SITE_AROUND * max(patch["x2"] - patch["x1"], patch["y2"] - patch["y1"])
+    bounds = (int(patch["x1"] - around), int(patch["y1"] - around), int(patch["x2"] + around), int(patch["y2"] + around))
     feeds = []
     for b in range(blocks):
-        site = find_site(p, BLOCK_W, BLOCK_H, margin=2, nest_r=60, water=True, step=2, bounds=bounds,
-                         centre=(cx, cy), shore=22)
+        site = find_site(p, BLOCK_W, BLOCK_H, margin=2, nest_r=frac(NEST_SHARE), water=True, step=2, bounds=bounds,
+                         centre=(cx, cy), shore=BLOCK_H // 2)
         if not site:
-            p.problems.append(f"block {b + 1}: no free {BLOCK_W} x {BLOCK_H} site within 160 tiles of the patch and 22 of a shore")
+            p.problems.append(f"block {b + 1}: no free {BLOCK_W} x {BLOCK_H} site within {around:.0f} tiles of the patch "
+                              f"and {BLOCK_H // 2} of a shore")
             return p
         x0, y0 = site
         bx = x0 + 13
@@ -1475,15 +1493,20 @@ def big_path(p, start, goals, target, reach=None, limit=40000, cost=None, weight
             if t in closed or not free(t):
                 continue
             c = g + 1.0 + cost(*t)
+            if c == math.inf:
+                continue
             if c < best.get(t, 1e18):
                 best[t], prev[t] = c, s
                 heapq.heappush(heap, (c + h(t), c, t))
     return None
 
 
-def standing_poles(p, near, radius=60):
-    """[(centre, wire reach)] of the poles standing within `radius` of `near` (world.db)."""
+def standing_poles(p, near, radius=None):
+    """[(centre, wire reach)] of the poles standing within `radius` (default: JOIN_SHARE of the
+    factory's span) of `near` (world.db)."""
     from .oil import PROTOS
+    from .extent import frac
+    radius = radius or frac(JOIN_SHARE)
     rows = p.world.db.execute("select name, x, y from entity where type = 'electric-pole' and force = 'player' "
                               "and x between ? and ? and y between ? and ?",
                               (near[0] - radius, near[0] + radius, near[1] - radius, near[1] + radius)).fetchall()
@@ -1494,14 +1517,39 @@ def standing_poles(p, near, radius=60):
     return out
 
 
+def in_corridor(x, y):
+    """Is the 2 x 2 spot with top-left (x, y) on a rail row of the v2 grid (docs/scale.md)? A
+    corridor is 8 wide (line -4 .. line +3); only its two middle rows/columns (line -1, line) may
+    hold a pole. Grid lines: x = 255 + 128 i (i >= 0, y < -29), y = -33 + 128 j (j <= 0, x >= 104)."""
+    def bad(a, line):
+        lo, hi = line - 4, line + 3
+        if a + 1 < lo or a > hi:
+            return False
+        return not (a == line - 1)          # the pole's two rows/columns are exactly line-1, line
+    for j in range(-3, 1):
+        line = V2_GRID_Y + 128 * j
+        if x + 1 >= (104 if j == 0 else 251) and bad(y, line):
+            return True
+    if y < -29:
+        for i in range(0, 4):
+            if bad(x, V2_SPINE_X + 1 + 128 * i):
+                return True
+    return False
+
+
 def line_cost(p, ore=0.5):
     """Extra cost of a big-pole spot: ore under it, trees, and nests within 100 tiles."""
+    from .extent import frac
+    near = frac(LINE_NEST_SHARE)
+    cell = max(16, int(near))
     nests = [(x, y) for x, y in p.world.db.execute("select x, y from entity where type = 'unit-spawner'")]
     grid = defaultdict(list)
     for x, y in nests:
-        grid[(int(x // 64), int(y // 64))].append((x, y))
+        grid[(int(x // cell), int(y // cell))].append((x, y))
 
     def cost(x, y):
+        if in_corridor(x, y):
+            return math.inf
         c = 0.0
         for i in (0, 1):
             for j in (0, 1):
@@ -1510,13 +1558,13 @@ def line_cost(p, ore=0.5):
                     c += ore
                 if t in p.world.wild:
                     c += 0.05
-        gx, gy = int(x // 64), int(y // 64)
-        for a in (-2, -1, 0, 1, 2):
-            for b in (-2, -1, 0, 1, 2):
+        gx, gy = int(x // cell), int(y // cell)
+        for a in (-1, 0, 1):
+            for b in (-1, 0, 1):
                 for n in grid.get((gx + a, gy + b), ()):
                     d = math.dist((x, y), n)
-                    if d < 100:
-                        c += (100 - d) / 20
+                    if d < near:
+                        c += 5 * (near - d) / near
         return c
     return cost
 
@@ -1527,7 +1575,7 @@ def line_plan(name, start_spot, target, dry=False, start_is_new=False, doc=""):
     p = new_plan(name, doc, dry)
     goals = standing_poles(p, target)
     if not goals:
-        p.problems.append(f"no standing pole within 60 tiles of {target}")
+        p.problems.append(f"no standing pole near {target}")
         return p
     p.phase = 0
     if start_is_new:
@@ -1569,7 +1617,7 @@ def backbone_east(dry=False):
     """Big poles from the base trunk to the east ore (x 400..470, y -30..30): the first big pole
     beside the trunk's pole nearest (104,-29), then a search to the east ore's poles."""
     p = new_plan("power2-backbone-east", "", dry)
-    src = standing_poles(p, BACKBONE_EAST[0], 12)
+    src = standing_poles(p, BACKBONE_EAST[0], N.e("big-electric-pole")["wire"])
     if not src:
         p.problems.append(f"no standing pole near {BACKBONE_EAST[0]}")
         return p
@@ -1582,7 +1630,7 @@ def backbone_east(dry=False):
     first = min(spots, key=lambda s: math.dist((s[0] + 1, s[1] + 1), BACKBONE_EAST[1]))
     p.phase = 0
     p.add("big-electric-pole", *first)
-    goals = standing_poles(p, BACKBONE_EAST[1], 40)
+    goals = standing_poles(p, BACKBONE_EAST[1])
     path = big_path(p, first, goals, BACKBONE_EAST[1], cost=line_cost(p))
     if path is None:
         p.problems.append("no big-pole route to the east ore")
@@ -1601,17 +1649,30 @@ def backbone_v2(dry=False):
     (docs/scale.md: power on the corridor's middle rows)."""
     p = new_plan("power2-backbone-v2", "", dry)
     reach = N.e("big-electric-pole")["wire"] - 0.5
-    y = V2_SPINE_Y[0]
+    lines = [V2_GRID_Y + 128 * j for j in range(-4, 1)]
+
+    def at_crossing(yy):    # 13 tiles each side of a grid line's corridor: the junction curves
+        return any(abs(yy + 0.5 - ln) <= 4 + 13 for ln in lines)
+    # Anchors: the spine's south end and the centre 2 x 2 of every junction it passes (it lies
+    # between all four rail pairs); poles between them evenly, out of the junction zones.
+    anchors = [V2_SPINE_Y[0]] + [ln - 1 for ln in lines if V2_SPINE_Y[1] <= ln - 1 < V2_SPINE_Y[0]]
+    anchors = sorted(set(anchors), reverse=True)
+    if anchors[-1] > V2_SPINE_Y[1] + 4:
+        anchors.append(V2_SPINE_Y[1])
     spots = []
-    while y >= V2_SPINE_Y[1]:
-        for dy in range(0, 6):
-            if free2(p, V2_SPINE_X, y - dy):
-                spots.append((V2_SPINE_X, y - dy))
-                break
-        else:
-            p.problems.append(f"v2 corridor: no free 2x2 at x={V2_SPINE_X} near y={y}")
-            return p
-        y = spots[-1][1] - int(reach) + 2
+    for k, (ya, yb) in enumerate(zip(anchors, anchors[1:])):
+        n = max(1, math.ceil((ya - yb) / (reach - 3)))
+        for m in range(0 if k == 0 else 1, n + 1):
+            yi = round(ya - (ya - yb) * m / n)
+            junction = yi in anchors[1:] and yi != V2_SPINE_Y[1]
+            for dy in (0, -1, 1, -2, 2, -3, 3):
+                y = yi + dy
+                if free2(p, V2_SPINE_X, y) and (junction and dy == 0 or not (at_crossing(y) or at_crossing(y + 1))):
+                    spots.append((V2_SPINE_X, y))
+                    break
+            else:
+                p.problems.append(f"v2 corridor: no free 2x2 at x={V2_SPINE_X} near y={yi}")
+                return p
     p.phase = 0
     for s in spots:
         p.add("big-electric-pole", *s)
@@ -1621,7 +1682,7 @@ def backbone_v2(dry=False):
     if east.exists():
         joins = [((e["x"], e["y"]), 32.0) for e in json.loads(east.read_text(encoding="utf-8"))["entities"]
                  if e["item"] == "big-electric-pole"]
-    joins += standing_poles(p, (V2_SPINE_X, -30), 30)
+    joins += standing_poles(p, (V2_SPINE_X, -30), reach)
     s0 = (spots[0][0] + 1, spots[0][1] + 1)
     if not any(math.dist(s0, g) <= min(reach, r) - 0.5 for g, r in joins):
         path = big_path(p, spots[0], joins, (V2_SPINE_X, -30), cost=line_cost(p)) if joins else None
@@ -1684,6 +1745,27 @@ def wave_status(wave, keys=None):
     return out
 
 
+def with_needs(plans, keys):
+    """[(plan, share)] with each plan's unbuilt `needs` (config/plan-graph.json, read only) put
+    before it: a steam site is pinned only after the expander's coal drills it needs."""
+    try:
+        graph = json.loads((ROOT / "config" / "plan-graph.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        graph = {}
+    out, seen = [], set()
+
+    def visit(n, depth=0):
+        if n in seen or depth > 6:
+            return
+        seen.add(n)
+        for m in (graph.get(n) or {}).get("needs", []) if isinstance(graph.get(n), dict) else []:
+            visit(m, depth + 1)
+        out.append((n, built_share(n, keys) if keys is not None else None))
+    for n, _ in plans:
+        visit(n)
+    return out
+
+
 def capacity_rule(cap_w, committed_w, waves, queue, gated=lambda n: False):
     """The rule (user, 2026-12-19): capacity >= RULE_X x the demand forecast (standing + queued
     plans at design load). When it does not hold, the next steam wave's first plan that exists,
@@ -1723,8 +1805,8 @@ def print_steam():
 # --- ties: islands of poles wired to the main network ---------------------------------------------
 
 TIES = ROOT / "runtime" / "power-ties.json"
-REMOTE = 60          # an island farther than this from the grid with only a few machines keeps its solar
-FEW = 3
+REMOTE_SHARE = 0.05  # "remote": farther from the grid than this share of the factory's span (extent.frac)
+SMALL_SHARE = 0.01   # "small load": the island at full load draws at most this share of the grid's capacity
 
 
 def tie_name(t):
@@ -1742,9 +1824,19 @@ def wanted_ties():
         ties = json.loads(TIES.read_text(encoding="utf-8"))["ties"]
     except (OSError, ValueError, KeyError):
         return []
-    def load(t):   # machines that draw power: panels and accumulators do not count
-        return sum(c for k, c in t.get("kinds", {}).items() if k not in ("solar-panel", "accumulator"))
-    return [t for t in ties if not (t["dist"] > REMOTE and load(t) <= FEW)]
+    from .extent import frac
+    remote = frac(REMOTE_SHARE)
+    small = SMALL_SHARE * grid_capacity_w()
+    return [t for t in ties if not (t["dist"] > remote and (t.get("if_all_ran_w") or 0) <= small)]
+
+
+def grid_capacity_w():
+    """The grid's largest capacity in the last hour (world.db samples; no RCON)."""
+    con = db()
+    t = con.execute("select max(time) from sample").fetchone()[0] or 0
+    v = con.execute("select max(value) from sample where key = 'power:capacity_kw' and time >= ?", (t - 3600,)).fetchone()[0]
+    con.close()
+    return (v or 0) * 1000.0
 
 
 def tie(t, dry=False):

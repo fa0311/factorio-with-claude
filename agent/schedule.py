@@ -67,6 +67,9 @@ COVER = RANGE + 6    # physics: a machine is defended by a turret this close (ra
 NEAR = COVER         # physics: enemies this close to a protected plan count as on its ground
 ALARM = 0.05         # share: a defence plan whose ground saw this share of the hour's sightings is defended now
 ATTACKED = HOUR / 3  # physics: minutes after a loss that a plan counts as under attack
+ASSAULT_SHARE = 0.6  # share: of a minute's iron income that one assault may take from the depots
+REPAIR_SHARE = 0.025 # share: a loss of this share of an item's income (or of the plant) is a repair that holds assaults back
+LOST_TURRETS = 0.1   # share: a defence missing this share of its turrets is a repair
 HOLD = 0.1           # share: a new plan is held when more of its machines than this have no turret standing or planned
 CELL = 4             # physics: the perimeter's grid (agent/perimeter.py CELL)
 POLLUTERS = {"electric-mining-drill", "burner-mining-drill", "stone-furnace", "steel-furnace", "electric-furnace",
@@ -247,6 +250,8 @@ class Plan:
         self.drills = len(drills)
         under = getattr(world, "ore_under", None)
         self.ores = Counter(under(e["x"], e["y"]) for e in drills) if under else Counter()
+        furn = [world.status.get(key(e["x"], e["y"]), ("", ""))[1] for e in own if e["item"] in FURNACES]
+        self.unfuelled = sum(1 for st in furn if st == "no_fuel") / len(furn) if furn else 0.0
 
     @property
     def built(self):
@@ -532,8 +537,8 @@ def builder_supply(world, graph, plans, wanted):
     tap, taps, stranded, stranded_tap = graph["depots"]["iron-plate"]["tap"], {}, {}, 0.0
 
     def live_iron(q):
-        v = q.gives.get("iron-plate", 0)
-        return v * max(0.0, q.live) if isinstance(v, (int, float)) else 0
+        v = q.gives.get("iron-plate", 0)   # furnaces without fuel make nothing
+        return v * max(0.0, q.live) * (1 - q.unfuelled) if isinstance(v, (int, float)) else 0
     for p in plans.values():
         chests = [d for d in p.depots if d.get("item") == "iron-plate" and d.get("chest")]
         if not chests or p.share <= 0.5:
@@ -632,19 +637,37 @@ def binding(world, graph, plans, inc):
 # --- the order ------------------------------------------------------------------------------
 
 def propose(world, graph, plans, inc=None, all_tech=False):
-    """The build order. Returns (order, reasons, later) with later = {plan: why it is left out}.
-    With `all_tech`, plans that wait for research are ranked too (for the simulation)."""
+    """The build order (plans by weight, needs first, power stages ahead of the load). Returns
+    (order, reasons, later) with later = {plan: why it is left out}. With `all_tech`, plans
+    that wait for research are ranked too (for the simulation)."""
+    a = assess(world, graph, plans, inc, all_tech)
+    return a["order"], a["reasons"], a["later"]
+
+
+def assess(world, graph, plans, inc=None, all_tech=False, pins=None):
+    """Everything the scheduler decides: {"order", "reasons", "later", "weights", "tiers",
+    "urgent", "held", "supply", "exposed"}. weights = {plan: priority weight} of every plan
+    that may be built now (open); later = the plans held, with the reason."""
     inc = inc or income(world, graph, plans)
     stuck, sightings = read_log()
+    losses = read_losses()
     hot = hot_plans(plans, sightings)
     short = binding(world, graph, plans, inc)
-    reasons, later, rank = {}, {}, {}
+    reasons, later, tier, within = {}, {}, {}, {}
+    if pins is None:
+        try:
+            from .autopilot import read_pins
+            pins = read_pins()
+        except Exception:
+            pins = {}
+    boost = {n: float(w) for n, w in (pins.get("weights") or {}).items() if isinstance(w, (int, float))}
     try:
         current = set(json.loads(QUEUE.read_text(encoding="utf-8")))
     except (OSError, ValueError):
         current = set()
     names = list(graph["plans"]) + [n for n in plans if n not in graph["plans"]]
     position = {n: i for i, n in enumerate(names)}
+    goal_left = sum(world.tech[t]["units"] for t in needed_techs(world, graph.get("goal", "")) if not world.tech[t]["done"])
 
     def tech_missing(p):
         return [t for t in p.tech if t in world.tech and not world.tech[t]["done"]]
@@ -665,29 +688,33 @@ def propose(world, graph, plans, inc=None, all_tech=False):
         for item, n in p.gives.items():
             if isinstance(n, (int, float)) and item in ("steel-plate", "stone-brick", "stone"):
                 makers.setdefault(item, []).append(p.name)
-    wanted = Counter()   # machine-made material that queued plans are waiting for
+    wanted = Counter()
+    optional = set()
+
+    def put(name, t, f, why):
+        tier[name], within[name], reasons[name] = t, max(0.0, min(1.0, f)), why
 
     for name in names:
         p = plans.get(name)
         if not p:
             continue
         if p.optional and not p.built:
+            optional.add(name)
             later[name] = "optional" + (f" ({p.note})" if p.note else "")
-            continue
         if not p.known and not p.built and name not in current and not name.startswith("robots-ring"):
             later[name] = "not in config/plan-graph.json and not in the queue: add it to either"
             continue
         state = f"{p.total - len(p.missing)}/{p.total}"
         if not p.missing:
-            rank[name] = (1, CLASS_RANK[p.cls], position[name])
-            reasons[name] = f"keep [{p.cls}] stands {state}; listed so that losses are rebuilt"
+            put(name, "keep", 1.0 - CLASS_RANK[p.cls] / len(CLASS_RANK), f"keep [{p.cls}] stands {state}; listed so that losses are rebuilt")
             continue
         waits = tech_missing(p) or p.locked or p.unmade
         if waits and not p.built and not all_tech:
             later[name] = "research: " + ", ".join(tech_missing(p) or p.locked or p.unmade)
-            if p.cls == "science" and tech_units(p) <= SOON:
+            if p.cls == "science" and tech_units(p) <= SOON * goal_left:
                 soon.append(name)
                 later[name] += f" ({tech_units(p)} units away: its steel and bricks are ordered now)"
+            optional.discard(name)
             continue
         cost = f"{p.iron:.0f} iron, {p.copper:.0f} copper for {len(p.missing)} entities"
         rich = Counter(world.depot)
@@ -696,74 +723,178 @@ def propose(world, graph, plans, inc=None, all_tech=False):
         if stop:
             cost += f"; with all the plates it still stops after {k}: {stop[1]:.0f} {stop[0]} not in the depots"
         if name.startswith("robots-") and not waits:
-            rank[name] = (1.5, 0, position[name])
-            reasons[name] = f"robots [{p.cls}] {state}: the next roboport ring; robots build it, then the plans inside it"
+            put(name, "robots", 1.0, f"robots [{p.cls}] {state}: the next roboport ring; robots build it, then the plans inside it")
         elif name in stuck:
-            rank[name] = (9, 0, position[name])
-            reasons[name] = f"last [{p.cls}] {state}: builders keep failing ({stuck[name]}); look at it by hand"
+            put(name, "last", 1.0, f"last [{p.cls}] {state}: builders keep failing ({stuck[name]}); look at it by hand")
         elif p.built:
             loss = ", ".join(f"-{p.gain(i):.0f} {i}/min" for i in p.gives if p.gain(i) >= 1)
-            rank[name] = (1, CLASS_RANK[p.cls], position[name])
-            reasons[name] = f"repair [{p.cls}] {state}" + (f", {loss}" if loss else "") + f"; {cost}"
+            put(name, "repair", max(p.lost, 1 - p.share), f"repair [{p.cls}] {state}" + (f", {loss}" if loss else "") + f"; {cost}")
         elif p.cls == "defence" and name in hot:
-            rank[name] = (2, -hot[name], position[name])
-            reasons[name] = f"defend {state}: {hot[name]} enemies seen on its ground in the last hour; {cost}"
+            put(name, "defend", hot[name] / max(hot.values()), f"defend {state}: {hot[name]} enemies seen on its ground in the last hour; {cost}")
         elif p.cls == "supply" and any(p.gain(i) > 0 for i in short):
             item = next(i for i in short if p.gain(i) > 0)
             payback = (p.iron + p.copper) / p.gain(item)
-            rank[name] = (3, payback, position[name])
-            reasons[name] = (f"income {state}: +{p.gain(item):.0f} {item}/min ({short[item]}); "
-                             f"{cost}, pays back in {payback:.1f} min")
+            put(name, "income", 1.0 / (1.0 + payback / HOUR), f"income {state}: +{p.gain(item):.0f} {item}/min ({short[item]}); "
+                f"{cost}, pays back in {payback:.1f} min")
         elif p.cls == "science":
-            rank[name] = (4, position[name], 0)
-            reasons[name] = f"path {state}: science chain to the rocket" + (f" ({p.note})" if p.note else "") + f"; {cost}"
+            put(name, "path", 1.0 - position[name] / len(names), f"path {state}: science chain to the rocket" + (f" ({p.note})" if p.note else "") + f"; {cost}")
         else:
-            rank[name] = (5, CLASS_RANK[p.cls], position[name])
             why = {"defence": "no enemies on its ground yet", "supply": "its resource is not short now",
                    "power": "the plant has room", "expansion": "after the science chain"}[p.cls]
-            reasons[name] = f"rest [{p.cls}] {state}: {why}; {cost}"
+            put(name, "rest", 1.0 - CLASS_RANK[p.cls] / len(CLASS_RANK), f"rest [{p.cls}] {state}: {why}; {cost}")
 
-    # The first unbuilt maker of steel, bricks or stone that queued plans wait for goes ahead of them.
-    for name in [n for n, r in rank.items() if r[0] <= 4 and plans[n].missing] + soon:
+    # The first unbuilt maker of steel, bricks or stone that wanted plans wait for is raised.
+    for name in [n for n, t in tier.items() if t not in ("rest", "last", "keep") and plans[n].missing] + soon:
         for item in makers:
             if plans[name].raw.get(item, 0) > world.depot[item]:
                 wanted[item] += plans[name].raw[item]
     for item, need in wanted.items():
         name = next((n for n in sorted(makers[item], key=position.get) if plans[n].lost > 0), None)
-        if name in rank and rank[name][0] == 5:
-            rank[name] = (3.5, position[name], 0)
+        if name in tier and tier[name] == "rest":
+            tier[name] = "supplies"
             reasons[name] = reasons[name].replace("rest [supply]", "supplies").replace(
                 "its resource is not short now", f"{need:.0f} {item} wanted by queued plans and plans near their research, depots hold {world.depot[item]}")
 
-    order = sorted(rank, key=lambda n: rank[n])
+    def is_open(n):
+        return n in tier and n not in later
 
-    # A plan goes after the plans it needs; one whose need cannot be queued waits with it.
+    def available(n):
+        return n in plans and (plans[n].built or is_open(n))
+
+    # Gate 1: burners need fuel and furnaces ore from a plan that stands or is wanted.
+    held = {}
+    changed = True
+    while changed:
+        changed = False
+        for name in [n for n in tier if is_open(n) and plans[n].missing and not plans[n].built]:
+            why = inputs_missing(plans[name], plans, available)
+            if why:
+                later[name] = "held: " + "; ".join(why)
+                held[name] = later[name]
+                changed = True
+
+    # Standing plans whose burners have no fuel: nothing to hold, but the operator must know.
+    idle = {}
+    for name, p in plans.items():
+        if p.share > 0.5 and (p.burners or p.furnaces):
+            why = inputs_missing(p, plans, available)
+            if why or p.unfuelled > HOLD:
+                idle[name] = "; ".join(why) or f"{p.unfuelled:.0%} of its furnaces have no fuel"
+
+    # Gate 2: machines outside turret coverage need a defence plan, wanted with them (same
+    # weight); a new plan with none is held. Attacked plans and their defenders go first.
+    cover = Cover(world, plans)
+    exposed, guards = {}, {}
+    for name in [n for n in tier if is_open(n) and plans[n].cls != "defence"]:
+        p = plans[name]
+        pts = cover.exposed(p)
+        hit = losses.get(name)
+        if hit:
+            pts = pts + [q for q in hit["at"] if not cover.standing(q)]
+        if not pts:
+            continue
+        dfn, left = cover.defenders(p, pts, plans)
+        exposed[name] = {"machines": len(p.polluters), "exposed": len(pts), "uncovered": len(left), "defenders": dfn}
+        if left and not p.built and len(left) > HOLD * max(1, len(p.polluters)) and all(available(n) for n in p.needs if n in plans):
+            later[name] = (f"held: {len(left)} of its {len(p.polluters)} machines have no turret standing or planned within {COVER} tiles"
+                           f" and no defence plan covers them: `bin/defense site {name} --save` (defence agent)"
+                           + (f"; {', '.join(dfn)} cover the rest" if dfn else ""))
+            held[name] = later[name]
+            continue
+        for d in dfn:
+            if d in later and (d in optional or later[d] == "optional"):
+                later.pop(d)
+            if d in plans and plans[d].missing and d not in later:
+                guards.setdefault(d, []).append(name)
+                if d not in tier:
+                    put(d, "defend", 1.0, "")
+
+    urgent = []
+    for name, hit in sorted(losses.items(), key=lambda kv: -kv[1]["lost"]):
+        if name not in plans:
+            continue
+        for d in exposed.get(name, {}).get("defenders", []):
+            if d in tier and d not in later and plans[d].missing:
+                urgent.append(d)
+        if plans[name].missing and is_open(name):
+            urgent.append(name)
+            put(name, "urgent", 1.0, f"urgent: under attack, {hit['lost']} entities lost in the last {ATTACKED:.0f} min; " + reasons.get(name, ""))
+    urgent = list(dict.fromkeys(urgent))
+
+    # Builders' supply: when the depots and their taps cannot pay the next hour, the plans that
+    # fill them rise above income and the science chain.
+    order0 = sorted([n for n in tier if is_open(n)], key=lambda n: -TIER.get(tier[n], 0) * (0.5 + 0.5 * within[n]))
+    supply = builder_supply(world, graph, plans, order0)
+    if supply["short"]:
+        for name in supply_plans(graph, plans):
+            if is_open(name) and plans[name].missing and TIER.get(tier[name], 1) < TIER["supply"]:
+                tier[name] = "supply"
+                reasons[name] = (f"supply {plans[name].total - len(plans[name].missing)}/{plans[name].total}: fills the builders' depots, "
+                                 f"which pay {supply['have_hour']} of the {supply['need_hour']} iron the wanted plans take in an hour; "
+                                 + reasons[name].split(": ", 1)[-1])
+
+    # Weights; a defence plan weighs as much as the heaviest plan it defends, a plan another needs as much as that plan.
+    weight = {n: TIER.get(tier[n], 0) * (0.5 + 0.5 * within[n]) * boost.get(n, 1.0) for n in tier if is_open(n) and plans[n].missing}
+    for n in urgent:
+        weight[n] = max(weight.get(n, 0), TIER["urgent"])
+        tier[n] = "urgent"
+    for d, owners in guards.items():
+        if d in weight:
+            top = max((weight.get(o, 0) for o in owners), default=0)
+            weight[d] = max(weight[d], top)
+            if not reasons.get(d, "").startswith("defends"):
+                reasons[d] = (f"defends {', '.join(owners)}: covers machines with no turret near them"
+                              + (f" ({exposed[owners[0]]['exposed']} exposed)" if owners[0] in exposed else "")
+                              + (f"; {reasons[d]}" if reasons.get(d) else f"; {plans[d].iron:.0f} iron for {len(plans[d].missing)} entities"))
+            if d in urgent:
+                reasons[d] = "urgent: " + reasons[d]
+    for _ in range(len(weight)):
+        moved = False
+        for n in list(weight):
+            for need in plans[n].needs:
+                if need in weight and weight[need] < weight[n] and tier.get(n) != "last":
+                    weight[need] = weight[n]
+                    moved = True
+        if not moved:
+            break
+
+    # The order for the foreman of today: kept plans first (so losses are rebuilt), then by weight.
+    def rank(n):
+        if n in urgent:
+            return (0, urgent.index(n), 0)
+        if tier[n] == "keep":
+            return (1, -within[n], position.get(n, 0))
+        return (2, -weight.get(n, 0), CLASS_RANK[plans[n].cls] if plans[n].cls != "defence" else -1, position.get(n, 0))
+    order = sorted([n for n in tier if is_open(n)], key=rank)
+    later = {n: w for n, w in later.items() if n not in order}
+
+    # A plan goes after the plans it needs; one whose need cannot be built waits with it.
     changed = True
     while changed:
         changed = False
         for name in list(order):
-            for need in plans[name].needs:
+            for need in plans[name].needs + [d for d, o in guards.items() if name in o]:
                 if need not in plans or plans[need].built and need not in order:
                     continue
                 if need not in order:
-                    if plans[name].built:
+                    if plans[name].built or need in guards:
                         continue
                     order.remove(name)
                     later[name] = f"waits for {need} ({later.get(need, 'not queued')})"
-                    reasons.pop(name, None)
+                    weight.pop(name, None)
                     changed = True
                     break
-                if plans[need].built or rank[name][0] == 9:
+                if plans[need].built or tier.get(name) == "last":
                     continue
                 i, j = order.index(name), order.index(need)
-                if j > i and rank[need][0] != 9:
+                if j > i and tier.get(need) != "last":
                     order.insert(i, order.pop(j))
                     reasons[need] += f" | before {name}, which needs it"
                     changed = True
             if changed:
                 break
 
-    # Power: a stage goes in before the plan whose load the plant could not carry.
+    # Power: a stage goes in before the plan whose load the plant could not carry, and weighs as much.
     capacity = inc["capacity_kw"]
     load_kw = sum(p.kw - p.kw_missing for p in plans.values()) * LOAD
     stages = [n for n in order if plans[n].cls == "power" and plans[n].missing and not plans[n].built]
@@ -778,11 +909,109 @@ def propose(world, graph, plans, inc=None, all_tech=False):
             if order.index(stage) > order.index(name):
                 order.remove(stage)
                 order.insert(order.index(name), stage)
+                tier[stage] = "power"
+                weight[stage] = max(weight.get(stage, 0), weight.get(name, 0), TIER["power"])
                 reasons[stage] = (f"power {plans[stage].total - len(plans[stage].missing)}/{plans[stage].total}: "
                                   f"with {name} the load is {load_kw / 1000:.1f} MW at {LOAD:.0%} of design, the plant makes "
                                   f"{capacity / 1000:.1f} MW; {plans[stage].iron:.0f} iron")
                 capacity += plans[stage].gives.get("mw", 0) * 1000
-    return order, reasons, later
+    for n in order:
+        reasons.setdefault(n, "")
+    return {"order": order, "reasons": reasons, "later": later, "weights": {n: round(w, 4) for n, w in weight.items() if n in order},
+            "tiers": {n: tier[n] for n in order}, "urgent": [n for n in urgent if n in order], "held": held,
+            "supply": supply, "exposed": exposed, "losses": losses, "idle": idle}
+
+
+# --- allocation: materials split by weight ----------------------------------------------------
+
+def split(want, weights, pool, unit=None):
+    """Share `pool` of one item among plans in proportion to weight, none above what it wants.
+    A share smaller than the plan's smallest useful amount (`unit`, default 1) goes back to
+    the pool for the others: a plan that cannot use anything gets nothing and blocks nobody.
+    Returns {plan: n} (whole numbers)."""
+    unit = unit or {}
+    left = {p: w for p, w in want.items() if w > 0 and weights.get(p, 0) > 0}
+    out = {}
+    while left and pool >= 1:
+        total = sum(weights[p] for p in left)
+        share = {p: pool * weights[p] / total for p in left}
+        full = [p for p in left if share[p] >= left[p]]
+        if full:
+            for p in full:
+                out[p] = out.get(p, 0) + left[p]
+                pool -= left.pop(p)
+            continue
+        small = [p for p in left if share[p] < min(left[p], unit.get(p, 1))]
+        if small:
+            left.pop(min(small, key=lambda p: (weights[p], p)))
+            continue
+        for p in left:
+            out[p] = out.get(p, 0) + share[p]
+        break
+    return {p: int(n) for p, n in out.items() if int(n) > 0}
+
+
+def allocate(plans, weights, stock, raw=None, builders=TEAMS * 6):
+    """Split the depots' stock among the open plans by weight.
+
+    plans    {name: Plan} (uses .bill, .missing), weights {name: w} (assess()["weights"])
+    stock    {item: n} in the depots (plus what arrives during the round, if the caller adds it)
+    raw      bill -> plates (World.raw); without it only what the depots hold as such is split
+    builders workers to share among the plans that got something (whole numbers)
+    Returns {"plans": {name: {item: n}}, "builders": {name: n}, "short": {name: {item: n}}}.
+
+    First every item a plan places is split as it stands in the depots; what a plan cannot get
+    that way is turned into plates (hand crafting, as build.Kit does) and the plates are split.
+    """
+    names = [n for n in sorted(weights, key=lambda n: -weights[n]) if n in plans and plans[n].missing]
+    got = {n: Counter() for n in names}
+    short = {}
+    items = {i for n in names for i in plans[n].bill}
+    for item in sorted(items):
+        want = {n: plans[n].bill.get(item, 0) for n in names}
+        for n, k in split(want, weights, stock.get(item, 0)).items():
+            got[n][item] += k
+    plates = Counter()
+    rest = {}
+    for n in names:
+        miss = Counter({i: k - got[n][i] for i, k in plans[n].bill.items() if k > got[n][i]})
+        rest[n] = Counter(raw(miss)) if raw and miss else Counter()
+        if miss and not raw:
+            short[n] = dict(miss)
+    pool = Counter({i: max(0, stock.get(i, 0) - sum(got[n][i] for n in names)) for i in {i for r in rest.values() for i in r}})
+    for item in sorted(pool):
+        want = {n: math.ceil(rest[n].get(item, 0)) for n in names}
+        unit = {}
+        for n in names:   # the plates of the plan's cheapest entity: less builds nothing
+            cheapest = min((raw(Counter({e["item"]: 1})).get(item, 0) for e in plans[n].missing[:20]), default=0) if raw else 0
+            unit[n] = max(1, math.ceil(cheapest))
+        given = split(want, weights, pool[item], unit)
+        for n in names:
+            got[n][item] += given.get(n, 0)
+            if want[n] > given.get(n, 0):
+                short.setdefault(n, {})[item] = want[n] - given.get(n, 0)
+    served = [n for n in names if sum(got[n].values()) > 0]
+    crew = {}
+    if served and builders:
+        total = sum(weights[n] for n in served)
+        exact = {n: builders * weights[n] / total for n in served}
+        crew = {n: int(v) for n, v in exact.items()}
+        for n in sorted(served, key=lambda n: -(exact[n] - crew[n]))[:builders - sum(crew.values())]:
+            crew[n] += 1
+        crew = {n: k for n, k in crew.items() if k}
+    return {"plans": {n: dict(+got[n]) for n in served}, "builders": crew, "short": short}
+
+
+def allocation(world=None, graph=None, plans=None, a=None, builders=TEAMS * 6, stock=None):
+    """For the builders' loop: assess and allocate in one call (about 0.3 s, no RCON).
+    `stock` defaults to the depots as runtime/world.db has them."""
+    if plans is None:
+        world, graph, plans = load(world)
+    a = a or assess(world, graph, plans)
+    out = allocate(plans, a["weights"], stock if stock is not None else dict(world.depot), world.raw, builders)
+    out.update(weights=a["weights"], tiers=a["tiers"], held=a["held"], urgent=a["urgent"], supply=a["supply"],
+               time=int(time.time()))
+    return out
 
 
 # --- simulation -----------------------------------------------------------------------------
@@ -907,7 +1136,7 @@ def budget(world, graph, plans, inc=None):
         queue = []
     heads, ahead = [], 0   # the plans of the builders' next round or two
     for n in queue:
-        if plans[n].missing and n not in read_log()[0] and not plans[n].locked and ahead < ROUND and len(heads) < 4:
+        if plans[n].missing and n not in read_log()[0] and not plans[n].locked and ahead < ROUND and len(heads) < TEAMS:
             heads.append(n)
             ahead += len(plans[n].missing)
     reserve = Counter()
@@ -921,9 +1150,11 @@ def budget(world, graph, plans, inc=None):
     def hurts(p):
         if p.name in stuck or not (p.built and p.missing):
             return False
-        if p.cls == "defence":
-            return sum(1 for e in p.missing if e["item"] == "gun-turret") >= 2
-        return any(p.gain(i) >= (1 if i == "mw" else 30) for i in p.gives)
+        if p.cls == "defence":   # a defence missing a share of its turrets
+            turrets = sum(1 for e in p.ents if e["item"] in TURRETS)
+            return turrets and sum(1 for e in p.missing if e["item"] in TURRETS) >= max(1, LOST_TURRETS * turrets)
+        made = {**inc["made"], "mw": inc["capacity_kw"] / 1000}
+        return any(p.gain(i) >= REPAIR_SHARE * max(1.0, made.get(i, 0)) for i in p.gives if isinstance(p.gives[i], (int, float)))
     repairs = [n for n in queue if hurts(plans[n])]
     starved = inc["science"] < cfg["science_target"] * 0.5
     mode = "repair" if repairs else "iron-short" if "iron-plate" in short else "normal"
@@ -936,9 +1167,11 @@ def budget(world, graph, plans, inc=None):
     if carried >= max(lack, cfg["ammo_carrier_max"]):
         ammo = {"go": False, "iron-plate": 0, "why": f"the carrier holds {carried} magazines, the {len(world.turrets)} turrets lack {lack}"}
     else:
-        ammo = {"go": True, "iron-plate": int(min(max(ammo_need, 40), max(40, free))),
+        floor = cfg["ammo_per_turret"] * 4   # physics: one turret's fill of magazines, 4 iron each
+        ammo = {"go": True, "iron-plate": int(min(max(ammo_need, floor), max(floor, free))),
                 "why": f"turrets lack {lack} magazines, {carried} carried"}
-    want = cfg["assault_iron"]
+    # An assault takes a share of a minute's iron income (700 of 1,179/min when it was a fixed number).
+    want = max(1, ASSAULT_SHARE * inc["made"]["iron-plate"])
     if mode == "repair":
         assault = {"go": False, "iron-plate": 0, "why": "repairs first: " + ", ".join(repairs)}
     elif free < want:
@@ -956,6 +1189,7 @@ def budget(world, graph, plans, inc=None):
             "income": {"iron-plate": round(inc["made"]["iron-plate"]), "copper-plate": round(inc["made"]["copper-plate"]),
                        "builders_tap": tap, "rows": inc["demand"]},
             "head": heads, "reserve": reserve, "shares": shares,
+            "builders": builder_supply(world, graph, plans, queue),
             "allow": {"builders": {"go": True, "iron-plate": iron, "why": "the queue, top down"},
                       "assault": assault, "ammo": ammo}}
 
@@ -1063,22 +1297,49 @@ def show_sim(events, trace, end, minutes):
     print(f"  research left to the rocket: {end['research_left']:.0f} units in {end['techs_left']} technologies")
 
 
+def supply_line(sup):
+    line = (f"builders' iron: {sup['stock']} in the depots + {sup['tap']}/min from their taps = {sup['have_hour']} an hour; "
+            f"the wanted plans take {sup['need_hour']}" + (" -> SHORT: the plans that fill the depots are raised" if sup["short"] else ""))
+    for name, st in sup["stranded"].items():
+        line += (f"\n  {name}: {st['chests']} depot chests hold {st['iron']} iron (+{st['per_min']}/min) but are not in "
+                 "config/depots.json: the builders cannot use them")
+    return line
+
+
 def main():
     args = sys.argv[1:]
     flags = {a for a in args if a.startswith("--")}
     words = [a for a in args if not a.startswith("--")]
     cmd = words[0] if words else "status"
-    if cmd not in ("status", "queue", "sim", "budget", "bottleneck"):
+    if cmd not in ("status", "queue", "sim", "budget", "bottleneck", "weights"):
         sys.exit(__doc__)
     world, graph, plans = load()
     inc = income(world, graph, plans)
-    order, reasons, later = propose(world, graph, plans, inc)
+    a = assess(world, graph, plans, inc)
+    order, reasons, later = a["order"], a["reasons"], a["later"]
     age = int(time.time()) - world.synced
     if age > 120:
         print(f"warning: runtime/world.db is {age} s old (is the director running?)", file=sys.stderr)
-    if cmd == "queue":
+    if cmd in ("queue", "weights"):
+        print(supply_line(a["supply"]))
+        for name, why in a["idle"].items():
+            print(f"  IDLE {name}: stands, but {why}")
+        if cmd == "weights":
+            alloc = allocate(plans, a["weights"], dict(world.depot), world.raw)
+            print(f"{'weight':>6} {'tier':8} {'plan':24} {'gets now':34} reason")
+            for name in sorted(a["weights"], key=lambda n: -a["weights"][n]):
+                got = alloc["plans"].get(name, {})
+                gets = ", ".join(f"{k} {i.replace('-plate', '')}" for i, k in sorted(got.items(), key=lambda kv: -kv[1])[:2]) or "-"
+                gets += f" [{alloc['builders'][name]} builders]" if name in alloc["builders"] else ""
+                print(f"{a['weights'][name]:6.3f} {a['tiers'][name]:8} {name:24} {gets:34} {reasons[name]}")
+            print()
+            for name, why in later.items():
+                if why.startswith("held"):
+                    print(f" - {name:24} {why}")
+            return
         for i, name in enumerate(order, 1):
-            print(f"{i:2d} {name:24} {reasons[name]}")
+            w = a["weights"].get(name)
+            print(f"{i:2d} {name:24} {'' if w is None else f'w={w:.3f} '}{reasons[name]}")
         print()
         for name, why in later.items():
             print(f" - {name:24} {why}")
@@ -1089,7 +1350,8 @@ def main():
         from . import autopilot
         forced, dropped = autopilot._forced()
         pins = autopilot.read_pins()
-        merged = autopilot.merge(order, pins, [n for n in forced if n in plans and plans[n].missing], list(dropped), set(plans))
+        merged = autopilot.merge(order, pins, [n for n in forced if n in plans and plans[n].missing], list(dropped), set(plans),
+                                 urgent=a["urgent"])
         if merged != order:
             print("\nwith config/queue-pins.json and the forced plans applied:")
         order = merged

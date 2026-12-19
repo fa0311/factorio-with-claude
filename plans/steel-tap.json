@@ -1,0 +1,21 @@
+{
+ "name": "steel-tap",
+ "description": "Builders' steel depot on east-iron-1's steel trunk at (75, -26) going north: 4 iron chests (16 stacks, 6400 steel in all, for the 5020 steel the unbuilt plans need) filled by fast inserters (576/min at most) from the 52/min of steel the east furnaces make; the rest runs on into lane 41. agent/steel.py",
+ "x": {"kind": "steel-tap", "item": "steel-plate", "at": [75, -26], "dir": "north", "chests": 4, "bar": 16, "holds": 6400, "depot_intake": 576, "trunk_gives": 52, "steel_bill": 5020, "needs": ["east-iron-1"], "gives": {}, "entities": 13, "iron": 64, "copper": 20, "kw": 235},
+ "depots": [{"item": "steel-plate", "chest": [73.5, -25.5], "stand": [72.5, -25.5]}, {"item": "steel-plate", "chest": [73.5, -26.5], "stand": [72.5, -26.5]}, {"item": "steel-plate", "chest": [73.5, -29.5], "stand": [72.5, -29.5]}, {"item": "steel-plate", "chest": [73.5, -31.5], "stand": [72.5, -31.5]}],
+ "entities": [
+  {"item": "fast-inserter", "x": 74.5, "y": -25.5, "drop": "west"},
+  {"item": "iron-chest", "x": 73.5, "y": -25.5, "bar": 16},
+  {"item": "fast-inserter", "x": 74.5, "y": -26.5, "drop": "west"},
+  {"item": "iron-chest", "x": 73.5, "y": -26.5, "bar": 16},
+  {"item": "small-electric-pole", "x": 74.5, "y": -27.5},
+  {"item": "fast-inserter", "x": 74.5, "y": -29.5, "drop": "west"},
+  {"item": "iron-chest", "x": 73.5, "y": -29.5, "bar": 16},
+  {"item": "small-electric-pole", "x": 74.5, "y": -30.5},
+  {"item": "fast-inserter", "x": 74.5, "y": -31.5, "drop": "west"},
+  {"item": "iron-chest", "x": 73.5, "y": -31.5, "bar": 16},
+  {"item": "small-electric-pole", "x": 74.5, "y": -32.5},
+  {"item": "small-electric-pole", "x": 77.5, "y": -24.5},
+  {"item": "small-electric-pole", "x": 74.5, "y": -24.5}
+ ]
+}

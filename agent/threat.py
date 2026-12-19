@@ -189,9 +189,8 @@ RESEARCH = [
     # Before medium biters (evo 0.2): their 4 flat armour eats yellow bullets (5 -> 0.9);
     # damage-2 makes a piercing bullet 11.5 -> 6.8 after armour.
     (["physical-projectile-damage-2", "weapon-shooting-speed-2"], "medium biters within 2.5 h"),
-    # Big biters (evo 0.5, 8 flat armour): guns barely hurt them. Lasers need military packs
-    # (a new production line) and blue packs: only if big biters come before the rocket.
-    (["military-science-pack", "laser", "laser-turret"], "big biters within 3 h"),
+    # Lasers and damage-3+ belong to agent/techplan.py, which queues them only when military
+    # packs are in stock (a military tech at the head with no packs stalls all research).
 ]
 
 
@@ -319,8 +318,7 @@ def escalate(obs=None, a=None):
              world.db.execute("select name, researched, requires from tech")}
     killed = sum(v.get("recent", 0) for v in (obs.get("killed") or {}).values() if isinstance(v, dict))
     calls = [killed >= 30 or evo >= 0.05 or any(active(n) for n in obs["nests"]),
-             evo >= 0.12 or hours(0.2) <= 2.5,
-             evo >= 0.3 and hours(0.5) <= 3]
+             evo >= 0.12 or hours(0.2) <= 2.5]
     for (group, reason), call in zip(RESEARCH, calls):
         if not call:
             continue

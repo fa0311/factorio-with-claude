@@ -42,6 +42,8 @@ class QueueTest(unittest.TestCase):
             mock.patch.object(director, "FOREMAN", self.box.root / "runtime" / "foreman.json"),
             mock.patch.object(director, "depot_floor", lambda: {"iron-plate": 300}),
             mock.patch.object(director, "guards_max", lambda: 60),
+            mock.patch.object(director, "allocation", lambda *a: None),   # the queue path; runtime/world.db stays out
+            mock.patch("agent.perf.ups_ok", lambda *a, **k: True),
         ] + sandbox_autopilot(self.box.root)
         for p in self.patches:
             p.start()
@@ -276,11 +278,27 @@ class Foreman(QueueTest):
         self.assertEqual(data["spent"], {"walk": 50, "place": 10})
         self.assertIn("depot stock", self.state["build_limit"] or "")
 
+    def test_with_an_allocation_every_allocated_plan_is_built_with_its_builders_and_budget(self):
+        self.plans("a", "b", "c")
+        self.set_queue(["c"])   # the queue does not matter
+        alloc = {"builders": {"a": 2, "b": 5}, "plans": {"a": {"iron-plate": 10}, "b": {"iron-plate": 99}},
+                 "urgent": ["a"], "weights": {"a": 0.1, "b": 0.9}, "short": {"c": {"iron-plate": 5}}}
+        calls = []
+
+        def prepare(path, workers, partial, **kw):
+            calls.append((path.stem, workers, kw.get("budget")))
+            return ({}, {}, [([0] * 12, None, [])], 0)
+        with mock.patch.object(director, "allocation", lambda *a: alloc), mock.patch.object(build, "prepare", prepare), \
+                mock.patch.object(build, "start", mock.Mock(side_effect=lambda jobs: [build.NAMES[len(calls)]])):
+            director.foreman({}, self.state)
+        self.assertEqual(calls, [("a", 2, {"iron-plate": 10}), ("b", 5, {"iron-plate": 99})])   # urgent first, c gets nothing
+
     def test_builders_are_shared_by_work_and_distance(self):
         with mock.patch.object(director, "plan_centre", lambda n: {"near": (5, -16), "far": (1005, -16)}.get(n)), \
                 mock.patch("agent.extent.extent", lambda: {"radius": 1000.0}):
-            got = director.builder_shares(["near", "far", "small"], {"near": 300, "far": 300, "small": 30}, 100, 100)
-        self.assertEqual(got, {"near": 33, "far": 65, "small": 4})   # 300, 600 and 30 of 930, rounded up
+            got = director.builder_shares(["near", "far", "small", "new", "starved"],
+                                          {"near": 300, "far": 300, "small": 30, "starved": 0}, 100, 100)
+        self.assertEqual(got, {"near": 33, "far": 65, "small": 4})   # 300, 600 and 30 of 930, rounded up; the rest by survey
         self.assertEqual(director.builder_shares([], {}, 100, 100), {})
 
     def test_crew_size_follows_the_server(self):

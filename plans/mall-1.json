@@ -1,9 +1,9 @@
 {
  "name": "mall-1",
- "description": "Builder-supply mall, stage 1 (today's research), south part of v2 slot W: own bus (iron x=150, copper x=153, gates at y=-37), 3 gear and 3 cable>circuit assembler 2, then one band of ten machines each filling its own chest: belt, inserter, assembler 1, electric drill, repair pack, pipe, iron chest, magazine, radar, lab. The chests are builder depots now and passive providers once construction-robotics is done (bin/robots mall --logistic).",
+ "description": "Builder-supply mall, stage 1 (today's research), south part of v2 slot W: own bus (iron x=150, copper x=153, gates at y=-37), 3 gear and 3 cable>circuit assembler 2, then one band of eleven machines each filling its own chest: belt (3), inserter (2), assembler 1, electric drill, gear, pipe, magazine, lab. Iron joins the iron lane from the side (plans/mall-feed.json); the copper gate is the last piece of the crossing under the trunk and the rail corridor that mall-feed brings. The chests are builder depots now and passive providers once robots fetch from them (bin/mall plan --logistic). agent/mall.py",
  "entities": [
   {"item": "transport-belt", "x": 150.5, "y": -36.5, "dir": "north"},
-  {"item": "transport-belt", "x": 153.5, "y": -36.5, "dir": "north"},
+  {"item": "underground-belt", "x": 153.5, "y": -36.5, "dir": "north", "ug": "output"},
   {"item": "small-electric-pole", "x": 149.5, "y": -42.5},
   {"item": "small-electric-pole", "x": 149.5, "y": -36.5},
   {"item": "small-electric-pole", "x": 149.5, "y": -32.5},

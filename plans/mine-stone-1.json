@@ -1,6 +1,6 @@
 {
  "name": "mine-stone-1",
- "description": "8 drills on the stone patch, a stone depot chest for builders (furnaces, walls) and\n4 brick furnaces with a brick depot chest; their coal comes from a chest.",
+ "description": "8 drills on the stone patch, a stone depot chest for builders (furnaces, walls) and\n4 brick furnaces with a brick depot chest; their coal comes by belt (stone-link).",
  "entities": [
   {"item": "electric-mining-drill", "x": -94.5, "y": 14.5, "dir": "south"},
   {"item": "electric-mining-drill", "x": -94.5, "y": 18.5, "dir": "north"},
@@ -91,8 +91,6 @@
   {"item": "transport-belt", "x": -59.5, "y": 11.5, "dir": "east"},
   {"item": "inserter", "x": -58.5, "y": 11.5, "drop": "east"},
   {"item": "iron-chest", "x": -57.5, "y": 11.5},
-  {"item": "iron-chest", "x": -71.5, "y": 17.5, "put": {"coal": 400}},
-  {"item": "inserter", "x": -70.5, "y": 17.5, "drop": "east"},
   {"item": "transport-belt", "x": -69.5, "y": 17.5, "dir": "east"},
   {"item": "transport-belt", "x": -68.5, "y": 17.5, "dir": "east"},
   {"item": "transport-belt", "x": -67.5, "y": 17.5, "dir": "east"},
@@ -108,6 +106,7 @@
   {"item": "small-electric-pole", "x": -68.5, "y": 7.5},
   {"item": "small-electric-pole", "x": -68.5, "y": 0.5},
   {"item": "small-electric-pole", "x": -68.5, "y": -1.5},
-  {"item": "small-electric-pole", "x": -68.5, "y": -4.5}
+  {"item": "small-electric-pole", "x": -68.5, "y": -4.5},
+  {"item": "small-electric-pole", "x": -65.5, "y": -4.5}
  ]
 }

@@ -78,17 +78,18 @@ def census_facts(c):
     if not c:
         return out
     drills = [d for d in c.get("drills") or [] if isinstance(d, dict) and d.get("ore") != "crude-oil"]
-    working = _count(drills, "working")
     total = sum(v for d in drills for k, v in d.items() if isinstance(v, int))
-    regions = len({d.get("region") for d in drills if d.get("working")})
+    iron = [d for d in drills if d.get("ore") == "iron-ore" and d.get("working")]
+    working = _count(iron, "working")
+    regions = len({d.get("region") for d in iron})
     ore = ((c.get("stats") or {}).get("iron-ore") or {}).get("made") or 0
     if working and ore:
-        out.append(("mines", working, f"いま採掘機{working}台が{regions}か所の鉱山で動いていて、"
+        out.append(("mines", working, f"鉄の採掘機{working}台が{regions}か所の鉱山で動いていて、"
                                        f"鉄鉱石を毎分{about(ore)}個掘っているのだ。"))
     blocked = _count(drills, "waiting_for_space_in_destination")
     if total and blocked / total >= BLOCKED:
         out.append(("mines_blocked", blocked, f"採掘機{total}台のうち{blocked}台は、鉱石の行き先が詰まって止まっているのだ。"
-                                              "運び出しを増やすのが次の仕事なのだ。"))
+                                              "運び出しが追いつけば、もっと掘れるのだ。"))
     furnaces = _count(c.get("furnaces") or [], "working")
     stats = c.get("stats") or {}
     iron = (stats.get("iron-plate") or {}).get("made") or 0

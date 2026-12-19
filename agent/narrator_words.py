@@ -227,10 +227,16 @@ def tech_name(name):
 def plan_name(name):
     if name in PLANS:
         return PLANS[name][0]
-    for prefix, label in PLAN_KINDS:
+    for prefix, label in EXTRA_KINDS + list(PLAN_KINDS):
         if name.startswith(prefix):
             return label
-    return name
+    return "新しい設備"   # never read a raw plan id aloud
+
+
+EXTRA_KINDS = [("x-iron", "鉄の採掘場"), ("x-copper", "銅の採掘場"), ("x-coal", "石炭の運搬路"), ("x-radar", "レーダー"),
+               ("x-chain", "前哨地の採掘場"), ("x-east", "東の鉄の取り出し口"), ("returns", "返却チェスト"),
+               ("v2-cell", "新しい工場ブロック"), ("robots", "ロボポート網"), ("mall", "建設資材の工房"),
+               ("fix-", "修理"), ("power2", "発電所"), ("power-tie", "電線"), ("defense-site", "防衛線")]
 
 
 def plan_why(name):

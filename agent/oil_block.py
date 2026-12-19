@@ -26,13 +26,13 @@ import json
 import math
 import sys
 
-from .layout import PLANS, STEP, OPPOSITE
+from .layout import PLANS, STEP, OPPOSITE  # noqa: F401
+from .oil_fields import EXTENT
 
 # The cells (agent/scale.py plans) unit N serves: wave 1 = 300 blue/min.
 CELLS = ["v2-cell-1a", "v2-cell-1b", "v2-cell-1c"]
-LINK = 260                  # units of one row this close share their crude header and water
+CHUNK = 32                  # search margins of the pipe router: one chunk
 SPM = 100                   # blue packs a minute a unit feeds
-CORRIDOR_ROWS = 40          # the plate lane columns are kept free this far south of the gates
 
 # Unit geometry, relative to its west column U = sulfur gate x + 2 and its chem row top C = gy + 5.
 PLASTIC_COL, SULFUR_COL = 0, 1          # product belts go north on these columns
@@ -45,36 +45,35 @@ ROWS = {"T": 3, "C": 5, "R": 18}        # unit top, chem row, refinery row, belo
 
 
 def cell(n):
-    """The cell unit n serves: {name, gy, plastic, sulfur, lanes (plate gate columns), box}."""
+    """The cell unit n serves, from runtime/scale-gates.json: {name, gy, plastic, sulfur, lanes
+    (plate gate columns), box, apron (x1, y1, x2, y2 exclusive: the ground kept for this unit),
+    rates {item: per minute}}."""
     if n >= len(CELLS):
         raise SystemExit(f"unit {n}: no cell; add one to CELLS in agent/oil_block.py")
-    x = cell_meta(CELLS[n])
-    gs = x.get("gates") or {}
-    find = lambda item: next((tuple(v["at"]) for v in gs.values() if v.get("item", "") == item), None) \
-        or (tuple(gs[item]["at"]) if item in gs else None)
-    pl, su = find("plastic-bar"), find("sulfur")
+    name = CELLS[n]
+    sg = scale_gates()
+    c = (sg.get("cells") or {}).get(name)
+    if not c:
+        raise SystemExit(f"{name} is not in runtime/scale-gates.json")
+    hs = [h for h in sg.get("handovers", []) if h.get("to") == name]
+    at = {h["item"]: tuple(h["at"]) for h in hs}
+    pl, su = at.get("plastic-bar"), at.get("sulfur")
     if not (pl and su) or pl[1] != su[1] or su[0] != pl[0] + 3:
-        raise SystemExit(f"{CELLS[n]}: expected plastic and sulfur gates 3 apart on one row, got {pl} {su}")
-    lanes = sorted(v["at"][0] for v in gs.values() if tuple(v["at"]) not in (pl, su))
-    return {"name": CELLS[n], "gy": pl[1], "plastic": pl, "sulfur": su, "lanes": lanes, "box": x.get("box")}
+        raise SystemExit(f"{name}: expected plastic and sulfur gates 3 apart on one row, got {pl} {su}")
+    if not c.get("apron"):
+        raise SystemExit(f"{name}: no refinery apron (the scale agent found no free ground)")
+    return {"name": name, "gy": pl[1], "plastic": pl, "sulfur": su, "box": c.get("box"), "apron": tuple(c["apron"]),
+            "lanes": sorted(h["at"][0] for h in hs if tuple(h["at"]) not in (pl, su)),
+            "rates": {h["item"]: h["need"] for h in hs}, "spm": c.get("spm", SPM)}
 
 
-def cell_meta(name):
-    """The x of a cell plan; while the plan is being regenerated, the last one seen (runtime cache)."""
+def scale_gates():
+    """runtime/scale-gates.json, written by agent/scale.py (`bin/scale wave N --save`)."""
     from .paths import RUNTIME
-    cache = RUNTIME / "oil-cells.json"
-    seen = json.loads(cache.read_text(encoding="utf-8")) if cache.exists() else {}
-    path = PLANS / f"{name}.json"
-    if path.exists():
-        x = json.loads(path.read_text(encoding="utf-8")).get("x") or {}
-        if x.get("gates") and seen.get(name) != {"gates": x["gates"], "box": x.get("box")}:
-            seen[name] = {"gates": x["gates"], "box": x.get("box")}
-            cache.write_text(json.dumps(seen, indent=1), encoding="utf-8")
-        return x
-    if name in seen:
-        print(f"note: {name} is not in plans/; using its gates as last seen ({cache})", file=sys.stderr)
-        return seen[name]
-    raise SystemExit(f"{path} does not exist (agent/scale.py makes it)")
+    path = RUNTIME / "scale-gates.json"
+    if not path.exists():
+        raise SystemExit(f"{path} does not exist: agent/scale.py writes it (bin/scale wave N --save)")
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
 def gates(n):
@@ -89,9 +88,15 @@ def linked(n):
     for k in range(n):
         h = gates(k)
         d = abs(h["U"] - g["U"])
-        if h["gate_y"] == g["gate_y"] and d <= LINK and (best is None or d < best[0]):
+        # one crude header for both must stay inside the pipeline extent (the game's 320)
+        if h["gate_y"] == g["gate_y"] and d + unit_width() <= EXTENT and (best is None or d < best[0]):
             best = (d, k)
     return best and best[1]
+
+
+def unit_width():
+    """Columns a unit's machines and headers take (from its geometry)."""
+    return max(chem_columns()) + 7
 
 
 def crude_row(n):
@@ -104,12 +109,14 @@ def district_home(n=0):
     return (g["U"] + 25, crude_row(n))
 
 
-def sizing():
-    """The unit's machine counts from the recipes: {name: (needed, placed)} and rates."""
+def sizing(rates=None):
+    """The unit's machine counts from the recipes for the cell's plastic and sulfur (per minute;
+    default: SPM blue packs): {name: (needed, placed)} and rates per second."""
     from .oil_fields import recipes, _amounts
     R = recipes()
-    plastic = SPM / 60 * 3          # 1.5 advanced circuits a pack x 2 plastic
-    sulfur = SPM / 60 * 0.5
+    rates = rates or {"plastic-bar": SPM * 3, "sulfur": SPM * 0.5}   # a pack: 1.5 advanced circuits x 2 plastic, 1/2 sulfur
+    plastic = rates["plastic-bar"] / 60
+    sulfur = rates["sulfur"] / 60
     pl, su = R["plastic-bar"], R["sulfur"]
     pl_gas = _amounts(pl, "ingredients")["petroleum-gas"] / _amounts(pl, "products")["plastic-bar"]
     su_gas = _amounts(su, "ingredients")["petroleum-gas"] / _amounts(su, "products")["sulfur"]
@@ -162,11 +169,14 @@ def unit(n, quiet=True):
     G, H, L = R - 2, R - 4, R - 6
     CR, WR = R + 6, R + 8
     name = f"oil-block-{n}"
-    sz = sizing()
+    sz = sizing(ce["rates"])
     p = FluidPlan(name, "")
+    for k, v in sz.items():
+        if isinstance(v, tuple) and v[0] > v[1] + 1e-9:
+            p.problems.append(f"{k}: {v[0]:.2f} needed for {ce['name']}, the unit has {v[1]}")
     # Keep the plate lanes south of the gates and the cell's ground free (other units' cells too).
     corridor = {(x, y) for k in range(len(CELLS))
-                for x in cell(k)["lanes"] for y in range(cell(k)["gy"] + 1, cell(k)["gy"] + CORRIDOR_ROWS)}
+                for x in cell(k)["lanes"] for y in range(cell(k)["gy"] + 1, cell(k)["gy"] + ROWS["R"] + 10)}
     p.held |= corridor
     cols = chem_columns()
     sul, heavy, lights = cols[0], cols[1], cols[2:]
@@ -226,7 +236,7 @@ def unit(n, quiet=True):
             p.dive[(xx, C - 2)].add("x")
     # The chain joins the water header east of everything.
     p.connect(((a(max(cols)) + 1, C - 2), "west"), p.network_goals("water", box=(a(REFINERIES[0]), WR, a(REFINERIES[-1] + 1), WR)),
-              "water", margin=12)
+              "water", margin=CHUNK // 2)
     # Poles (after the pipes: the wire search keeps off them).
     p.phase = 0
     chem_poles = [(a(SULFUR_PLANT - 1), C + 2)] + [(a(c + 3), C + 1) for c in cols]
@@ -253,14 +263,13 @@ def unit(n, quiet=True):
     link = linked(n)
     if link is None:
         spots = oil.offshore_spots(p, (a(REFINERIES[-1] + 1), WR))
-        spots = [s for s in spots if abs(s[2][0] - a(REFINERIES[-1])) + abs(s[2][1] - WR) < 160]
         if not spots:
-            p.problems.append("no shore for an offshore pump within 160 tiles of the water header")
+            p.problems.append("no shore for an offshore pump on the map")
         else:
             land, d, back = spots[0]
             p.machine("offshore-pump", *land, dir=d)
             p.connect((back, d), p.network_goals("water", box=(a(REFINERIES[0]), WR, a(REFINERIES[-1] + 1), WR)),
-                      "water", margin=40, avoid=p.held)
+                      "water", margin=CHUNK, avoid=p.held)
             near = min(((t[0] + dx, t[1] + dy) for t in p.tiles if p.entities[p.tiles[t]]["item"] == "small-electric-pole"
                         for dx, dy in ((0, 0),)), key=lambda t: math.dist(t, land))
             spot = next(((land[0] + dx, land[1] + dy) for dx, dy in ((1, 0), (-1, 0), (0, -1), (1, -1), (-1, -1)) if p._can(land[0] + dx, land[1] + dy)), None)
@@ -268,10 +277,11 @@ def unit(n, quiet=True):
                 p.wire(near, spot)
     else:
         pu = gates(link)["U"]
-        for fluid, row, box in (("crude-oil", CR, (pu, CR, pu + 60, CR)), ("water", WR, (pu, WR - 1, pu + 60, WR + 30))):
+        w = unit_width()
+        for fluid, row, box in (("crude-oil", CR, (pu, CR, pu + w, CR)), ("water", WR, (pu, WR - 1, pu + w, WR))):
             goals = p.network_goals(fluid, foreign="only", box=box)
             west = (a(REFINERIES[0] + (3 if fluid == "crude-oil" else 1)) - 1, row)
-            p.connect((west, "east"), goals, fluid, margin=20, avoid=p.held)
+            p.connect((west, "east"), goals, fluid, margin=CHUNK, avoid=p.held)
         near = min((t for t in p.reserved if p.reserved[t] == (f"oil-block-{link}", "small-electric-pole")),
                    key=lambda t: math.dist(t, (a(2), R + 3)), default=None)
         if near is None:
@@ -281,10 +291,20 @@ def unit(n, quiet=True):
     if link is None:
         from .oil_fields import grid_link
         grid_link(p, (a(2), R + 3))
+    # Everything but pipes, poles, the pump and the two product belts' turns stays on the apron.
+    ax1, ay1, ax2, ay2 = ce["apron"]
+    free_items = {"pipe", "pipe-to-ground", "small-electric-pole", "offshore-pump"}
+    for t, i in p.tiles.items():
+        e = p.entities[i]
+        if ax1 <= t[0] < ax2 and ay1 <= t[1] < ay2 or e["item"] in free_items:
+            continue
+        if e["item"] == "transport-belt" and t[1] in (gy + 1, gy + 2) and px <= t[0] < ax1:
+            continue
+        p.problems.append(f"{e['item']} at {t} is off the apron {ce['apron']} of {ce['name']}")
     p.description = (f"Refinery unit {n} (agent/oil_block.py, docs/oil2.md): {len(REFINERIES)} refineries on advanced "
                      f"processing, 1 heavy and {LIGHT_CRACKERS} light crackers, {len(PLASTIC_PLANTS)} plastic plants, 1 sulfur plant: "
                      f"plastic {sz['plastic/s']:.1f}/s and sulfur {sz['sulfur/s']:.2f}/s for the blue rows "
-                     f"({SPM} packs/min) of {ce['name']} at its gates ({px},{gy}) and ({sx},{gy}); crude {sz['crude/s']:.1f}/s from the "
+                     f"({ce['spm']:g} packs/min) of {ce['name']} at its gates ({px},{gy}) and ({sx},{gy}); crude {sz['crude/s']:.1f}/s from the "
                      f"district header (row {CR}), coal {sz['coal/s'] * 60:.0f}/min at the coal gate {coal_gate} (north-facing), water "
                      + ("from its offshore pump." if link is None else f"from unit {link}."))
     p.meta = {"x": {"kind": "oil-block", "unit": n, "cell": ce["name"], "gate_y": gy, "crude_row": CR, "water_row": WR,

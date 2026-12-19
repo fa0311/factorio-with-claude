@@ -48,6 +48,35 @@ local function dist(a, b)
   return math.sqrt(dx * dx + dy * dy)
 end
 
+-- Timing (bin/perf, docs/perf.md). Off unless M.perf_start was called: then each part of the
+-- tick is timed with a LuaProfiler until M.perf_report prints the sums. The timers live outside
+-- storage and change nothing in the game, so a client that joins meanwhile stays in sync.
+local perf
+
+local function lap(key)
+  local sp = perf.sp
+  sp.stop()
+  local acc = perf.acc[key]
+  if not acc then
+    acc = helpers.create_profiler(true)
+    perf.acc[key], perf.calls[key] = acc, 0
+  end
+  acc.add(sp)
+  perf.calls[key] = perf.calls[key] + 1
+  sp.reset()
+end
+
+-- Periodic checks (defend, flee, charting) run for each worker on its own tick of the period,
+-- spread by its unit number, so a thousand workers never all search on the same tick.
+local function phase(w)
+  local p = w.phase
+  if not p then
+    p = w.entity.unit_number or 0
+    w.phase = p
+  end
+  return p
+end
+
 local function stop(w)
   local e = w.entity
   e.walking_state = {walking = false, direction = e.walking_state.direction}
@@ -141,7 +170,11 @@ local function request_path(w, cmd)
     entity_to_ignore = e,
     pathfind_flags = {prefer_straight_paths = true, cache = false},
   }
-  state().paths[cmd.path_id] = w.name
+  local s = state()
+  s.paths[cmd.path_id] = w.name
+  -- Counts for bin/perf: requests asked, and the answers (path, busy, none) in on_script_path_request_finished.
+  s.path_stats = s.path_stats or {asked = 0, path = 0, busy = 0, none = 0}
+  s.path_stats.asked = s.path_stats.asked + 1
 end
 
 -- The neutral, minable thing (tree, rock, wreckage) a worker is pressed against on its way
@@ -168,8 +201,9 @@ end
 
 handlers.walk = function(w, cmd)
   local e = w.entity
+  local pos = e.position -- read once: each read of a position makes a new table
   local goal = {x = cmd.x, y = cmd.y}
-  if dist(e.position, goal) <= (cmd.radius or 0.5) + 0.4 then
+  if dist(pos, goal) <= (cmd.radius or 0.5) + 0.4 then
     stop(w)
     return done(w)
   end
@@ -193,7 +227,7 @@ handlers.walk = function(w, cmd)
   end
 
   local target = cmd.waypoints[cmd.index]
-  while target and dist(e.position, target) < 0.4 do
+  while target and dist(pos, target) < 0.4 do
     cmd.index = cmd.index + 1
     target = cmd.waypoints[cmd.index]
   end
@@ -204,7 +238,7 @@ handlers.walk = function(w, cmd)
 
   -- Re-plan when a second passes without getting closer to the next waypoint (something was
   -- built in the way, or a belt carries us back); give up after a few tries.
-  local d = dist(e.position, target)
+  local d = dist(pos, target)
   if not cmd.mark or cmd.mark_index ~= cmd.index or d < cmd.mark - 0.5 then
     cmd.mark, cmd.mark_index, cmd.ticks = d, cmd.index, 0
   else
@@ -228,7 +262,7 @@ handlers.walk = function(w, cmd)
     end
   end
 
-  local angle = math.atan2(target.y - e.position.y, target.x - e.position.x)
+  local angle = math.atan2(target.y - pos.y, target.x - pos.x)
   local octant = math.floor((angle + math.pi / 8) / (math.pi / 4)) % 8
   e.walking_state = {walking = true, direction = (4 + octant * 2) % 16}
 end
@@ -618,9 +652,9 @@ handlers.arm = function(w)
   done(w)
 end
 
-local function defend(w)
+local function defend(w, tick)
   local e = w.entity
-  if game.tick % 10 == 0 then
+  if (tick + phase(w)) % 10 == 0 then
     w.enemy = nil
     local ammo = e.get_inventory(defines.inventory.character_ammo)
     if ammo and not ammo.is_empty() then
@@ -635,21 +669,34 @@ end
 
 -- An unarmed worker that sees an enemy drops what it is doing and runs to the nearest
 -- gun turret (or straight away from the enemy), then picks the job back up.
-local function flee(w)
-  local e = w.entity
-  if e.player or game.tick % 20 ~= 0 then return end
+-- The nearest gun turret within 150 tiles. A search over 150 tiles of factory costs about
+-- 0.6 ms, so the near rings are searched first: the nearest turret in a ring that has any is
+-- the nearest of all.
+local HAVEN_RINGS = {150 / 6, 150 / 2, 150}
+local function nearest_turret(e)
+  for _, radius in ipairs(HAVEN_RINGS) do
+    local turrets = e.surface.find_entities_filtered{name = "gun-turret", force = e.force, position = e.position, radius = radius}
+    if #turrets > 0 then return e.surface.get_closest(e.position, turrets) end
+  end
+end
+
+local function flee(w, tick)
+  -- Cheap tests first: this runs for every worker on every tick.
+  if (tick + phase(w)) % 20 ~= 0 then return end
   if w.cmd and w.cmd.fleeing then return end
   -- A scout never runs back: fleeing leads the pack that follows it to the turrets and the
   -- factory behind them. It walks on along its route and is lost if they catch it.
   if w.brave then return end
+  local e = w.entity
+  if e.player then return end
   local ammo = e.get_inventory(defines.inventory.character_ammo)
   if ammo and not ammo.is_empty() then return end
   local enemy = e.surface.find_nearest_enemy{position = e.position, max_distance = 18, force = e.force}
   if not enemy then return end
   local goal
-  local turrets = e.surface.find_entities_filtered{name = "gun-turret", force = e.force, position = e.position, radius = 150}
-  if #turrets > 0 then
-    goal = e.surface.get_closest(e.position, turrets).position
+  local turret = nearest_turret(e)
+  if turret then
+    goal = turret.position
   else
     local dx, dy = e.position.x - enemy.position.x, e.position.y - enemy.position.y
     local length = math.max(0.1, math.sqrt(dx * dx + dy * dy))
@@ -674,39 +721,82 @@ handlers.wait = function(w, cmd)
   if cmd.left <= 0 then done(w) end
 end
 
-M.on_tick = function()
-  for name, w in pairs(state().workers) do
-    if not (w.entity and w.entity.valid) then
-      state().workers[name] = nil
-    else
-      -- A character with a player charts the ground around it; one driven by script does not.
-      -- The user allows making up for that (and only that): every 3 seconds a worker charts
-      -- the 3 chunks around itself, as a walking player would. Nothing is charted elsewhere.
-      w.chart_at = w.chart_at or (game.tick + (w.entity.unit_number or 0) % 180)
-      if game.tick >= w.chart_at and not w.entity.player then
-        w.chart_at = game.tick + 180
-        local q = w.entity.position
-        w.entity.force.chart(w.entity.surface, {{q.x - 48, q.y - 48}, {q.x + 48, q.y + 48}})
-      end
-      defend(w)
-      flee(w)
-      if not w.cmd and #w.queue == 0 and w.loop then w.queue = helpers.json_to_table(w.loop) end
-      if not w.cmd and #w.queue > 0 then w.cmd = table.remove(w.queue, 1) end
-      craft_on(w)
-      if w.cmd then
-        -- spent: ticks per kind of command, to see where a worker's time goes.
-        w.spent = w.spent or {}
-        w.spent[w.cmd.type] = (w.spent[w.cmd.type] or 0) + 1
-        handlers[w.cmd.type](w, w.cmd)
-      elseif w.follow then
-        local leader = state().workers[w.follow]
-        if leader and leader.entity.valid and dist(leader.entity.position, w.entity.position) > 6 then
-          local p = leader.entity.position
-          w.cmd = {type = "walk", x = p.x, y = p.y, radius = 3}
-        end
-      end
-    end
+-- A character with a player charts the ground around it; one driven by script does not.
+-- The user allows making up for that (and only that): every 3 seconds a worker charts the 3
+-- chunks around itself, as a walking player would. Nothing is charted elsewhere. A worker that
+-- is still in the chunk of its last charting charts again only every CHART_REFRESH periods
+-- (charting the same chunks again only refreshes them, and a garrison of standing fighters did
+-- that hundreds of times a minute).
+local CHART_PERIOD = 180
+local CHART_REFRESH = 10
+
+local function chart(w, tick)
+  local e = w.entity
+  w.chart_at = w.chart_at or (tick + phase(w) % CHART_PERIOD)
+  if tick < w.chart_at then return end
+  w.chart_at = tick + CHART_PERIOD
+  if e.player then return end
+  local q = e.position
+  local chunk = math.floor(q.x / 32) .. ":" .. math.floor(q.y / 32)
+  if chunk == w.chart_chunk and tick < (w.charted_at or 0) + CHART_PERIOD * CHART_REFRESH then return end
+  w.chart_chunk, w.charted_at = chunk, tick
+  e.force.chart(e.surface, {{q.x - 48, q.y - 48}, {q.x + 48, q.y + 48}})
+end
+
+local function step(s, name, w, tick)
+  if not (w.entity and w.entity.valid) then
+    s.workers[name] = nil
+    return
   end
+  chart(w, tick)
+  if perf then lap("chart") end
+  defend(w, tick)
+  if perf then lap("defend") end
+  flee(w, tick)
+  if perf then lap("flee") end
+  if not w.cmd and #w.queue == 0 and w.loop then w.queue = helpers.json_to_table(w.loop) end
+  if not w.cmd and #w.queue > 0 then w.cmd = table.remove(w.queue, 1) end
+  craft_on(w)
+  if w.cmd then
+    -- spent: ticks per kind of command, to see where a worker's time goes.
+    local kind = w.cmd.type
+    w.spent = w.spent or {}
+    w.spent[kind] = (w.spent[kind] or 0) + 1
+    if perf then lap("queue") end
+    handlers[kind](w, w.cmd)
+    if perf then lap("cmd " .. kind) end
+  elseif w.follow then
+    local leader = s.workers[w.follow]
+    if leader and leader.entity.valid and dist(leader.entity.position, w.entity.position) > 6 then
+      local p = leader.entity.position
+      w.cmd = {type = "walk", x = p.x, y = p.y, radius = 3}
+    end
+    if perf then lap("follow") end
+  end
+end
+
+M.on_tick = function()
+  local s, tick = state(), game.tick
+  if perf then
+    perf.ticks = perf.ticks + 1
+    perf.sp.reset()
+  end
+  for name, w in pairs(s.workers) do step(s, name, w, tick) end
+  if perf then lap("loop") end
+end
+
+-- bin/perf: time each part of the tick until perf_report; then print the sums and stop.
+M.perf_start = function()
+  perf = {sp = helpers.create_profiler(true), acc = {}, calls = {}, ticks = 0, from = game.tick}
+  return "ok"
+end
+
+M.perf_report = function()
+  if not perf then return "off" end
+  for key, p in pairs(perf.acc) do rcon.print({"", "crewpart ", key, " ", perf.calls[key], " ", p}) end
+  rcon.print("crewticks " .. perf.ticks)
+  perf = nil
+  return "ok"
 end
 
 M.events = {
@@ -716,6 +806,11 @@ M.events = {
     s.paths[event.id] = nil
     if not (w and w.cmd and w.cmd.path_id == event.id) then return end
     local cmd = w.cmd
+    local stats = s.path_stats
+    if stats then
+      local kind = event.path and "path" or (event.try_again_later and "busy" or "none")
+      stats[kind] = stats[kind] + 1
+    end
     if not event.path and not event.try_again_later and not cmd.loose and w.entity.valid then
       -- Perhaps only other workers are in the way (see LOOSE): ask again without them.
       cmd.loose = true

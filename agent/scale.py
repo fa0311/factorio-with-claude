@@ -6,6 +6,12 @@
   bin/scale check             check the saved v2 plans against every other plan
   bin/scale budget            iron cost of each v2 plan
   bin/scale grid              the rail grid: cells, corridors, station strip; totals at 90, 300, 1000/min
+  bin/scale need [N...]       raw input, machines, power, labs for N science/min (default 300 1000 3000)
+  bin/scale cell              the science cell: rate, rows, gates, lanes, size, cost
+  bin/scale sites             free places for a cell (runtime/world.db), best first
+  bin/scale wave N [--save]   the cells of wave N; with --save: plans/v2-cell-N*.json, runtime/scale-gates.json,
+                              the checks, and the plan-graph / depots / pins lines
+  bin/scale gates             every saved cell's gates in config/interfaces.json format
 
 Recipes come from runtime/world.db (bin/world static), machine and inserter numbers from
 runtime/ratio-cache.json (bin/ratio fetch); module and beacon numbers were read from the game's
@@ -1140,7 +1146,7 @@ def ground(world, box, skip=()):
     return bad
 
 
-def sites(d, box=None, cells=1, skip=(), world=None, level=None, step=4):
+def sites(d, box=None, cells=1, skip=(), world=None, level=None, step=4, with_apron=True):
     """Rows of `cells` free cell places one pitch apart: [(score, [(x0, gate_y), ...])], best
     first (nearest the factory's centre, agent/extent). Offline."""
     from .extent import extent, frac
@@ -1170,7 +1176,7 @@ def sites(d, box=None, cells=1, skip=(), world=None, level=None, step=4):
     def fits(x0, gy):
         return (free(x0 - west - 1, gy - north - 1, x0 + east + 1, gy + 1)
                 and free(x0 - west, gy + 1, x0 + east, gy + 1 + FEED_ROWS)
-                and free(*apron(x0, gy))
+                and (not with_apron or free(*apron(x0, gy)))
                 and all(math.dist((x0, gy - north / 2), n) >= NEST_CLEAR for n in nests))
     out = []
     for gy in range(y1 + north + 1, y2 - max(FEED_ROWS, REFINERY_APRON[1]) - 1, step):
@@ -1181,6 +1187,23 @@ def sites(d, box=None, cells=1, skip=(), world=None, level=None, step=4):
                 out.append((round(math.hypot(cx - ox, gy - north / 2 - oy)), row))
     out.sort()
     return out
+
+
+def _body(d, c, level):
+    """(x1, y1, x2, y2) of a cell at c = (x0, gate_y) with its feed rows."""
+    west, north, east = _cell_extent(d, level)
+    return (c[0] - west, c[1] - north, c[0] + east, c[1] + 1 + feed_rows())
+
+
+def _overlap(a, b):
+    return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
+
+
+def has_apron(d, c, world=None, skip=()):
+    """Is the refinery apron of the cell at c free ground (the oil agent may build there)?"""
+    from .world import World
+    box = apron(*c)
+    return not ground(world or World(), box, skip)
 
 
 def placed(name):
@@ -1212,13 +1235,14 @@ def wave_places(d, n, level=None, world=None):
         got.update(zip(todo, rows[0][1]))
         return [(x, got[x]) for x in names]
     west, north, east = _cell_extent(d, level)
-    gap = pitch(d, level)
-    apart = lambda a, b: abs(a[0] - b[0]) >= gap or abs(a[1] - b[1]) >= north + max(feed_rows(), REFINERY_APRON[1]) + WALKWAY
-    for _, [c] in sites(d, cells=1, skip=todo, world=world, level=level):
-        if len(got) == count:
-            break
-        if all(apart(c, o) for o in got.values()):
-            got[todo[len(got) - (count - len(todo))]] = c
+    apart = lambda a, b: not _overlap(_body(d, a, level), _body(d, b, level))
+    for with_apron in (True, False):        # cells without a refinery apron only when the ground runs out
+        for _, [c] in sites(d, cells=1, skip=todo, world=world, level=level, with_apron=with_apron):
+            if len(got) == count:
+                break
+            if all(apart(c, o) and not _overlap(apron(*o), _body(d, c, level))
+                   and not (with_apron and _overlap(apron(*c), _body(d, o, level))) for o in got.values()):
+                got[todo[len(got) - (count - len(todo))]] = c
     if len(got) < count:
         raise SystemExit(f"wave {n}: {count} cells, only {len(got)} free places in {search_box()}: chart more ground "
                          "(bin/atlas) or retire what stands on free ground")
@@ -1269,6 +1293,44 @@ def check_wave(names):
     problems += grid_problems(names)
     problems += ends(names)
     return problems
+
+
+GATES = ROOT / "runtime" / "scale-gates.json"
+GIVER = {FE: "(expand: iron smelting)", CU: "(expand: copper smelting)", STEEL: "(expand: steel)",
+         PLASTIC: "(oil: refinery unit)", SULFUR: "(oil: refinery unit)"}
+
+
+def gate_lines(names=None):
+    """The handovers of every saved cell in config/interfaces.json's format (one per gate) and
+    each cell's refinery apron. `from` is the side that must deliver (a placeholder until that
+    plan exists)."""
+    from .layout import PLANS
+    from .world import World
+    world, out = World(), {"_doc": "Gates of the v2 science cells (agent/scale.py, bin/scale gates): handovers in "
+                                    "config/interfaces.json format, and per cell the refinery apron (x1, y1, x2, y2, "
+                                    "exclusive ends) kept free for the oil agent's refinery unit, or null where the "
+                                    "ground was not free. Rewritten by `bin/scale wave N --save`.",
+                           "handovers": [], "cells": {}}
+    paths = [PLANS / f"{n}.json" for n in names] if names else sorted(PLANS.glob("v2-cell-*.json"))
+    for path in paths:
+        x = json.loads(path.read_text(encoding="utf-8")).get("x", {})
+        if x.get("kind") != "cell":
+            continue
+        name = path.stem
+        for key, g in x["gates"].items():
+            out["handovers"].append({"id": f"{name}-{key.replace('@', '-')}", "item": g["item"], "from": GIVER[g["item"]],
+                                     "to": name, "at": g["at"], "dir": "north", "rate": g["per_min"], "need": g["per_min"]})
+        c = (x["x0"], x["gate_y"])
+        free_ = not ground(world, apron(*c), skip=[path.stem])
+        out["cells"][name] = {"x0": c[0], "gate_y": c[1], "box": x["box"], "spm": x["spm"],
+                              "apron": list(apron(*c)) if free_ else None,
+                              "feed_rows": [c[1] + 1, c[1] + feed_rows()]}
+    return out
+
+
+def write_gates():
+    GATES.write_text(json.dumps(gate_lines(), indent=1) + "\n", encoding="utf-8")
+    return GATES
 
 
 # ---------------------------------------------------------------- need: the arithmetic of "big"
@@ -1421,6 +1483,60 @@ def print_need(d, args):
     print("\n".join(need_lines(d, rates, packs_now(d, extra), level_now(d))))
 
 
+def plan_cost(d, path):
+    """(iron plates, copper plates, entities) a saved plan costs, hand-crafted from plates."""
+    ents = json.loads(path.read_text(encoding="utf-8"))["entities"]
+    bill = {}
+    for e in ents:
+        bill[e["item"]] = bill.get(e["item"], 0) + 1
+    raw = raw_cost(d, bill)
+    return raw.get("iron-plate", 0), raw.get("copper-plate", 0), len(ents)
+
+
+def print_cell(d):
+    level = level_now(d)
+    des = cell_design(d, None, level)
+    west, north, east = _cell_extent(d, level)
+    print(f"science cell: red, green, blue {des['spm']:g}/min each (the most at which no lane carries more than one "
+          f"{BLOCK_BELT}), {des['machines']} {level['assembler']}, {des['labs']} labs, ~{des['watts'] / 1e6:.1f} MW "
+          f"(machines and labs at full speed, inserters not counted); {level['label']}")
+    print(f"size {west + east} x {north + 1} tiles (+{feed_rows()} feed rows south of the gates); rows of at most "
+          f"{row_max(d, des['spm'], level)} machines; pitch in a row of cells {pitch(d, level)}")
+    for r in des["rows"]:
+        fd = r["opt"].get("feeder")
+        print(f"  {r['recipe']:26} {'+'.join(map(str, r['parts'])):>9} machines  load {r['load']:.2f}  ({r['why']})"
+              + (f"  + {r['n']} {fd['recipe']} feeding them directly" if fd else ""))
+    print("gates (west to east, 3 apart): " + ", ".join(f"{k} {v:.1f}" for k, v in des["gates"].items()))
+    print("lanes /min: " + ", ".join(f"{k} {v:.0f}" for k, v in des["lanes"].items()))
+
+
+def print_wave_lines(d, out):
+    """The lines for config/ files the operator applies by hand (this module never writes config/)."""
+    from .layout import PLANS
+    ex = exists(d)
+    fe_now = ex["made"].get("iron-plate", 0)
+    tot = [0, 0, 0]
+    print("\nplan-graph.json \"plans\" entries:")
+    for p, info in out:
+        fe, cu, n = plan_cost(d, PLANS / f"{p.name}.json")
+        tot = [tot[0] + fe, tot[1] + cu, tot[2] + n]
+        gives = {RED: info["spm"], GREEN: info["spm"], BLUE: info["spm"]}
+        needs = {}
+        for g in info["gates"].values():
+            needs[g["item"]] = round(needs.get(g["item"], 0) + g["per_min"], 1)
+        print(f'  "{p.name}": ' + json.dumps({"class": "science", "tech": ["chemical-science-pack"],
+                                               "gives": {"science": info["spm"], "packs": gives}, "takes": needs,
+                                               "note": f"bin/scale wave: science cell, {info['machines']} assembler 2, {info['labs']} labs, "
+                                                       f"{n} entities, iron {fe:,.0f}, copper {cu:,.0f}, ~{info['mw']} MW; gates in runtime/scale-gates.json"}))
+    print("\ndepots.json entries:")
+    for p, info in out:
+        for dp in info["depots"]:
+            print("  " + json.dumps({"item": dp["item"], "chest": dp["chest"], "stand": dp["stand"]}))
+    print(f"\ncost of the wave: {tot[2]:,} entities, iron {tot[0]:,.0f}, copper {tot[1]:,.0f} plates")
+    if fe_now:
+        print(f"at today's iron income {fe_now:,.0f}/min: {tot[0] / fe_now:.0f} min of all iron; at 10x: {tot[0] / fe_now / 10:.0f} min")
+
+
 def main():
     args = sys.argv[1:]
     cmd = args[0] if args else "numbers"
@@ -1435,6 +1551,24 @@ def main():
         print_need(d, args[1:])
     elif cmd == "grid":
         print_grid(d)
+    elif cmd == "cell":
+        print_cell(d)
+    elif cmd == "sites":
+        for score, row in sites(d)[:20]:
+            print(f"  {score:5}  " + "  ".join(f"({x}, {y})" for x, y in row))
+    elif cmd == "wave":
+        n = int(args[1]) if len(args) > 1 and args[1].isdigit() else 1
+        out = wave(d, n, save="--save" in args)
+        names = [p.name for p, _ in out]
+        if "--save" in args:
+            print(f"wrote {write_gates()}")
+            problems = check_wave(names)
+            for line in problems:
+                print("  " + line)
+            print(f"wave {n}: {len(problems)} problems")
+            print_wave_lines(d, out)
+    elif cmd == "gates":
+        print(json.dumps(gate_lines(), indent=1))
     elif cmd == "budget":
         print_budget(d)
     elif cmd == "plans":

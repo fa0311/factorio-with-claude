@@ -1,0 +1,16 @@
+{
+ "name": "power2-backbone-v2",
+ "description": "Backbone v2: big poles on the grid corridor x = 254..255 from y -50 to -293, joined to the east backbone; cells draw from their south corridor (docs/scale.md).",
+ "entities": [
+  {"item": "big-electric-pole", "x": 255.0, "y": -51.0},
+  {"item": "big-electric-pole", "x": 255.0, "y": -77.0},
+  {"item": "big-electric-pole", "x": 255.0, "y": -105.0},
+  {"item": "big-electric-pole", "x": 255.0, "y": -133.0},
+  {"item": "big-electric-pole", "x": 255.0, "y": -161.0},
+  {"item": "big-electric-pole", "x": 255.0, "y": -187.0},
+  {"item": "big-electric-pole", "x": 255.0, "y": -212.0},
+  {"item": "big-electric-pole", "x": 255.0, "y": -238.0},
+  {"item": "big-electric-pole", "x": 255.0, "y": -263.0},
+  {"item": "big-electric-pole", "x": 255.0, "y": -289.0}
+ ]
+}

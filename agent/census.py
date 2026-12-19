@@ -93,7 +93,7 @@ def judge(drills, furnaces, stats):
 def tick():
     drills, furnaces, stats = count()
     found = judge(drills, furnaces, stats)
-    attention.clear(SOURCE, prefix="")  # what is over goes away
+    attention.clear(SOURCE)  # what is over goes away; the current findings are noted again below
     for key, (text, cmd) in found.items():
         attention.note(SOURCE, key, text, cmd)
     data = {"time": int(time.time()), "stats": stats,

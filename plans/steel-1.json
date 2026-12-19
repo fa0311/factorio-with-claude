@@ -44,8 +44,6 @@
   {"item": "inserter", "x": -34.5, "y": -36.5, "drop": "south"},
   {"item": "small-electric-pole", "x": -35.5, "y": -39.5},
   {"item": "small-electric-pole", "x": -35.5, "y": -36.5},
-  {"item": "small-electric-pole", "x": -10.5, "y": -38.5},
-  {"item": "small-electric-pole", "x": -15.5, "y": -38.5},
   {"item": "splitter", "x": 8.0, "y": -40.5, "dir": "north", "replace": true},
   {"item": "transport-belt", "x": 7.5, "y": -41.5, "dir": "west"},
   {"item": "transport-belt", "x": 6.5, "y": -41.5, "dir": "west"},
@@ -368,9 +366,7 @@
   {"item": "transport-belt", "x": 41.5, "y": -139.5, "dir": "north"},
   {"item": "transport-belt", "x": 41.5, "y": -140.5, "dir": "north"},
   {"item": "inserter", "x": 24.5, "y": -41.5, "drop": "south"},
-  {"item": "iron-chest", "x": 24.5, "y": -40.5, "bar": 2},
-  {"item": "small-electric-pole", "x": 25.5, "y": -41.5},
-  {"item": "small-electric-pole", "x": 30.5, "y": -37.5},
-  {"item": "small-electric-pole", "x": 25.5, "y": -37.5}
+  {"item": "iron-chest", "x": 24.5, "y": -40.5, "bar": 32},
+  {"item": "small-electric-pole", "x": 25.5, "y": -41.5}
  ]
 }

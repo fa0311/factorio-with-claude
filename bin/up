@@ -1,43 +1,18 @@
 #!/usr/bin/env bash
-# Start everything in one tmux session ("factorio"), one window per service, so each
-# can be watched (tmux attach -t factorio) and restarted on its own.
-#   bin/up            start whatever is not running yet
-#   bin/up down       stop the whole session
+# Start everything in one tmux session ("factorio"), one window per service, so each can be
+# watched (tmux attach -t factorio) and restarted on its own. The list of windows and all the
+# logic live in agent/watchdog.py (shared with the watchdog and the keeper); see docs/ops.md.
+#   bin/up                start whatever is missing, and the keeper
+#   bin/up NAME...        start only these windows (if missing)
+#   bin/up check          each window: running / missing / crash-loop / held, starts, log age
+#   bin/up saves          saves (valid or not), hourly copies, disk and memory
+#   bin/up hold NAME      keep NAME down (nobody restarts it) / bin/up release NAME
+#   bin/up down           stop the whole session; the keeper stays idle until the next bin/up
 set -euo pipefail
 cd "$(dirname "$0")/.."
-session=factorio
-mkdir -p runtime/logs
-
-if [ "${1:-}" = down ]; then
-  tmux kill-session -t "$session" 2>/dev/null || true
-  exit 0
-fi
-
-tmux has-session -t "$session" 2>/dev/null || tmux new-session -d -s "$session" -n shell
-
-# window NAME PROCESS-PATTERN COMMAND: open the window unless the process already runs.
-window() {
-  local name="$1" pattern="$2" command="$3"
-  if pgrep -f "$pattern" >/dev/null || tmux list-windows -t "$session" -F '#W' | grep -qx "$name"; then
-    return
-  fi
-  tmux new-window -d -t "$session" -n "$name" "$command 2>&1 | tee runtime/logs/$name.log"
-}
-
-window server 'x64/factorio --start-server' 'bin/server'
-window voicevox 'voicevox/linux-cpu-x64/run' 'runtime/voicevox/linux-cpu-x64/run --host 127.0.0.1 --port 50021'
-window obs '^obs ' 'DISPLAY=:1 vglrun -d egl obs --disable-shutdown-check --disable-missing-files-check'
-sleep 8 # let the server open its port before the client connects
-window client 'x64/factorio --mp-connect' 'bin/client'
-(sleep 20; bin/obs refresh >/dev/null 2>&1 || true) &  # the capture source must be re-attached once the client's display exists
-window narrator 'bin/narrator' 'bin/narrator'
-window chatter 'bin/chatter' 'bin/chatter'
-# The director writes its own log (runtime/logs/director.log); the watchdog restarts the four
-# windows above it when they die or hang (never the server, OBS or VOICEVOX).
-window director 'bin/director' 'bin/director'
-window watchdog 'agent.watchdog import main' 'bin/watchdog'
-# Supervisors that write their own logs (no tee): garrison, arsenal, explore.
-for sup in garrison arsenal explore census; do
-  pgrep -f "bin/$sup run" >/dev/null || tmux list-windows -t "$session" -F '#W' | grep -qx "$sup" || tmux new-window -d -t "$session" -n "$sup" "bin/$sup run"
-done
-tmux list-windows -t "$session" -F '#I #W'
+# T3 Code SIGKILLs every process carrying this variable when the operator's Claude session exits
+# (that is what took everything down at 22:05 on 2026-12-19). Nothing started from here keeps it.
+unset T3CODE_CLAUDE_CLI
+PY=runtime/venv/bin/python
+[ -x "$PY" ] || PY=python3
+exec "$PY" -c 'from agent.watchdog import up_main; up_main()' "$@"

@@ -7,6 +7,7 @@ seven-pack lab block. Generated from code like agent/oil.py and agent/blue.py.
   bin/late check            overlaps, fluids, power of all our plans (oil-advanced is context)
   bin/late needs            research and electric load of each plan (one small read-only query each)
   bin/late rates [N]        the numbers: machines and flows for N packs a minute (default 19.3)
+  bin/late mil-pack [--dry] military packs now (band -206, not part of the stages; see mil_pack)
 
 Stage 1 (docs/late.md): three pack machines each = 19.3 packs/min. Bands west of the bus,
 tops -221 .. -281, every band one row of machines with four belts (N2, N1, S1, S2):
@@ -79,6 +80,7 @@ DOC = {
     "yellow-pack": "Band -281: 3 x electric engine > robot frame > utility science pack < processing unit; lubricant by pipe, acid from the chem band; packs leave west through a buffer chest.",
     "late2-military": "Stage 2, band -293: magazines > piercing rounds, 4 x grenade > military science pack < wall; coal lane x = 92, pair lanes iron|coal x = 89, steel|copper x = 95, military|space x = 98 (space packs arrive on lane x = 101).",
     "late2-labs": "Stage 2, bands -305 and -317: 32 labs taking seven packs from four belts (red|green, blue, military|space, purple|yellow).",
+    "mil-pack": "Military science now (band -206, between blue-pack and purple-circuits): magazines > piercing rounds, 2 x grenade > military pack < wall, about 15 packs/min; coal by a branch off coal-1's belt; packs through a buffer chest onto the free lane of blue-pack's pack belt, so every old lab gets them.",
 }
 
 
@@ -91,7 +93,7 @@ class LatePlan(oil.FluidPlan):
 
     def __init__(self, name, done):
         oil.register_sizes([CHEM, AM2, LAB, FAST, "iron-chest", "pump"])
-        ours = set(NAMES)
+        ours = set(NAMES) | {name}
         self.done = done
         super().__init__(name, DOC[name], reserve=[q.stem for q in PLANS.glob("*.json") if q.stem not in ours] + done)
         if GROUND.exists():
@@ -465,6 +467,7 @@ def purple_circuits(p, yard, grid):
         b.take("N2", x + 5)
         for ax in (x, x + 8):
             b.take("N1", ax), b.take("S2", ax + 1), b.give("S1", ax)
+    ac_depot(p, x, y)
     # The pair lane advanced circuit | circuit starts on this band's product row.
     row = y + 7
     yard.east(row, b.reach["S1"], CE_X - 1)
@@ -478,6 +481,37 @@ def purple_circuits(p, yard, grid):
     yard.tap_w(EC, y + 1, b.reach["N1"])
     yard.tap_w(PLASTIC, y + 8, b.reach["S2"])
     return b.poles(grid)
+
+
+AC_DEPOT_FOR = ["rocket-smelt", "rocket-rows", "rocket-oil", "rocket-kit", "rocket-silo", "rocket-satellite"]
+
+
+AC_STACK = 200                 # advanced circuits a stack holds (game data)
+
+
+def ac_depot_bar(db, plans=AC_DEPOT_FOR):
+    """Stacks the advanced-circuit depot holds: what the builders need for every entity of
+    `plans` whose recipe takes advanced circuits (electric furnaces of rocket-smelt above all),
+    read from the plans and the recipes - no fixed count. At least one stack."""
+    per = {r: a for r, a in db.execute("select recipe, amount from ingredient where item = ?", (AC,))}
+    need = 0
+    for name in plans:
+        path = PLANS / f"{name}.json"
+        if path.exists():
+            need += sum(per.get(e["item"], 0) for e in json.loads(path.read_text(encoding="utf-8"))["entities"])
+    return max(1, math.ceil(need / AC_STACK))
+
+
+def ac_depot(p, x, y):
+    """Builders' advanced-circuit depot: a fast inserter takes from the westmost advanced
+    circuit machine of band `y` (top-left x) into a barred chest west of the band; the
+    machine's belt inserter takes the rest, and all of it once the chest is full. Without
+    it no builder can make an electric furnace (rocket-smelt has 72): no depot held any
+    advanced circuit or plastic."""
+    p.add(FAST, x - 1, y + 4, drop="west")
+    p.add("iron-chest", x - 2, y + 4, bar=ac_depot_bar(p.world.db))
+    p.add(POLE, x - 1, y + 3)
+    p.depots = [{"item": AC, "chest": [x - 1.5, y + 4.5], "stand": [x - 2.5, y + 4.5], "plan": p.name}]
 
 
 def purple_pack(p, yard, grid):
@@ -688,6 +722,70 @@ def military(p, yard, grid):
     return b.poles(grid)
 
 
+# ---------------------------------------------------------------- military packs now (mil-pack)
+# Not a stage-2 plan: the survival research (bin/techplan military) needs military packs before
+# the rocket. A plan of its own outside NAMES, so the stage 1 and 2 plans take its lanes as given:
+# after building it, regenerate them with `bin/late all -q` (they continue the lanes from its taps).
+
+MIL_RATE = 15                          # packs/min wanted (bin/techplan military: deadlines need ~6)
+MIL_TOP = (BLUE_ROW - 7) - 9           # the band right above blue-pack's (top = its S1 - 7)
+COAL_TAP = (55, -35)                   # coal-1's belt runs south on x = 54 here; the splitter's east half
+MIL_DROP_X = -38                       # military packs fall onto blue-pack's belt here (its free north lane)
+
+
+def mil_units(rate=MIL_RATE):
+    """Pack units (grenade > pack < wall) for `rate` packs/min: a pack machine makes 2 packs in
+    10 s / 0.75; a grenade machine one grenade (= 2 packs) in 8 s / 0.75."""
+    per_unit = min(2 * 60 * 0.75 / 10, 2 * 60 * 0.75 / 8)
+    return max(1, math.ceil(rate / per_unit))
+
+
+def mil_pack(p, yard, grid):
+    b = Band(p, MIL_TOP)
+    y = b.y
+    bus = {(x, yy) for x in BUS_COLUMNS for yy in range(y - 4, -20)}
+    # coal: a splitter in coal-1's south-running belt, the east half north to the iron|coal T
+    fc, sc = y + 6, y + 3
+    p.add("splitter", COAL_TAP[0], COAL_TAP[1], dir="south", replace=True)
+    p.route((COAL_TAP[0], COAL_TAP[1] + 1), (FC_X + 1, fc), last="west", avoid=bus)
+    yard.tap_e(FE, fc, FC_X - 1)
+    yard.pair(FE + "|" + COAL, FC_X, fc)
+    yard.tap_e(STEEL, sc, SC_X - 1)
+    yard.tap_e(CU, sc + 1, SC_X + 2, last="north")
+    yard.pair(STEEL + "|" + CU, SC_X, sc, loop=True)
+    p.phase += 1
+    # magazines > piercing rounds (as military())
+    x = b.unit(7)
+    b.machine(x, "piercing-rounds-magazine"), b.machine(x + 4, "firearm-magazine")
+    b.pass_(x + 3, "west")
+    b.take("N2", x + 5)
+    b.take("N1", x + 2)
+    n1_in = b.reach.pop("N1")
+    b.give("N1", x)
+    rounds_east = b.reach.pop("N1")
+    b.unit(0, gap=1)
+    gives = []
+    for _ in range(mil_units()):
+        x = b.unit(11)
+        b.machine(x, "grenade"), b.machine(x + 4, MIL), b.machine(x + 8, "stone-wall")
+        b.pass_(x + 3, "east"), b.pass_(x + 7, "west")
+        b.take("N2", x + 1), b.take("S2", x + 9)
+        b.take("N1", x + 4), b.give("S1", x + 4)
+        gives.append(x + 4)
+    yard.tap_w(FE + "|" + COAL, y, b.reach["N2"])
+    yard.tap_w(STEEL + "|" + CU, y + 1, n1_in)
+    yard.tap_w(BRICK, y + 8, b.reach["S2"])
+    p.belt([(rounds_east, y + 1), (b.reach["N1"], y + 1)])
+    # packs west along S1, through a buffer chest (the stock techplan waits for), then south onto
+    # the free (north) lane of blue-pack's belt, which runs west along BLUE_ROW to the labs
+    row = y + 7
+    end = min(gives) - 2
+    p.belt([(max(gives), row), (end + 2, row)])
+    on = buffer(p, end, row)
+    p.route((on, row), (MIL_DROP_X, BLUE_ROW - 1), last="south")
+    return b.poles(grid)
+
+
 def column(p, col, y_from, rows, x_end):
     """A belt north along `col` from y_from, feeding each of `rows` (south to north) eastwards
     to x_end: a splitter under every row but the last, where the column turns."""
@@ -742,7 +840,7 @@ def labs(p, yard, grid):
 
 BUILDERS = {"purple-labs": purple_labs, "purple-circuits": purple_circuits, "purple-pack": purple_pack,
             "yellow-lds": yellow_lds, "yellow-chem": yellow_chem, "yellow-pack": yellow_pack,
-            "late2-military": military, "late2-labs": labs}
+            "late2-military": military, "late2-labs": labs, "mil-pack": mil_pack}
 
 
 def generate(names=NAMES, save=True):
@@ -762,7 +860,7 @@ def generate(names=NAMES, save=True):
             print(p.draw())
             raise SystemExit(f"{name}: cannot lay this out:\n  " + "\n  ".join(p.problems))
         if save:
-            p.save()
+            p.save(**({"depots": p.depots} if getattr(p, "depots", None) else {}))
         plans.append(p)
         done.append(name)
     return plans, yard
@@ -816,6 +914,13 @@ def main():
             missing = sorted({str(t) for _, t, ok in rows if not ok})
             print(f"{name:16} {load:5.0f} kW   needs: {', '.join(missing) or 'nothing (can be built now)'}")
         return
+    if args[0] == "mil-pack":
+        plans, _ = generate(["mil-pack"], save="--dry" not in args)
+        for q in plans:
+            if "-q" not in args:
+                print(q.draw())
+            print(PLANS / f"{q.name}.json", len(q.entities), "entities:", q.bill())
+        sys.exit(1 if check(["mil-pack"]) else 0)
     if args[0] == "rates":
         return rates(float(args[1]) if len(args) > 1 else 19.3)
     want = {"all": NAMES, "stage1": STAGE1, "stage2": NAMES}.get(args[0], NAMES[:NAMES.index(args[0]) + 1] if args[0] in NAMES else None)

@@ -339,7 +339,9 @@ class Foreman(unittest.TestCase):
             mock.patch.object(director, "print", lambda *a, **k: None, create=True),
             mock.patch.object(director, "health", lambda *a, **k: 60.0),
             mock.patch.object(director, "FOREMAN", self.box.root / "runtime" / "foreman.json"),
-            mock.patch.object(director, "depot_floor", lambda: {"iron-plate": 300})]
+            mock.patch.object(director, "depot_floor", lambda: {"iron-plate": 300}),
+            mock.patch.object(director, "allocation", lambda *a: None),   # the queue path; runtime/world.db stays out
+            mock.patch("agent.perf.ups_ok", lambda *a, **k: True)]
         for p in self.patches:
             p.start()
         director.cache.pop("pipeline_at", None)
@@ -381,9 +383,7 @@ class Foreman(unittest.TestCase):
     def test_the_free_builders_are_shared_between_the_plans(self):
         state, status = {}, {}
         self.rounds(1, state, status)
-        self.assertEqual(self.calls[0][1], -(-director.crew_max() // 5))   # five plans nothing is known about: equal shares
-        self.assertEqual(director.team_size(30), 2)
-        self.assertEqual(director.team_size(1), 1)
+        self.assertEqual(self.calls[0][1], director.crew_max())   # nothing known: every free builder is offered, arrange takes what it can use
 
     def test_never_more_builders_than_the_crew(self):
         state, status = {}, {}

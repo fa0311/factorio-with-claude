@@ -2,52 +2,11 @@
  "_doc": "Operator's hand on the build queue (docs/autopilot.md). The director rewrites config/build-queue.json from agent/schedule.py every few minutes; edit THIS file instead of the queue. first: built before everything, in this order. after: {anchor plan: [plans]} placed right behind the anchor. hold: never queued. manual: true stops the director from writing the queue at all (then edit build-queue.json by hand). builder: walk | robots (agent/robots.py ghosts where a roboport network covers the plan).",
  "manual": false,
  "builder": "walk",
- "first": [
-  "x-iron-01",
-  "x-coal-01",
-  "x-chain-01",
-  "defense-site-x-iron-01",
-  "x-east-link",
-  "defense-ring-out-p14-p18",
-  "defense-ring-out-p15-p20",
-  "defense-ring-out-p13-p9",
-  "power-tie-248-160",
-  "power-tie-m430-m372",
-  "defense-ring-e",
-  "blue-labs",
-  "blue-circuit",
-  "blue-pack",
-  "fix-engine-depot",
-  "defense-5-nw",
-  "coal-nw-1",
-  "factory",
-  "defense-5-piercing",
-  "x-copper-01",
-  "x-radar-01",
-  "x-radar-02",
-  "x-radar-03",
-  "oil-refinery",
-  "oil-chemistry",
-  "mall-1",
-  "east-iron-1",
-  "mine-copper-2",
-  "steel-2"
- ],
- "after": {
-  "steel-1": [
-   "defense-ring-n",
-   "defense-ring-s",
-   "defense-ring-nw",
-   "defense-ring-w",
-   "defense-ring-se",
-   "defense-ring-ne",
-   "defense-ring-sw",
-   "defense-ring-e",
-   "defense-ring-link"
-  ]
- },
+ "first": [],
+ "after": {},
  "hold": [
   "builder-iron",
   "red-science"
- ]
+ ],
+ "weights": {}
 }

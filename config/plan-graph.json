@@ -4,8 +4,7 @@
  "families": {
   "defense-ring-": {
    "class": "defence",
-   "optional": true,
-   "note": "perimeter ring sector (bin/perimeter); queued by config/queue-pins.json or when its side faces a hot nest"
+   "note": "perimeter ring sector (bin/perimeter); wanted when it defends a plan's machines (schedule gate) or faces a hot nest"
   },
   "defense-site-": {
    "class": "defence",
@@ -46,7 +45,14 @@
   },
   "science_iron": 7.5,
   "science_target": 30,
-  "growth": 3.0
+  "growth": 3.0,
+  "builder_supply": [
+   "x-east-link",
+   "mall-1",
+   "east-iron-1",
+   "steel-1",
+   "steel-2"
+  ]
  },
  "plans": {
   "defense-0-iron": {
@@ -257,7 +263,10 @@
     "iron-plate": 330
    },
    "by": "electric-mining-drill",
-   "note": "bin/expand cell: 628 entities, iron 2774, 3010 kW, payback 11.8 min"
+   "note": "bin/expand cell: 628 entities, iron 2774, 3010 kW, payback 11.8 min",
+   "fuel": [
+    "x-coal-01"
+   ]
   },
   "x-copper-01": {
    "class": "supply",
@@ -265,7 +274,10 @@
     "copper-plate": 900
    },
    "by": "electric-mining-drill",
-   "note": "bin/expand cell: 1137 entities, iron 5628, 6421 kW, payback 8.9 min"
+   "note": "bin/expand cell: 1137 entities, iron 5628, 6421 kW, payback 8.9 min",
+   "fuel": [
+    "x-coal-01"
+   ]
   },
   "x-radar-01": {
    "class": "expansion",
@@ -425,7 +437,10 @@
     "stone": 300,
     "stone-brick": 75
    },
-   "by": "electric-mining-drill"
+   "by": "electric-mining-drill",
+   "fuel": [
+    "stone-link"
+   ]
   },
   "steel-1": {
    "class": "supply",
@@ -1128,6 +1143,36 @@
    },
    "by": "stone-furnace",
    "note": "bin/expand fuel: coal by belt from x-chain-01's coal tail to x-copper-01 and x-iron-01 (89 coal/min); coal takers at (56,-29),(56,-28) to fast inserters; 359 entities, 595 iron"
+  },
+  "power2-line-north": {
+   "class": "power",
+   "gives": {
+    "mw": 0
+   },
+   "note": "big-pole line, north steam site to the base (bin/power2 steam 1)"
+  },
+  "power2-steam-north-1": {
+   "class": "power",
+   "needs": [
+    "power2-line-north"
+   ],
+   "gives": {
+    "mw": 144
+   },
+   "note": "4 steam blocks on the north coal (bin/power2 steam 1); coal from the expander's drills"
+  },
+  "x-patch-01": {
+   "class": "supply",
+   "gives": {},
+   "note": "expand unit on the SW patch (-295,129)"
+  },
+  "rail-east-iron": {
+   "class": "expansion",
+   "tech": [
+    "railway"
+   ],
+   "gives": {},
+   "note": "rail line to the east iron (agent/rail.py)"
   }
  }
 }

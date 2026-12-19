@@ -858,6 +858,310 @@ def print_mall(logistic=False, quiet=False, save=True):
     return p, depots
 
 
+# --- the robot fab: construction robots made by machines -------------------------------------
+#
+# Construction robots need flying robot frames, frames need electric engines (lubricant: a fluid
+# recipe, not hand-craftable) and batteries (chemistry). Nothing in the factory made either on
+# 2026-12-19, so plans/robots-fab.json is the robot supply: four bands east of the main bus, on
+# the free ground between the bus lanes (x <= 63) and the trees (x >= 105), south of the north
+# defence ring (y = -206) and north of the trunk (y = -153). Built like the late bands
+# (agent/late.py: machines on rows y+3..y+5, belts N2 y, N1 y+1, S1 y+7, S2 y+8, a > b = direct
+# insertion), but fed from the bus on the WEST (taps run east) with its own lanes on the east:
+#
+#   top   band       machines                                      belts
+#   -203  frames     n x [electric engine > frame > robot]         N2 battery|engine  N1 circuit
+#                                                                  S1 steel  S2 robots -> roboport
+#   -191  chemistry  sulfuric acid (south) | battery (north)       N2 sulfur N1 iron S1 copper S2 battery
+#   -179  engines    k x [gear > engine < pipe]                    N2 engines out  N1 steel  S1 iron
+#   -167  circuits   m x [cable > circuit < cable]                 N2 copper N1 iron S1 circuits out
+#
+# The robots go by inserter straight into a roboport at the east end of the frame band: the
+# fab's network grows its own robots. Lubricant comes from oil-advanced's lubricant plant,
+# water from the oil block; acid is made here (sulfur from bus lane x = 38).
+FAB_NAME = "robots-fab"
+SULFUR = "sulfur"
+FAB_TOP = {"frames": -203, "chem": -191, "engines": -179, "circuits": -167}
+FAB_EAST = 97                    # east edge of the machines; the roboport and the lanes are east of it
+FAB_WEST = 65                    # stone-north's lanes stand on 62..63
+FAB_LANES = {"electronic-circuit": 105, "battery|engine-unit": 108, "engine-unit": 111}
+FAB_UNIT = 11                    # one [a > b > c] unit: three machines and two gap columns
+CRAFT_SPEED_AM2 = 0.75
+
+
+def fab_rates(units):
+    """Machines and flows a minute for `units` frame units (frames limit: one frame machine each).
+    Recipe times from world.db."""
+    db = _db()
+    t = {r: e for r, e in db.execute("select name, seconds from recipe where name in "
+                                     "('flying-robot-frame','electric-engine-unit','engine-unit','battery',"
+                                     "'electronic-circuit','sulfuric-acid','construction-robot')")}
+    db.close()
+    robots = units * 60 * CRAFT_SPEED_AM2 / t["flying-robot-frame"]
+    engine_cap = 60 * CRAFT_SPEED_AM2 / t["engine-unit"]
+    battery_cap = 60 / t["battery"]                       # chemical plant speed 1
+    chip_cap = 60 * CRAFT_SPEED_AM2 / t["electronic-circuit"]
+    chips = robots * (3 + 2 + 2)                         # frame 3, electric engine 2, robot 2
+    return {"robots": robots, "engines": math.ceil(robots / engine_cap - 1e-9),
+            "batteries": math.ceil(2 * robots / battery_cap - 1e-9),
+            "circuit_units": math.ceil(chips / chip_cap - 1e-9), "chips": chips,
+            "iron": robots * (2 + 1 + 1 + 2) + chips + robots * 2 * 1 + robots * 0.2,   # gear 2, pipes 2... (estimate)
+            "copper": chips * 1.5 + robots * 2, "steel": robots * 2, "sulfur": robots * 2 * 20 / 50 * 5,
+            "lubricant": robots * 15}
+
+
+def fab(units=None, save=True):
+    """plans/robots-fab.json (see the comment above). `units`: frame units, default as many as
+    the frame band holds between FAB_WEST and FAB_EAST."""
+    from . import late, oil
+    from .layout import STEP
+    units = units or (FAB_EAST - FAB_WEST + 1) // FAB_UNIT
+    rates = fab_rates(units)
+    oil.register_sizes([late.CHEM, AM2, late.FAST, "iron-chest", "roboport", "pump"])
+
+    class FabPlan(late.LatePlan):
+        def __init__(self, name, description, reserve):
+            self.done = []
+            oil.FluidPlan.__init__(self, name, description, reserve=reserve)
+
+        def _foreign(self):
+            # Pipes of every plan but ours and the late science plans (they are generated after
+            # this one); of a plan and the plans it replaces, the later version (oil-advanced).
+            skip = {FAB_NAME, *late.NAMES}
+            ents = [e for _, e in oil.load([n for n in late.context(*skip)])]
+            nets, _ = oil.fluid_networks(ents)
+            fluid_of = {}
+            for net in nets:
+                fs = [f for f in net["fluids"] if f]
+                for n, _ in net["members"]:
+                    fluid_of[n] = fs[0] if len(fs) == 1 else "?"
+            for n, e in enumerate(ents):
+                fl = oil.box_fluids(e)
+                for box, tile, d, kind, _ in oil.connections(e):
+                    if e["item"] in oil.PIPES:
+                        if kind == "normal":
+                            self.pipe[tile] = (e.get("fluid") or fluid_of.get(n, "?"), e["item"], e.get("dir", "north"))
+                    elif kind == "normal":
+                        dx, dy = STEP[d]
+                        self.port[(tile[0] + dx, tile[1] + dy)] = (fl.get(box) or e.get("fluid") or "?", late.OPPOSITE[d])
+            for t, name in self.world.solid.items():
+                if t not in self.pipe and (name in oil.PIPES or name in ("boiler", "steam-engine", "offshore-pump", "storage-tank")):
+                    self.pipe[t] = ("?", "pipe", "north")
+            # Nothing of ours on the line of another plan's underground pipe (as LatePlan).
+            at = {oil.footprint(e)[0]: e for e in ents if e["item"] == "pipe-to-ground"}
+            for (x, y), e in at.items():
+                dx, dy = STEP[late.OPPOSITE[e.get("dir", "north")]]
+                for k in range(1, self.UG + 1):
+                    other = at.get((x + dx * k, y + dy * k))
+                    if other is not None and other.get("dir") == late.OPPOSITE[e.get("dir", "north")]:
+                        for j in range(1, k):
+                            self.dive[(x + dx * j, y + dy * j)].update("xy")
+                        break
+
+    reserve = [q.stem for q in PLANS.glob("*.json") if q.stem not in {FAB_NAME, *late.NAMES}]
+    p = FabPlan(FAB_NAME, "", reserve=reserve)
+
+    class FabBand(late.Band):
+        def __init__(self, y):
+            super().__init__(p, y)
+            self.x, self.west, self.east = FAB_EAST + 1, FAB_EAST, {}
+
+        def _mark(self, belt, x):
+            self.east[belt] = max(self.east.get(belt, x), x)
+
+        def take(self, belt, x, kind=None):
+            super().take(belt, x, kind)
+            self._mark(belt, x)
+
+        def give(self, belt, x, kind=None):
+            super().give(belt, x, kind)
+            self._mark(belt, x)
+
+        def poles(self, grid):
+            """Small poles on free tiles of the inserter rows until every machine and inserter
+            of the band is powered, wired to each other and to `grid`."""
+            y = self.y
+            need = []
+            for e in p.entities:
+                proto = oil.PROTOS.entity(e["item"])
+                if not proto or not proto["electric"] or proto["type"] == "electric-pole":
+                    continue
+                if y + 2 <= e["y"] <= y + 7 and self.west - 1 <= e["x"] <= FAB_EAST + 2:
+                    need.append((e["x"] + proto["box"][0], e["y"] + proto["box"][1], e["x"] + proto["box"][2], e["y"] + proto["box"][3]))
+            spots = [(x, yy) for x in range(self.west - 1, FAB_EAST + 2) for yy in (y + 2, y + 6) if p._can(x, yy)]
+            covers = lambda s, b: b[0] < s[0] + 3 and b[2] > s[0] - 2 and b[1] < s[1] + 3 and b[3] > s[1] - 2
+            placed = []
+            while need:
+                best = max(spots, key=lambda s: (sum(covers(s, b) for b in need), s[0]), default=None)
+                if best is None or not any(covers(best, b) for b in need):
+                    p.problems.append(f"band {y}: no pole spot for {need[0]}")
+                    break
+                p.add(late.POLE, *best)
+                placed.append(best)
+                spots.remove(best)
+                need = [b for b in need if not covers(best, b)]
+            placed.sort()
+            for a, b in zip(placed, placed[1:]):
+                if math.dist(a, b) > 7.5:
+                    p.wire(a, b)
+            if placed and grid:
+                p.wire(grid, placed[-1])
+            return placed[-1] if placed else grid
+
+    yard = late.Yard.__new__(late.Yard)
+    yard.p, yard.flow = p, {}
+    heads = {}                                  # late.lane_heads() without our own last version
+    for q in sorted(PLANS.glob("*.json")):
+        if q.stem in late.NAMES or q.stem == FAB_NAME:
+            continue
+        for e in json.loads(q.read_text(encoding="utf-8"))["entities"]:
+            if e.get("dir") != "north" or e["item"] not in ("transport-belt", "underground-belt", "splitter"):
+                continue
+            yy = round(e["y"] - 0.5)
+            for xx in ([round(e["x"] - 1), round(e["x"])] if e["item"] == "splitter" else [round(e["x"] - 0.5)]):
+                heads[xx] = min(heads.get(xx, 0), yy)
+    heads = {x: heads[x] - 1 if x in heads else late.UNLAID for x in late.SOURCE.values()}
+    yard.lanes = {item: [x, heads[x]] for item, x in late.SOURCE.items() if x in heads}
+    for x, head in yard.lanes.values():
+        p.held.update((x, y) for y in range(head - 120, head + 1))
+    gate = FAB_WEST - 1
+
+    def tap(name, b, belt):
+        """Bus lane `name` split at its head (a splitter on the lane; the lane goes on north
+        from its west half), the branch found by search from the east half to the west end of
+        the band's `belt` row, then straight along the row to the band's last inserter on it."""
+        x, head = yard.lanes[name]
+        row = b.rows[belt]
+        for at in range(head, head - 12, -1):        # the first row where the splitter fits
+            if all(p._can(*t) or t in {(x, yy) for yy in range(at, head + 1)}
+                   for t in ((x, at), (x + 1, at), (x + 1, at - 1))):
+                break
+        else:
+            p.problems.append(f"tap {name}: no room for a splitter on lane {x} above {head}")
+            return
+        yard.extend(name, at + 1) if at < head else None
+        p.held.difference_update({(x, at), (x + 1, at)})
+        p.add("splitter", x, at, dir="north")
+        yard.lanes[name][1] = at - 1
+        w = b.reach[belt] - 1
+        p.held.difference_update({(i, row) for i in range(w, b.east[belt] + 1)})
+        p.route((x + 1, at - 1), (w, row), last="east")
+        late.line(p, w + 1, b.east[belt], row)
+
+    def out(b, belt, lane):
+        """The band's product east along `belt` to the column before `lane`."""
+        row = b.rows[belt]
+        west = b.reach[belt]
+        p.route((int(west), row), (lane - 1, row), straight=True)
+
+    grid = p.nearest_pole(FAB_EAST, FAB_TOP["circuits"] + 10, built=False)
+    # --- circuits
+    p.phase = 1
+    b = FabBand(FAB_TOP["circuits"])
+    for _ in range(rates["circuit_units"]):
+        x = b.unit(FAB_UNIT)
+        b.machine(x, CABLE), b.machine(x + 4, CHIP), b.machine(x + 8, CABLE)
+        b.pass_(x + 3, "east", late.FAST), b.pass_(x + 7, "west", late.FAST)
+        b.take("N2", x + 1), b.take("N2", x + 9)
+        b.take("N1", x + 5, late.FAST)
+        b.give("S1", x + 5, late.FAST)
+    tap(CU, b, "N2")
+    tap(FE, b, "N1")
+    out(b, "S1", FAB_LANES[CHIP])
+    yard.start(CHIP, FAB_LANES[CHIP], b.rows["S1"])
+    grid = b.poles(grid)
+    # --- engines
+    p.phase = 2
+    b = FabBand(FAB_TOP["engines"])
+    for _ in range(rates["engines"]):
+        x = b.unit(FAB_UNIT)
+        b.machine(x, GEAR), b.machine(x + 4, "engine-unit"), b.machine(x + 8, "pipe")
+        b.pass_(x + 3, "east"), b.pass_(x + 7, "west")
+        b.take("S1", x + 1), b.take("S1", x + 9)
+        b.take("N1", x + 4)
+        b.give("N2", x + 5)
+    tap(FE, b, "S1")
+    tap(STEEL, b, "N1")
+    out(b, "N2", FAB_LANES["engine-unit"])
+    yard.start("engine-unit", FAB_LANES["engine-unit"], b.rows["N2"])
+    grid = b.poles(grid)
+    # --- chemistry: acid (turned south: water in from the south, acid out north), batteries
+    p.phase = 3
+    b = FabBand(FAB_TOP["chem"])
+    y = b.y
+    ax = b.unit(3)
+    b.machine(ax, "sulfuric-acid", late.CHEM, dir="south")
+    b.take("N1", ax), b.take("N2", ax + 1)
+    bxs = []
+    for _ in range(rates["batteries"]):
+        bx = b.unit(3, gap=1)
+        b.machine(bx, "battery", late.CHEM)
+        b.take("N1", bx + 1), b.take("S1", bx), b.give("S2", bx + 1)
+        bxs.append(bx)
+    tap(SULFUR, b, "N2")
+    tap(FE, b, "N1")
+    tap(CU, b, "S1")
+    out(b, "S2", FAB_LANES["battery|engine-unit"])
+    yard.turn_w("engine-unit", b.rows["S2"], FAB_LANES["battery|engine-unit"] + 1)
+    yard.pair("battery|engine-unit", FAB_LANES["battery|engine-unit"], b.rows["S2"])
+    p.phase += 1
+    late.riser(p, ax + 2, y + 2, y - 1, "sulfuric-acid")
+    for bx in bxs:
+        late.riser(p, bx, y + 2, y - 1, "sulfuric-acid")
+    p.line((min(bxs), y - 2), (ax + 2, y - 2), "sulfuric-acid")
+    late.riser(p, ax + 2, y + 6, y + 9, "water")
+    p.phase -= 1
+    grid = b.poles(grid)
+    p.phase += 1
+    lanes_x = {x for x, _ in yard.lanes.values()} | set(FAB_LANES.values())
+    avoid = {(x, yy) for x in lanes_x for yy in range(-215, -140)}
+    p.connect(((ax + 2, y + 10), None), p.network_goals("water", foreign="only", box=(40, -160, 90, -120)),
+              "water", avoid=avoid, margin=30)
+    # --- frames: [electric engine > frame > robot], robots east into the roboport
+    p.phase = 5
+    b = FabBand(FAB_TOP["frames"])
+    y = b.y
+    lube = []
+    for _ in range(units):
+        x = b.unit(FAB_UNIT)
+        b.machine(x, "electric-engine-unit"), b.machine(x + 4, "flying-robot-frame"), b.machine(x + 8, "construction-robot")
+        b.pass_(x + 3, "east"), b.pass_(x + 7, "east")
+        b.take("N1", x), b.take("N2", x + 2)                                  # circuits, engines
+        b.take("N1", x + 4), b.take("N2", x + 5), b.take("S1", x + 4)         # circuits, batteries, steel
+        b.take("N1", x + 8)                                                   # circuits
+        b.give("S2", x + 9)                                                   # robots
+        lube.append(x + 1)
+    tap(STEEL, b, "S1")
+    yard.tap_w(CHIP, b.rows["N1"], b.west)
+    yard.tap_w("battery|engine-unit", b.rows["N2"], b.west)
+    row = b.rows["S2"]
+    west = min(x + 9 for x in [b.west])
+    p.route((b.west + 9, row), (FAB_EAST + 1, row), straight=True, last="east")
+    port = (FAB_EAST + 3, row - 1)                    # top-left of the roboport: rows row-1 .. row+2
+    p.add(late.INS, FAB_EAST + 2, row, drop="east")
+    p.add("roboport", *port, role="fab")
+    p.phase += 1
+    for x in lube:
+        late.riser(p, x, y + 2, y - 1, "lubricant")
+    p.phase -= 1
+    grid = b.poles(grid)
+    p.wire(grid, (port[0] - 1, row + 2))
+    p.phase += 1
+    late.header(p, sorted(lube, reverse=True), y - 2, "lubricant")
+    p.connect(((min(lube) - 1, y - 2), "east"), p.network_goals("lubricant", foreign="only"), "lubricant",
+              avoid=avoid, margin=40)
+    p.description = (f"Robot fab: {units} x [electric engine > frame > construction robot] = {rates['robots']:.2f} robots/min "
+                     f"({rates['robots'] * 60:.0f}/h) into the roboport at ({port[0] + 2},{port[1] + 2}); "
+                     f"{rates['batteries']} battery + 1 acid plant, {rates['engines']} engine and {rates['circuit_units']} "
+                     f"circuit units. Taps bus lanes iron 59, copper 11, steel 41, sulfur 38; lubricant from oil-advanced. "
+                     f"Regenerate the late plans after it (bin/late all): it takes the lane heads. agent/robots.py fab()")
+    if p.problems:
+        print(p.draw(margin=1))
+        raise SystemExit("robots-fab: cannot lay this out:\n  " + "\n  ".join(p.problems))
+    if save:
+        print(p.save())
+    return p, rates
+
+
 # --- the game: coverage, ghosts, status ---------------------------------------------------
 
 def roboport_sites():

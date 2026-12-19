@@ -1,7 +1,8 @@
 """Server performance: measure UPS and what the scripts cost, and tell supervisors how much room is left.
 
   bin/perf                 one sample now (UPS over 20 s, RCON round trip, workers by role, path requests)
-  bin/perf profile [TICKS] what each Lua module's on_tick and event handlers cost (default 300 ticks)
+  bin/perf profile [TICKS] [--parts]  what each Lua module's on_tick and event handlers cost (default
+                           300 ticks); --parts: crew's own parts too (inflates crew's total)
   bin/perf run             the logger: a sample every minute, a profile every PROFILE_EVERY samples,
                            into runtime/perf.json (lives in the tmux window `perf`)
   bin/perf show            the last sample and profile from runtime/perf.json
@@ -76,11 +77,11 @@ def ups(seconds=WINDOW):
             "tick": int(b)}
 
 
-# One line per worker: name, command, armed, brave, loop job, player. Paths in flight and queued.
+# One line per worker: name, command, armed, brave, loop job, player. Path requests in flight and their answers.
 CENSUS = r'''
 local s = storage.claude and storage.claude.crew
 if not s then rcon.print("{}") return end
-local out, n = {paths = 0, queued = s.path_queue and #s.path_queue or 0, tick = game.tick, workers = {}}, 0
+local out = {paths = 0, stats = s.path_stats, tick = game.tick, workers = {}}
 for _ in pairs(s.paths) do out.paths = out.paths + 1 end
 for name, w in pairs(s.workers) do
   local e = w.entity
@@ -99,7 +100,7 @@ def census():
     workers = raw.get("workers") or {}
     if isinstance(workers, list):   # an empty Lua table comes back as []
         workers = {}
-    return {"paths": raw.get("paths", 0), "queued": raw.get("queued", 0), "workers": workers}
+    return {"paths": raw.get("paths", 0), "path_stats": raw.get("stats") or {}, "workers": workers}
 
 
 # --- roles ---------------------------------------------------------------------------------
@@ -225,6 +226,9 @@ rcon.print(helpers.table_to_json({tick = game.tick, unwrapped = done}))
 
 REPORT = r'''
 rcon.print("tick " .. game.tick)
+local n = 0
+for _ in pairs(storage.claude.crew and storage.claude.crew.workers or {}) do n = n + 1 end
+rcon.print("workers " .. n)
 for _, name in ipairs(helpers.json_to_table(%s)) do
   pcall(remote.call, "claude", "call", name, "__perf")
 end
@@ -250,32 +254,43 @@ def unwrap():
 
 
 DURATION = re.compile(r"^perf (\S+) (\S+) (\d+) Duration: ([\d.]+)ms$")
+PART = re.compile(r"^crewpart (.+) (\d+) Duration: ([\d.]+)ms$")
 
 
 def parse_report(text):
-    """{'tick': N, 'rows': [(module, key, calls, ms)]} from the REPORT output."""
-    tick, rows = None, []
+    """{'tick': N, 'rows': [(module, key, calls, ms)], 'parts': [(section, calls, ms)]} from the
+    REPORT output (parts: crew's own timing of each part of its tick, when it has it)."""
+    tick, workers, rows, parts = None, None, [], []
     for line in text.splitlines():
         line = line.strip()
         if line.startswith("tick "):
             tick = int(line.split()[1])
+        if line.startswith("workers "):
+            workers = int(line.split()[1])
         m = DURATION.match(line)
         if m:
             rows.append((m.group(1), m.group(2), int(m.group(3)), float(m.group(4))))
-    return {"tick": tick, "rows": rows}
+        m = PART.match(line)
+        if m:
+            parts.append((m.group(1), int(m.group(2)), float(m.group(3))))
+    return {"tick": tick, "workers": workers, "rows": rows, "parts": parts}
 
 
 def modules():
     return [n for n in json.loads(rcon.lua("rcon.print(helpers.table_to_json(storage.claude_order))")) if n != "hello"]
 
 
-def profile(ticks=PROFILE_TICKS, names=None):
+def profile(ticks=PROFILE_TICKS, names=None, parts=False):
     """Wrap the modules, let `ticks` game ticks pass, read the sums, unwrap. Returns per module and
-    handler: calls, total ms, ms per tick (over the ticks that passed)."""
+    handler: calls, total ms, ms per tick (over the ticks that passed). With parts, crew also times
+    each part of its tick (chart, defend, flee, each command): that timing itself costs about as
+    much as crew does, so the module totals of such a profile are not comparable with others."""
     names = names or modules()
     w = wrap(names)
     start = w["tick"]
     try:
+        if parts and "crew" in w["wrapped"]:   # crew times its own parts too (a crew without perf_start says so)
+            rcon.lua('pcall(remote.call, "claude", "call", "crew", "perf_start")')
         deadline = time.time() + ticks / TICK_RATE * 4 + 10
         while time.time() < deadline:
             time.sleep(min(2.0, ticks / TICK_RATE / 4))
@@ -289,7 +304,10 @@ def profile(ticks=PROFILE_TICKS, names=None):
             for m, k, c, ms in raw["rows"]]
     rows.sort(key=lambda r: -r["ms"])
     total = sum(r["ms"] for r in rows)
-    return {"at": time.time(), "ticks": span, "rows": rows, "ms_per_tick": round(total / span, 4),
+    parts = [{"section": k, "calls": c, "ms": round(ms, 3), "ms_per_tick": round(ms / span, 4)}
+             for k, c, ms in raw["parts"]]
+    parts.sort(key=lambda r: -r["ms"])
+    return {"at": time.time(), "ticks": span, "parts": parts, "workers": raw["workers"], "rows": rows, "crew": parts, "ms_per_tick": round(total / span, 4),
             "tick_share": round(total / span / (1000 / TICK_RATE), 4),
             "wrapped": w["wrapped"], "skipped": w["skipped"], "unwrapped": u["unwrapped"]}
 
@@ -300,7 +318,7 @@ def sample(pools=None, seconds=WINDOW):
     u = ups(seconds)
     c = census()
     pools = pools if pools is not None else _pools()
-    return {"at": time.time(), **u, "paths": c["paths"], "path_queue": c["queued"],
+    return {"at": time.time(), **u, "paths": c["paths"], "path_stats": c["path_stats"],
             "workers": len(c["workers"]), "roles": classify(c["workers"], pools), **summarise(c["workers"])}
 
 
@@ -316,7 +334,7 @@ def record(state, s=None, prof=None, history=HISTORY):
     if s:
         state["last"] = s
         state.setdefault("history", []).append(
-            {k: s[k] for k in ("at", "ups", "rtt", "workers", "paths", "path_queue")})
+            {k: s.get(k) for k in ("at", "ups", "rtt", "workers", "paths")})
         del state["history"][:-history]
     if prof:
         state["profile"] = prof
@@ -398,11 +416,12 @@ def show(s=None, prof=None):
     if s:
         print(f"UPS {s['ups']} ({s['share'] * 100:.1f}% of {TICK_RATE:.0f}), RCON {s['rtt'] * 1000:.0f} ms, "
               f"{s['workers']} workers ({s['armed']} armed, {s['brave']} brave), "
-              f"path requests in flight {s['paths']}, queued {s['path_queue']}")
+              f"path requests in flight {s['paths']} (since load: " + ", ".join(
+                  f"{k} {v}" for k, v in sorted((s.get("path_stats") or {}).items())) + ")")
         print("  roles: " + ", ".join(f"{k} {v}" for k, v in s["roles"].items()))
         print("  doing: " + ", ".join(f"{k} {v}" for k, v in s["doing"].items()))
     if prof:
-        print(f"Lua over {prof['ticks']} ticks: {prof['ms_per_tick']:.3f} ms/tick "
+        print(f"Lua over {prof['ticks']} ticks with {prof.get('workers')} workers: {prof['ms_per_tick']:.3f} ms/tick "
               f"({prof['tick_share'] * 100:.1f}% of a tick)")
         for r in prof["rows"]:
             print(f"  {r['module']:9} {r['handler']:38} {r['calls']:>6} calls {r['ms']:9.2f} ms "
@@ -426,8 +445,7 @@ def run():
             prof = profile() if n % PROFILE_EVERY == 0 else None
             record(state, s, prof)
             write_atomic(OUT, json.dumps(state, ensure_ascii=False))
-            log(f"UPS {s['ups']} RCON {s['rtt'] * 1000:.0f} ms workers {s['workers']} paths {s['paths']}"
-                f"+{s['path_queue']}" + (f" | Lua {prof['ms_per_tick']:.3f} ms/tick: " + ", ".join(
+            log(f"UPS {s['ups']} RCON {s['rtt'] * 1000:.0f} ms workers {s['workers']} paths {s['paths']}" + (f" | Lua {prof['ms_per_tick']:.3f} ms/tick: " + ", ".join(
                     f"{r['module']}.{r['handler']} {r['ms_per_tick']:.3f}" for r in prof["rows"][:4]) if prof else ""))
             n += 1
         except Exception as problem:  # the server restarts, RCON times out: try again next minute
@@ -441,7 +459,8 @@ def main():
     if cmd == "sample":
         show(sample())
     elif cmd == "profile":
-        prof = profile(int(args[1]) if len(args) > 1 else PROFILE_TICKS)
+        rest = [a for a in args[1:] if not a.startswith("--")]
+        prof = profile(int(rest[0]) if rest else PROFILE_TICKS, parts="--parts" in args)
         show(prof=prof)
     elif cmd == "run":
         run()

@@ -106,6 +106,14 @@ class Arithmetic(unittest.TestCase):
         self.assertNotIn("iron-gear-wheel", [c.get("recipe") for c in cmds if c["type"] == "craft"])
         self.assertIn(("iron-gear-wheel", 10), [(c["item"], c["count"]) for c in cmds if c["type"] == "take"])
 
+    def test_armoury_gun_and_magazines_need_no_plates(self):
+        site = {"smg": [({"chest": [0.5, 10.5], "stand": [0.5, 10.5]}, 1)], "mags": [({"chest": [1.5, 10.5], "stand": [1.5, 10.5]}, 31)]}
+        cmds = a.kit_cmds(site, 31, (300, 0), (0, 10))
+        self.assertEqual([c["type"] for c in cmds if c["type"] == "craft"], [])
+        self.assertEqual({c["item"] for c in cmds if c["type"] == "take"}, {"submachine-gun", "firearm-magazine"})
+        r = a.rearm_cmds(site["mags"], 31, (300, 0), (290, 0), "firearm-magazine")
+        self.assertNotIn("craft", [c["type"] for c in r])
+
     def test_medium_share_from_spawn_points(self):
         spawn = {"small-biter": [[0.0, 0.3], [0.6, 0.0]], "medium-biter": [[0.2, 0.0], [0.6, 0.3]]}
         self.assertEqual(a.medium_share(spawn, 0.1), 0.0)

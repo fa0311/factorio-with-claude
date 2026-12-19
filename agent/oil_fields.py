@@ -28,7 +28,7 @@ import math
 import sys
 from collections import defaultdict
 
-from .layout import OPPOSITE, PLANS, STEP
+from .layout import OPPOSITE, PLANS, STEP  # noqa: F401
 
 WELL_FULL = 300000          # crude-oil normal amount: 100 % = 10 crude/s
 WELL_FLOOR = 60000          # 20 %: a well never yields less than 2/s
@@ -291,9 +291,52 @@ def main_fields(args):
     print("\n".join(table(home)))
 
 
+def own_problems(p):
+    """p.check() without the pipe-pair problems of other plans' tiles."""
+    import re
+    out = []
+    for q in p.check():
+        m = re.search(r"at \((-?\d+), (-?\d+)\)", q)
+        if ("dives into" in q or "no partner" in q) and m and (int(m.group(1)), int(m.group(2))) not in p.tiles:
+            continue
+        out.append(q)
+    return out
+
+
+ASSIGN = {}     # field name -> plan whose crude header it feeds (filled in below, after wave 1)
+
+
 def main(args):
     if args[0] == "fields":
         return main_fields(args[1:])
+    if args[0] in ("field", "all-fields"):
+        keys = [a for a in args[1:] if not a.startswith("-")]
+        to = None
+        if "--to" in args:
+            to = args[args.index("--to") + 1]
+            keys = [k for k in keys if k != to]
+        todo = [find_field(k) for k in keys] if args[0] == "field" else [find_field(k) for k in ASSIGN]
+        for f in todo:
+            target = to or ASSIGN.get(f["name"])
+            if not target:
+                raise SystemExit(f"{f['name']}: no --to PLAN and no entry in ASSIGN")
+            p = field_plan(f, target)
+            if p.problems:
+                if "-q" not in args:
+                    print(p.draw())
+                raise SystemExit(f"{p.name}: cannot lay this out:\n  " + "\n  ".join(p.problems))
+            if "-q" not in args:
+                print(p.draw())
+            print(p.name, len(p.entities), "entities:", p.bill())
+            print(p.description)
+            if "--save" in args:
+                print(p.save(**p.meta))
+                from . import oil2
+                probs = oil2.check_files([p.name], verbose=False)
+            else:
+                probs = own_problems(p)
+            print("check:", "; ".join(probs) if probs else "ok")
+        return
     raise SystemExit(__doc__)
 
 
@@ -328,3 +371,253 @@ def grid_link(p, to, item="small-electric-pole"):
         del p.problems[before:]
     p.problems.append(f"no pole line from the grid to {to}")
     return None
+
+
+# --- a field's plan: pumpjacks, trunk with pumps, poles ------------------------------------------
+
+def nest_rules():
+    """Distances to nests the expansion rules use (config/expand.json): never closer than
+    nest_block; a guard is due closer than nest_guard. Shared with agent/expand.py."""
+    try:
+        from .paths import ROOT
+        c = json.loads((ROOT / "config" / "expand.json").read_text(encoding="utf-8"))
+        return float(c.get("nest_block", 72)), float(c.get("nest_guard", 120))
+    except (OSError, ValueError):
+        return 72.0, 120.0
+
+
+def target_header(p, plan):
+    """Goals on the crude pipes of plan `plan` (its header): {tile: into}, and their centre."""
+    ents = json.loads((PLANS / f"{plan}.json").read_text(encoding="utf-8"))["entities"]
+    tiles = [(math.floor(e["x"]), math.floor(e["y"])) for e in ents if e["item"] == "pipe" and e.get("fluid") == "crude-oil"]
+    if not tiles:
+        raise SystemExit(f"{plan} has no crude-oil pipe to join")
+    xs, ys = [t[0] for t in tiles], [t[1] for t in tiles]
+    goals = p.network_goals("crude-oil", foreign="only", box=(min(xs), min(ys), max(xs), max(ys)))
+    own = set(tiles)
+    goals = {g: d for g, d in goals.items() if (g[0] + STEP[d][0], g[1] + STEP[d][1]) in own}
+    return goals, (sum(xs) / len(xs), sum(ys) / len(ys)), (min(xs), min(ys), max(xs), max(ys))
+
+
+def pump_sites(pts, start_box, end_box):
+    """Indices of coarse points where a pump goes: each leg (with the field's pipes for the first,
+    the header's for the last) spans at most LEG tiles a side."""
+    sites, box = [], list(start_box)
+    for i, (x, y) in enumerate(pts):
+        nb = [min(box[0], x), min(box[1], y), max(box[2], x), max(box[3], y)]
+        if max(nb[2] - nb[0], nb[3] - nb[1]) > LEG and i > 0:
+            sites.append(i - 1)
+            px, py = pts[i - 1]
+            nb = [min(px, x), min(py, y), max(px, x), max(py, y)]
+        box = nb
+    # The last leg joins the header: its box with the header's must stay under LEG too.
+    while True:
+        last = pts[sites[-1]] if sites else pts[0]
+        hb = [min(end_box[0], last[0]), min(end_box[1], last[1]), max(end_box[2], last[0]), max(end_box[3], last[1])]
+        if max(hb[2] - hb[0], hb[3] - hb[1]) <= LEG:
+            break
+        k = (sites[-1] if sites else 0) + 1
+        while k < len(pts) - 1:
+            x, y = pts[k]
+            hb = [min(end_box[0], x), min(end_box[1], y), max(end_box[2], x), max(end_box[3], y)]
+            if max(hb[2] - hb[0], hb[3] - hb[1]) <= LEG:
+                break
+            k += 1
+        sites.append(min(k, len(pts) - 1))
+        break
+    return sorted(set(sites))
+
+
+def place_pump(p, at, d, radius=None):
+    """A pump facing d (it moves crude toward d) on free ground near tile `at`, with its two ends
+    and a pole spot free. Returns (entity index, input tile, output tile, pole tile) or None."""
+    radius = radius or CHUNK // 2
+    cands = sorted(((at[0] + dx, at[1] + dy) for dx in range(-radius, radius + 1) for dy in range(-radius, radius + 1)),
+                   key=lambda t: abs(t[0] - at[0]) + abs(t[1] - at[1]))
+    fx, fy = STEP[d]
+    for x, y in cands:
+        # pump tiles: (x, y) and the one behind it; output in front of (x, y), input behind the second
+        cells = [(x, y), (x - fx, y - fy)]
+        out, inp = (x + fx, y + fy), (x - 2 * fx, y - 2 * fy)
+        if not all(p._can(*c) for c in cells + [out, inp]):
+            continue
+        if not (p.can_pipe(out, "crude-oil") and p.can_pipe(inp, "crude-oil")):
+            continue
+        side = [(c[0] + fy * s, c[1] - fx * s) for c in cells for s in (1, -1)]
+        pole = next((t for t in side if p._can(*t)), None)
+        if pole is None:
+            continue
+        tl = (min(c[0] for c in cells), min(c[1] for c in cells))
+        n = p.machine("pump", *tl, dir=d, fluid="crude-oil")
+        if n is None:
+            continue
+        p.add("small-electric-pole", *pole)
+        return n, inp, out, pole
+    return None
+
+
+def heading_of(a, b):
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    if abs(dx) >= abs(dy):
+        return "east" if dx > 0 else "west"
+    return "south" if dy > 0 else "north"
+
+
+def pole_line(p, route, item="small-electric-pole"):
+    """Small poles along the tiles of `route` (in order), each as far along as the wire reaches
+    from the last; poles the plan already has beside the route (at the pumps) are used.
+    Returns the poles in order."""
+    from .oil import PROTOS
+    reach = PROTOS.entity(item)["wire"]
+    side = PROTOS.entity(item)["supply"] + 1
+    mine = {t for t in p.tiles if p.entities[p.tiles[t]]["item"] == item}
+    offsets = sorted(((dx, dy) for dx in range(-int(side), int(side) + 1) for dy in range(-int(side), int(side) + 1)),
+                     key=lambda o: abs(o[0]) + abs(o[1]))
+    look = int(reach * 2)
+
+    def spot_near(k, last):
+        own = [q for q in mine if math.dist(q, route[k]) <= side and (last is None or math.dist(q, last) <= reach)]
+        if own:
+            return min(own, key=lambda q: math.dist(q, route[k])), True
+        for dx, dy in offsets:
+            c = (route[k][0] + dx, route[k][1] + dy)
+            if p._can(*c) and (last is None or math.dist(c, last) <= reach):
+                return c, False
+        return None, False
+
+    poles, last, i = [], None, 0
+    first, had = spot_near(0, None)
+    if first is None:
+        p.problems.append(f"no pole spot near {route[0]}")
+        return poles
+    if not had:
+        p.add(item, *first)
+        mine.add(first)
+    poles.append(first)
+    last = first
+    while i < len(route) - 1:
+        best = None
+        for k in range(i + 1, min(len(route), i + look)):
+            c, _ = spot_near(k, last)
+            if c is not None and c != last:
+                best = (k, c)
+        if best is None:
+            p.problems.append(f"no pole spot within reach of {last} along the trunk")
+            return poles
+        k, c = best
+        if c not in mine:
+            p.add(item, *c)
+            mine.add(c)
+        poles.append(c)
+        last, i = c, k
+    return poles
+
+
+def expand_route(tiles):
+    """Every tile along consecutive (row or column) tiles, underground gaps filled in."""
+    out = []
+    for a, b in zip(tiles, tiles[1:]):
+        out.append(a)
+        if a[0] == b[0] or a[1] == b[1]:
+            n = abs(b[0] - a[0]) + abs(b[1] - a[1])
+            for k in range(1, n):
+                out.append((a[0] + (b[0] - a[0]) * k // n, a[1] + (b[1] - a[1]) * k // n))
+    if tiles:
+        out.append(tiles[-1])
+    return out
+
+
+def field_plan(f, to, quiet=True):
+    """The plan of field f (see fields()): pumpjacks, a crude trunk in legs with a pump between
+    legs to the crude header of plan `to`, a pole line along the trunk from `to`'s poles."""
+    from .oil import FluidPlan, pumpjack_field
+    p = FluidPlan(f["name"], "")
+    ch = Chunks(p.world.db)
+    block, guard = nest_rules()
+    goals, home, hbox = target_header(p, to)
+    pts = ch.path((f["cx"], f["cy"]), home)
+    if not pts:
+        p.problems.append(f"{f['name']}: no route over charted ground to {to}")
+        return p
+
+    def penalty(t):
+        c = (math.floor(t[0] / CHUNK), math.floor(t[1] / CHUNK))
+        if c not in ch.charted:
+            return 1000.0
+        d = ch.nest_distance(*t)
+        return 1000.0 if d < block else (2.0 * (guard - d) / guard if d < guard else 0.0)
+
+    x1, y1, x2, y2 = f["box"]
+    sites = pump_sites(pts, (x1, y1, x2, y2), hbox)
+    pumps = []
+    p.phase = 0
+    for k in sites:
+        a = pts[k]
+        b = pts[k + 1] if k + 1 < len(pts) else home
+        got = place_pump(p, (int(a[0]), int(a[1])), heading_of(a, b))
+        if got is None:
+            p.problems.append(f"no room for a pump near {a}")
+            return p
+        pumps.append(got)
+    # The field: pumpjacks, their poles, the collector aimed at the first pump.
+    first_goal = {pumps[0][1]: p.entities[pumps[0][0]]["dir"]} if pumps else goals
+    n, total = pumpjack_field(p, (x1 - 1, y1 - 1, x2 + 1, y2 + 1), first_goal, phase_power=0, phase_pipes=1,
+                              penalty=penalty, grid=False, trunk=False)
+    p.phase = 1
+    col = p.field_collector
+    route = []
+    starts = sorted(p.network_goals("crude-oil", box=(col[0] - 8, col[1] - 8, col[0] + 8, col[1] + 8)).items(),
+                    key=lambda g: abs(g[0][0] - pts[min(1, len(pts) - 1)][0]) + abs(g[0][1] - pts[min(1, len(pts) - 1)][1]))
+    start = starts[0] if starts else None
+    legs = []
+    for i in range(len(pumps) + 1):
+        if i < len(pumps):
+            goal = {pumps[i][1]: p.entities[pumps[i][0]]["dir"]}
+        else:
+            goal = goals
+        if start is None:
+            p.problems.append("no start for the trunk")
+            return p
+        laid = p.connect(start, goal, "crude-oil", margin=CHUNK, penalty=penalty)
+        if laid is None:
+            return p
+        legs.append(laid)
+        route += laid
+        if i < len(pumps):
+            n_, inp, out, pole = pumps[i]
+            d = p.entities[n_]["dir"]
+            route += [inp, out]
+            start = (out, OPPOSITE[d])
+    # Power: along the trunk from the home end (the header's plan carries power) to the field.
+    p.phase = 0
+    line = pole_line(p, list(reversed(expand_route(route))))
+    from .oil import PROTOS
+    reach = PROTOS.entity("small-electric-pole")["wire"]
+    if line:
+        own = [t for t in p.reserved if p.reserved[t] == (to, "small-electric-pole")]
+        near = min(own, key=lambda t: math.dist(t, line[0]), default=None)
+        if near is None or math.dist(near, line[0]) > reach:
+            if near is not None:
+                p.wire(near, line[0])
+            else:
+                grid_link(p, line[0])
+        if p.field_pole and math.dist(p.field_pole, line[-1]) > reach:
+            p.wire(line[-1], p.field_pole)
+    # Extent of every segment (the first with the field, the last with the header).
+    boxes = []
+    for i, leg in enumerate(legs):
+        xs = [t[0] for t in leg] + ([x1, x2] if i == 0 else []) + ([hbox[0], hbox[2]] if i == len(legs) - 1 else [])
+        ys = [t[1] for t in leg] + ([y1, y2] if i == 0 else []) + ([hbox[1], hbox[3]] if i == len(legs) - 1 else [])
+        boxes.append((max(xs) - min(xs) + 1, max(ys) - min(ys) + 1))
+        if max(boxes[-1]) > EXTENT:
+            p.problems.append(f"leg {i} spans {boxes[-1]}, over the pipeline extent {EXTENT}")
+    am = [w[2] for w in f["wells"]]
+    p.description = (f"Oil field {f['name']} (atlas id {f['id']}, agent/oil_fields.py): {n} pumpjacks, {total}% = "
+                     f"{rate(am):.1f} crude/s now (+{mining_productivity(p.world.db) * 100:.0f}% productivity), "
+                     f"{rate(am, 10):.1f} after 10 h, floor {rate(am, 1e6):.1f}; trunk of {len(route)} pipe tiles in "
+                     f"{len(legs)} legs with {len(pumps)} pumps (1,200/s each) to the crude header of {to}; "
+                     f"{len(line)} poles along it from {to}. Nearest nest {f['nest_dist']:.0f} tiles ({f['spawners']} spawners)"
+                     + (": clear it before building (bin/assault)." if f["nest_dist"] < guard else "."))
+    p.meta = {"x": {"kind": "oil-field", "field": f["name"], "to": to, "pumps": [list(q[1]) for q in pumps],
+                    "legs": boxes, "crude_now": round(rate(am), 1)}}
+    return p

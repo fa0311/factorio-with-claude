@@ -49,11 +49,11 @@
   {"item": "gun-turret", "x": 250.0, "y": 94.0, "put": {"firearm-magazine": 20}},
   {"item": "gun-turret", "x": 258.0, "y": 94.0, "put": {"firearm-magazine": 20}},
   {"item": "gun-turret", "x": 266.0, "y": 93.0, "put": {"firearm-magazine": 20}},
-  {"item": "gun-turret", "x": 270.0, "y": 30.0, "put": {"firearm-magazine": 20}},
-  {"item": "gun-turret", "x": 270.0, "y": 46.0, "put": {"firearm-magazine": 20}},
-  {"item": "gun-turret", "x": 270.0, "y": 54.0, "put": {"firearm-magazine": 20}},
+  {"item": "gun-turret", "x": 268.0, "y": 67.0, "put": {"firearm-magazine": 20}},
   {"item": "gun-turret", "x": 270.0, "y": 58.0, "put": {"firearm-magazine": 20}},
-  {"item": "gun-turret", "x": 270.0, "y": 66.0, "put": {"firearm-magazine": 20}},
-  {"item": "gun-turret", "x": 270.0, "y": 82.0, "put": {"firearm-magazine": 20}}
+  {"item": "gun-turret", "x": 270.0, "y": 82.0, "put": {"firearm-magazine": 20}},
+  {"item": "gun-turret", "x": 271.0, "y": 23.0, "put": {"firearm-magazine": 20}},
+  {"item": "gun-turret", "x": 271.0, "y": 43.0, "put": {"firearm-magazine": 20}},
+  {"item": "gun-turret", "x": 271.0, "y": 47.0, "put": {"firearm-magazine": 20}}
  ]
 }

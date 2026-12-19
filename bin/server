@@ -4,9 +4,23 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 server=runtime/server
-# The newest save wins: after a crash that is the last autosave, not coop.zip (which is only
-# written by a clean /server-save or shutdown and was 3 hours old on 2026-12-19).
-newest=$(ls -t "$server"/saves/*.zip 2>/dev/null | head -1)
+# The newest save that is a complete zip wins: after a crash that is the last autosave, not
+# coop.zip (which is only written by a clean /server-save or shutdown and was 3 hours old on
+# 2026-12-19). A save cut short by the crash is skipped (agent/watchdog.py newest_save).
+# SAVE=runtime/server/saves/X.zip bin/server loads a given one (e.g. an hourly copy).
+newest=""
+if [ -z "${SAVE:-}" ]; then
+  newest=$(python3 - <<'EOF'
+import sys
+from agent.watchdog import newest_save
+skipped = []
+best = newest_save(report=skipped)
+for p in skipped:
+    print(f"skipping {p.name}: not a complete save", file=sys.stderr)
+print(best or "")
+EOF
+)
+fi
 save="${SAVE:-${newest:-$server/saves/coop.zip}}"
 echo "loading $(basename "$save")"
 

@@ -499,11 +499,12 @@ def later_recipes(path):
     return out
 
 
-def prepare(path, workers=1, partial=False, taken=None, floor=None):
+def prepare(path, workers=1, partial=False, taken=None, floor=None, budget=None):
     """Survey the game and split the build into one job per worker.
     Returns (plan, info, jobs, left) with jobs = [(todo, kit, commands)].
     `taken`: {(chest index, item): n} that teams sent a moment ago are about to take; this
-    build is planned on the stock without it."""
+    build is planned on the stock without it. `budget`: {item: n} this plan may draw at most
+    of each item named (schedule.allocation's share); items not named are not limited."""
     plan = load_plan(path)
     info = survey(plan)
     later = later_recipes(path)
@@ -520,6 +521,16 @@ def prepare(path, workers=1, partial=False, taken=None, floor=None):
             cut = min(keep, chest[item])
             chest[item] -= cut
             keep -= cut
+    for item, allow in (budget or {}).items():
+        order = list(getattr(stock, "order", range(len(stock.chests))))
+        have = sum(stock.chests[i][item] for i in order)
+        cut = max(0, have - max(0, int(allow)))
+        for i in reversed(order):   # the farthest chests are left out first
+            if cut <= 0:
+                break
+            k = min(cut, stock.chests[i][item])
+            stock.chests[i][item] -= k
+            cut -= k
     jobs, left = arrange(plan, info, stock, workers, partial)
     return plan, info, jobs, left
 

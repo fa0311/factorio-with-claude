@@ -117,12 +117,17 @@ INS, BELT, RED, GREEN = "inserter", "transport-belt", "automation-science-pack",
 # above that feeds the builders' depots, which take what the rows leave (depot="end").
 FACTORY_ROWS = [
     (GEAR, 6, {"N1": FE}, 4, {}),
-    # Cable: two inserters on S1 (double) both dropped on S1's far side, so the lane carried
+    # Cable: the two inserters on S1 (double) both drop on S1's far side, so the lane carried
     # one side = 450 cable/min (measured: 4 a tile, 3 of 8 machines full_output, copper backed
-    # up to the smelters). both_sides puts the product on both sides of the lane (900/min) and
-    # double N1 feeds each machine 2 x 50 copper/min (a machine makes 120 cable/min).
-    (CABLE, 8, {"N1": CU}, 1, {"double": ("N1",), "both_sides": True}),
-    (CHIP, 10, {"N1": FE, "N2": CABLE}, 4, {}),
+    # up to the smelters). "north_out" adds a long-handed inserter per machine putting cable
+    # on the free N2 belt, which side-loads the lane's other side (S2 is stone-north's stone
+    # belt, so both_sides cannot be used); fast inserters on N1/S1 let each machine run at its
+    # 120 cable/min. The lane then carries 900 cable/min from 450 copper/min.
+    (CABLE, 8, {"N1": CU}, 1, {"double": ("S1",), "near": "fast-inserter", "north_out": True}),
+    # Circuits wait for iron as much as for cable (measured: west machines held 7-9 cable and no
+    # iron): the iron tap's splitter gives the row output priority over the rows north of it
+    # ("first"; the builder sets splitter_output_priority).
+    (CHIP, 10, {"N1": FE, "N2": CABLE}, 4, {"first": ("N1",)}),
     (INS, 1, {"N1": FE, "N2": GEAR, "S2": CHIP}, 2, {}),
     (BELT, 2, {"N1": FE, "N2": GEAR}, 8, {}),
     (RED, 5, {"N1": CU, "N2": GEAR}, 0, {}),
@@ -164,7 +169,14 @@ def factory():
     bus.lane(FE, ROW_Y + 6)      # the iron plate belt turns north here
     bus.lane(CU, ROW_Y + 6)
     for k, (recipe, n, inputs, stock, options) in enumerate(factory_rows(p.world)):
+        options = dict(options)
+        second = options.pop("north_out", False)
+        first = options.pop("first", ())
         y = bus.row(recipe, n, inputs, recipe, stock=stock, depot="tail", **options)
+        for lane in first:
+            tap_first(p, bus, inputs[lane])
+        if second:
+            north_out(p, bus, recipe, y, n)
         if k == 0:
             p.wire((6, ROW_Y + 2), (BUS_IRON - 1, y + 4))
             # Iron for steel (agent/smelting.py, plans/steel-1.json): a splitter on the iron lane
@@ -176,7 +188,6 @@ def factory():
     for item, chests in PLATE_DEPOTS.items():
         bus.depot_late(item, inserters=chests)
     bus.finish(phase=0)             # the depots are cheap and are what un-starves the rows: build them first
-    swap_inserters(p)
     bus.lane("plastic-bar", -139)   # x = 35; the oil-chemistry plan lays the belt into it
     bus.lane("sulfur", -140)        # x = 38
     bus.lane("steel-plate", -142)   # x = 41; plans/steel-1.json brings the steel to (41, -141)
@@ -198,18 +209,27 @@ def factory():
     return p
 
 
-INSERTER_KINDS = {"inserter", "long-handed-inserter"}   # neither upgrades to the other
+def tap_first(p, bus, item):
+    """The splitter of the newest tap on `item`'s lane sends to the row first: output priority
+    left (the branch west into the row); what the row leaves goes on north."""
+    line = bus.taps[item][-1][0]
+    at = p.tiles.get((bus.lanes[item][0] - 1, line + 1))
+    if at is None or p.entities[at]["item"] != "splitter":
+        p.problems.append(f"tap_first {item}: no splitter at the tap of row {line}")
+        return
+    p.entities[at]["priority"] = "left"
 
 
-def swap_inserters(p):
-    """A row whose options changed (cable: double S1 -> both_sides) wants a long-handed
-    inserter where a plain one stands, or the other way round. The builder only upgrades
-    tiers in place, so these are marked `replace`: the worker mines the old one first."""
-    for e in p.entities:
-        if e["item"] in INSERTER_KINDS:
-            standing = p.world.solid.get((int(e["x"] - 0.5), int(e["y"] - 0.5)))
-            if standing in INSERTER_KINDS and standing != e["item"]:
-                e["replace"] = True
+def north_out(p, bus, item, y, n):
+    """A second product belt for a row whose S1 lane side is full: a long-handed inserter per
+    machine (the N2 slot of machine_row, free when N2 is unused) drops the product on N2
+    (row y), which runs east and side-loads the product's lane from the west: S1's items
+    ride the lane's east side, N2's the west side, so the lane carries both."""
+    x0, lane_x = ROW_EAST - 3 * n + 1, bus.lanes[item][0]
+    for i in range(n):
+        p.add("long-handed-inserter", x0 + 3 * i + 1, y + 2, drop="north")
+    p.held.difference_update((x0 + i, y) for i in range(3 * n))
+    p.route((x0, y), (lane_x - 1, y), last="east", straight=True)
 
 
 def iron_2():
@@ -236,9 +256,40 @@ HQ = [{"chest": [-33.5, -17.5], "stand": [-33, -15.5]}, {"chest": [-32.5, -17.5]
 
 
 def write_depots(depots):
-    """config/depots.json: where builders fetch materials and hand in leftovers."""
+    """config/depots.json: where builders fetch materials and hand in leftovers.
+
+    The base's own chests first; then every depot another generator declares in its plan file
+    ("depots": [...], e.g. bin/expand units, x-east-link); then entries already in the file
+    whose chest is still part of some plan (added by hand or by another tool). Regenerating
+    the base must never drop another generator's depots (it did on 2026-12-19: the outposts'
+    48 chests vanished and their 12,800 iron became unusable)."""
     import json
     from .paths import ROOT, write_atomic
+    path = ROOT / "config" / "depots.json"
+    out = list(depots) + list(HQ)
+    have = {tuple(d["chest"]) for d in out}
+    chests = set()
+    for f in sorted((ROOT / "plans").glob("*.json")):
+        try:
+            plan = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        for e in plan.get("entities") or []:
+            if "chest" in e.get("item", ""):
+                chests.add((e["x"], e["y"]))
+        ds = plan.get("depots") or []
+        for d in ds if isinstance(ds, list) else []:
+            if isinstance(d, dict) and "chest" in d and tuple(d["chest"]) not in have:
+                out.append(d)
+                have.add(tuple(d["chest"]))
+    try:
+        for d in json.loads(path.read_text(encoding="utf-8")):
+            if tuple(d["chest"]) not in have and tuple(d["chest"]) in chests:
+                out.append(d)
+                have.add(tuple(d["chest"]))
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    depots = [d for d in out if d not in HQ]
     lines = ",\n".join(" " + json.dumps(d, ensure_ascii=False) for d in depots + HQ)
     write_atomic(ROOT / "config" / "depots.json", "[\n" + lines + "\n]\n")
 

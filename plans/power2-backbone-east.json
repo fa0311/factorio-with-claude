@@ -1,0 +1,18 @@
+{
+ "name": "power2-backbone-east",
+ "description": "Backbone east: 12 big poles from the trunk pole (103.5, -28.5) to the east ore's poles near (469, -28), so the east ore, the v2 grid and the far-east steam site share one strong line.",
+ "entities": [
+  {"item": "big-electric-pole", "x": 109.0, "y": -29.0},
+  {"item": "big-electric-pole", "x": 139.0, "y": -33.0},
+  {"item": "big-electric-pole", "x": 169.0, "y": -33.0},
+  {"item": "big-electric-pole", "x": 198.0, "y": -41.0},
+  {"item": "big-electric-pole", "x": 228.0, "y": -39.0},
+  {"item": "big-electric-pole", "x": 255.0, "y": -41.0},
+  {"item": "big-electric-pole", "x": 285.0, "y": -45.0},
+  {"item": "big-electric-pole", "x": 315.0, "y": -39.0},
+  {"item": "big-electric-pole", "x": 345.0, "y": -33.0},
+  {"item": "big-electric-pole", "x": 375.0, "y": -33.0},
+  {"item": "big-electric-pole", "x": 405.0, "y": -27.0},
+  {"item": "big-electric-pole", "x": 433.0, "y": -15.0}
+ ]
+}

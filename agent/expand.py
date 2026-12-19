@@ -75,9 +75,11 @@ def scaled(cfg, ext=None):
     from . import extent as ex
     try:
         e = ext or ex.extent()
-        span, plans = e["span"], len(e.get("plans") or ())
+        span = e["span"]
+        plans = e.get("plans") or 0
+        plans = plans if isinstance(plans, int) else len(plans)
         inc = ex.income() if ext is None else (ext.get("income") or {})
-    except Exception:            # no census or plans yet: the config's own numbers stand
+    except (OSError, ValueError, KeyError, TypeError):   # no census or plans yet: the config's own numbers stand
         return cfg
     for path, rule in SCALED.items():
         node = cfg
@@ -1736,144 +1738,286 @@ def site_free(p, box):
         all(ok(x, y) for x in range(xa, xb) for y in range(ya, yb))
 
 
+def plate_groups(rates, side):
+    """Lanes (top to bottom) onto collector columns, consecutive lanes a column: the last lane
+    of a group turns into the column (its plates on the column's downstream side); the others
+    side-load, onto the upstream side while it has room, else onto the downstream side (they
+    pass under the column and come back). Each side carries at most `side` a minute.
+    Returns [{"lanes": [...], "turner": j, "up": [...], "down": [...]}]."""
+    groups, i = [], 0
+    while i < len(rates):
+        best = None
+        for j in range(i, len(rates)):
+            if rates[j] > side:
+                break
+            up, down, u, d = [], [], 0, rates[j]
+            ok = True
+            for m in range(i, j):
+                if u + rates[m] <= side:
+                    up.append(m)
+                    u += rates[m]
+                elif d + rates[m] <= side:
+                    down.append(m)
+                    d += rates[m]
+                else:
+                    ok = False
+                    break
+            if not ok:
+                break
+            best = {"lanes": list(range(i, j + 1)), "turner": j, "up": up, "down": down}
+        if best is None:
+            best = {"lanes": [i], "turner": i, "up": [], "down": []}
+        groups.append(best)
+        i = best["lanes"][-1] + 1
+    return groups
+
+
 def plant(name, g, cfg, patch, dry=False, quiet=False, over=None):
-    """PLAN NAME: the whole patch as one plant. Drills (field), one furnace lane a band with as
-    many furnaces as the band's ore takes, coal on a belt down the lane heads (a splitter a
-    lane), plates of two lanes on the two sides of one fast belt (the trunk heads), builders'
-    depot chests on the first lane, power from the grid by poles. `over` (config plant.patches,
-    by name): at, flow, row, skip, drop, adopt, coal_from, heads."""
+    """PLAN NAME: the whole patch as one plant, sized to the patch, nothing to the depot rule.
+
+    Drills on every ore tile a walking builder can reach (field: bands seven rows apart, two
+    drills and two free columns), each band's belt into one furnace lane, or through a splitter
+    into two when the band carries more than a lane's furnaces take (lane_furnaces); every lane
+    has as many furnaces as its ore needs. Coal by belt: one main down the lane heads (a
+    splitter a lane) from `coal_from`, its first splitter's other side going on to `coal_out`
+    (a coal consumer downstream). Plates: the first lane passes a builders' depot row (sized
+    to depot_share of the plant's plates), then the lanes gather on collector columns (each
+    side of a fast belt at most half the belt) and the columns merge into as few fast belts as
+    carry the plates; each ends on a handover tile of `outs` (the trunk). Power from the grid.
+
+    `over`: at [x0, y0] (the lane heads; default: free ground beside the patch toward the
+    factory), flow, drop (plans that this one replaces: their ground is free), adopt (boxes
+    whose standing entities are scrapped first), coal_from [x, y], coal_out [x, y, dir],
+    outs [[x, y, dir], ...], pole [x, y] (the grid pole to wire to), lane_furnaces."""
     pc, over = {**PLANT, **cfg.get("plant", {})}, over or {}
     ore, product = patch["name"], PLATE[patch["name"]]
-    furnace = pc["furnace"] if g.researched(TIER_TECH[pc["furnace"]]) else "stone-furnace"
+    furnace = over.get("furnace") or (pc["furnace"] if g.researched(TIER_TECH[pc["furnace"]]) else "stone-furnace")
     drop = set(over.get("drop", []))
-    p = Plan(name, "", reserve={q.stem for q in layout.PLANS.glob("*.json") if q.stem not in drop and q.stem != name} if drop else None,
-             adopt=[tuple(b) for b in over.get("adopt", [])])
+    adopt = [tuple(b) for b in over.get("adopt", [])]
+    p = Plan(name, "", reserve={q.stem for q in layout.PLANS.glob("*.json") if q.stem not in drop and q.stem != name},
+             adopt=adopt)
+    inside = lambda t: any(b[0] <= t[0] < b[2] and b[1] <= t[1] < b[3] for b in adopt)
+    # what stands in the adopted boxes is scrapped before the build: no pole there is reused
+    for t in [t for t in p.world.solid if inside(t)]:
+        del p.world.solid[t]
     x1, y1, x2, y2 = patch["x1"], patch["y1"], patch["x2"], patch["y2"]
     tiles = ore_tiles(p, patch)
     if len(tiles) < 30:
         p.problems.append(f"patch {patch['id']}: its ore tiles are not in world.db (bin/world scan the box {x1},{y1} {x2},{y2})")
         return p, None
-    flow = over.get("flow") or ("west" if patch["cx"] > pc["hub"][0] else "east")
+    centre = cfg.get("_centre") or [0, 0]
+    flow = over.get("flow") or ("west" if patch["cx"] > centre[0] else "east")
     flip = flow == "west"
-    p.phase = 1
+    sgn = -1 if flip else 1
+    p.phase = 2
     bands = field(p, g, patch, flow, pc, over.get("row"), over.get("skip", ()))
     drills = sum(b["drills"] for b in bands)
-    if drills < cfg.get("min_drills", 8):
+    per = g.furnace(furnace, product)
+    opp = g.ore_per(product)
+    nmax = over.get("lane_furnaces") or pc.get("lane_furnaces") or 16
+    if drills < 2 * len(bands):
         p.problems.append(f"patch {patch['id']}: only {drills} free drill sites")
         return p, None
-    per = g.furnace(furnace, product)
-    counts = [math.ceil(b["ore"] / g.ore_per(product) / per) for b in bands]
+    # lanes: a band, or half a band behind a splitter
+    lanes = []
+    for b in bands:
+        k = 2 if b["ore"] / opp / per > nmax else 1
+        for j in range(k):
+            lanes.append({"band": b, "part": j, "of": k, "ore": b["ore"] / k})
+    counts = [math.ceil(l["ore"] / opp / per) for l in lanes]
     counts = [c + c % 2 for c in counts]
-    n = max(counts)
-    width = 1 + 5 * (n // 2) + 2 + math.ceil(pc["depot"] * 1.5) + 1
-    cols = math.ceil(len(bands) / 2)
-    height = 10 * len(bands) - 3
-    # the site: beside the patch on the side the bands flow to
-    spot = over.get("at")
+    plates_total = sum(min(c * per, l["ore"] / opp) for c, l in zip(counts, lanes))
+    n_depot = max(2, math.ceil(plates_total * pc["depot_share"] / g.inserter("fast-inserter")))
+    width = 1 + 5 * (max(counts) // 2) + 2 + 1
+    height = 10 * len(lanes) - 3
+    spot = tuple(over["at"]) if over.get("at") else None
     if not spot:
-        for gap in (len(bands) + 8, len(bands) + 14, len(bands) + 24, len(bands) + 40):
-            for dy in (0, -8, 8, -16, 16, -26, 26, 40, -40, 56, -56):
-                hx, hy = (x1 - gap if flip else x2 + gap), y1 + dy
-                box = (hx - width - 2 * cols - 6, hy - 8, hx + 8, hy + height + 4) if flip else (hx - 8, hy - 8, hx + width + 2 * cols + 6, hy + height + 4)
+        for gap in (12, 20, 30, 44, 60):
+            for dy in (0, -10, 10, -20, 20, -30, 30, -45, 45):
+                hx, hy = (x1 - gap if flip else x2 + gap), (y1 + y2) // 2 - height // 2 + dy
+                box = (hx - width - 12, hy - 8, hx + 6, hy + height + 4) if flip else (hx - 6, hy - 8, hx + width + 12, hy + height + 4)
                 if site_free(p, box):
                     spot = (hx, hy)
                     break
             if spot:
                 break
     if not spot:
-        p.problems.append(f"patch {patch['id']}: no free {width + 2 * cols + 14}x{height + 12} ground beside it for the furnace lanes")
+        p.problems.append(f"patch {patch['id']}: no free {width + 18}x{height + 12} ground beside it for {len(lanes)} furnace lanes")
         return p, None
     x0, y0 = spot
-    sgn = -1 if flip else 1
-    p.phase = 0
-    plate_belt = "fast-transport-belt" if max(counts) * per > g.belt("transport-belt") / 2 else "transport-belt"
-    a = array(p, g, x0, y0, len(bands), "transport-belt", furnace, product, 0, 0, [pc["depot"]] + [0] * (len(bands) - 1),
+    # --- the furnace lanes, coal first (phase 0: what other units hang on is built first)
+    p.phase = 1
+    plate_belt = "fast-transport-belt"
+    a = array(p, g, x0, y0, len(lanes), "transport-belt", furnace, product, 0, 0, [0] * len(lanes),
               pc["bar"], counts=counts, flip=flip, plate_belt=plate_belt)
-    p.depots = a["depots"]
-    # coal: a main down the lane heads, a splitter in front of every lane but the last
+    p.phase = 0
     cx = x0 - 3 * sgn
-    left = cx + sgn if flip else cx          # the splitter's western tile
-    for i, lane in enumerate(a["lanes"]):
+    left = cx + sgn if flip else cx          # the western tile of a south-facing splitter
+    for i in range(len(lanes)):
         r = y0 + 10 * i
-        if i < len(bands) - 1:
+        if i < len(lanes) - 1:
             p.add("splitter", left, r - 1, dir="south")
             p.belt([(cx + sgn, r), (x0 - sgn, r)], last=flow)
             p.belt([(cx, r), (cx, r + 8)])
         else:
             p.belt([(cx, r), (x0 - sgn, r)], last=flow)
-    p.belt([(cx, y0 - 3), (cx, y0 - 2)])
-    coal_in = [cx, y0 - 4]
-    if over.get("coal_from"):
-        cf = over["coal_from"]
-        if cf.get("splitter"):          # a splitter laid over a belt of another plan: one output is ours
-            sx, sy, sd = cf["splitter"]
-            p.add("splitter", sx, sy, dir=sd, replace=True)
-        p.route(tuple(cf["from"]), (cx, y0 - 4), last="south")
-    # ore: every band into its lane
-    p.phase = 1
-    for b, lane, c in zip(bands, a["lanes"], counts):
+    p.belt([(cx, y0 - 3), (cx, y0 - 2)]) if not over.get("coal_out") else None
+    # --- ore: every band into its lane(s)
+    p.phase = 2
+    jobs = []
+    for b in bands:
+        mine_lanes = [k for k, l in enumerate(lanes) if l["band"] is b]
+        ex, ey = b["end"]
+        if len(mine_lanes) == 2:
+            sx = ex + sgn
+            # a splitter facing the flow just past the band's last belt; its second tile below
+            ok = p.add(SPLITTER[b["belt"]], sx, ey, dir=flow)
+            sources = [(sx + sgn, ey), (sx + sgn, ey + 1)]
+            if not ok:
+                p.problems = [q for q in p.problems if "splitter" not in q]
+                p.add(SPLITTER[b["belt"]], sx, ey - 1, dir=flow)
+                sources = [(sx + sgn, ey - 1), (sx + sgn, ey)]
+        else:
+            sources = [(ex + sgn, ey)]
+            p.add(b["belt"], ex + sgn, ey, dir=flow)
+            sources = [(ex + 2 * sgn, ey)]
+        jobs += [(src, k, b) for src, k in zip(sources, mine_lanes)]
+    p.held |= {src for src, _, _ in jobs}
+    for src, k, b in jobs:
+        p.held.discard(src)
         n0 = len(p.entities)
-        p.route((b["end"][0] + sgn, b["y"]) if False else tuple(b["end"]), tuple(lane["ore_in"]), last=flow)
+        p.route(src, tuple(a["lanes"][k]["ore_in"]), last=flow)
         retier(p, n0, b["belt"])
-        lane["ore_per_min"] = round(b["ore"])
+    for k, (l, c) in enumerate(zip(lanes, counts)):
+        lane = a["lanes"][k]
+        lane["ore_per_min"] = round(l["ore"])
         lane["furnaces"] = c
-        lane["plates_per_min"] = round(min(c * per, b["ore"] / g.ore_per(product), g.belt(plate_belt) / 2))
-    # plates: two lanes on the two sides of one belt; the columns run north as the trunk heads
-    p.phase = 0
-    edge = min(l["plates_next"][0] for l in a["lanes"]) if flip else max(l["plates_next"][0] for l in a["lanes"])
-    top = y0 - 6
+        lane["plates_per_min"] = round(min(c * per, l["ore"] / opp, g.belt(plate_belt) / 2))
+    # --- plates: collector columns (one per output belt as far as the sides allow), a builders'
+    # depot row on each, then on to the handover tiles
+    p.phase = 1
+    side = g.belt("fast-transport-belt") / 2
+    rates = [l["plates_per_min"] for l in a["lanes"]]
+    edge = (min if flip else max)(l["plates_next"][0] for l in a["lanes"])
+    top = y0 - 2
+    f = sgn
+    back = "east" if flip else "west"
+    ug = FAST["underground-belt"]
+    groups = plate_groups(rates, side)
     heads = []
-    for k in range(cols):
-        xc = edge + sgn * (2 + 2 * k)
-        pair = a["lanes"][2 * k:2 * k + 2]
-        rows = [y0 + 10 * (2 * k + j) + 6 for j in range(len(pair))]
-        turner, tr = pair[-1], rows[-1]
-        nx = turner["plates_next"][0]
-        p.belt([(nx, tr), (xc, tr), (xc, top)], item="fast-transport-belt")
-        if len(pair) == 2:
-            nx = pair[0]["plates_next"][0]
-            p.belt([(nx, rows[0]), (xc - sgn, rows[0])], item="fast-transport-belt", last=flow)
-        heads.append({"at": [xc, top - 1], "dir": "north", "item": product, "per_min": sum(l["plates_per_min"] for l in pair),
-                      "cap": round(g.belt("fast-transport-belt"))})
-    # power: the grid
+    outs = over.get("outs") or []
+    if outs and len(groups) > len(outs):
+        p.problems.append(f"plates: {len(groups)} collector belts but {len(outs)} handover tiles")
+    per_out = math.ceil(n_depot / len(groups))
+    depots = []
+    for k, gr in enumerate(groups):
+        xc = edge + f * (1 + 4 * k)
+        row = lambda m: y0 + 10 * m + 6
+        j = gr["turner"]
+        p.belt([(a["lanes"][j]["plates_next"][0], row(j)), (xc, row(j)), (xc, top)], item=plate_belt)
+        for m in gr["up"]:
+            p.belt([(a["lanes"][m]["plates_next"][0], row(m)), (xc - f, row(m))], item=plate_belt, last=flow)
+        for m in gr["down"]:
+            r_ = row(m)
+            if a["lanes"][m]["plates_next"][0] != xc - f:
+                p.belt([(a["lanes"][m]["plates_next"][0], r_), (xc - 2 * f, r_)], item=plate_belt, last=flow)
+            p.add(ug, xc - f, r_, dir=flow, ug="input")
+            p.add(ug, xc + f, r_, dir=flow, ug="output")
+            p.add(plate_belt, xc + 2 * f, r_, dir="north")
+            p.add(plate_belt, xc + 2 * f, r_ - 1, dir=back)
+            p.add(plate_belt, xc + f, r_ - 1, dir=back)
+        per_min = sum(rates[m] for m in gr["lanes"])
+        # one side each, alternately, so that the depot rows of neighbouring columns do not meet
+        dep = supply(p, g, (xc, top - 1), "north", per_out, product, pc["bar"], plate_belt,
+                     sides=(("east",) if k % 2 == 0 else ("west",)) if flip else (("west",) if k % 2 == 0 else ("east",)))
+        depots += dep["depots"]
+        start = tuple(dep["next"])
+        sides_ = [round(sum(rates[m] for m in gr["up"])), round(rates[j] + sum(rates[m] for m in gr["down"]))]
+        if k < len(outs):
+            hx, hy, hd = outs[k]
+            heads.append({"at": [hx, hy], "dir": hd, "item": product, "per_min": per_min, "cap": round(2 * side),
+                          "sides": sides_, "_from": start})
+        else:
+            p.add(plate_belt, *start, dir="north")
+            heads.append({"at": list(start), "dir": "north", "item": product, "per_min": per_min, "cap": round(2 * side),
+                          "sides": sides_, "open": True})
+    p.depots = depots
+    p.held |= {h["_from"] for h in heads if "_from" in h} | {tuple(h["at"]) for h in heads if "_from" in h}
+    for h in heads:
+        if "_from" in h:
+            start = h.pop("_from")
+            p.held -= {start, tuple(h["at"])}
+            n0 = len(p.entities)
+            p.route(start, tuple(h["at"]), last=h["dir"])
+            retier(p, n0, plate_belt)
+    # --- coal into the main (laid after the plates: the routes go round them)
+    p.phase = 0
+    if over.get("coal_out"):
+        p.add("splitter", left, y0 - 3, dir="south")
+        p.belt([(cx, y0 - 2)], last="south")
+        ox, oy, od = over["coal_out"]
+        p.route((cx + sgn, y0 - 2), (ox, oy), last=od)
+        coal_head = (cx, y0 - 4)
+    else:
+        coal_head = (cx, y0 - 4)
+    if over.get("coal_from"):
+        p.route(tuple(over["coal_from"]), coal_head, last="south")
+        coal = f"belt from {tuple(over['coal_from'])}"
+    else:
+        coal = None
+        p.problems.append(f"patch {patch['id']}: no coal belt reaches it (over.coal_from); furnaces need fuel by belt")
+    # --- power: lanes, bands, the grid
     p.phase = 0
     for la, lb in zip(a["lanes"], a["lanes"][1:]):
         p.wire(tuple(la["pole"]), tuple(lb["pole"]))
     for ba, bb in zip(bands, bands[1:]):
         if ba["poles"] and bb["poles"]:
-            pa = min(ba["poles"], key=lambda t: abs(t[0] - x0))
+            pa = min(ba["poles"], key=lambda t: sgn * t[0])
             p.wire(pa, min(bb["poles"], key=lambda t: math.dist(t, pa)))
-    near = min((q for b in bands for q in b["poles"]), key=lambda t: math.dist(t, a["lanes"][0]["pole"]), default=None)
+    mid = a["lanes"][len(a["lanes"]) // 2]["pole"]
+    near = min((q for b in bands for q in b["poles"]), key=lambda t: math.dist(t, mid), default=None)
     if near:
-        p.wire(tuple(a["lanes"][0]["pole"]), near)
+        p.wire(tuple(mid), near)
     pole = tuple(a["lanes"][0]["pole"])
-    standing = [t for t, nme in p.world.solid.items() if nme in ("small-electric-pole", "medium-electric-pole", "big-electric-pole")
-                and t not in p.ignore]
-    home = min(standing, key=lambda t: math.dist(t, pole), default=None)
+    if over.get("pole"):
+        home = tuple(over["pole"])
+    else:
+        standing = [t for t, nme in p.world.solid.items() if nme in ("small-electric-pole", "medium-electric-pole", "big-electric-pole")
+                    and not inside(t)]
+        home = min(standing, key=lambda t: math.dist(t, pole), default=None)
     grid = bool(home) and math.dist(home, pole) <= pc["grid_reach"]
     if grid:
         p.wire(home, pole)
-    plates = sum(l["plates_per_min"] for l in a["lanes"])
+    plates = sum(rates)
     ins = sum(g.watts(e["item"]) for e in p.entities if e["item"].endswith("inserter"))
     nums = numbers(g, patch, tiles, drills, furnace)
+    upg = "steel-furnace" if furnace == "stone-furnace" else None
     info = {"kind": "plant", "item": product, "patch": patch["id"], "centre": [patch["cx"], patch["cy"]], "ore_amount": patch["amount"],
-            "ore_tiles": len(tiles), "drills_packed": nums["drills_packed"], "drills": drills, "bands": [[b["y"], b["drills"], round(b["ore"])] for b in bands],
+            "ore_tiles": len(tiles), "drills_packed": nums["drills_packed"], "drills": drills,
+            "bands": [[b["y"], b["drills"], round(b["ore"])] for b in bands],
             "ore_per_min": round(sum(b["ore"] for b in bands)), "furnace": furnace, "furnaces": sum(counts), "gives": {product: plates},
-            "lanes": a["lanes"], "at": [x0, y0], "flow": flow, "heads": heads, "coal_in": coal_in, "coal_per_min": round(sum(counts) * g.coal(furnace), 1),
-            "coal": "belt from %s" % (over["coal_from"]["from"],) if over.get("coal_from") else "OPEN: no coal belt reaches this patch",
-            "fuel_source": "belt" if over.get("coal_from") or furnace == "electric-furnace" else None,
-            "power": f"grid, wired to the standing pole at {home}" if grid else "OPEN: no standing pole near; the trunk's pole line",
-            "mw": round((drills * g.watts("electric-mining-drill") + 0.35 * ins) / 1e6, 2), "mw_peak": round((drills * g.watts("electric-mining-drill") + ins) / 1e6, 2),
-            "limit": "drills", "needs": list(over.get("needs", [])), "tech": [t for t in (BELT_TECH["fast-transport-belt"], TIER_TECH.get(furnace)) if t],
-            "depot_chests": len(a["depots"]), "dist": round(patch.get("dist") or 0), "nest_dist": round(patch.get("nest_dist") or 9999)}
+            "lanes": [{k: v for k, v in l.items() if k in ("ore_in", "coal_in", "ore_per_min", "furnaces", "plates_per_min")} for l in a["lanes"]],
+            "at": [x0, y0], "flow": flow, "heads": heads, "coal_in": list(coal_head),
+            "coal_per_min": round(sum(counts) * g.coal(furnace), 1), "coal": coal or "OPEN",
+            "fuel_source": "belt" if coal else None,
+            "power": f"grid, wired to the pole at {home}" if grid else "OPEN: no grid pole within reach",
+            "mw": round((drills * g.watts("electric-mining-drill") + 0.35 * ins) / 1e6, 2),
+            "mw_peak": round((drills * g.watts("electric-mining-drill") + ins) / 1e6, 2),
+            "limit": "drills (every ore tile is under a drill)", "needs": list(over.get("needs", [])),
+            "tech": [t for t in (BELT_TECH["fast-transport-belt"], TIER_TECH.get(furnace)) if t],
+            "depot_chests": len(p.depots), "upgrade": upg and {"to": upg, "furnaces": sum(counts) // 2,
+                                                                  "note": "steel furnaces in place: the same plates on half the coal; half of them do the work"},
+            "dist": round(patch.get("dist") or 0), "nest_dist": round(patch.get("nest_dist") or 9999)}
     p.description = (f"Plant on {ore} patch {patch['id']} at ({patch['cx']:.0f},{patch['cy']:.0f}), {patch['amount']:,} ore on {len(tiles)} tiles: "
-                     f"{drills} electric drills in {len(bands)} bands seven rows apart (geometric ceiling {nums['drills_packed']}), "
-                     f"{info['ore_per_min']} ore/min at +{g.mining_bonus * 100:.0f}% -> {sum(counts)} {furnace} in {len(bands)} lanes "
-                     f"({', '.join(str(c) for c in counts)}; heads at x={x0}, y={y0}..) = {plates} {product}/min. Coal {info['coal_per_min']}/min on a belt "
-                     f"down the lane heads from {coal_in} ({info['coal']}). Plates: {len(a['depots'])} builders' depot chests on lane 1, then "
-                     f"{len(heads)} fast belt(s) north from {[h['at'] for h in heads]} ({', '.join(str(h['per_min']) for h in heads)}/min). "
-                     f"Power {info['mw']} MW ({info['power']}). agent/expand.py")
-    return p, finish(p, g, info, dry, quiet)
+                     f"{drills} electric drills in {len(bands)} bands (shoulder to shoulder with no walkway {nums['drills_packed']}; every ore tile "
+                     f"is under a drill), {info['ore_per_min']} ore/min at +{g.mining_bonus * 100:.0f}% -> {sum(counts)} {furnace} in "
+                     f"{len(lanes)} lanes ({', '.join(str(c) for c in counts)}; heads at x={x0}, y={y0}..{y0 + height}) = {plates} {product}/min. "
+                     f"Coal {info['coal_per_min']}/min by belt ({info['coal']})"
+                     + (f", the rest on to {tuple(over['coal_out'][:2])}" if over.get("coal_out") else "")
+                     + f". Plates: {len(lanes)} lanes onto {len(heads)} fast belt(s), each passing a builders' depot row ({len(p.depots)} chests), "
+                     f"({', '.join(str(h['per_min']) for h in heads)}/min) to {[h['at'] for h in heads]}. Power {info['mw']} MW ({info['power']})."
+                     + (f" Later: {upg} in place (bin/expand upgrade {name} {upg})." if upg else "") + " agent/expand.py")
+    return p, finish(p, g, info, dry, quiet, extra={"replaces": sorted(drop & set(over.get("replaces", drop)))} if over.get("replaces") else None)
 
 
 # ---------------------------------------------------------------- fuel: coal by belt, never by hand

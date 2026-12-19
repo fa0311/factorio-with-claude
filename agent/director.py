@@ -36,7 +36,6 @@ QUEUE = ROOT / "config" / "build-queue.json"  # plan names, built in this order
 # Sizes are proportions, not fixed counts (the user's rule of 2026-12-19): the crew is as
 # large as the builder names allow and the server keeps up with (crew_size); a plan gets a
 # share of it; as many plans are built at once as the depots pay for.
-TEAM_SHARE = 1 / 15   # of the crew limit for a plan not surveyed yet
 ENTITIES_PER_BUILDER = 8   # build.arrange gives a builder at least this many entities a round
 HOME = (5, -16)           # build.SPAWN: where the depots are
 HOLD = 90         # seconds a team's depot takes stay reserved (until it has fetched them)
@@ -306,7 +305,7 @@ def pipeline():
     return cache.get("pipeline", "walk")
 
 
-def team_prepare(path, workers, taken=None, floor=None):
+def team_prepare(path, workers, taken=None, floor=None, budget=None):
     """(plan, info, jobs, left) for one team, from the pipeline in charge. `taken`: what the
     teams sent a moment ago take from the depots {(chest, item): n}; this team plans without
     it. `floor`: {item: n} that stays in the depots."""
@@ -319,6 +318,8 @@ def team_prepare(path, workers, taken=None, floor=None):
         extra["taken"] = taken
     if floor:
         extra["floor"] = floor
+    if budget is not None:
+        extra["budget"] = budget
     return build.prepare(path, workers=workers, partial=True, **extra)
 
 
@@ -373,11 +374,6 @@ def crew_max():
     return len(build.NAMES)
 
 
-def team_size(cap):
-    """Builders for a plan nothing is known about yet: a share of the present crew limit."""
-    return max(1, math.ceil(cap * TEAM_SHARE))
-
-
 def stands_now(stands, now):
     return {n for n, (_, at) in stands.items() if now - at < STANDS}
 
@@ -401,12 +397,36 @@ def plan_centre(name):
     return centre
 
 
+ALLOCATE_EVERY = 15   # seconds a schedule.allocation (about 0.4 s, no RCON) is used for
+
+
+def allocation(state, now, room):
+    """schedule.allocation for `room` free builders: {"builders": {plan: n}, "plans": {plan:
+    {item: n}}, "urgent", "weights", "short"}; renewed every ALLOCATE_EVERY seconds and
+    when the free builders changed by half. None when it fails (the queue is used then)."""
+    got = state.get("alloc")
+    if got and now - got[0] < ALLOCATE_EVERY and abs(got[1] - room) <= room / 2:
+        return got[2]
+    try:
+        from . import schedule
+        alloc = schedule.allocation(builders=room)
+    except (Exception, SystemExit) as error:
+        if not cache.get("alloc_warned"):
+            cache["alloc_warned"] = True
+            log(f"build: schedule.allocation failed ({error!r}); building from the queue"[:300])
+        alloc = None
+    state["alloc"] = (now, room, alloc)
+    return alloc
+
+
 def builder_shares(names, afford, room, cap):
     """{plan: builders} for this pass: the free builders split over the plans in proportion to
-    the work each has: the entities the depots paid for when it was last surveyed (a plan not
-    yet surveyed, or starved last time, counts as one team's worth), longer the farther it lies from home (walking
+    the work each has: the entities the depots paid for when it was last surveyed, longer the
+    farther it lies from home (walking
     takes the builders' time: 1 + its distance over the factory's radius). A plan the depots
-    cannot pay for gets no team (foreman) and blocks nobody."""
+    cannot pay for gets no team (foreman) and blocks nobody. A plan with nothing known is left
+    out: the foreman offers it every free builder and build.arrange gives it one per
+    ENTITIES_PER_BUILDER entities it can pay for."""
     from . import extent
     if not names or room <= 0:
         return {}
@@ -416,7 +436,9 @@ def builder_shares(names, afford, room, cap):
         radius = 1000.0
     weights = {}
     for n in names:
-        work = afford.get(n) or team_size(cap) * ENTITIES_PER_BUILDER   # 0: it was starved and is looked at again
+        work = afford.get(n)
+        if not work:
+            continue   # not surveyed yet, or starved last time: it takes what its survey shows it can use (shares.get)
         c = plan_centre(n)
         far = 1 + (math.dist(c, HOME) / radius if c else 0)
         weights[n] = work * far
@@ -476,8 +498,8 @@ def account(state, status, out, now, limit, sent=0):
 
 def foreman(status, state):
     """Work through config/build-queue.json in order, as many plans at a time as the depots
-    can pay for: every plan with something affordable to place gets a team (team_size
-    builders at most, crew_size in all). Several teams are sent in one pass;
+    can pay for: every plan with something affordable to place gets a team (builder_shares,
+    crew_size in all). Several teams are sent in one pass;
     a pass spends at most SURVEYS seconds asking the game and the next one goes on where it
     stopped. A team's takes stay reserved for HOLD seconds, so a plan further down never takes
     what a plan before it was promised; FLOOR minutes of income stay in the depots for repairs and defence.
@@ -510,6 +532,12 @@ def foreman(status, state):
     if state.get("ups_mark") and state["ups_mark"][0] != state.get("ups_used"):
         state["ups_used"] = state["ups_mark"][0]   # one step per measurement
         cap = state["crew_cap"] = crew_size(ups, cap)
+    try:   # agent/perf.py measures the script cost: below its UPS share the builders shrink
+        from . import perf
+        if not perf.ups_ok():
+            cap = min(cap, perf.allow("builder", len(busy)))
+    except (Exception, SystemExit):
+        pass
     active = {out[n]["plan"] for n in busy}
     room = min(len(build.NAMES) - here, cap - len(busy))
     if ups is not None and ups < UPS_MIN:
@@ -524,9 +552,22 @@ def foreman(status, state):
         taken.update(takes)
     stands, skip, starved = state.setdefault("stands", {}), state.setdefault("skip", {}), state.setdefault("starved", {})
     started, sent, short, deadline = 0, 0, 0, time.time() + SURVEYS
-    order = [n for n in queue if n not in active and skip.get(n, 0) <= now]
-    shares = builder_shares([n for n in order if starved.get(n, 0) <= now and n not in stands_now(stands, now)],
-                            state.setdefault("afford", {}), room, cap)
+    alloc = allocation(state, now, room)
+    budgets = {}
+    if alloc:
+        # No queue order: every plan the scheduler gave materials is built at once (urgent first
+        # when builders are scarce), each with its builders and drawing at most its share.
+        weights = alloc.get("weights") or {}
+        planned = alloc.get("builders") or {}
+        order = [n for n in alloc.get("urgent") or [] if n in planned]
+        order += sorted((n for n in planned if n not in order), key=lambda n: -weights.get(n, 0))
+        order = [n for n in order if n not in active and skip.get(n, 0) <= now]
+        shares, budgets = dict(planned), alloc.get("plans") or {}
+        short += len(alloc.get("short") or {})
+    else:
+        order = [n for n in queue if n not in active and skip.get(n, 0) <= now]
+        shares = builder_shares([n for n in order if starved.get(n, 0) <= now and n not in stands_now(stands, now)],
+                                state.setdefault("afford", {}), room, cap)
     for name in order:
         if room <= 0:
             break
@@ -542,13 +583,13 @@ def foreman(status, state):
             if time.time() > deadline:
                 break   # the next pass goes on: what was looked at is remembered (stands, starved, active)
             floor = None if name.startswith(EXEMPT) else depot_floor()
-            plan, info, jobs, left = team_prepare(path, min(shares.get(name, 1), room), taken, floor)
+            plan, info, jobs, left = team_prepare(path, min(shares.get(name, room), room), taken, floor, budgets.get(name))
         except (SystemExit, OSError, ValueError, KeyError, RuntimeError) as problem:
             if failure(name, problem, state, now):
                 log(f"build {name}: {' '.join(str(problem).split())[:300]}")
             continue  # the plans behind it are not held up
         placing = sum(len(part) for part, _, _ in jobs)
-        state["afford"][name] = placing
+        state.setdefault("afford", {})[name] = placing
         if not placing and not left and isinstance(plan, dict) and plan.get("_pending"):
             continue  # robots are building it
         if not placing and not left:

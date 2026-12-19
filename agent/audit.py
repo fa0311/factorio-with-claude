@@ -375,7 +375,8 @@ def judge_lint(report):
         if f.get("level") != "E":
             continue
         plan = f.get("plan") or "-"
-        out.append(finding(f"lint:{f.get('rule')}:{plan}", "warn", f"lint {f.get('rule')}: {str(f.get('text'))[:160]}",
+        tag = re.sub(r"\W+", "-", str(f.get("text"))[:40]).strip("-")
+        out.append(finding(f"lint:{f.get('rule')}:{plan}:{tag}", "warn", f"lint {f.get('rule')}: {str(f.get('text'))[:160]}",
                            f"bin/lint --errors ({plan}" + (f" at {f['x']},{f['y']})" if f.get("x") is not None else ")"), plan_owner(plan), str(f.get("fix") or f.get("command") or "-")[:200]))
     return out
 
@@ -606,6 +607,9 @@ def _lint():
     return json.loads(p.stdout or "{}")
 
 
+SPOKEN = re.compile(r"[\u3040-\u30ff\u4e00-\u9fff]")
+
+
 def _stream_texts():
     out = {}
     for name in ("hud.txt", "thought.txt"):
@@ -618,8 +622,8 @@ def _stream_texts():
             lines = (RUNTIME / "logs" / name).read_text(encoding="utf-8", errors="replace").splitlines()[-60:]
         except OSError:
             continue
-        # the clock at the start of a line is ours, not spoken
-        out[f"logs/{name}"] = "\n".join(re.sub(r"^\d\d:\d\d:\d\d ", "", l) for l in lines)
+        # only spoken lines (Japanese); the clock at the start is ours, English lines are diagnostics
+        out[f"logs/{name}"] = "\n".join(re.sub(r"^\d\d:\d\d:\d\d ", "", l) for l in lines if SPOKEN.search(l))
     return out
 
 

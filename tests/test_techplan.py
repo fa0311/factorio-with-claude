@@ -41,10 +41,10 @@ class Order(unittest.TestCase):
     def test_tiers_in_the_users_priority(self):
         order = Plan(tree()).order
         pos = order.index
-        self.assertLess(pos("physical-projectile-damage-3"), pos("bulk-inserter"))      # survival first
-        self.assertLess(pos("bulk-inserter"), pos("worker-robots-speed-2"))             # inserters lead the robots tier
-        self.assertLess(pos("worker-robots-speed-2"), pos("mining-productivity-2"))     # robots before mining
-        self.assertLess(pos("mining-productivity-2"), pos("rocket-silo"))               # mining before the rocket
+        self.assertLess(pos("physical-projectile-damage-3"), pos("mining-productivity-2"))  # survival first (gated)
+        self.assertLess(pos("mining-productivity-2"), pos("bulk-inserter"))             # growth: ore first
+        self.assertLess(pos("bulk-inserter"), pos("worker-robots-speed-2"))             # then inserters, robots
+        self.assertLess(pos("worker-robots-speed-2"), pos("rocket-silo"))               # growth before the rocket
         self.assertLess(pos("rocket-silo"), pos("nuclear-power"))                       # nuclear after the rocket
 
     def test_a_prerequisite_takes_the_tier_of_what_needs_it(self):

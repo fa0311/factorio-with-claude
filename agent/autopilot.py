@@ -70,7 +70,7 @@ def read_pins():
         return {"manual": True, "_error": str(error)}
 
 
-def merge(order, pins=None, forced=(), dropped=(), known=None):
+def merge(order, pins=None, forced=(), dropped=(), known=None, urgent=()):
     """The queue to write: the scheduler's order with the operator's pins and the automatic
     insertions applied.
 
@@ -80,6 +80,7 @@ def merge(order, pins=None, forced=(), dropped=(), known=None):
       forced          plans defence, power or the guard put first (after the pinned ones)
       dropped         plans defence took out for now
       known           names that have a plan file (others are ignored); None = any
+      urgent          plans the scheduler found under attack (and their defence): before the pins
 
     A pinned plan is queued even when the scheduler left it out."""
     pins = pins or {}
@@ -88,7 +89,7 @@ def merge(order, pins=None, forced=(), dropped=(), known=None):
     def ok(n):
         return n not in hold and (known is None or n in known)
     head = []
-    for n in list(pins.get("first") or []) + list(forced):
+    for n in list(urgent) + list(pins.get("first") or []) + list(forced):
         if n not in head and ok(n):
             head.append(n)
     after = {a: [n for n in names if ok(n) and n not in head] for a, names in (pins.get("after") or {}).items()}
@@ -162,8 +163,9 @@ def schedule_pass(state, log):
     world, graph, plans = schedule.load()
     try:
         inc = schedule.income(world, graph, plans)
-        order, reasons, later = schedule.propose(world, graph, plans, inc)
         pins = read_pins()
+        a = schedule.assess(world, graph, plans, inc, pins=pins)
+        order = a["order"]
         forced, dropped = _forced()
         live = [n for n, f in forced.items() if n in plans and plans[n].missing and f["until"] > now]
         out = [n for n, until in dropped.items() if until > now]
@@ -171,7 +173,7 @@ def schedule_pass(state, log):
             write_atomic(FORCED, json.dumps({"forced": {n: forced[n] for n in live},
                                              "dropped": {n: dropped[n] for n in out}}, ensure_ascii=False) + "\n")
         current = _json(QUEUE, [])
-        new = merge(order, pins, live, out, set(plans))
+        new = merge(order, pins, live, out, set(plans), urgent=a["urgent"])
         manual = bool(pins.get("manual"))
         if pins.get("_error"):
             attention.note("director", "pins", f"config/queue-pins.json does not parse ({pins['_error']}): "
@@ -187,6 +189,12 @@ def schedule_pass(state, log):
                 + (f", out: {', '.join(gone)}" if gone else "") + ("" if added or gone else ", order changed")
                 + f"; next: {', '.join([n for n in new if plans[n].missing][:3]) or '-'}")
         write_atomic(schedule.BUDGET, json.dumps(schedule.budget(world, graph, plans, inc), ensure_ascii=False, indent=1) + "\n")
+        # Parallel building: weights and each plan's share of the depots (schedule.allocation);
+        # plans held by the gate, for bin/perimeter and the defence agent (a held plan is not queued).
+        alloc = schedule.allocation(world, graph, plans, a)
+        write_atomic(schedule.ALLOCATION, json.dumps(alloc, ensure_ascii=False, indent=1) + "\n")
+        write_atomic(schedule.HELD, json.dumps({"time": int(now), "held": a["held"], "idle": a["idle"],
+                                                "exposed": a["exposed"]}, ensure_ascii=False, indent=1) + "\n")
         state["sched"] = {"time": int(now), "why": why, "changed": changed, "manual": manual,
                           "pinned": {k: pins.get(k) for k in ("first", "after", "hold") if pins.get(k)},
                           "forced": live, "dropped": out}

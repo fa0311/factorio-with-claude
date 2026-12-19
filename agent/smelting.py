@@ -27,6 +27,7 @@ The row (furnaces two tiles tall, five-column units: two furnaces and a pole col
                 the parts (x = -57 steel, -58 bricks), where they dive under the coal belt
 """
 import json
+import math
 import sys
 
 from .layout import PLANS, Plan
@@ -97,9 +98,26 @@ def world_pole(p, x, y):
     return min(cands, key=lambda t: abs(t[0] - x) + abs(t[1] - y))
 
 
+def not_upgrades():
+    """Every plan but the coal-2 upgrades: they stand on our furnaces on purpose (agent/outposts.py)."""
+    return {q.stem for q in PLANS.glob("*.json") if not q.stem.startswith("coal-2")}
+
+
+def steel_depot_stacks():
+    """Stacks of the steel depot chest on steel-1's belt: what the unbuilt plans still need
+    (agent.steel), at most an iron chest. It is filled by ONE inserter upstream of the engine
+    row, so it never takes more than an inserter a minute (about 50) of the 90 that steel-1 and
+    steel-2 make: the engines' 30 stay on the belt (docs/steel.md)."""
+    try:
+        from . import steel
+        return max(2, min(steel.CHEST_SLOTS, math.ceil(steel.demand()["steel_bill"] / steel.STACK)))
+    except Exception:
+        return 2
+
+
 def steel_1():
     """Steel, first part: 8 stone furnaces (30 steel/min from 150 iron plates/min off the bus iron lane), the coal take-off, the coal belt for the whole row, the steel belt to the bus lane x = 41, a depot chest."""
-    p = Plan("steel-1", steel_1.__doc__)
+    p = Plan("steel-1", steel_1.__doc__, reserve=not_upgrades())
     p.phase = 0
     west = part(p, STEEL_EAST, STEEL_1_UNITS, "stone-furnace", "west")
     p.wire(world_pole(p, STEEL_EAST, OUT_Y), (STEEL_EAST, OUT_Y))
@@ -121,7 +139,7 @@ def steel_1():
     exit_column(p, STEEL_GAP, STEEL_ROW)
     to_lane(p, (STEEL_GAP, STEEL_ROW), STEEL_ROW, STEEL_UP, STEEL_TURN, STEEL_LANE, LANE_START + 1)
     p.phase = 3
-    p.depots = [depot(p, "steel-plate", (DEPOT_X, STEEL_ROW), "south", 2)]
+    p.depots = [depot(p, "steel-plate", (DEPOT_X, STEEL_ROW), "south", steel_depot_stacks())]
     p.wire(world_pole(p, DEPOT_X + 1, STEEL_ROW + 1), (DEPOT_X + 1, STEEL_ROW + 1))
     return p
 

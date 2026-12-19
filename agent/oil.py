@@ -656,6 +656,17 @@ class FluidPlan(Plan):
             chain.extend(reversed(lay))
             state = prev
         chain.reverse()
+        # The search keys states by (tile, kind, heading): a path may come back over a tile it
+        # already used (under it, or turning near a goal). Search again keeping off such tiles.
+        seen, again = set(), set()
+        for _, t, _ in chain:
+            (again if t in seen else seen).add(t)
+        if again and getattr(self, "_retry", 0) < 4:
+            self._retry = getattr(self, "_retry", 0) + 1
+            try:
+                return self.connect(start, goals, fluid, avoid=avoid | again, margin=margin, ug_cost=ug_cost, penalty=penalty)
+            finally:
+                self._retry -= 1
         laid = []
         for item, t, d in chain:
             if item == "pipe-to-ground":
@@ -767,11 +778,13 @@ def wells(world, box):
                    if name == "crude-oil" and box[0] <= t[0] <= box[2] and box[1] <= t[1] <= box[3]))
 
 
-def pumpjack_field(p, box, goals, phase_power=0, phase_pipes=1, penalty=None):
+def pumpjack_field(p, box, goals, phase_power=0, phase_pipes=1, penalty=None, grid=True, trunk=True):
     """Pumpjacks on every crude-oil tile in box, all piped to one collector pipe in the middle
     of the field, and from there one trunk to one of `goals` ({tile: into}, see
     FluidPlan.connect); powered by a pole beside each pumpjack, chained from the nearest pole
-    of the base. Returns the number of pumpjacks and their total yield in percent."""
+    of the base. Returns the number of pumpjacks and their total yield in percent.
+    grid=False: the field's pole chain is not wired to the base (p.field_pole is its last pole);
+    trunk=False: no trunk (the goals only aim the collector; p.field_collector is its tile)."""
     found = wells(p.world, box)
     p.phase = phase_power
     jacks = [((x, y), p.machine("pumpjack", x - 1, y - 1, dir="north")) for (x, y), _ in found]
@@ -796,13 +809,16 @@ def pumpjack_field(p, box, goals, phase_power=0, phase_pipes=1, penalty=None):
         if last is not None:
             p.wire(last, here)
         last = here
-    p.wire(p.nearest_pole(*last), last)
+    p.field_pole = last
+    if grid and last is not None:
+        p.wire(p.nearest_pole(*last), last)
     p.phase = phase_pipes
     spots = [(x, y) for x in range(box[0], box[2] + 1) for y in range(box[1], box[3] + 1)
              if p.can_pipe((x, y), "crude-oil")
              and all(p.can_pipe((x + dx, y + dy), "crude-oil") for dx, dy in STEP.values())]
     collector = min(spots, key=lambda t: math.hypot(t[0] - cx, t[1] - cy) + 0.3 * math.hypot(t[0] - gx, t[1] - gy))
     p.lay_pipe(collector, "crude-oil")
+    p.field_collector = collector
     for (x, y), n in sorted(jacks, key=lambda j: abs(j[0][0] - collector[0]) + abs(j[0][1] - collector[1])):
         aim = p.network_goals("crude-oil", near=collector, limit=40, box=(collector[0] - 8, collector[1] - 8, collector[0] + 8, collector[1] + 8))
         e = p.entities[n]
@@ -825,6 +841,8 @@ def pumpjack_field(p, box, goals, phase_power=0, phase_pipes=1, penalty=None):
         (tile, into, _), = p.ports(n)
         p.port[tile] = ("crude-oil", into)
         p.connect((tile, into), aim, "crude-oil", margin=10, ug_cost=4)  # plain pipes in the field: others can join
+    if not trunk:
+        return len(jacks), sum(yld for _, yld in found)
     # The trunk leaves the collector network from its side nearest the goals.
     starts = sorted(p.network_goals("crude-oil", box=(collector[0] - 8, collector[1] - 8, collector[0] + 8, collector[1] + 8)).items(),
                     key=lambda g: abs(g[0][0] - gx) + abs(g[0][1] - gy))

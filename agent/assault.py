@@ -1286,7 +1286,7 @@ OVERKILL = 3.0                  # ratio: bullets fired per bullet needed (many g
 GO_SHARE = 0.9                  # ratio: a wave attacks when this share of its size stands at the rally point
 FALL_BACK = 0.35                # ratio: ... and falls back when the fighters in the nest drop under this share
 LOW_SHARE = 0.25                # ratio: a fighter under this share of its kit goes to rearm
-SHARE = 0.4                     # ratio: the assault's own share of the plate income and of the stock in the chests
+SHARE = 0.15                    # ratio (user, 2026-12-19: all military together ~30%): the assault's own share of the plate income and of the stock in the chests
 LEG_SHARE = 0.05                # ratio: a walk order on a long march covers this share of the factory's span
 SITE_GAP_SHARE = 0.035          # ratio: an ore patch this share of the span from every chunk of ours is an expansion site
 CHEST_FLOOR = 0                 # the tokens are the share: a chest floor on top starved the assault for ever
@@ -1454,20 +1454,29 @@ def fetch(taken, item):
 
 
 def kit_cmds(site, mags, rally, start):
-    """Shopping, hand-crafting and the march. With gears from a gear chest (site["gears"]) the
-    gun takes 10 plates instead of 30."""
-    cmds = fetch(site["copper"], "copper-plate") + fetch(site.get("gears") or [], "iron-gear-wheel") + fetch(site["iron"], "iron-plate")
-    if not site.get("gears"):
-        cmds.append({"type": "craft", "recipe": "iron-gear-wheel", "count": 10})
-    cmds += [{"type": "craft", "recipe": "submachine-gun", "count": 1},
-             {"type": "craft", "recipe": "firearm-magazine", "count": mags},
-             {"type": "arm"}, {"type": "brave"}]
-    return cmds + legs(site["iron"][-1][0]["stand"], rally) + hold_cmds()
+    """Shopping, hand-crafting and the march. From the armoury first: a finished gun
+    (site["smg"]) and magazines (site["mags"]); what is missing is hand-made from plates (gears
+    from a gear chest when there are some: the gun then takes 10 plates instead of 30)."""
+    cmds = fetch(site.get("smg") or [], "submachine-gun") + fetch(site.get("mags") or [], "firearm-magazine")
+    cmds += fetch(site.get("copper") or [], "copper-plate") + fetch(site.get("gears") or [], "iron-gear-wheel")
+    cmds += fetch(site.get("iron") or [], "iron-plate")
+    if not site.get("smg"):
+        if not site.get("gears"):
+            cmds.append({"type": "craft", "recipe": "iron-gear-wheel", "count": 10})
+        cmds.append({"type": "craft", "recipe": "submachine-gun", "count": 1})
+    if not site.get("mags"):
+        cmds.append({"type": "craft", "recipe": "firearm-magazine", "count": mags})
+    cmds += [{"type": "arm"}, {"type": "brave"}]
+    last = next(c for c in reversed(cmds) if c["type"] == "walk")
+    return cmds + legs((last["x"], last["y"]), rally) + hold_cmds()
 
 
-def rearm_cmds(taken, mags, back_to, here):
-    cmds = legs(here, taken[0][0]["stand"]) + fetch(taken, "iron-plate")
-    cmds += [{"type": "craft", "recipe": "firearm-magazine", "count": mags}, {"type": "arm"}]
+def rearm_cmds(taken, mags, back_to, here, item="iron-plate"):
+    """To the armoury for magazines (item firearm-magazine) or to plate chests to make them."""
+    cmds = legs(here, taken[0][0]["stand"]) + fetch(taken, item)
+    if item == "iron-plate":
+        cmds.append({"type": "craft", "recipe": "firearm-magazine", "count": mags})
+    cmds.append({"type": "arm"})
     return cmds + legs(taken[-1][0]["stand"], back_to) + hold_cmds()
 
 
@@ -1655,6 +1664,25 @@ def plate_sources():
                 if tuple(c) not in seen:
                     seen.add(tuple(c))
                     out.append({"item": g["product"], "chest": c, "stand": g["depot_stand"]})
+    # the armoury (bin/arsenal): finished guns and magazines
+    try:
+        ars = json.loads((RUNTIME / "arsenal.json").read_text(encoding="utf-8")).get("chests") or []
+    except (OSError, ValueError, AttributeError):
+        ars = []
+    for c in ars:
+        if isinstance(c, dict) and c.get("placed") and c.get("item") in ("submachine-gun", "firearm-magazine"):
+            out.append({"item": c["item"], "chest": [c["x"], c["y"]], "stand": [c["x"], c["y"]]})
+    # the outposts' end chests (plans x-*): plates pile up there (x-chain-01 held 12,800 iron)
+    from .layout import PLANS as PLAN_DIR
+    for path in sorted(PLAN_DIR.glob("x-*.json")):
+        try:
+            ents = json.loads(path.read_text(encoding="utf-8")).get("entities") or []
+        except (OSError, ValueError):
+            continue
+        for e in ents:
+            if e.get("item") in ("iron-chest", "steel-chest", "wooden-chest") and (e["x"], e["y"]) not in seen:
+                seen.add((e["x"], e["y"]))
+                out += [{"item": i, "chest": [e["x"], e["y"]], "stand": [e["x"], e["y"]]} for i in ("iron-plate", "copper-plate")]
     return out
 
 
@@ -1797,6 +1825,7 @@ class Horde:
         self.ups, self.mark = None, None
         self.last_pass = time.time()
         self.chests, self.chests_at = [], 0
+        self.funding = True
 
     def save(self):
         self.s["saved"] = time.time()
@@ -1923,11 +1952,44 @@ class Horde:
             if name not in self.s["workers"]:
                 self.s["workers"][name] = {"wave": r["wave"] if r["wave"] in REGIONS else "E", "role": "rally"}
         # the wave going for the nest nearest our assets is paid first
-        rank = {nest_key(t): i for i, t in enumerate(self.targets)}
-        for region in sorted(REGIONS, key=lambda r: rank.get((self.s["waves"].get(r) or {}).get("target_key"), 10 ** 6)):
+        # (named first nests before all); while the depots cannot fill that wave, the later ones wait
+        # for their recruits: iron spread over six half-raised waves kills nothing.
+        rank = {nest_key(t): i - (10 ** 6 if any(d(xy(t), f) < G["join"] for f in self.s.get("first", [])) else 0)
+                for i, t in enumerate(self.targets)}
+        self.funding = True
+        for region in sorted(REGIONS, key=lambda r: rank.get((self.s["waves"].get(r) or {}).get("target_key"), 10 ** 7)):
             self.wave(region, rows, now)
+        self.gather(sorted(REGIONS, key=lambda r: rank.get((self.s["waves"].get(r) or {}).get("target_key"), 10 ** 7)), rows)
         self.homebound(rows)
         self.save()
+
+    def gather(self, order, rows):
+        """The first wave still short of its size takes the waiting members of the waves after it."""
+        for i, region in enumerate(order):
+            w = self.s["waves"].get(region) or {}
+            if w.get("phase") != "muster":
+                continue
+            short = w["size"] - len(self.members(region, rows))
+            if short <= 0:
+                continue
+            moved = {}
+            for later in order[i + 1:]:
+                lw = self.s["waves"].get(later) or {}
+                if lw.get("phase") == "attack":
+                    continue
+                for m in self.members(later, rows, "rally"):
+                    if len(moved) >= short:
+                        break
+                    # only from near by: a lone march across the map past other nests cost 20 lives
+                    if d((rows[m]["x"], rows[m]["y"]), w["rally"]) > 2 * leg_length():
+                        continue
+                    self.s["workers"][m]["wave"] = region
+                    r = rows[m]
+                    moved[m] = legs((r["x"], r["y"]), spread(w["rally"], len(moved))) + hold_cmds()
+            if moved:
+                log(f"[{region}] {len(moved)} join from the waves behind it")
+                self.send(moved, region)
+            return
 
     def members(self, region, rows, role=None):
         return [n for n, rec in self.s["workers"].items() if rec["wave"] == region and n in rows
@@ -2003,6 +2065,9 @@ class Horde:
         batch = math.ceil(w["size"] * PASS / (G["kit_s"] + w["mags"] * 1.0))
         if want <= 0 or kitting >= biggest or (self.ups is not None and self.ups < UPS_MIN):
             return
+        if not self.funding:
+            return
+        self.funding = False   # until this wave is full, the waves after it do not recruit
         cost = kit_cost(w["mags"])
         tok = self.s["tokens"]
         self.chest_list(now)
@@ -2014,25 +2079,33 @@ class Horde:
         pool = [n for n in HORDE_NAMES if n not in used and n not in busy]
         out = []
         for _ in range(min(want, batch, biggest - kitting)):
-            if tok["iron-plate"] < cost["iron-plate"] or tok["copper-plate"] < cost["copper-plate"] or not pool:
+            if not pool:
                 break
-            gears = self.pick("iron-gear-wheel", 10, w["rally"], most=1)
-            need_iron = cost["iron-plate"] - (20 if gears else 0)
-            iron = self.pick("iron-plate", need_iron, w["rally"])
-            if not iron:
-                self.unpick(gears)
+            # the armoury first (the arsenal paid for it), then plates from the assault's own share
+            smg = self.pick("submachine-gun", 1, w["rally"], most=1)
+            mags = self.pick("firearm-magazine", w["mags"], w["rally"])
+            pay = {"iron-plate": (0 if smg else G["smg"]["iron-plate"]) + (0 if mags else G["mag_iron"] * w["mags"]),
+                   "copper-plate": 0 if smg else G["smg"]["copper-plate"]}
+            if tok["iron-plate"] < pay["iron-plate"] or tok["copper-plate"] < pay["copper-plate"]:
+                self.unpick(smg)
+                self.unpick(mags)
                 break
-            copper = self.pick("copper-plate", cost["copper-plate"], iron[0][0]["chest"], most=1)
-            if not copper:
-                self.unpick(iron)
-                self.unpick(gears)
+            gears = None if smg else self.pick("iron-gear-wheel", 10, w["rally"], most=1)
+            need_iron = pay["iron-plate"] - (20 if gears else 0)
+            iron = self.pick("iron-plate", need_iron, w["rally"]) if need_iron > 0 else []
+            copper = self.pick("copper-plate", pay["copper-plate"], w["rally"], most=1) if pay["copper-plate"] else []
+            if iron is None or copper is None:
+                for t in (smg, mags, gears, iron, copper):
+                    self.unpick(t)
                 break
+            cost = pay
             name = pool.pop(0)
             for k in cost:
                 tok[k] -= cost[k]
                 self.s["spent"][k] = self.s["spent"].get(k, 0) + cost[k]
-            site = {"iron": iron, "copper": copper, "gears": gears}
-            spot = spread(copper[0][0]["stand"], len(out), 1.0)
+            site = {"iron": iron, "copper": copper, "gears": gears, "smg": smg, "mags": mags}
+            first = (smg or mags or copper or gears or iron)[0][0]["stand"]
+            spot = spread(first, len(out), 1.0)
             out.append({"name": name, "x": spot[0], "y": spot[1], "wave": region,
                         "cmds": kit_cmds(site, w["mags"], spread(w["rally"], have + len(out)), spot)})
             self.s["workers"][name] = {"wave": region, "role": "kit", "since": now}
@@ -2061,6 +2134,12 @@ class Horde:
             if rec["role"] == "rearm" and r["doing"] == "wait" and r["mags"] >= low:
                 rec["role"] = "rally"
             if rec["role"] in ("rally", "fight") and r["gun"] and r["mags"] < low and r["doing"] in ("wait", ""):
+                ready_made = self.pick("firearm-magazine", rearm, (r["x"], r["y"]))
+                if ready_made:
+                    rec["role"] = "rearm"
+                    out[m] = rearm_cmds(ready_made, rearm, spread(w.get("rally") or ready_made[0][0]["stand"], len(out)),
+                                        (r["x"], r["y"]), "firearm-magazine")
+                    continue
                 if tok["iron-plate"] < cost:
                     continue
                 chest = self.pick("iron-plate", cost, (r["x"], r["y"]))
@@ -2221,6 +2300,8 @@ def run_horde(first=None):
         log("first: " + " ".join(f"({f[0]:.0f},{f[1]:.0f})" for f in first))
     log(f"horde: standing campaign against every charted nest; regions {', '.join(REGIONS)}; waves of {WAVE_MIN} and more; "
         f"own share {SHARE:.0%} of the plate income; recruiting only while the server keeps {UPS_MIN:.0f} UPS")
+    h.facts = facts()
+    h.facts["_at"] = time.time()
     h.refresh_targets(force=True)
     errors = 0
     try:

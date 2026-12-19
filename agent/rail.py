@@ -3,6 +3,8 @@
   bin/rail numbers [TILES [WAGONS]]  train sizes, loading times, trips and items a minute
   bin/rail plans [-q]              generate the example plans (plans/rail/rail-test-*) on empty ground
   bin/rail line east-iron [-q] [--dry]   generate plans/rail-east-iron.json (the first real line)
+  bin/rail line NAME [-q] [--save]  an ore line of LINES (iron-e): drills, loading loop, trunk, unloading loop, trains
+  bin/rail size ORE_PER_MIN LAP_TILES   trains, lap time and fuel of a two-station circuit
   bin/rail check PLAN [N]          bin/build check with rail support (read-only): geometry, then the game
   bin/rail run PLAN [N]            bin/build run with rail support (--partial, --detach as there)
   bin/rail verify PLAN             which entities stand; signals and stops report their rail
@@ -468,7 +470,8 @@ class Line:
 
 
 def platform(p, line, stop, consist, station, mode="load", sides=(1, -1), inserter="inserter",
-             chest="iron-chest", pole="medium-electric-pole", flow=None, fuel=None, bar=None):
+             chest="iron-chest", pole="medium-electric-pole", flow=None, fuel=None, bar=None,
+             belt="transport-belt"):
     """A station on a straight track that already lies: the train stop (centre `stop` along the
     track, on the train's right) and, for every cargo wagon of `consist` (a string of L, l, C, F:
     locomotive, locomotive facing back, cargo wagon, fluid wagon, front first), six inserters a
@@ -506,7 +509,7 @@ def platform(p, line, stop, consist, station, mode="load", sides=(1, -1), insert
                 p.add(inserter, *line.tile(t, 3, side), drop=drop)
         if tiles:
             first, last = (min(tiles), max(tiles)) if sum(VEC[flow]) > 0 else (max(tiles), min(tiles))
-            p.belt([line.tile(first, 4, side), line.tile(last, 4, side)])
+            p.belt([line.tile(first, 4, side), line.tile(last, 4, side)], item=belt)
             out["belts"][side] = (line.tile(first, 4, side), line.tile(last, 4, side))
     for k, a in enumerate(centres):
         g = line.gap(a)
@@ -870,6 +873,335 @@ def east_iron(quiet=False, save=True):
     return p
 
 
+# --- ore lines: a racetrack from a patch to an ore terminal (bin/rail line NAME) ------------
+#
+# One line = one closed double-track circuit on a grid corridor (right-hand running): the
+# eastbound track runs to the patch, a loop of left turns (it crosses nothing) carries the
+# loading platform beside the patch and comes back as the westbound track; at the west end
+# a second loop of left turns carries the unloading platform and joins the eastbound track
+# again. Single-headed trains (1-4) run round it; there is no switch anywhere, so the only
+# signals are plain rail signals one train-length apart. More trains = more ore, up to what
+# the platforms take. Lines are named; everything else (where the loops go, how many trains,
+# the block length, the fuel) is derived from the patch, the ground and the rates.
+
+LINES = {
+    "iron-e": {"ore": "iron-ore", "seed": (743, -64), "names": ("東の鉄鉱 積み", "東の鉄鉱 降ろし"),
+               "note": "the nearest iron of 1M+ clear of nests that no other plan mines (two parts split by "
+                       "a water channel, 3.6M); the ore terminal is the first free ground east of the "
+                       "east-iron outpost on the corridor y = -33"},
+}
+CONSIST = "LCCCC"                   # single-headed: the loops turn the train round
+ORE_STACK = 50                      # items a stack of any ore (game data)
+FUEL_MJ = {"coal": 4.0, "solid-fuel": 12.0}
+LOCO_MJ_PER_TICK = 0.01             # 600 kW while a forward locomotive pulls (game data)
+BAND_SPAN = 7                       # rows of one drill band of expand.field (drills, belt, drills)
+
+
+def _quarter():
+    """Tiles a quarter turn moves the rail end forward (and sideways): read from EXT."""
+    return Track(0, 1, "east").go("LLLL").x
+
+
+Q = _quarter()
+
+
+def platform_length(consist=CONSIST):
+    """Straight track a platform needs: the train standing with its front 3 tiles behind the
+    stop, plus a carriage end on each side; even."""
+    need = STOP_TO_FRONT + PITCH * (len(consist) - 1) + ROLLING["locomotive"][1] + 3
+    return int(math.ceil(need / 2) * 2)
+
+
+def block_length(consist=CONSIST):
+    """Tiles between two signals: one train and one carriage of slack."""
+    return PITCH * (len(consist) + 1)
+
+
+def piece_length(kind, pdir):
+    return 2.83 if kind == "S" and pdir % 4 else LENGTH[kind]
+
+
+def racetrack(w, e, c, length):
+    """The closed circuit of an ore line on the east-west grid line c (odd): eastbound on
+    c + 2 from the west loop to x = e, the loading loop north of the corridor (platform
+    heading west on row yn), westbound on c - 2 back to x = w, the unloading loop south of the
+    corridor (platform heading east on row ys). Left turns only, apart from the one right
+    turn into each main track, and nothing crosses: the westbound track starts west of the
+    loading loop and the eastbound east of the unloading loop. Returns (track, info)."""
+    ce, cw = c + 2, c - 2
+    yn, ys = cw - 2 * Q, ce + 2 * Q          # the least a loop can be: legs of no straight length
+    a0 = w + length + 2 * Q
+    if e - a0 < block_length():
+        raise ValueError(f"the line from x={w} to x={e} is too short for a trunk")
+    t = Track(a0, ce, "east")
+    spans = {}
+    t.until(x=e).go("LLLL").until(y=yn + Q).go("LLLL")
+    first = len(t.pieces)
+    t.until(x=e - length)
+    spans["load"] = (first, len(t.pieces))
+    t.go("LLLL").until(y=cw - Q).go("RRRR").until(x=w).go("LLLL").until(y=ys - Q).go("LLLL")
+    first = len(t.pieces)
+    t.until(x=w + length)
+    spans["unload"] = (first, len(t.pieces))
+    t.go("LLLL").until(y=ce + Q).go("RRRR")
+    if (t.x, t.y, t.d) != (a0, ce, 4):
+        raise AssertionError(f"the circuit does not close: ends at {t.x},{t.y} {D16[t.d]}")
+    box = (w - Q - 2, yn - 6, e + Q + 2, ys + 6)
+    return t, {"yn": yn, "ys": ys, "a0": a0, "spans": spans, "box": box, "east": ce, "west": cw}
+
+
+def signals(p, t, spans, block):
+    """Rail signals on the circuit: one where each platform starts and ends, then one every
+    `block` tiles of track (a spot taken by a cliff or the platform's equipment moves on to the
+    next piece). Returns the number laid."""
+    n, since, fixed = 0, 0.0, set()
+    for a, z in spans.values():
+        for i in (a - 1, z):
+            for k in range(i, i + 4):           # the first spot that is free
+                if p.lay(t.signal(piece=k % len(t.pieces)), optional=True):
+                    fixed.add(k % len(t.pieces))
+                    n += 1
+                    break
+    inside = {i for a, z in spans.values() for i in range(a, z)}
+    for i, (kind, pdir, *_r) in enumerate(t.pieces):
+        since += piece_length(kind, pdir)
+        if i in fixed:
+            since = 0.0
+        elif i not in inside and since >= block and p.lay(t.signal(piece=i), optional=True):
+            since, n = 0.0, n + 1
+    return n
+
+
+def trip(tiles, consist=CONSIST):
+    """(seconds, MJ of fuel) for `tiles` of level track from standstill to standstill: the
+    train physics of trip_seconds, counting the ticks the locomotives pull."""
+    weight = sum(PHYSICS[c][0] for c in consist)
+    braking = sum(PHYSICS[c][1] for c in consist)
+    friction = sum(PHYSICS[c][2] for c in consist)
+    locos = max(consist.count("L"), 1)
+    pull = 10 * locos
+    slow = (braking + friction) / weight
+    v = x = 0.0
+    pulling = 0
+    for tick in range(1, 10 ** 6):
+        if v * v / (2 * slow) >= tiles - x:
+            v -= slow
+            if v <= 0:
+                return tick / 60 + 0.1, pulling * LOCO_MJ_PER_TICK * locos
+        else:
+            nv = min(TOP_SPEED, (max(0.0, v - friction / weight) + pull / weight) * (1 - 0.0075 / (weight / 1000)))
+            if nv >= v - 1e-9 and v < TOP_SPEED:
+                pulling += 1
+            v = nv
+        x += v
+
+
+def fleet(rate, lap, consist=CONSIST, inserter="fast-inserter", sides=1, stack=ORE_STACK, fuel="coal"):
+    """How many trains carry `rate` items a minute round a circuit of `lap` tiles with two
+    stations: each run is half the lap, each platform loads or unloads every wagon through six
+    inserters a side. Returns a dict (all derived: nothing here is a chosen number)."""
+    wagons = consist.count("C")
+    load = wagons * WAGON_SLOTS * stack
+    stand = WAGON_SLOTS * stack / (INSERTER_RATE[inserter] * 6 * sides)
+    run, mj = trip(lap / 2, consist)
+    turn = 2 * run + 2 * stand                     # one train's lap
+    platform_max = load * 60 / (stand + run)       # a platform is free again once the train has left
+    trains_per_hour = rate * 60 / load
+    n = max(1, math.ceil(rate * turn / 60 / load)) + 1        # +1: one always standing at the loading platform
+    coal = 2 * mj / FUEL_MJ[fuel]
+    return {"train_load": load, "stand_s": round(stand), "run_s": round(run), "lap_s": round(turn), "trains": n,
+            "trains_per_hour": round(trains_per_hour, 1), "platform_max_per_min": round(platform_max),
+            "fuel_per_lap": round(coal, 1), "fuel_per_hour": math.ceil(coal * trains_per_hour)}
+
+
+def materials(g, bill, stop=("iron-plate", "copper-plate", "steel-plate", "stone", "stone-brick", "coal",
+                             "plastic-bar", "iron-ore", "copper-ore")):
+    """A bill in plates, steel and stone (the recipes walked down to those)."""
+    out = {}
+
+    def walk(item, n, depth=0):
+        r = g.recipes.get(item)
+        if item in stop or not r or item not in r["out"] or depth > 8:
+            out[item] = out.get(item, 0) + n
+            return
+        for i, a in r["in"].items():
+            walk(i, a * n / r["out"][item], depth + 1)
+
+    for item, n in bill.items():
+        walk(item, n)
+    return {k: round(v) for k, v in out.items()}
+
+
+def _group(ore, seed):
+    """The ore patches of the atlas that make the deposit around `seed`: the one whose box is
+    nearest, and every patch of the same ore whose box touches its box grown by a band."""
+    from . import expand
+    same = [q for q in expand.patches() if q["name"] == ore]
+    if not same:
+        raise SystemExit(f"no {ore} patch in the atlas (bin/atlas build)")
+    gap = lambda q, x, y: math.hypot(max(q["x1"] - x, 0, x - q["x2"]), max(q["y1"] - y, 0, y - q["y2"]))
+    core = min(same, key=lambda q: gap(q, *seed))
+    near = lambda q: (q["x1"] <= core["x2"] + BAND_SPAN and core["x1"] <= q["x2"] + BAND_SPAN
+                      and q["y1"] <= core["y2"] + BAND_SPAN and core["y1"] <= q["y2"] + BAND_SPAN)
+    return sorted((q for q in same if near(q)), key=lambda q: q["y1"])
+
+
+def _free_column(p, x, y1, y2):
+    return all(p._can(x, y) for y in range(min(y1, y2), max(y1, y2) + 1))
+
+
+def _nearest_pole(p, x, y):
+    names = ("small-electric-pole", "medium-electric-pole", "big-electric-pole")
+    best = min(((math.dist(t, (x, y)), t) for t, nme in p.world.solid.items() if nme in names), default=None)
+    return best[1] if best else None
+
+
+def ore_line(name, quiet=False, save=True):
+    """plans/rail-NAME.json: drills on the patch, the loading loop beside it, the trunk on the
+    corridor, the unloading loop at the first free ground to the west, poles from the grid,
+    signals, and the trains the ore needs (docs/rail.md, "Ore lines")."""
+    from . import expand, scale
+    cfg = LINES[name]
+    g = expand.Game()
+    c = scale.GRID["y0"]
+    others = [q.stem for q in layout.PLANS.glob("*.json")
+              if not q.stem.startswith("defense-ring-") and q.stem != f"rail-{name}"]
+    load_name, unload_name = cfg["names"]
+    p = RailPlan(f"rail-{name}", "", reserve=others)
+    length, block = platform_length(), block_length()
+    fast = "fast-transport-belt"
+    # 1. Drills: the whole deposit, every band flowing west (expand.field, the plant's rules).
+    pc = {**expand.PLANT, **expand.config().get("plant", {})}
+    yn = c - 2 - 2 * Q
+    main_row = yn - 5                               # the loading platform's belt row
+    cap = g.belt(fast)                              # one platform belt: the line's ceiling
+    # Drills: lay the field on a scratch plan, keep the bands nearest the platform belt until
+    # they fill it, then lay only those (same rows) - no drill stands idle behind a full belt.
+    parts, keep, have = _group(cfg["ore"], cfg["seed"]), {}, 0.0
+    trial = RailPlan("scratch", reserve=others)
+    found = [(abs(b["y"] - main_row), b["y"], k, b["ore"]) for k, part in enumerate(parts)
+             for b in expand.field(trial, g, part, "west", pc)]
+    for _, y, k, ore in sorted(found):
+        if have < cap:
+            keep.setdefault(k, set()).add(y)
+            have += ore
+    p.phase = 3
+    bands = []
+    for k, part in enumerate(parts):
+        rows = keep.get(k)
+        if rows:
+            drop = [y for _, y, kk, _ in found if kk == k and y not in rows]
+            bands += expand.field(p, g, part, "west", pc, row=min(rows), skip=drop)
+    if not bands:
+        raise SystemExit(f"{p.name}: no drill fits on the {cfg['ore']} at {cfg['seed']}")
+    lower = [b for b in bands if b["y"] > main_row]
+    upper = [b for b in bands if b["y"] < main_row]
+    level = [b for b in bands if b["y"] == main_row]
+    # 2. Collectors: the lower bands into a column flowing north to the platform belt row, the
+    #    upper ones into the column west of it flowing south onto that row (a side-load).
+    x = min(b["end"][0] for b in bands) - 1
+    span_lo = (main_row, max((b["y"] for b in lower), default=main_row))
+    span_up = (min((b["y"] for b in upper), default=main_row), main_row - 1)
+    while x > 0 and not (_free_column(p, x, *span_lo) and _free_column(p, x - 1, *span_up)
+                         and all(_free_column(p, xx, b["y"], b["y"]) for b in bands for xx in range(x + 1, b["end"][0]))):
+        x -= 1
+    col = x
+    e = (col - 1 - Q - 3) // 2 * 2                  # the loading loop's east curve stays clear of the collectors
+    # 3. The ore terminal: the first ground east of the grid's first line where the unloading
+    #    loop fits (its box, the trunk rows, and the rows of its platform's equipment).
+    cw, ce = c - 2, c + 2
+    ys = ce + 2 * Q
+    w = None
+    for wx in range(scale.GRID["x0"] + Q + 3 + (scale.GRID["x0"] + Q + 3) % 2, e - length - 2 * Q - block, 2):
+        box = [(xx, yy) for xx in range(wx - Q - 1, wx + length + 2 * Q + 1) for yy in range(cw - 1, ys + 5)]
+        if all(p._can(*t) for t in box[::7]) and all(p._can(*t) for t in box):
+            w = wx
+            break
+    if w is None:
+        raise SystemExit(f"{p.name}: no free ground for the unloading loop between x={scale.GRID['x0']} and {e}")
+    t, info = racetrack(w, e, c, length)
+    p.phase = 0
+    p.lay(t)
+    p.phase = 1
+    lo = platform(p, Line("west", yn), e - length + 1, CONSIST, load_name, "load", sides=(-1,), inserter="fast-inserter",
+                  belt=fast, bar=None)
+    un_line, un_stop = Line("east", ys), w + length - 1
+    un = platform(p, un_line, un_stop, CONSIST, unload_name, "unload", sides=(1,), inserter="fast-inserter", belt=fast)
+    # fuel: a chest and an inserter into the locomotive standing at the unloading platform
+    loco = un_line.carriages(un_stop, CONSIST)[0]
+    fa = loco - 2
+    # 4. Belts from the collectors to the loading platform's belt (it starts at its east end).
+    start = lo["belts"][-1][0]
+    if lower:
+        p.belt([(col, span_lo[1]), (col, main_row), (start[0] + 1, main_row)], item=fast)
+    else:
+        p.belt([(col, main_row), (start[0] + 1, main_row)], item=fast)
+    if upper:
+        p.belt([(col - 1, span_up[0]), (col - 1, main_row - 1)], item=fast)
+    for b in bands:
+        ex, ey = b["end"]
+        to = col + 1 if b in lower or b in level else col
+        if ex - 1 >= to:
+            p.belt([(ex - 1, ey), (to, ey)], item=b["belt"] if b["belt"] == fast else fast)
+    # 5. Rates and the fleet.
+    ore_rate = min(sum(b["ore"] for b in bands), cap)
+    f = fleet(ore_rate, t.length)
+    p.add("inserter", fa, ys + 1, drop="north")
+    p.add("iron-chest", fa, ys + 2, put={"coal": max(f["fuel_per_hour"], ORE_STACK)})
+    nsig = signals(p, t, info["spans"], block)
+    # 6. Power: the grid's nearest pole -> the unloading platform -> the loading platform ->
+    #    the first pole of every band (medium poles; links to small poles stay within 7).
+    home = _nearest_pole(p, *un["poles"][0])
+    if home is None:
+        p.problems.append("no standing pole to take power from")
+    else:
+        p.wire(home, un["poles"][0], reach=7, item="medium-electric-pole")
+    p.wire(un["poles"][0], lo["poles"][0], reach=9, item="medium-electric-pole")
+    for b in bands:
+        if b["poles"]:
+            p.wire(lo["poles"][-1], b["poles"][0], reach=7, item="medium-electric-pole")
+    # 7. Trains on the eastbound trunk, one block apart, front first toward the patch.
+    p.phase = 4
+    east = Line("east", ce)
+    placed = 0
+    for k in range(f["trains"]):
+        stop = e - 2 - k * block
+        if east.carriages(stop, CONSIST)[-1] - 3 < info["a0"]:
+            break
+        train(p, east, stop, CONSIST, unload_name,
+              [record(load_name, "full"), record(unload_name, "empty", ("inactivity", f["stand_s"] // 4))],
+              {"coal": ORE_STACK})
+        placed += 1
+    hand = (un["belts"][1][1][0] - 1, un["belts"][1][1][1])
+    bill = p.bill()
+    mats = materials(g, bill)
+    p.description = (f"鉄道の鉱石線 {name}: {cfg['ore']} {sum(b['drills'] for b in bands)} 基の採掘機 → 積み駅 "
+                     f"「{load_name}」(x {e - length}..{e}, y {yn}) → 複線 {e - w} タイル (y {cw} 西行き / {ce} 東行き) → "
+                     f"降ろし駅「{unload_name}」(x {w}..{w + length}, y {ys})、鉱石は ({hand[0]},{hand[1]}) から西へ "
+                     f"(精錬の列へ渡す)。1-4 の列車 {placed} 本、一周 {t.length:.0f} タイル、信号 {nsig}。"
+                     f" {cfg['note']}. Generated by bin/rail line {name}; regenerate, do not edit.")
+    meta = {"line": {"ore": cfg["ore"], "ore_per_min": round(ore_rate), "drills": sum(b["drills"] for b in bands),
+                     "trains": placed, "fleet": f, "lap_tiles": round(t.length), "trunk": [w, e, c],
+                     "loading": [e - length, yn], "unloading": [w, ys], "handover": {"at": list(hand), "dir": "west",
+                                                                                      "item": cfg["ore"], "rate": round(ore_rate)},
+                     "signals": nsig, "block": block, "materials": mats}}
+    if not quiet:
+        print(p.draw())
+    print(f"{p.name}: {len(p.entities)} entities; " + ", ".join(f"{n} {i}" for i, n in sorted(bill.items(), key=lambda kv: -kv[1])))
+    print(f"  ore {round(ore_rate)}/min from {sum(b['drills'] for b in bands)} drills in {len(bands)} bands; lap {t.length:.0f} tiles, "
+          f"{f['run_s']} s a run, {f['stand_s']} s to load or unload, {f['lap_s']} s a lap; trains {placed} "
+          f"(needed {f['trains']}); a platform takes up to {f['platform_max_per_min']}/min; fuel {f['fuel_per_lap']} coal a lap, "
+          f"{f['fuel_per_hour']}/h for the fleet")
+    print(f"  trunk x {w}..{e} on y {c}; loading loop x {e - length - 2 * Q}..{e + Q}; unloading loop x {w - Q}..{w + length + 2 * Q}; "
+          f"ore leaves at {hand} heading west; signals {nsig} (block {block})")
+    print("  materials: " + ", ".join(f"{n} {i}" for i, n in sorted(mats.items(), key=lambda kv: -kv[1])))
+    if p.problems:
+        raise SystemExit(f"{p.name}: cannot lay this out:\n  " + "\n  ".join(p.problems[:20]))
+    if save:
+        print(f"  -> plans/{p.save(**meta).name}")
+    return p, meta
+
+
 def line_numbers(tiles, wagons=4, inserter="fast-inserter", sides=1, wait=300, supply=None, belt=900):
     """What a one-belt-a-station shuttle delivers a minute: the least of the train (loading
     and unloading through `sides` rows of six inserters a wagon), the station belt and the
@@ -1070,6 +1402,10 @@ def main():
         numbers(*(int(a) for a in args[1:3]))
     elif cmd == "plans":
         test_plans(quiet="-q" in flags)
+    elif cmd == "line" and len(args) == 2 and args[1] in LINES:
+        ore_line(args[1], quiet="-q" in flags, save="--save" in flags)
+    elif cmd == "size" and len(args) >= 3:
+        print(json.dumps(fleet(float(args[1]), float(args[2])), ensure_ascii=False))
     elif cmd == "line" and args[1:] == ["east-iron"]:
         east_iron(quiet="-q" in flags, save="--dry" not in flags)
         n = line_numbers(EAST_IRON["east"] - EAST_IRON["west"])
