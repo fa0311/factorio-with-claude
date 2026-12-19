@@ -142,10 +142,9 @@ class Chunks:
     def __init__(self, con=None):
         con = con or db()
         self.charted = {(a, b) for a, b in con.execute("select cx, cy from charted")}
-        self.water = defaultdict(int)
-        for (cx, cy, n) in con.execute(f"select x / {CHUNK} - (x < 0 and x % {CHUNK} != 0), y / {CHUNK} - (y < 0 and y % {CHUNK} != 0), "
-                                       "count(*) from water group by 1, 2"):
-            self.water[(cx, cy)] = n
+        from . import world
+        assert CHUNK == 32   # water_chunk counts per 32-tile chunk
+        self.water = defaultdict(int, world.water_chunks(con))
         self.nests = [(x, y) for x, y in con.execute(
             "select x, y from entity where force = 'enemy' and type = 'unit-spawner'")]
         # Grid cells as wide as the farthest distance cost() asks about (guard + a chunk), so the

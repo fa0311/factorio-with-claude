@@ -71,7 +71,7 @@ R1 = [(GRENADE, WEST), (PACK, WEST + 4), (WALL, WEST + 8), (PACK, WEST + 12), (G
 R2 = [(MAG, -30), (PIERCING, -26)]
 
 # --- the coal: one unit of mine_band (4 drills) on the free south rows of the north-west field
-COAL_BELT_Y, COAL_X = -364, -410
+COAL_BELT_Y, COAL_X = -364, -418
 COAL_END = (-47, N1)         # the coal belt's last tile (east); military-pack dives under the trunk from here
 
 DOC = {
@@ -142,10 +142,54 @@ def ins(p, kind, x, y, drop):
     p.add(kind, x, y, drop=drop)
 
 
+def lane_below(x, row):
+    """The lane pieces at column x from `row` south that only the late plans (purple-*,
+    yellow-*) lay, down to the first piece another plan lays or that stands: those plans wait
+    for research we do not, so we lay the same pieces the same way (two plans, one belt)."""
+    from .world import World
+    world = World()
+    late, other = {}, set()
+    for q in sorted(PLANS.glob("*.json")):
+        if q.stem.startswith("military-"):
+            continue
+        for e in json.loads(q.read_text(encoding="utf-8"))["entities"]:
+            if e["item"] not in ("transport-belt", "underground-belt", "splitter"):
+                continue
+            xs = [round(e["x"] - 1), round(e["x"])] if e["item"] == "splitter" else [round(e["x"] - 0.5)]
+            if x not in xs:
+                continue
+            y = round(e["y"] - 0.5)
+            if q.stem.startswith(LATE_PLANS) and e["item"] != "splitter":
+                late.setdefault(y, e)
+            else:
+                other.add(y)
+    out, y, under = [], row, False
+    while True:
+        y += 1
+        if y in other or (world.solid.get((x, y)) in ("transport-belt", "underground-belt", "splitter") and not under):
+            return out
+        e = late.get(y)
+        if e is None:
+            if not under:
+                return out
+            continue
+        if e.get("dir", "north") != "north":
+            return out
+        out.append(e)
+        if e["item"] == "underground-belt":
+            under = e.get("ug") == "output"
+
+
+LATE_PLANS = ("purple-", "yellow-", "late2-")
+
+
 def tap(p, item, x_end):
     """A splitter on bus lane `item` (laid by another plan: the splitter stands over its belt)
-    and the branch west along TAP_ROW[item] to x_end, under the other lanes."""
+    and the branch west along TAP_ROW[item] to x_end, under the other lanes. The lane up to
+    the splitter is laid too where only a late plan lays it."""
     x, row = LANE[item], TAP_ROW[item]
+    for e in lane_below(x, row + 1):
+        p.add(e["item"], x, round(e["y"] - 0.5), dir="north", **({"ug": e["ug"]} if e.get("ug") else {}))
     p.add("splitter", x - 1, row + 1, dir="north", replace=True)
     p.route((x - 1, row), (x_end, row), last="west", straight=True)
 

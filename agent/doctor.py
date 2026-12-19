@@ -76,7 +76,14 @@ def as_dict(v):
 
 def fetch(box=None):
     """The summary and every entity. `box` = (x1, x2, y1, y2) limits the scan."""
-    summary = call({"mode": "summary"})
+    from . import world
+    try:
+        with world.reading() as con:
+            base = world.base_box(con)
+    except Exception:
+        base = None
+    # The summary's census is bounded by the base box (else 2000 tiles around the spawn).
+    summary = call({"mode": "summary", **(dict(zip(("ax1", "ay1", "ax2", "ay2"), base)) if base else {})})
     ents, recipes = [], {}
     # Never ask the game for a huge area: it walks every chunk of it and the server stalls.
     bx1, by1, bx2, by2 = summary.get("box") or (0, 0, 0, 0)

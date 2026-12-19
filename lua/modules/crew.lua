@@ -281,7 +281,11 @@ handlers.walk = function(w, cmd)
     stop(w)
     return fail(w, string.format("no path to %.0f,%.0f", cmd.x, cmd.y))
   end
-  if not cmd.path_id then stop(w) request_path(w, cmd) end
+  if not cmd.path_id then
+    if cmd.ask_at and game.tick < cmd.ask_at then return end
+    stop(w)
+    request_path(w, cmd)
+  end
   if not cmd.waypoints then return end -- the pathfinder has not answered yet
 
   local target = cmd.waypoints[cmd.index]
@@ -1000,6 +1004,10 @@ M.events = {
       -- cmd.nopath counts the full rounds that came back empty; the walk fails after three.
       if not event.try_again_later then cmd.res = nil end
       cmd.waypoints, cmd.path_id = nil, nil
+      -- Ask again only after a while: asking every tick while the pathfinder is busy floods it
+      -- (2026-12-20: 3.8 million requests, UPS 49). Busy waits longer the more it repeats.
+      cmd.busy = event.try_again_later and math.min((cmd.busy or 0) + 1, 6) or 0
+      cmd.ask_at = game.tick + 30 * (2 ^ cmd.busy)
     end
   end,
 }
@@ -1172,6 +1180,35 @@ M.status_of = function(json)
     end
   end
   return helpers.table_to_json(out)
+end
+
+-- Crash guard (the same in every module): an error raised to the engine from on_tick or an
+-- event handler stops the server for every player (twice on 2026-12-19). Each handler runs in
+-- pcall; an error is kept in storage.claude.lua_errors (20 at most, repeats counted in n) and
+-- agent/sentinel.py reads and clears them (bin/sentinel errors).
+local function crash_guard(module, where, fn)
+  return function(event)
+    local ok, err = pcall(fn, event)
+    if ok then return end
+    storage.claude = storage.claude or {}
+    local c = storage.claude
+    c.lua_errors = c.lua_errors or {}
+    local list, text = c.lua_errors, tostring(err)
+    local last = list[#list]
+    if last and last.module == module and last.where == where and last.error == text then
+      last.n, last.tick = last.n + 1, game.tick
+    elseif #list < 20 then
+      list[#list + 1] = {module = module, where = where, error = text, tick = game.tick, n = 1}
+    else
+      c.lua_errors_dropped = (c.lua_errors_dropped or 0) + 1
+    end
+  end
+end
+if M.on_tick then M.on_tick = crash_guard("crew", "on_tick", M.on_tick) end
+if M.events then
+  local names = {}
+  for name, id in pairs(defines.events) do names[id] = name end
+  for id, fn in pairs(M.events) do M.events[id] = crash_guard("crew", names[id] or tostring(id), fn) end
 end
 
 return M

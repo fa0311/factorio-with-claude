@@ -189,8 +189,8 @@ class Walk:
         self.blocked = bytearray(self.w * self.h)
         self.owner = array("i", [-1]) * (self.w * self.h)
         self.things = []  # (name, x, y, owner): owner is "world", "wild", "water" or a plan name
-        rows = con.execute("select name, type, x, y, x1, y1, x2, y2, force from entity where x2 > ? and x1 < ? "
-                           "and y2 > ? and y1 < ?", (self.x0, x9, self.y0, y9)).fetchall()
+        from . import world
+        rows = world.overlapping(con, (self.x0, self.y0, x9, y9))   # through the x/y index
         water = con.execute("select x, y from water where x >= ? and x <= ? and y >= ? and y <= ?",
                             (self.x0 - 1, x9, self.y0 - 1, y9)).fetchall()
         con.close()
@@ -587,9 +587,17 @@ def walkway_wild(files=None, wrecks=False):
             for cy in range(math.floor((b[1] - far) / 8), math.floor((b[3] + far) / 8) + 1):
                 cells.setdefault((cx, cy), []).append(b)
     out = []
-    for name, kind, x, y, x1, y1, x2, y2 in con.execute(
-            "select name, type, x, y, x1, y1, x2, y2 from entity where force != 'player' and "
-            "(type in ('tree', 'simple-entity') or name like 'crash-site%')"):
+    if not ours:
+        con.close()
+        return out
+    from . import world
+    near = (min(b[0] for b in ours) - far, min(b[1] for b in ours) - far,
+            max(b[2] for b in ours) + far, max(b[3] for b in ours) + far)
+    # Only what stands in the box of ours (plus `far`), through the x/y index: all 130 000 trees
+    # of the map took 190 ms to read.
+    for name, kind, x, y, x1, y1, x2, y2 in world.overlapping(
+            con, near, "name, type, x, y, x1, y1, x2, y2",
+            "force != 'player' and (type in ('tree', 'simple-entity') or name like 'crash-site%')"):
         wreck = name.startswith("crash-site")
         if wreck != wrecks:
             continue

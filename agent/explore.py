@@ -607,8 +607,7 @@ def map_round(cells, result):
         out = subprocess.run([str(ROOT / "bin" / "atlas"), "build", "--offline"], capture_output=True, text=True, timeout=900)
         db = atlas.connect()
         result["patches"] = atlas.rows(db, "ore") + atlas.rows(db, "oil")
-        result["water"] = [(a, b) for a, b, n in db.execute(
-            "select (x + 3200000) / 32 - 100000, (y + 3200000) / 32 - 100000, count(*) from water group by 1, 2") if n >= WATER_WALL]
+        result["water"] = [c for c, n in world.water_chunks(db).items() if n >= WATER_WALL]
         result["note"] = f"scanned {len(todo)} new chunks in {time.time() - started:.0f} s; " + " ".join((out.stdout or out.stderr).split())[-120:]
         db.close()
     except Exception as problem:
@@ -757,8 +756,8 @@ def supervise(fresh=False, top=CAP_MAX, reach=REACH, want=10):
         state["nests"].setdefault(key, {"x": round(x), "y": round(y), "spawners": 1, "worms": 0,
                                         "seen": int(time.time()), "from": "world.db"})
     patches = atlas.rows(db, "ore") + atlas.rows(db, "oil")
-    water = [(a, b) for a, b, n in db.execute(
-        "select (x + 3200000) / 32 - 100000, (y + 3200000) / 32 - 100000, count(*) from water group by 1, 2") if n >= WATER_WALL]
+    from . import world
+    water = [c for c, n in world.water_chunks(db).items() if n >= WATER_WALL]
     db.close()
     field.walls = {tuple(c) for c in state["walls"]} | set(water)
     field.dead = {tuple(c) for c in state["dead"]}

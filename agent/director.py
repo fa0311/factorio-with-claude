@@ -639,13 +639,13 @@ def camera(status, state, threats=()):
 
 
 def database(state):
-    """Keep runtime/world.db fresh: live tables every 15 s, the map every 2 minutes,
+    """Keep runtime/world.db fresh: one strip of the live tables every LIVE_EVERY s, the map every 2 minutes,
     recipes and technologies whenever the research changes."""
     from . import world
     now = time.time()
     if now < state.get("db", 0):
         return
-    state["db"] = now + 15
+    state["db"] = now + LIVE_EVERY   # one strip of the base box per sync: a round in about 20 s
     db = world.connect()
     world.sync_live(db)
     current = db.execute("select value from meta where key = 'research'").fetchone()
@@ -658,7 +658,9 @@ def database(state):
     if now >= state.get("db_map", 0):
         state["db_map"] = now + 120
         world.scan()
-    outposts(db, state, now)
+    if now >= state.get("db_outposts", 0):
+        state["db_outposts"] = now + 15
+        outposts(db, state, now)
     db.close()
 
 
@@ -969,7 +971,8 @@ def part(name, fn, *args):
 
 
 PARTS = {}
-OUTPOST_ROUNDS = 8   # database passes (15 s each) in which every plan outside the base box is scanned once
+OUTPOST_ROUNDS = 8   # outpost passes (15 s each) in which every plan outside the base box is scanned once
+LIVE_EVERY = 5       # seconds between two live syncs (world.sync_live: one strip of the base box each)
 _threads = {}
 
 

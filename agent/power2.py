@@ -1497,8 +1497,8 @@ def chunk_route(p, a, b):
     stays within one chunk of this route, so a long line costs seconds, not minutes."""
     db_ = p.world.db
     charted = {(cx, cy) for cx, cy in db_.execute("select cx, cy from charted")}
-    wet = {(cx, cy): n for cx, cy, n in db_.execute(
-        "select (x + 1048576) / 32 - 32768, (y + 1048576) / 32 - 32768, count(*) from water group by 1, 2")}
+    from . import world
+    wet = world.water_chunks(db_)   # kept per chunk by the scan: no group-by over every water tile
     nests = defaultdict(int)
     for x, y in db_.execute("select x, y from entity where type = 'unit-spawner'"):
         for i in (-2, -1, 0, 1, 2):

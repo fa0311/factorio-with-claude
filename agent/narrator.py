@@ -16,6 +16,7 @@ OBS does not answer it keeps trying quietly. From another loop call tick(state) 
 import fcntl
 import json
 import os
+import sqlite3
 import sys
 import time
 import unicodedata
@@ -129,6 +130,34 @@ class Collector:
         db = streamfacts._db_facts()
         return {k: db.get(k) for k in ("turrets", "radars", "radars_working", "evolution")}
 
+    def db_power(self):
+        """From the world database (the director syncs it every 15 s; no game call): machine statuses
+        {name: {status: count}}, generating capacity in kW (generators and solar panels times their
+        prototype's output, runtime/power-protos.json), a few generator positions and one pole for
+        lua/observe/narrator.lua's power lookup (it no longer searches the map for them)."""
+        out = {"status": {}, "cap": 0, "gens": [], "pole": None}
+        try:
+            db = sqlite3.connect(f"file:{RUNTIME / 'world.db'}?mode=ro", uri=True, timeout=2)
+        except sqlite3.Error:
+            return out
+        try:
+            for name, status, n in db.execute(
+                    "select name, status, count(*) from machine where type in "
+                    "('mining-drill', 'furnace', 'assembling-machine', 'lab', 'inserter') group by name, status"):
+                out["status"].setdefault(name, {})["?" if status in (None, "-") else status] = n
+            out["gens"] = [[x, y] for x, y in db.execute("select x, y from machine where type = 'generator' limit 8")]
+            row = db.execute("select x, y from entity where type = 'electric-pole' and force = 'player' limit 1").fetchone()
+            out["pole"] = list(row) if row else None
+            protos = json.loads((RUNTIME / "power-protos.json").read_text(encoding="utf-8"))["entities"]
+            for name, n in db.execute("select name, count(*) from entity where force = 'player' "
+                                      "and type in ('generator', 'solar-panel') group by name"):
+                out["cap"] += n * ((protos.get(name) or {}).get("gen_w") or 0) / 1000
+        except (sqlite3.Error, OSError, ValueError, KeyError):
+            pass
+        finally:
+            db.close()
+        return out
+
     def observe(self, heavy=True, now=None, roboports=False):
         """roboports: also look at each planned roboport's spot (a point lookup each)."""
         now = now or time.time()
@@ -143,7 +172,8 @@ class Collector:
             if roboports:
                 spots = digest.roboport_spots({n: self._plan(n) for n in queue})
                 check.update({f"{ROBOPORT}{x},{y}": {"roboport": [x, y]} for x, y in spots})
-        arg = json.dumps({"heavy": heavy, "plans": check}, separators=(",", ":"))
+        facts = self.db_power()
+        arg = json.dumps({"plans": check, "gens": facts["gens"], "pole": facts["pole"]}, separators=(",", ":"))
         code = f"local ARG = helpers.json_to_table([==[{arg}]==])\n" + (LUA / "observe" / "narrator.lua").read_text()
         try:
             raw = json.loads(rcon.lua(code, timeout=8))
@@ -159,7 +189,7 @@ class Collector:
                 continue
             self.progress[name] = {"done": result["done"], "total": result["total"], "at": now}
         if heavy:
-            self.carried = {"status": _dict(raw.get("status")), "cap": raw.get("cap") or 0}
+            self.carried = {"status": facts["status"], "cap": facts["cap"]}
         power = _dict(raw.get("power"))
         counters = (_dict(raw.get("kills")), _dict(raw.get("losses")))
         if counters != self.counters:
