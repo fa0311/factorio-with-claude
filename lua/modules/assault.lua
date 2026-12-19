@@ -96,7 +96,7 @@ M.begin = function(json)
   s.active, s.started, s.ended, s.abort = true, game.tick, nil, nil
   s.own_ammo = p.own_ammo or 20
   s.priority = p.priority or {}
-  s.wave, s.focus, s.atk = p.wave or false, nil, {}
+  s.wave, s.focus, s.atk, s.home = p.wave or false, nil, {}, nil
   s.evolution0 = e.get_evolution_factor(game.surfaces[1])
   return "ok"
 end
@@ -242,6 +242,12 @@ M.focus = function(x, y)
   return "ok"
 end
 
+-- The fight is over and the workers walk home: nobody is sent back to the rally point any more.
+M.homebound = function()
+  state().home = true
+  return "ok"
+end
+
 M.abort = function()
   state().abort = true
   return "ok"
@@ -294,7 +300,7 @@ M.on_tick = function()
           e.shooting_state = {state = defines.shooting.shooting_enemies, position = t.position}
         end
       end
-      if game.tick % 15 == 0 and not (s.retreats[name] and game.tick - s.retreats[name].tick < 600) then
+      if game.tick % 15 == 0 and not s.home and not (s.retreats[name] and game.tick - s.retreats[name].tick < 600) then
         local e = w.entity
         local surface = e.surface
         local ammo = e.get_inventory(defines.inventory.character_ammo)

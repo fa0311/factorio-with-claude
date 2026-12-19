@@ -57,6 +57,7 @@ REFS = [162, 168, 174, 180]
 LIGHT_ROW, HEAVY_ROW, GAS_ROW, CRUDE_ROW, WATER_ROW = REF_Y - 6, REF_Y - 4, REF_Y - 2, REF_Y + 6, REF_Y + 8
 COAL_IN = (110, 47)            # INLET: coal arrives here on a belt heading east (2/s)
 SILO = (114, 33)               # top-left of the silo (9x9)
+SAT = (126, 36)                # top-left of the satellite assembler (stage 2; kept free in stage 1)
 KIT = (198, 32)                # top-left machine of the silo kit (the one-off ingredients)
 SPINE = 132                    # head of the plastic|circuit belt, the plastic column
 
@@ -379,7 +380,8 @@ def belts(p):
     p.belt([(EC_X + 40, e1 + 7), (EC_X + 1, e1 + 7)])
     p.add("underground-belt", EC_X, e1 + 7, dir="west", ug="input")
     p.add("underground-belt", EC_X - 2, e1 + 7, dir="west", ug="output")
-    p.belt([(EC_X - 3, e1 + 7), (mx - 2, e1 + 7), (mx - 2, e2 + 7), (mx, e2 + 7)], last="south")
+    # ...then south and west along y = 17, so the ground west of the circuit rows stays free (stage 2).
+    p.belt([(EC_X - 3, e1 + 7), (EC_X - 3, e2 + 6), (mx - 2, e2 + 6), (mx - 2, e2 + 7), (mx, e2 + 7)], last="south")
     p.belt([(EC_X + 40, e2 + 7), (mx + 1, e2 + 7)])
     p.belt([(mx, e2 + 8), (mx, t + 4)])
     # A splitter: one half to the head of the plastic|circuit belt, the other to the processing units.
@@ -392,8 +394,15 @@ def belts(p):
     p.belt([(LDS_X + 3 * LDS_N - 2, t + 8), (LDS_X + 1, t + 8)])
     p.add("underground-belt", LDS_X, t + 8, dir="west", ug="input")       # under the spine
     p.add("underground-belt", SPINE - 4, t + 8, dir="west", ug="output")
-    sx = SILO[0] + 12                                         # 126: the column the three product belts end in
-    p.belt([(SPINE - 5, t + 8), (sx, t + 8), (sx, SILO[1] + 2)])
+    # The three product belts end at the silo's chests, passing the spot kept for the satellite
+    # assembler (stage 2): LDS along its north side, rocket fuel and processing units south of it.
+    sx, sy = SAT[0], SILO[1]                                  # 126
+    p.held.update((SAT[0] + i, SAT[1] + j) for i in range(-1, 4) for j in range(-1, 4))
+    p.belt([(SPINE - 5, t + 8), (sx + 1, t + 8), (sx + 1, sy + 1), (sx, sy + 1)])
+    for row in (sy + 7, sy + 8):                              # processing units, rocket fuel: under the spine
+        p.add("underground-belt", SPINE + 1, row, dir="west", ug="input")
+        p.add("underground-belt", SPINE - 1, row, dir="west", ug="output")
+        p.belt([(SPINE - 2, row), (sx, row)])
     p.belt([(AC_X + 1, t + 8), (hx, t + 8), (hx + 1, t + 8), (hx + 1, PU_Y + 6), (hx, PU_Y + 6)], last="north")
     # Processing units: circuits from the north, advanced circuits from the south, head-on.
     p.belt([(hx, PU_Y + 5), (PU_X, PU_Y + 5)])
@@ -405,8 +414,8 @@ def belts(p):
     # Routed: they cross the spine.
     p.phase = 41
     p.route((mx - 1, t + 6), (hx, PU_Y + 4), last="south")              # circuits to the processing units
-    p.route((PU_X - 2, PU_Y + 6), (sx, SILO[1] + 4), last="west")        # processing units to the silo
-    p.route((RF_X - 2, RF_Y + 6), (sx, SILO[1] + 6), last="north")       # rocket fuel
+    p.belt([(PU_X - 2, PU_Y + 6), (SPINE + 4, PU_Y + 6), (SPINE + 4, sy + 7), (SPINE + 2, sy + 7)])
+    p.belt([(RF_X - 2, RF_Y + 6), (SPINE + 4, RF_Y + 6), (SPINE + 4, sy + 8), (SPINE + 2, sy + 8)])
     p.route(COAL_IN, (PLASTIC[-1], CH_Y - 3), straight=True)            # coal along the plastic plants' far belt
     # Steel: north of the iron rows to the west side, down, into the LDS row.
     y = FE_Y[0]
@@ -423,12 +432,12 @@ def silo(p):
     silo. The chests fill while rocket-silo is researched; the silo goes in last."""
     p.phase = 50
     x, y = SILO
-    for row in (1, 2, 4, 6, 7):                                # LDS x2 chests, PU, RF x2
+    for row in (1, 7, 8):                                      # LDS, processing units, rocket fuel
         p.ins(x + 11, y + row, "west", FAST)
-        p.add("iron-chest", x + 10, y + row)
+        p.add("steel-chest", x + 10, y + row)                  # 48 stacks: 2400 LDS, 4800 units, 960 fuel
         p.ins(x + 9, y + row, "west", FAST)
-    p.pole(x + 11, y + 3)
-    p.pole(x + 9, y + 5)
+    p.pole(x + 11, y + 2)
+    p.pole(x + 11, y + 9)
     p.phase = 51
     p.add("rocket-silo", x, y)
 
@@ -460,7 +469,7 @@ PARTS = [  # (plan, phases, description) in build order
     ("rocket-silo", (50, 51), "Rocket block 5/5: buffer chests for the three parts and the rocket silo (placed last)."),
 ]
 LINKS = ["rocket-water", "rocket-crude"]
-STAGE2 = ["rocket-satellite"]
+STAGE2 = ["rocket-satellite", "rocket-pad"]
 ALL = [n for n, _, _ in PARTS] + LINKS + STAGE2
 
 
@@ -695,7 +704,7 @@ def main():
         print(__doc__)
         for name, _, text in PARTS:
             print(f"{name:18} {text}")
-        for fn in (link_water, link_crude, satellite):
+        for fn in (link_water, link_crude, satellite, pad):
             print(f"{'rocket-' + fn.__name__.split('_')[-1]:18} {fn.__doc__}")
         return
     if args[0] == "numbers":
@@ -707,7 +716,7 @@ def main():
         bad = check(names)
         bad += flow_check([n for n, _, _ in PARTS])
         if (PLANS / "rocket-satellite.json").exists():
-            bad += flow_check([n for n, _, _ in PARTS] + STAGE2)
+            bad += flow_check([n for n, _, _ in PARTS] + ["rocket-satellite"])
         sys.exit(1 if bad else 0)
     if args[0] in ("all", "stage1"):
         p = stage1()
@@ -728,14 +737,95 @@ def main():
                 raise SystemExit(f"{q.name}: cannot lay this out:\n  " + "\n  ".join(q.problems))
             print(q.save(), len(q.entities), "entities:", q.bill())
     if args[0] in ("all", "stage2"):
-        q = satellite()
-        if not quiet or q.problems:
-            print(q.draw())
-        if q.problems:
-            raise SystemExit(f"{q.name}: cannot lay this out:\n  " + "\n  ".join(q.problems))
-        print(q.save(), len(q.entities), "entities:", q.bill())
+        for name in STAGE2:
+            (PLANS / f"{name}.json").unlink(missing_ok=True)
+        for fn in (satellite, pad):
+            q = fn()
+            if not quiet or q.problems:
+                print(q.draw())
+            if q.problems:
+                raise SystemExit(f"{q.name}: cannot lay this out:\n  " + "\n  ".join(q.problems))
+            print(q.save(), len(q.entities), "entities:", q.bill())
+
+
+QX, QY = 127, 1               # stage 2: the battery / accumulator / solar corner west of the circuit rows
+PAD = (106, -213)              # top-left of the cargo landing pad (8x8), east of the science lanes' start
+PAD_END = (101, -209)          # HAND-OFF: space science ends here heading north, into late2-military's lane x = 101
 
 
 def satellite():
-    """Stage 2: satellites (solar panels, accumulators, batteries, radars), the landing pad and the science belt."""
-    return Block("rocket-satellite", satellite.__doc__)
+    """Stage 2: 2 battery plants around an accumulator assembler, 2 solar panel assemblers, the satellite assembler beside the silo's chests (radars from a hand-filled chest), taps for copper, steel and circuits."""
+    p = Block("rocket-satellite", satellite.__doc__)
+    # Row A (y 1..3): battery - accumulator - battery, iron plates straight off iron row B's belt (y = -1).
+    p.phase = 70
+    b1 = p.asm(QX, QY, "battery", "south", CHEM)
+    p.asm(QX + 4, QY, "accumulator")
+    b2 = p.asm(QX + 8, QY, "battery", "south", CHEM)
+    p.ins(QX + 3, QY + 1, "east")
+    p.ins(QX + 7, QY + 1, "west")
+    for x in (QX + 1, QX + 5, QX + 9):
+        p.ins(x, QY - 1, "south")                  # iron plate
+    for x in (QX + 1, QX + 9):
+        p.ins(x, QY + 3, "north")                  # copper from the copper|circuit belt (y = 5)
+    p.ins(QX + 5, QY + 3, "south", LONG)           # accumulators onto the far belt (y = 6), its south lane
+    # Row B (y 8..10): solar panels. Copper and circuits by long-handed inserter from y = 5,
+    # steel from y = 12, panels onto y = 6 from the south: its north lane.
+    for x in (QX + 4, QX + 12):
+        p.asm(x, QY + 7, "solar-panel")
+        p.ins(x, QY + 6, "south", LONG)
+        p.ins(x + 1, QY + 6, "north")
+        p.ins(x, QY + 10, "north")
+    for t in ((QX + 3, QY - 1), (QX + 7, QY - 1), (QX + 3, QY + 3), (QX + 7, QY + 3), (QX + 7, QY + 8),
+              (QX + 11, QY + 6), (QX + 11, QY + 10)):
+        p.pole(*t)
+    # Belts. Copper: the first circuit row's copper belt goes on under the iron column.
+    p.phase = 71
+    hx = EC_X - 3                                   # 145: the column the circuits already come down
+    p.add("underground-belt", EC_X, EC_Y[0] + 1, dir="west", ug="input")
+    p.add("underground-belt", EC_X - 2, EC_Y[0] + 1, dir="west", ug="output")
+    p.add("transport-belt", hx, QY + 3, dir="south")                   # (145, 4): into the head from the north
+    # Circuits: a splitter on the circuit belt's way south, its west half back north to the head.
+    p.add("splitter", hx - 1, QY + 11, dir="south", replace=True)
+    p.belt([(hx - 1, QY + 12), (hx - 2, QY + 12), (hx - 2, QY + 5), (hx, QY + 5)], last="north")
+    p.belt([(hx, QY + 4), (QX + 1, QY + 4)])        # head (145, 5): copper on the north lane, circuits south
+    p.belt([(QX + 13, QY + 5), (QX + 2, QY + 5)])   # accumulators|panels, west
+    # Steel: a splitter on the steel column, its east half along y = 12.
+    p.add("splitter", FE_X - 2, QY + 10, dir="south", replace=True)
+    p.belt([(FE_X - 1, QY + 11), (QX + 12, QY + 11)])
+    # Acid: under the two belts, then to the acid pipe of the processing units.
+    p.phase = 72
+    first = True
+    for n in (b1, b2):
+        t, _ = p.port_of(n, "sulfuric-acid")
+        goals = p.network_goals("sulfuric-acid", foreign="only" if first else True)   # before the dive: not its own end
+        oil._dive(p, t[0], t[1], t[1] + 3, "sulfuric-acid")
+        p.pipe_to(((t[0], t[1] + 4), "north"), "sulfuric-acid", goals=goals, margin=35)
+        first = False
+    # The satellite assembler and its inserters; panels and accumulators come down the west side.
+    p.phase = 73
+    sx, sy = SAT
+    p.asm(sx, sy, "satellite")
+    p.ins(sx + 1, sy - 1, "south")                 # LDS from its belt (y = 34)
+    p.ins(sx + 2, sy - 1, "south")                 # panels and accumulators from the end of their belt
+    p.ins(sx + 1, sy + 3, "north")                 # processing units from y = 40
+    p.ins(sx + 2, sy + 3, "north", LONG)           # rocket fuel from y = 41
+    p.chest_in(sx + 3, sy + 1, "east", holds="radar")   # 5 per satellite: filled by hand (200 = 40 launches)
+    p.ins(sx - 1, sy + 1, "west")                  # the satellite goes to a chest, then into the silo
+    p.add("iron-chest", sx - 2, sy + 1)
+    p.ins(sx - 3, sy + 1, "west")
+    p.pole(sx + 3, sy - 1)
+    p.phase = 74
+    p.route((QX + 1, QY + 5), (sx + 2, sy - 2), last="south")
+    return p
+
+
+def pad():
+    """Stage 2: the cargo landing pad (space science arrives there, not in the silo) beside the start of the science lanes, and a belt to the hand-off tile (101,-209) under late2-military's space lane."""
+    p = Block("rocket-pad", pad.__doc__)
+    x, y = PAD
+    p.add("cargo-landing-pad", x, y)
+    p.ins(x - 1, PAD_END[1], "west", FAST)
+    p.belt([(x - 2, PAD_END[1]), PAD_END], last="north")
+    p.add("small-electric-pole", x - 1, PAD_END[1] + 1)
+    p.wire(p.nearest_pole(x - 1, PAD_END[1] + 1, built=False), (x - 1, PAD_END[1] + 1))
+    return p

@@ -23,12 +23,12 @@
     "x": 6.5,
     "y": -34.5,
     "item": "iron-plate",
-    "count": 80
+    "count": 40
    },
    {
     "type": "craft",
     "recipe": "firearm-magazine",
-    "count": 20
+    "count": 10
    },
    {
     "type": "feed",

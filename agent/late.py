@@ -363,7 +363,8 @@ def pipe_rules(p):
     """For pipes from the oil block: never surface on a lane column of the bus, and keep out
     of the bands south of ours (cross the bus in our own gap rows, come north at x = 60/61)."""
     avoid = {(x, y) for x in range(8, 111, 3) for y in range(-340, -140)}
-    return avoid, (lambda t: 1.0 if t[1] > SOUTH + 1 and t[0] < 59 else 0)
+    rows = TOP["yellow"] - 1      # the rows themselves (x < 7) are for machines: cross the bus first
+    return avoid, (lambda t: 2.0 if t[1] > SOUTH + 1 and t[0] < 59 else 1.0 if t[0] < 7 and t[1] > rows else 0)
 
 
 def riser(p, x, y_port, y_foot, fluid):
@@ -640,84 +641,92 @@ def yellow_pack(p, yard, grid):
 def military(p, yard, grid):
     b = Band(p, TOP["military"])
     y = b.y
-    # pair lanes: iron|coal (coal lane x = 92 ends in it), steel|copper, military|space
-    fc, sc = y + 5, y + 9
+    # pair lanes, their T's in the free rows of the bus beside this band: iron|coal (the coal
+    # lane x = 92 ends in it) and steel|copper
+    fc, sc = y + 6, y + 3
     yard.tap_e(FE, fc, FC_X - 1)
-    p.held.difference_update((COAL_X, yy) for yy in range(fc, SOUTH + 1))
     p.belt([(COAL_X, SOUTH), (COAL_X, fc), (FC_X + 1, fc)])
     yard.pair(FE + "|" + COAL, FC_X, fc)
     yard.tap_e(STEEL, sc, SC_X - 1)
     yard.tap_e(CU, sc + 1, SC_X + 2, last="north")
     yard.pair(STEEL + "|" + CU, SC_X, sc, loop=True)
     p.phase += 1
-    # magazines > piercing rounds: steel and copper come in on S1, the rounds leave west on S1
+    # magazines > piercing rounds: steel and copper come in on N1, the rounds leave west on N1
     x = b.unit(7)
     b.machine(x, "piercing-rounds-magazine"), b.machine(x + 4, "firearm-magazine")
     b.pass_(x + 3, "west")
-    b.take("N1", x + 4, FAST)
-    b.take("S1", x + 2)
-    s1_in = b.reach.pop("S1")
-    b.give("S1", x)
-    rounds_east = b.reach.pop("S1")
+    b.take("N2", x + 5)
+    b.take("N1", x + 2)
+    n1_in = b.reach.pop("N1")
+    b.give("N1", x)
+    rounds_east = b.reach.pop("N1")
     b.unit(0, gap=1)
     pack_west = None
     for _ in range(4):
         x = b.unit(11)
         b.machine(x, "grenade"), b.machine(x + 4, MIL), b.machine(x + 8, "stone-wall")
         b.pass_(x + 3, "east"), b.pass_(x + 7, "west")
-        b.take("N1", x, FAST), b.take("N2", x + 9)
-        b.take("S1", x + 4), b.give("S2", x + 5)
-        pack_west = x + 5
-    yard.tap_w(FE + "|" + COAL, y + 1, b.reach["N1"])
-    yard.tap_w(BRICK, y, b.reach["N2"])
-    yard.tap_w(STEEL + "|" + CU, y + 7, s1_in)
-    p.belt([(rounds_east, y + 7), (b.reach["S1"], y + 7)])
-    # packs east on S2 into the T with the space lane
-    row = y + 8
+        b.take("N2", x + 1), b.take("S2", x + 9)
+        b.take("N1", x + 4), b.give("S1", x + 4)
+        pack_west = x + 4
+    yard.tap_w(FE + "|" + COAL, y, b.reach["N2"])
+    yard.tap_w(STEEL + "|" + CU, y + 1, n1_in)
+    yard.tap_w(BRICK, y + 8, b.reach["S2"])
+    p.belt([(rounds_east, y + 1), (b.reach["N1"], y + 1)])
+    # packs east on S1 into the T with the space lane (x = 101, fed from the south by the rocket block)
+    row = y + 7
     yard.east(row, pack_west, MS_X - 1)
-    p.held.difference_update((SPACE_X, yy) for yy in range(row, SOUTH + 1))
-    p.belt([(SPACE_X, SOUTH), (SPACE_X, row), (MS_X + 1, row)])
+    p.belt([(SPACE_X, SOUTH), (SPACE_X, row + 1), (SPACE_X, row), (MS_X + 1, row)])
     yard.pair(MIL + "|" + SPACE, MS_X, row)
     return b.poles(grid)
 
 
+def column(p, col, y_from, rows, x_end):
+    """A belt north along `col` from y_from, feeding each of `rows` (south to north) eastwards
+    to x_end: a splitter under every row but the last, where the column turns."""
+    at = y_from
+    for k, row in enumerate(rows):
+        last = k == len(rows) - 1
+        stop = row if last else row + 2
+        if at >= stop:
+            p.route((col, at), (col, stop), last="east" if last else "north", straight=at > stop) if at > stop else \
+                p.add("transport-belt", col, at, dir="east" if last else "north")
+        if not last:
+            p.add("splitter", col, row + 1, dir="north")
+            at = row
+        line(p, col + 1, x_end, row)
+
+
 def labs(p, yard, grid):
     tops = [TOP["labs"] - 12 * k for k in range(LAB_BANDS)]
-    west = ROW_EAST + 1 - 3 * LABS_PER_BAND
     # red|green: the two lanes are continued north and meet in a T between them (x = 30)
     rg = TOP["military"] - 2
     yard.extend(RED, rg + 1)
     p.held.discard((SOURCE[RED], rg))
     p.add("transport-belt", SOURCE[RED], rg, dir="east")
+    del yard.lanes[RED]
     yard.turn_w(GREEN, rg, SOURCE[GREEN] - 1)
     yard.pair(RED + "|" + GREEN, SOURCE[RED] + 1, rg)
-    # purple|yellow: a splitter under the trunk's T sends half north
+    p.held.difference_update((x, yy) for x in (SOURCE[RED], SOURCE[GREEN]) for yy in range(-340, rg))   # both lanes end here
+    p.phase += 1
+    # purple|yellow: a splitter under the trunk's T sends half west and north (column x = -74)
     t_row = TOP["purple"] + 8
     p.add("splitter", TRUNK - 1, t_row + 1, dir="south", replace=True)
-    p.belt([(TRUNK - 1, t_row + 2), (BRANCH_COL, t_row + 2), (BRANCH_COL, tops[0] + 9)], last="north")
-    # blue: a splitter in blue-pack's pack belt sends half west and north
+    p.belt([(TRUNK - 1, t_row + 2), (BRANCH_COL + 1, t_row + 2)])
+    column(p, BRANCH_COL, t_row + 2, [y + 8 for y in tops], ROW_EAST - 1)
+    # blue: a splitter in blue-pack's pack belt sends half west and north (column x = -76)
     p.add("splitter", -20, BLUE_ROW - 1, dir="west", replace=True)
-    p.route((-21, BLUE_ROW - 1), (BLUE_COL, BLUE_ROW - 1), last="north")
-    p.belt([(BLUE_COL, BLUE_ROW - 2), (BLUE_COL, tops[0] + 1)], last="north")
-    for k, y in enumerate(tops):
+    p.route((-21, BLUE_ROW - 1), (BLUE_COL + 1, BLUE_ROW - 1), straight=True)
+    column(p, BLUE_COL, BLUE_ROW - 1, tops, ROW_EAST - 1)
+    for y in tops:
         p.phase += 1
         b = Band(p, y)
         for _ in range(LABS_PER_BAND):
             x = b.unit(3)
             b.machine(x, None, LAB)
             b.take("N1", x), b.take("N2", x + 1), b.take("S1", x), b.take("S2", x + 1)
-        last = k == len(tops) - 1
         yard.tap_w(RED + "|" + GREEN, y + 1, b.reach["N1"])
         yard.tap_w(MIL + "|" + SPACE, y + 7, b.reach["S1"])
-        for col, row in ((BLUE_COL, y), (BRANCH_COL, y + 8)):
-            if last:
-                p.add("transport-belt", col, row, dir="east")
-                p.route((col + 1, row), (ROW_EAST - 1, row), straight=True)
-            else:
-                p.add("splitter", col, row, dir="north")
-                p.route((col + 1, row - 1), (col + 1, row), last="east") if False else None
-                p.add("transport-belt", col + 1, row - 1, dir="east")
-                p.route((col + 2, row - 1), (col + 2, row), last="east") if False else None
         grid = b.poles(grid)
     return grid
 

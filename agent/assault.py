@@ -5,6 +5,9 @@
       --mode creep   gun turrets carried by 2 to 4 workers (default 2)
       --mode wave    2 to 20 workers with submachine guns (default 8)
       --mode auto    (default) whichever the numbers favour for this nest
+  bin/assault campaign [X,Y ...]      standing order: keep taking the nest the pollution cloud reaches
+                                      (those named first), wait for the depot when it is short, stop
+                                      when no nest is within 2 chunks of the cloud (--reach N)
   bin/assault abort                   everyone retreats, turrets are picked up, workers go home
   bin/assault status                  the registered assault as the game sees it
   bin/assault next                    which nest to take next, by threat
@@ -45,7 +48,9 @@ WAVE_MAGAZINES = 40             # per wave worker
 GUN_RANGE, GUN_DPS = 18, 50     # submachine gun: 10 bullets a second (read from the game)
 WORM_DPS = 27                   # a small worm on one target, measured on a turret in the first run
 MAX_TURRETS, MAX_MAGAZINES = 12, 400       # what one assault may take from the depot
-LOAD, RESERVE, OWN = 20, 30, 20            # magazines per turret (a firing turret empties one a second), spare per worker, for the worker's gun
+FLOORS = {(6.5, -34.5): {"iron-plate": 400}}  # a chest keeps this much for the builders (the base is being rebuilt)
+LOAD, RESERVE, OWN = 12, 15, 15            # magazines per turret (a firing turret empties one a second; the
+                                           # worker reloads it from its spare), least spare per worker, for its gun
 HOLD = {"type": "wait", "ticks": 72000, "hold": True}
 SURVEY_RADIUS = 50              # tiles around the nest that are looked at (bounded)
 WATCH_RADIUS = 75               # the area the module watches during a run (covers the rally point)
@@ -122,7 +127,7 @@ def depot_stock():
     """Depot chests and the recipes of the kit, in the form agent.build.Stock takes."""
     payload = json.dumps({"chests": [d["chest"] for d in DEPOTS],
                           "items": ["gun-turret", "firearm-magazine", "submachine-gun", "light-armor"]})
-    return build_json(r'''
+    info = build_json(r'''
 local p = helpers.json_to_table([==[
 ''' + payload + r''']==])
 local s, f = game.surfaces[1], game.forces.player
@@ -152,6 +157,12 @@ end
 for _, item in ipairs(p.items) do walk(item) end
 rcon.print(helpers.table_to_json(out))
 ''')
+    info["stock"] = _list(info["stock"])
+    for i, dp in enumerate(DEPOTS):
+        for item, keep in FLOORS.get(tuple(dp["chest"]), {}).items():
+            if i < len(info["stock"]) and isinstance(info["stock"][i], dict) and item in info["stock"][i]:
+                info["stock"][i][item] = max(0, info["stock"][i][item] - keep)
+    return info
 
 
 def build_json(code):
@@ -276,17 +287,23 @@ def group_size(workers):
     return min(4, MAX_TURRETS // workers)
 
 
-def kit_for(workers):
+def spare_for(sv, workers):
+    """Magazines each worker carries besides the turrets' first load: 1.6 x the estimate in all."""
+    g = group_size(workers)
+    total = math.ceil(ammo_estimate(sv)[0] * 1.6)
+    return max(RESERVE + OWN, math.ceil(total / workers) - g * LOAD)
+
+
+def kit_for(workers, spare=RESERVE + OWN):
     """Reserve each worker's kit from the depot. Returns (kits, stock info, problem)."""
     info = depot_stock()
-    info["stock"] = _list(info["stock"])
     stock = Stock(info)
     g = group_size(workers)
     kits = []
     for _ in range(workers):
         kit = Kit(stock)
         wanted = [{"item": "gun-turret", "put": {"firearm-magazine": LOAD}} for _ in range(g)]
-        wanted += [{"item": "submachine-gun", "put": {"firearm-magazine": RESERVE + OWN}}, {"item": "light-armor"}]
+        wanted += [{"item": "submachine-gun", "put": {"firearm-magazine": spare}}, {"item": "light-armor"}]
         for ent in wanted:
             problem = kit.add(ent)
             if problem:
@@ -413,9 +430,10 @@ def describe(plan, kits, info, problem):
         print(f"  step {k} [{st['kind']}] worker {st['worker'] + 1} stands at {st['stand']}: {what}{extra}")
         print("      turrets: " + " ".join(f"({t[0]:.0f},{t[1]:.0f})" for t in st["sites"]))
     mags, parts = ammo_estimate(sv)
-    carried = n * (g * LOAD + RESERVE + OWN)
+    spare = spare_for(sv, n)
+    carried = n * (g * LOAD + spare)
     print(f"ammunition: expect ~{mags} magazines ({parts['biters']} biters {parts['biter']:.0f} bullets, worms {parts['worm']:.0f}, "
-          f"spawners {parts['spawner']:.0f}); carried {carried} ({LOAD} per turret, {RESERVE} spare and {OWN} for the gun per worker)")
+          f"spawners {parts['spawner']:.0f}); carried {carried} ({LOAD} per turret, {spare} spare per worker incl. {OWN} for the gun)")
     takes, crafts, seconds = Counter(), Counter(), 0.0
     for kit in kits:
         for (_, item), count in kit.takes.items():
@@ -815,6 +833,7 @@ def go_home():
     alive = [n for n in st["names"] if n in st["workers"]]
     returns = sorted((dp for dp in DEPOTS if dp.get("returns") or "item" not in dp), key=lambda dp: not dp.get("returns"))
     first = returns[0]["stand"]
+    call("homebound")
     for n in alive:
         call("order", n, [{"type": "walk", "x": first[0], "y": first[1], "radius": 1}, HOLD])
     log("going home: " + ", ".join(alive))
@@ -910,14 +929,17 @@ def choose(sv, workers_wave=8):
     return "wave", "turret creep is not possible here"
 
 
-def wave_kits(workers):
+def wave_magazines(sv, workers):
+    return min(WAVE_MAGAZINES, max(15, math.ceil(ammo_estimate(sv)[0] * 2 / workers)))
+
+
+def wave_kits(workers, magazines=WAVE_MAGAZINES):
     info = depot_stock()
-    info["stock"] = _list(info["stock"])
     stock = Stock(info)
     kits = []
     for _ in range(workers):
         kit = Kit(stock)
-        for ent in ({"item": "submachine-gun", "put": {"firearm-magazine": WAVE_MAGAZINES}}, {"item": "light-armor"}):
+        for ent in ({"item": "submachine-gun", "put": {"firearm-magazine": magazines}}, {"item": "light-armor"}):
             problem = kit.add(ent)
             if problem:
                 return kits, info, problem
@@ -933,7 +955,7 @@ def describe_wave(sv, c, rally, workers, kits, info, problem):
         print(f"  {w['name']:20} ({w['x']:6.1f},{w['y']:6.1f}) hp {w['hp']} range {w['range']} (gun range {GUN_RANGE}: "
               f"the squad is under its fire for the last {w['range'] - GUN_RANGE + 3:.0f} tiles)")
     print(f"squad: {workers} workers, submachine gun ({GUN_DPS} damage/s each, {workers * GUN_DPS} together), light armour, "
-          f"{WAVE_MAGAZINES} magazines each; rally {rally}")
+          f"{wave_magazines(sv, workers)} magazines each; rally {rally}")
     print("order: worms first (the only thing that out-ranges a gun; each dies in "
           f"{max((w['hp'] for w in sv['worms']), default=0) / (workers * GUN_DPS):.1f} s of focus fire), then spawners nearest first; "
           "biters at arm's length are shot before either")
@@ -947,7 +969,7 @@ def describe_wave(sv, c, rally, workers, kits, info, problem):
         for recipe, runs in kit.crafts.items():
             crafts[recipe] += runs
             seconds += runs * info["recipes"][recipe].get("energy", 1)
-    print(f"ammunition: expect ~{mags} magazines ({mags * 4} iron); carried {workers * WAVE_MAGAZINES}")
+    print(f"ammunition: expect ~{mags} magazines ({mags * 4} iron); carried {workers * wave_magazines(sv, workers)}")
     print("from the depot: " + (", ".join(f"{n} {item}" for item, n in takes.items()) or "nothing"))
     print("hand-crafted: " + (", ".join(f"{n} {item}" for item, n in crafts.items()) or "nothing")
           + f" (~{seconds / max(1, len(kits)):.0f} s per worker)")
@@ -1142,10 +1164,10 @@ def run_wave(nest, origin, workers):
     c = centre_of(sv["spawners"] or sv["worms"])
     u = unit(origin[0] - c[0], origin[1] - c[1])
     rally = (round(c[0] + u[0] * RALLY, 1), round(c[1] + u[1] * RALLY, 1))
-    kits, info, problem = wave_kits(workers)
+    kits, info, problem = wave_kits(workers, wave_magazines(sv, workers))
     if not describe_wave(sv, c, rally, workers, kits, info, problem):
         raise SystemExit("not started")
-    taken = {"firearm-magazine": workers * WAVE_MAGAZINES, "gun-turret": 0}
+    taken = {"firearm-magazine": workers * wave_magazines(sv, workers), "gun-turret": 0}
     PID.write_text(str(os.getpid()))
     call("begin", {"nest": {"x": round(c[0], 1), "y": round(c[1], 1), "r": WATCH_RADIUS}, "workers": names,
                    "rally": {"x": rally[0], "y": rally[1]}, "own_ammo": WAVE_MAGAZINES, "wave": True})
@@ -1182,11 +1204,11 @@ def run(nest, origin, workers):
     if len(names) < workers:
         raise SystemExit("assault workers from an earlier run are still in the game")
     plan = draft(nest, origin, workers)
-    kits, info, problem = kit_for(workers)
+    kits, info, problem = kit_for(workers, spare_for(plan["survey"], workers))
     if not describe(plan, kits, info, problem):
         raise SystemExit("not started")
     g = plan["group"]
-    taken = {"gun-turret": workers * g, "firearm-magazine": workers * (g * LOAD + RESERVE + OWN)}
+    taken = {"gun-turret": workers * g, "firearm-magazine": workers * (g * LOAD + spare_for(plan["survey"], workers))}
     c = plan["centre"]
     PID.write_text(str(os.getpid()))
     call("begin", {"nest": {"x": round(c[0], 1), "y": round(c[1], 1), "r": WATCH_RADIUS}, "workers": names,
@@ -1214,6 +1236,82 @@ def run(nest, origin, workers):
         PID.unlink(missing_ok=True)
 
 
+def affordable(nest, origin, mode, workers):
+    """(mode, workers, problem): what would run against this nest now and whether the depot can pay."""
+    sv = survey(*nest)
+    if not sv["spawners"] and not sv["worms"]:
+        return None, 0, "gone"
+    why = ""
+    if mode == "auto":
+        mode, why = choose(sv)
+    if mode == "none":
+        return mode, 0, why
+    if mode == "wave":
+        n = workers or 6
+        _, _, problem = wave_kits(n, wave_magazines(sv, n))
+    else:
+        n = workers or 2
+        _, _, problem = kit_for(n, spare_for(sv, n))
+    return mode, n, problem
+
+
+def campaign(first, origin, mode="auto", workers=None, reach=2):
+    """Keep the pollution cloud free of nests: take the nest the cloud reaches (or is nearest
+    to reaching), nearest first, until none is within `reach` chunks of the cloud. Nests given
+    in `first` go before the others. Waits when the depot cannot pay; a nest that fails twice
+    is left for a person to look at."""
+    ensure_module()
+    failures, done, waiting = Counter(), [], None
+    log(f"campaign: nests within {reach} chunks of the cloud" + (f", first {first}" if first else ""))
+    while True:
+        if state().get("active"):
+            log("an assault is still registered; waiting")
+            time.sleep(60)
+            continue
+        found = [n for n in nests() if n["cloud_gap"] <= reach or n["pollution"] > 0]
+        found.sort(key=lambda n: (0 if (n["cloud_gap"] == 0 or n["pollution"] > 0) else n["cloud_gap"], n["distance"]))
+        queue = [(round(n["x"], 1), round(n["y"], 1)) for n in found]
+        ahead = [f for f in first if any(d(f, q) < 40 for q in queue)]
+        queue = [min(queue, key=lambda q: d(q, f)) for f in ahead] + [q for q in queue if all(d(q, f) >= 40 for f in ahead)]
+        queue = [q for q in queue if failures[q] < 2]
+        if not queue:
+            log(f"campaign over: no nest within {reach} chunks of the cloud"
+                + (f" (left alone after two failures: {[q for q, c in failures.items() if c >= 2]})" if failures else "")
+                + f"; cleared {done}")
+            return
+        nest = queue[0]
+        m, n, problem = affordable(nest, origin, mode, workers)
+        if problem == "gone":
+            continue
+        if m == "none":
+            log(f"nest {nest}: no way to take it ({problem})")
+            failures[nest] = 2
+            continue
+        if problem:
+            if waiting != (nest, problem[:20]):
+                log(f"nest {nest} ({m}, {n} workers): waiting for the depot: {problem}")
+                waiting = (nest, problem[:20])
+            time.sleep(60)
+            continue
+        waiting = None
+        log(f"=== campaign: nest {nest} by {m} with {n} workers ===")
+        try:
+            ok = run_wave(nest, origin, n) if m == "wave" else run(nest, origin, n)
+        except SystemExit as e:
+            log(f"nest {nest}: not started ({e})")
+            ok = False
+            time.sleep(30)
+        sv = survey(*nest)
+        if not sv["spawners"] and not sv["worms"]:
+            done.append(nest)
+            log(f"=== NEST {nest} IS DEAD ({len(done)} cleared in this campaign) ===")
+        else:
+            failures[nest] += 1
+            log(f"=== nest {nest} still stands ({len(sv['spawners'])} spawners, {len(sv['worms'])} worms); "
+                f"attempt {failures[nest]} of 2 ===")
+            time.sleep(30)
+
+
 def abort():
     ensure_module()
     st = state()
@@ -1237,7 +1335,7 @@ def main():
     rest = []
     it = iter(args)
     for a in it:
-        if a in ("--workers", "--from", "--mode"):
+        if a in ("--workers", "--from", "--mode", "--reach"):
             opts[a] = next(it)
         elif a.startswith("--") and "=" in a:
             k, v = a.split("=", 1)
@@ -1266,15 +1364,18 @@ def main():
             sv = survey(*nest)
             c = centre_of(sv["spawners"] or sv["worms"])
             u = unit(origin[0] - c[0], origin[1] - c[1])
-            kits, info, problem = wave_kits(workers)
+            kits, info, problem = wave_kits(workers, wave_magazines(sv, workers))
             sys.exit(0 if describe_wave(sv, c, (round(c[0] + u[0] * RALLY, 1), round(c[1] + u[1] * RALLY, 1)),
                                         workers, kits, info, problem) else 1)
         workers = workers or 2
         if cmd == "run":
             sys.exit(0 if run(nest, origin, workers) else 1)
         plan = draft(nest, origin, workers)
-        kits, info, problem = kit_for(workers)
+        kits, info, problem = kit_for(workers, spare_for(plan["survey"], workers))
         sys.exit(0 if describe(plan, kits, info, problem) else 1)
+    elif cmd == "campaign":
+        first = [tuple(float(v) for v in a.split(",")) for a in rest[1:]]
+        campaign(first, origin, mode, workers, int(opts.get("--reach", 2)))
     elif cmd == "abort":
         abort()
     elif cmd == "status":

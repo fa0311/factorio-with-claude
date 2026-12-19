@@ -36,8 +36,7 @@
   {"item": "pipe", "x": 154.5, "y": 70.5, "fluid": "water"},
   {"item": "pipe", "x": 155.5, "y": 70.5, "fluid": "water"},
   {"item": "pipe", "x": 156.5, "y": 70.5, "fluid": "water"},
-  {"item": "small-electric-pole", "x": 36.5, "y": 49.5},
-  {"item": "small-electric-pole", "x": 36.5, "y": 55.5},
+  {"item": "small-electric-pole", "x": 39.5, "y": 55.5},
   {"item": "small-electric-pole", "x": 33.5, "y": 55.5}
  ]
 }
