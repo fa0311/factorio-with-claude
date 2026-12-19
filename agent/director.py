@@ -833,7 +833,8 @@ def ammo(state):
             new = {n: spec for n, spec in roster.items() if n not in quartermaster.HAULERS or n in entries}
             new.update(entries)
             if new != roster:
-                ROSTER.write_text(json.dumps(new, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+                from .paths import write_atomic
+                write_atomic(ROSTER, json.dumps(new, ensure_ascii=False, indent=1) + "\n")   # read by the foreman's thread
                 log("ammo: hauler loops updated")
     except (Exception, SystemExit) as error:  # never stops the loop
         log(f"error in ammo: {error!r}")
@@ -1063,7 +1064,7 @@ def main():
             part("sentinel", watch, status, building)
         part("guard", guard, threats, building)
         part("defence", defence, building)
-        part("ammo", ammo, building)
+        aside("ammo", ammo, building)   # 50 s with ~1000 turrets: never holds up the foreman
         if ok:
             part("foreman", foreman, status, building)
             part("returns", returns_room, status, building)
