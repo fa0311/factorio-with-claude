@@ -40,7 +40,7 @@ import math
 import sqlite3
 import sys
 
-from .layout import PLANS, STEP, Plan
+from .layout import PLANS, Plan
 from .paths import ROOT
 
 PACK, PIERCING, MAG, GRENADE, WALL = ("military-science-pack", "piercing-rounds-magazine", "firearm-magazine",
@@ -69,6 +69,13 @@ GRID_POLE = (-17, -191)      # a blue-pack pole that stands
 # R1 west to east: grenade, pack, wall, pack, grenade (3 wide, one gap column between)
 R1 = [(GRENADE, WEST), (PACK, WEST + 4), (WALL, WEST + 8), (PACK, WEST + 12), (GRENADE, WEST + 16)]
 R2 = [(MAG, -30), (PIERCING, -26)]
+# Piercing rounds for the gun turrets (bin/quartermaster): a second piercing machine west of the
+# magazine machine, into a depot chest for the ammo haulers. Sized from the turrets' use:
+# 1,068 yellow magazines an hour (bin/quartermaster status, 2026-12-19) = 668 piercing an hour
+# at 8 against 5 damage a round = 11.1/min; one machine makes 15.
+TURRET_YELLOW_PER_HOUR = 1068
+TURRET_PIERCING = -34                      # the machine's west tile; its output west into the chest
+DEPOT_CHEST, DEPOT_STAND, DEPOT_BAR = (-36, -179), (-37, -179), 2   # bar: 2 stacks = 400 magazines
 
 # --- the coal: one unit of mine_band (4 drills) on the free south rows of the north-west field
 COAL_BELT_Y, COAL_X = -364, -418
@@ -81,7 +88,8 @@ DOC = {
         "[grenade > pack < wall > pack < grenade] over [magazine > piercing rounds], between the blue trunk "
         "and the blue rows (x -44..-20, y -189..-175). Packs onto the free north lane of blue-pack's pack belt "
         "(y = -190) to the labs. Iron from lane 59 (row -188), bricks from lane 44 (row -187), steel lane 41 "
-        "(row -176), copper lane 11 (row -175); coal from military-coal at (-47,-189). agent/military.py"),
+        "(row -176), copper lane 11 (row -175); coal from military-coal at (-47,-189). A second piercing "
+        "machine fills a depot chest at (-35.5,-178.5) for the turret ammo haulers (bin/quartermaster). agent/military.py"),
     "military-coal": (
         "Coal for military-pack's grenades (%(coal).0f/min used at full rate): %(drills)d electric drills "
         "(%(made).0f/min) on the free south rows of the north-west coal field (below coal-nw-2) and one belt "
@@ -124,12 +132,22 @@ def rates(target=TARGET):
 
 def block_rate():
     """Packs a minute the laid-out block makes at most (its slowest machine group)."""
-    rec = recipes()
     r = rates(1.0)
     have = {}
     for item, _ in R1 + R2:
         have[item] = have.get(item, 0) + 1
     return min(have[item] * r["per"][item] / r["need"][item] for item in have)
+
+
+def turret_piercing():
+    rec = recipes()
+    need = TURRET_YELLOW_PER_HOUR * 5 / 8 / 60
+    secs, ings, made = rec[PIERCING]
+    per = made * 60 * AM2_SPEED / secs
+    crafts = need / made
+    mags = crafts * ings[MAG]
+    return {"need": need, "per": per, "machines": math.ceil(need / per),
+            "iron": mags * rec[MAG][1][FE] / rec[MAG][2], "steel": crafts * ings[STEEL], "copper": crafts * ings[CU]}
 
 
 # ---------------------------------------------------------------- helpers
@@ -263,28 +281,41 @@ def pack_plan():
     (_, mx), (_, px) = R2
     machine(p, MAG, mx, MAG)
     machine(p, PIERCING, px, PIERCING)
-    ins(p, LONG, mx + 1, S2 + 1, "south")                     # iron from S1 (over S2)
+    ins(p, LONG, mx + 1, S2 + 1, "south")                     # iron from S1 (over S2): two long-handed,
+    ins(p, LONG, mx + 2, S2 + 1, "south")                     # 80 iron/min for both piercing machines
     ins(p, INS, mx + 3, R2_TOP + 1, "east")                   # magazines into the piercing machine
     ins(p, LONG, px + 2, S2 + 1, "north")                     # rounds onto S1's north lane
     ins(p, INS, px + 1, S3 - 1, "north")                      # steel from S3
     ins(p, LONG, px, S3 - 1, "north")                         # copper from S4
+    # turret piercing: [PIERCING < magazine], into the depot chest on its west side
+    tx = TURRET_PIERCING
+    machine(p, PIERCING, tx, PIERCING)
+    ins(p, INS, mx - 1, R2_TOP + 1, "west")
+    ins(p, INS, tx + 1, S3 - 1, "north")                      # steel
+    ins(p, LONG, tx, S3 - 1, "north")                         # copper
+    ins(p, INS, tx - 1, R2_TOP + 1, "west")
+    p.add("iron-chest", *DEPOT_CHEST, bar=DEPOT_BAR)
+    p.held.add(DEPOT_STAND)
     # --- N1: coal from military-coal, under the blue trunk, east to the last grenade machine
     p.add("underground-belt", TRUNK_X - 1, N1, dir="east", ug="input")
     p.add("underground-belt", TRUNK_X + 1, N1, dir="east", ug="output")
     p.belt([(TRUNK_X + 2, N1), (R1[-1][1] + 1, N1)])
     # --- iron: lane 59, row -188, south at x = -21 to a fast inserter onto S1 (south lane)
     tap(p, FE, EAST_COL + 1)
-    p.belt([(EAST_COL, TAP_ROW[FE]), (EAST_COL, S1 - 2)])
-    ins(p, FAST, EAST_COL, S1 - 1, "south")
+    p.belt([(EAST_COL, TAP_ROW[FE]), (EAST_COL, S1 - 2), (EAST_COL - 1, S1 - 2)])
+    ins(p, FAST, EAST_COL, S1 - 1, "south")                   # two fast inserters: 136 iron/min at full rate
+    ins(p, FAST, EAST_COL - 1, S1 - 1, "south")
     p.belt([(EAST_COL, S1), (WEST + 1, S1)])
     # --- bricks: lane 44, row -187, south at x = -20 to S2, west to the wall machine
     tap(p, BRICK, BRICK_COL + 1)
     p.belt([(BRICK_COL, TAP_ROW[BRICK]), (BRICK_COL, S2), (R1[2][1], S2)])
     # --- steel and copper: lanes 41 and 11, rows -176 / -175, west to the piercing machine
-    tap(p, STEEL, px + 1)
-    tap(p, CU, px)
+    tap(p, STEEL, TURRET_PIERCING + 1)
+    tap(p, CU, TURRET_PIERCING)
     # --- poles
     place_poles(p, (WEST, N1 + 1, EAST_COL, S3 - 1), GRID_POLE)
+    p.depots = {PIERCING: {"chest": [DEPOT_CHEST[0] + 0.5, DEPOT_CHEST[1] + 0.5],
+                           "stand": [DEPOT_STAND[0] + 0.5, DEPOT_STAND[1] + 0.5]}}
     return p, r, built
 
 
@@ -312,7 +343,7 @@ def generate(which=("military-pack", "military-coal"), save=True):
             print(pack.draw())
             raise SystemExit("military-pack: cannot lay this out:\n  " + "\n  ".join(pack.problems))
         if save:
-            pack.save()
+            pack.save(depots=pack.depots)
         plans.append(pack)
     if "military-coal" in which:
         coal_need = rates(built)["raw"].get(COAL, 0)
@@ -333,6 +364,10 @@ def print_rates(target):
         print(f"  {item:26s} {r['need'][item]:6.1f}/min  {r['per'][item]:5.2f}/min a machine  -> {n} x {AM2}")
     print("  raw a minute:", ", ".join(f"{k} {v:.1f}" for k, v in sorted(r["raw"].items())))
     print(f"the block makes at most {block_rate():.1f} packs/min")
+    t = turret_piercing()
+    print(f"turret piercing: {t['need']:.1f}/min ({TURRET_YELLOW_PER_HOUR} yellow/h at 5 against 8 damage) "
+          f"-> {t['machines']} machine ({t['per']:.0f}/min); raw: iron {t['iron']:.0f}, steel {t['steel']:.1f}, "
+          f"copper {t['copper']:.0f} a minute at that rate")
 
 
 def main():

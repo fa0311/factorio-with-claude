@@ -17,7 +17,8 @@
   "mall-2",
   "mine-stone-1",
   "robots-fab",
-  "oil-advanced"
+  "oil-advanced",
+  "military-coal"
  ],
  "after": {
   "fix-engine-depot": [
@@ -35,7 +36,8 @@
    "robots-mall",
    "robots-ring-01",
    "robots-ring-03",
-   "robots-ring-02"
+   "robots-ring-02",
+   "military-pack"
   ]
  },
  "hold": [

@@ -91,10 +91,7 @@ OPTIONAL = {
 # The research order by the user's priority. A tech in no tier is the rocket path (tier "rocket").
 # Within "survival" the list order is the order; elsewhere the stage and cost decide.
 TIERS = {
-    "survival": ["physical-projectile-damage-3", "weapon-shooting-speed-3", "physical-projectile-damage-4",
-                 "weapon-shooting-speed-4", "physical-projectile-damage-5", "weapon-shooting-speed-5",
-                 "laser", "laser-turret", "laser-weapons-damage-1", "laser-shooting-speed-1",
-                 "laser-weapons-damage-2", "laser-shooting-speed-2", "military-3"],
+    "survival": ["physical-projectile-damage-3", "weapon-shooting-speed-3", "physical-projectile-damage-4", "weapon-shooting-speed-4", "laser", "laser-turret", "physical-projectile-damage-5", "weapon-shooting-speed-5", "laser-weapons-damage-1", "laser-shooting-speed-1", "laser-weapons-damage-2", "laser-shooting-speed-2", "military-3"],
     # the user (2026-12-19): growing the factory comes before research; these speed growth now
     "growth": ["mining-productivity-2", "bulk-inserter", "inserter-capacity-bonus-1", "inserter-capacity-bonus-2",
                "advanced-material-processing-2", "worker-robots-speed-2", "worker-robots-storage-1",

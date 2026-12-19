@@ -40,6 +40,11 @@ ROSTER = ROOT / "config" / "roster.json"
 OUT = RUNTIME / "quartermaster-roster.json"
 HISTORY = RUNTIME / "quartermaster-history.json"
 DEPOT_PLAN = "ammo-depot"
+# Plans whose "depots" the haulers take from: military-pack has the piercing chest that a
+# machine fills from belts (agent/military.py); ammo-depot's piercing chest hangs on
+# defense-5-piercing, whose steel and copper come from a chest by hand.
+DEPOT_PLANS = (DEPOT_PLAN, "military-pack")
+PIERCING_ON = 20     # piercing in a depot before the loops carry it; they stop only when no depot stands
 
 AMMO, PIERCING = "firearm-magazine", "piercing-rounds-magazine"
 ROUNDS = 10                      # rounds per magazine, both kinds
@@ -102,9 +107,10 @@ for _, t in pairs(s.find_entities_filtered{type = "ammo-turret", force = f, area
       area = {{p.x - 2.5, p.y - 2.5}, {p.x + 2.5, p.y + 2.5}}}) do
     local d = i.drop_target
     if d and d.unit_number == t.unit_number then
-      local src, kind, n = i.pickup_target, "none", 0
+      local src, kind, n, at = i.pickup_target, "none", 0, nil
       if src then
         kind = src.type
+        at = {src.position.x, src.position.y, src.name}
         if kind == "transport-belt" or kind == "underground-belt" or kind == "splitter" then
           kind = "belt"
           for li = 1, src.get_max_transport_line_index() do
@@ -115,7 +121,7 @@ for _, t in pairs(s.find_entities_filtered{type = "ammo-turret", force = f, area
           n = src.get_item_count(P.ammo) + src.get_item_count(P.piercing)
         end
       end
-      feeders[#feeders + 1] = {kind = kind, held = n, status = names[i.status] or "?"}
+      feeders[#feeders + 1] = {kind = kind, held = n, status = names[i.status] or "?", at = at}
     end
   end
   out.turrets[#out.turrets + 1] = {name = t.name, x = p.x, y = p.y, hp = t.health / t.max_health,
@@ -196,17 +202,21 @@ def base_area(margin=24, limit=1200):
 
 
 def depot_chests():
-    """What plans/ammo-depot.json puts down: {"firearm-magazine": {chest, stand}, ...}."""
-    path = PLANS / f"{DEPOT_PLAN}.json"
-    if not path.exists():
-        return {}
-    plan = json.loads(path.read_text(encoding="utf-8"))
-    return {k: {"chest": tuple(v["chest"]), "stand": tuple(v["stand"])} for k, v in plan.get("depots", {}).items()}
+    """The depot chests of DEPOT_PLANS: {"firearm-magazine": [{chest, stand}, ...], ...}."""
+    out = {}
+    for name in DEPOT_PLANS:
+        path = PLANS / f"{name}.json"
+        if not path.exists():
+            continue
+        plan = json.loads(path.read_text(encoding="utf-8"))
+        for k, v in plan.get("depots", {}).items():
+            out.setdefault(k, []).append({"chest": tuple(v["chest"]), "stand": tuple(v["stand"])})
+    return out
 
 
 def observe():
     """One bounded RCON call: turrets, their feeders, magazine chests, workers, the source."""
-    probes = [SOURCE, SOURCE_OUT, RETURNS["chest"], IRON["chest"]] + [d["chest"] for d in depot_chests().values()]
+    probes = [SOURCE, SOURCE_OUT, RETURNS["chest"], IRON["chest"]] + [d["chest"] for ds in depot_chests().values() for d in ds]
     params = {"area": base_area(), "ammo": AMMO, "piercing": PIERCING, "probes": [list(p) for p in probes]}
     t0 = time.time()
     raw = rcon.lua(LUA % json.dumps(params)).strip()
@@ -416,10 +426,11 @@ def source_of(obs):
     hand-in chest, topped up by crafting from the old iron chest."""
     depots = depot_chests()
     out = {}
-    for item, d in depots.items():
-        p = obs["probe"].get(tuple(d["chest"]))
-        if p and p["name"].endswith("chest"):
-            out[item] = {**d, "stock": p["items"].get(item, 0)}
+    for item, ds in depots.items():
+        for d in ds:                       # of two standing chests, the fuller one
+            p = obs["probe"].get(tuple(d["chest"]))
+            if p and p["name"].endswith("chest") and p["items"].get(item, 0) >= out.get(item, {}).get("stock", -1):
+                out[item] = {**d, "stock": p["items"].get(item, 0)}
     if AMMO in out:
         return out, False
     p = obs["probe"].get(RETURNS["chest"])
@@ -430,8 +441,14 @@ def source_of(obs):
 def routes(rows, obs):
     """Hauler loops over every turret that no line or chest feeds. Returns (loops, source,
     crafting, notes); each loop is {name, route, seconds, take, craft}."""
-    loose = [r for r in rows if r["supply"] in ("hauler", "none")]
     src, craft = source_of(obs)
+    # With piercing in stock the loops also top up the chests of chest-fed turrets with it
+    # (the chest's inserter loads whatever the turret takes; piercing hits harder).
+    pierce = piercing_ready(src, getattr(routes, "latched", False))
+    loose = [r for r in rows if r["supply"] in ("hauler", "none") or (pierce and r["supply"] == "chest")]
+    for r in loose:
+        r["chest"] = next((f["at"] for f in r["feeders"] if f["kind"] == "container" and f.get("at")), None) \
+            if r["supply"] == "chest" else None
     depot = tuple(src[AMMO]["stand"])
     notes = []
     if not loose:
@@ -476,6 +493,15 @@ def job(loop, src, craft, piercing=False):
                  {"type": "store", "x": p["chest"][0], "y": p["chest"][1], "item": PIERCING, "skip": True},
                  {"type": "take", "x": p["chest"][0], "y": p["chest"][1], "item": PIERCING, "count": loop["take"]}]
     for (cx, cy), g in loop["route"]:
+        chests = [u for u in g if u.get("chest")]
+        g = [u for u in g if not u.get("chest")]
+        for u in chests:            # chest-fed: piercing into the feeder chest, the turret is untouched
+            cx_, cy_, name = u["chest"]
+            cmds.append({"type": "walk", "x": cx_, "y": cy_ + 1, "radius": 2})
+            cmds.append({"type": "feed", "x": cx_, "y": cy_, "radius": 0.6, "entity": name,
+                         "item": PIERCING, "give": 50, "max": 100})
+        if not g:
+            continue
         first = min(g, key=lambda u: math.dist((cx, cy), (u["x"], u["y"])))
         radius = max(math.dist((cx, cy), (u["x"], u["y"])) for u in g) + 1.5
         top = max(u["target"] for u in g)
@@ -516,8 +542,11 @@ def roster_entries(loops, src, craft, piercing=False):
     return out
 
 
-def piercing_ready(src):
-    return PIERCING in src and src[PIERCING].get("stock", 0) >= 20
+def piercing_ready(src, was=False):
+    """Loops carry piercing once a depot holds PIERCING_ON, and keep carrying it while a depot
+    stands (an empty one costs nothing: the job puts the yellow back where it gave no piercing).
+    Without the latch the roster flipped every time a loop emptied the chest."""
+    return PIERCING in src and (was or src[PIERCING].get("stock", 0) >= PIERCING_ON)
 
 
 MERGE = ("python3 -c 'import json; r = json.load(open(\"config/roster.json\")); "
@@ -684,9 +713,11 @@ def print_status(obs, rows):
               + (" (the line is full and waiting)" if out and out["status"] == "waiting_for_space_in_destination" else ""))
     else:
         print("magazine assembler: not standing")
-    for item, d in depot_chests().items():
-        p = obs["probe"].get(tuple(d["chest"]))
-        print(f"depot {item}: " + (f"{p['items'].get(item, 0)} at {tuple(d['chest'])}" if p else "planned, not built"))
+    for item, ds in depot_chests().items():
+        for d in ds:
+            p = obs["probe"].get(tuple(d["chest"]))
+            print(f"depot {item}: " + (f"{p['items'].get(item, 0)} at {tuple(d['chest'])}" if p
+                                       else f"planned at {tuple(d['chest'])}, not built"))
     carried = [w for w in obs["workers"] if w["ammo"] or w["piercing"]]
     if carried:
         print("carried: " + ", ".join(f"{w['name']} {w['ammo']}" + (f"+{w['piercing']}p" if w["piercing"] else "")
@@ -903,10 +934,12 @@ def tick(state, obs=None, rows=None):
     warn = [{"at": key(r), "text": f"turret ({r['x']:g},{r['y']:g}) {r['mags']} magazines, {fmt_left(r['left'])} left, "
                                    f"supply {r['supply']}"}
             for r in rows if (r["left"] < LOW_MINUTES or r["mags"] < 3) and not (r["supply"] == "line" and r["detail"] != "belt 0")]
+    routes.latched = bool(state.get("qm_pierce"))
     loops, src, craft, _ = routes(rows, obs)
     loops, benched = bench(state, loops)
     warn += [{"at": "bench:" + n.split(" ")[0], "text": n} for n in benched]
-    pierce = piercing_ready(src)
+    pierce = piercing_ready(src, bool(state.get("qm_pierce")))
+    state["qm_pierce"] = pierce
     shape = json.dumps([sorted((u["x"], u["y"]) for _, g in lp["route"] for u in g) for lp in loops] +
                        [src[AMMO]["chest"], craft, pierce])
     out = {"warn": warn, "roster": None}

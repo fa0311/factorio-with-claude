@@ -1,114 +1,930 @@
 {
  "_doc": "The interface ledger: what every plan hands to the next one. Read by agent/integrate.py (`bin/integrate check`, docs/roadmap.md). handovers: item or fluid, from plan, to plan, at = the tile where it changes hands (a belt tile: the first belt of the taker, or the giver's belt an inserter of the taker picks from; a pipe tile for fluids), dir = heading of that belt, rate = what the giver delivers there at design, need = what the taker uses at design (items/min; fluids per second). lanes: supply and demand of every shared lane, counted per stage (a stage holds its own plans and those of the stages before it). accept: findings that are known and stay, each with its reason (`in` = the section of the check, `match` = a fragment of the finding). ignore: drafts and families of generators still being written (a trailing '-' is a prefix).",
- "ignore": ["v2-", "defense-ring-", "radar-2-", "robots-", "iron-first", "power-link", "power2-"],
- "standing": ["factory", "red-science", "iron-1", "iron-2", "mine-iron-3", "mine-iron-4", "coal-1", "copper-1", "power-2", "power-3",
-              "brick-1", "oil-water", "mine-stone-1", "radar-1", "ammo-depot", "defense-0-iron", "defense-0-power", "defense-1-ne",
-              "defense-3-west", "defense-4-south", "defense-g-mine-stone-1", "defense-auto-01"],
- "labs": {"automation-science-pack": 16, "logistic-science-pack": 16, "chemical-science-pack": 14,
-          "production-science-pack": 14, "utility-science-pack": 14},
+ "ignore": [
+  "v2-",
+  "defense-ring-",
+  "radar-2-",
+  "robots-",
+  "iron-first",
+  "power-link",
+  "power2-"
+ ],
+ "standing": [
+  "factory",
+  "red-science",
+  "iron-1",
+  "iron-2",
+  "mine-iron-3",
+  "mine-iron-4",
+  "coal-1",
+  "copper-1",
+  "power-2",
+  "power-3",
+  "brick-1",
+  "oil-water",
+  "mine-stone-1",
+  "radar-1",
+  "ammo-depot",
+  "defense-0-iron",
+  "defense-0-power",
+  "defense-1-ne",
+  "defense-3-west",
+  "defense-4-south",
+  "defense-g-mine-stone-1",
+  "defense-auto-01"
+ ],
+ "labs": {
+  "automation-science-pack": 16,
+  "logistic-science-pack": 16,
+  "chemical-science-pack": 14,
+  "production-science-pack": 14,
+  "utility-science-pack": 14
+ },
  "stages": [
-  {"name": "now", "plans": ["factory", "iron-1", "iron-2", "mine-iron-3", "mine-iron-4", "coal-1", "copper-1", "mine-stone-1", "brick-1", "oil-water"]},
-  {"name": "blue", "plans": ["steel-1", "stone-link", "mine-copper-2", "oil-east", "oil-refinery", "oil-chemistry", "oil-advanced",
-                             "blue-labs", "blue-pipe", "blue-cable", "blue-engine", "blue-circuit", "blue-pack"]},
-  {"name": "purple-yellow", "plans": ["steel-2", "east-iron-guard", "east-iron-1", "coal-2-east", "east-iron-2", "coal-2-copper", "stone-north",
-                                      "oil-west", "oil-refinery-2", "oil2-coal", "oil2-plastic", "oil2-ne-well",
-                                      "purple-labs", "purple-circuits", "purple-pack", "yellow-lds", "yellow-chem", "yellow-pack"]},
-  {"name": "rocket", "plans": ["rocket-feed", "rocket-water", "rocket-smelt", "rocket-oil", "rocket-crude", "rocket-rows", "rocket-kit", "rocket-silo"]},
-  {"name": "satellite", "plans": ["rocket-satellite", "rocket-pad", "late2-labs"]}
+  {
+   "name": "now",
+   "plans": [
+    "factory",
+    "iron-1",
+    "iron-2",
+    "mine-iron-3",
+    "mine-iron-4",
+    "coal-1",
+    "copper-1",
+    "mine-stone-1",
+    "brick-1",
+    "oil-water"
+   ]
+  },
+  {
+   "name": "blue",
+   "plans": [
+    "steel-1",
+    "stone-link",
+    "mine-copper-2",
+    "oil-east",
+    "oil-refinery",
+    "oil-chemistry",
+    "oil-advanced",
+    "blue-labs",
+    "blue-pipe",
+    "blue-cable",
+    "blue-engine",
+    "blue-circuit",
+    "blue-pack"
+   ]
+  },
+  {
+   "name": "purple-yellow",
+   "plans": [
+    "steel-2",
+    "east-iron-guard",
+    "east-iron-1",
+    "coal-2-east",
+    "east-iron-2",
+    "coal-2-copper",
+    "stone-north",
+    "oil-west",
+    "oil-refinery-2",
+    "oil2-coal",
+    "oil2-plastic",
+    "oil2-ne-well",
+    "purple-labs",
+    "purple-circuits",
+    "purple-pack",
+    "yellow-lds",
+    "yellow-chem",
+    "yellow-pack"
+   ]
+  },
+  {
+   "name": "rocket",
+   "plans": [
+    "rocket-feed",
+    "rocket-water",
+    "rocket-smelt",
+    "rocket-oil",
+    "rocket-crude",
+    "rocket-rows",
+    "rocket-kit",
+    "rocket-silo"
+   ]
+  },
+  {
+   "name": "satellite",
+   "plans": [
+    "rocket-satellite",
+    "rocket-pad",
+    "late2-labs"
+   ]
+  }
  ],
  "lanes": {
-  "iron-plate x=8": {"cap": 900, "gives": {"iron-1": 450, "mine-iron-3": 450},
-                     "takes": {"factory": 225, "blue-pipe": 60, "blue-engine": 150, "steel-1": 150, "steel-2": 300},
-                     "note": "docs/blue.md: red, green and blue take 435; the steel furnaces the rest. Nothing later may tap this lane."},
-  "iron-plate x=59": {"cap": 900, "gives": {"east-iron-1": 188, "east-iron-2": 187},
-                      "takes": {"purple-circuits": 100, "purple-pack": 400, "yellow-chem": 10, "yellow-pack": 85},
-                      "note": "late.py taps iron here, not on lane 8 (595/min at 19.3 packs/min)"},
-  "copper-plate x=11": {"cap": 900, "gives": {"copper-1": 225, "mine-copper-2": 300, "coal-2-copper": 105},
-                        "takes": {"factory": 75, "blue-cable": 90, "blue-circuit": 135, "purple-circuits": 367, "yellow-lds": 400, "yellow-pack": 565},
-                        "note": "copper-1 has 11 drills (330 ore) on 12 stone furnaces (225): steel furnaces (coal-2-copper) lift it to 330"},
-  "steel-plate x=41": {"cap": 450, "gives": {"steel-1": 30, "steel-2": 60, "east-iron-1": 52, "east-iron-2": 53},
-                       "takes": {"blue-engine": 30, "purple-pack": 150, "yellow-lds": 39, "yellow-pack": 23}},
-  "plastic-bar x=35": {"cap": 900, "gives": {"oil-chemistry": 90, "oil-advanced": 90, "oil2-plastic": 360},
-                       "takes": {"blue-circuit": 90, "purple-circuits": 147, "yellow-lds": 97, "yellow-pack": 33},
-                       "note": "oil-advanced stands for oil-chemistry (same two plants): count one of the two"},
-  "sulfur x=38": {"cap": 450, "gives": {"oil-chemistry": 47}, "takes": {"blue-pack": 15, "yellow-chem": 32},
-                  "note": "one chemical plant behind a fast inserter (docs/oil2.md patch b)"},
-  "stone-brick x=44": {"cap": 450, "gives": {"stone-link": 75}, "takes": {"purple-pack": 64}},
-  "stone x=62": {"cap": 450, "gives": {"stone-north": 150}, "takes": {"purple-pack": 97}},
-  "stone (mine-stone-1 belt)": {"cap": 900, "gives": {"mine-stone-1": 300}, "takes": {"stone-link": 150, "stone-north": 97}},
-  "crude oil per second": {"cap": 1200, "gives": {"oil-east": 40.8, "oil-west": 81.7, "oil2-ne-well": 7.4},
-                           "takes": {"oil-refinery": 40, "oil-refinery-2": 40, "rocket-oil": 58},
-                           "note": "wells lose about 12% an hour (docs/oil2.md): 138 -> 109 after 2 h -> 80 after 4 h"},
-  "rocket block iron ore": {"cap": 900, "gives": {"rocket-feed": 450}, "takes": {"rocket-smelt": 684}},
-  "rocket block coal": {"cap": 450, "gives": {"rocket-feed": 100}, "takes": {"rocket-oil": 90}},
-  "east trunk coal": {"cap": 450, "gives": {"east-iron-1": 100, "rocket-feed": 50}, "takes": {"east-iron-1": 51, "rocket-oil": 90},
-                      "note": "three inserters at coal-1's column x = 55"}
+  "iron-plate x=8": {
+   "cap": 900,
+   "gives": {
+    "iron-1": 450,
+    "mine-iron-3": 450
+   },
+   "takes": {
+    "factory": 225,
+    "blue-pipe": 60,
+    "blue-engine": 150,
+    "steel-1": 150,
+    "steel-2": 300
+   },
+   "note": "docs/blue.md: red, green and blue take 435; the steel furnaces the rest. Nothing later may tap this lane."
+  },
+  "iron-plate x=59": {
+   "cap": 900,
+   "gives": {
+    "east-iron-1": 188,
+    "east-iron-2": 187
+   },
+   "takes": {
+    "purple-circuits": 100,
+    "purple-pack": 400,
+    "yellow-chem": 10,
+    "yellow-pack": 85
+   },
+   "note": "late.py taps iron here, not on lane 8 (595/min at 19.3 packs/min)"
+  },
+  "copper-plate x=11": {
+   "cap": 900,
+   "gives": {
+    "copper-1": 225,
+    "mine-copper-2": 300,
+    "coal-2-copper": 105
+   },
+   "takes": {
+    "factory": 75,
+    "blue-cable": 90,
+    "blue-circuit": 135,
+    "purple-circuits": 367,
+    "yellow-lds": 400,
+    "yellow-pack": 565
+   },
+   "note": "copper-1 has 11 drills (330 ore) on 12 stone furnaces (225): steel furnaces (coal-2-copper) lift it to 330"
+  },
+  "steel-plate x=41": {
+   "cap": 450,
+   "gives": {
+    "steel-1": 30,
+    "steel-2": 60,
+    "east-iron-1": 52,
+    "east-iron-2": 53
+   },
+   "takes": {
+    "blue-engine": 30,
+    "purple-pack": 150,
+    "yellow-lds": 39,
+    "yellow-pack": 23
+   }
+  },
+  "plastic-bar x=35": {
+   "cap": 900,
+   "gives": {
+    "oil-chemistry": 90,
+    "oil-advanced": 90,
+    "oil2-plastic": 360
+   },
+   "takes": {
+    "blue-circuit": 90,
+    "purple-circuits": 147,
+    "yellow-lds": 97,
+    "yellow-pack": 33
+   },
+   "note": "oil-advanced stands for oil-chemistry (same two plants): count one of the two"
+  },
+  "sulfur x=38": {
+   "cap": 450,
+   "gives": {
+    "oil-chemistry": 47
+   },
+   "takes": {
+    "blue-pack": 15,
+    "yellow-chem": 32
+   },
+   "note": "one chemical plant behind a fast inserter (docs/oil2.md patch b)"
+  },
+  "stone-brick x=44": {
+   "cap": 450,
+   "gives": {
+    "stone-link": 75
+   },
+   "takes": {
+    "purple-pack": 64
+   }
+  },
+  "stone x=62": {
+   "cap": 450,
+   "gives": {
+    "stone-north": 150
+   },
+   "takes": {
+    "purple-pack": 97
+   }
+  },
+  "stone (mine-stone-1 belt)": {
+   "cap": 900,
+   "gives": {
+    "mine-stone-1": 300
+   },
+   "takes": {
+    "stone-link": 150,
+    "stone-north": 97
+   }
+  },
+  "crude oil per second": {
+   "cap": 1200,
+   "gives": {
+    "oil-east": 40.8,
+    "oil-west": 81.7,
+    "oil2-ne-well": 7.4
+   },
+   "takes": {
+    "oil-refinery": 40,
+    "oil-refinery-2": 40,
+    "rocket-oil": 58
+   },
+   "note": "wells lose about 12% an hour (docs/oil2.md): 138 -> 109 after 2 h -> 80 after 4 h"
+  },
+  "rocket block iron ore": {
+   "cap": 900,
+   "gives": {
+    "rocket-feed": 450
+   },
+   "takes": {
+    "rocket-smelt": 684
+   }
+  },
+  "rocket block coal": {
+   "cap": 450,
+   "gives": {
+    "rocket-feed": 100
+   },
+   "takes": {
+    "rocket-oil": 90
+   }
+  },
+  "east trunk coal": {
+   "cap": 450,
+   "gives": {
+    "east-iron-1": 100,
+    "rocket-feed": 50
+   },
+   "takes": {
+    "east-iron-1": 51,
+    "rocket-oil": 90
+   },
+   "note": "three inserters at coal-1's column x = 55"
+  }
  },
  "handovers": [
-  {"id": "stone-out", "item": "stone", "from": "mine-stone-1", "to": "stone-link", "at": [-77, 15], "rate": 300, "need": 247},
-  {"id": "stone-brick-1", "item": "stone", "from": "stone-link", "to": "brick-1", "at": [-70, -42], "dir": "east", "rate": 150, "need": 150},
-  {"id": "stone-split", "item": "stone", "from": "stone-link", "to": "stone-north", "at": [-72, -42], "rate": 150, "need": 97},
-  {"id": "stone-rails", "item": "stone", "from": "stone-north", "to": "purple-pack", "at": [62, -210], "dir": "north", "rate": 150, "need": 97},
-  {"id": "coal-stone-take", "item": "coal", "from": "mine-iron-3", "to": "stone-link", "at": [-58, -25], "rate": 50, "need": 5.4},
-  {"id": "coal-stone-mine", "item": "coal", "from": "stone-link", "to": "mine-stone-1", "at": [-70, 17], "dir": "east", "rate": 50, "need": 5.4},
-  {"id": "coal-steel", "item": "coal", "from": "iron-1", "to": "steel-1", "at": [-15, -30], "rate": 50, "need": 27},
-  {"id": "coal-brick-1", "item": "coal", "from": "steel-1", "to": "brick-1", "at": [-57, -41], "dir": "west", "rate": 39, "need": 5.4},
-  {"id": "brick-lane", "item": "stone-brick", "from": "brick-1", "to": "purple-pack", "at": [44, -143], "dir": "north", "rate": 75, "need": 64},
-  {"id": "steel-lane", "item": "steel-plate", "from": "steel-1", "to": "blue-engine", "at": [41, -143], "dir": "north", "rate": 30, "need": 30},
-  {"id": "steel-2", "item": "steel-plate", "from": "steel-2", "to": "steel-1", "at": [-38, -36], "rate": 60, "need": 0},
-  {"id": "steel-east", "item": "steel-plate", "from": "east-iron-1", "to": "steel-1", "at": [41, -66], "dir": "north", "rate": 52, "need": 0},
-  {"id": "iron-lane-59", "item": "iron-plate", "from": "east-iron-1", "to": "purple-circuits", "at": [59, -153], "dir": "north", "rate": 188, "need": 100},
-  {"id": "east-ore-b", "item": "iron-ore", "from": "east-iron-2", "to": "east-iron-1", "at": [430, 5], "rate": 510, "need": 0},
-  {"id": "coal-east", "item": "coal", "from": "coal-1", "to": "east-iron-1", "at": [55, -29], "rate": 100, "need": 51},
-  {"id": "coal-east-3", "item": "coal", "from": "coal-1", "to": "rocket-feed", "at": [55, -27], "rate": 50, "need": 40},
-  {"id": "copper-ore-2", "item": "coal", "from": "coal-1", "to": "mine-copper-2", "at": [53, -21], "rate": 50, "need": 24},
-  {"id": "plastic-lane", "item": "plastic-bar", "from": "oil-advanced", "to": "blue-circuit", "at": [35, -140], "dir": "north", "rate": 90, "need": 90},
-  {"id": "plastic-2", "item": "plastic-bar", "from": "oil2-plastic", "to": "oil-advanced", "at": [35, -139], "dir": "north", "rate": 360, "need": 277},
-  {"id": "plastic-2-coal", "item": "coal", "from": "oil2-coal", "to": "oil2-plastic", "at": [65, -118], "rate": 60, "need": 60},
-  {"id": "sulfur-lane", "item": "sulfur", "from": "oil-advanced", "to": "blue-pack", "at": [38, -141], "dir": "north", "rate": 47, "need": 15},
-  {"id": "sulfur-acid", "item": "sulfur", "from": "blue-pack", "to": "yellow-chem", "at": [38, -189], "dir": "north", "rate": 32, "need": 32},
-  {"id": "pipe-lane", "item": "pipe", "from": "blue-pipe", "to": "blue-engine", "at": [47, -143], "dir": "north", "rate": 101, "need": 60},
-  {"id": "cable-lane", "item": "copper-cable", "from": "blue-cable", "to": "blue-circuit", "at": [50, -155], "dir": "north", "rate": 202, "need": 180},
-  {"id": "engine-lane", "item": "engine-unit", "from": "blue-engine", "to": "blue-pack", "at": [53, -167], "dir": "north", "rate": 31.5, "need": 30},
-  {"id": "red-chip-lane", "item": "advanced-circuit", "from": "blue-circuit", "to": "blue-pack", "at": [56, -179], "dir": "north", "rate": 45, "need": 45},
-  {"id": "blue-to-labs", "item": "chemical-science-pack", "from": "blue-pack", "to": "blue-labs", "at": [-45, -132], "rate": 30, "need": 24},
-  {"id": "yellow-to-trunk", "item": "utility-science-pack", "from": "yellow-pack", "to": "purple-pack", "at": [-70, -237], "rate": 19.3, "need": 0},
-  {"id": "rocket-ore", "item": "iron-ore", "from": "rocket-feed", "to": "rocket-smelt", "at": [108, -16], "dir": "east", "rate": 450, "need": 450},
-  {"id": "rocket-coal", "item": "coal", "from": "rocket-feed", "to": "rocket-rows", "at": [110, 47], "dir": "east", "rate": 100, "need": 90},
-  {"id": "rocket-copper", "item": "copper-plate", "from": "rocket-smelt", "to": "rocket-rows", "at": [192, 4], "rate": 292, "need": 292},
-  {"id": "rocket-parts", "item": "low-density-structure", "from": "rocket-rows", "to": "rocket-silo", "at": [126, 34], "rate": 2.4, "need": 2},
-  {"id": "space-science", "item": "space-science-pack", "from": "rocket-pad", "to": "late2-military", "at": [101, -210], "dir": "north", "rate": 29, "need": 0},
-
-  {"id": "crude-east", "fluid": "crude-oil", "from": "oil-east", "to": "oil-advanced", "at": [84, -130], "rate": 40.8, "need": 40},
-  {"id": "crude-west", "fluid": "crude-oil", "from": "oil-west", "to": "oil-advanced", "at": [83, -129], "rate": 81.7, "need": 0},
-  {"id": "crude-block-2", "fluid": "crude-oil", "from": "oil-west", "to": "oil-refinery-2", "at": [83, -129], "rate": 81.7, "need": 40},
-  {"id": "crude-rocket", "fluid": "crude-oil", "from": "oil-east", "to": "rocket-oil", "at": [165, -18], "rate": 40.8, "need": 0},
-  {"id": "water-refinery", "fluid": "water", "from": "oil-water", "to": "oil-advanced", "at": [62, -137], "rate": 1200, "need": 70},
-  {"id": "water-block-2", "fluid": "water", "from": "oil-water", "to": "oil-refinery-2", "at": [82, -128], "rate": 1200, "need": 50},
-  {"id": "water-acid", "fluid": "water", "from": "oil-water", "to": "yellow-chem", "at": [61, -150], "rate": 1200, "need": 11},
-  {"id": "lubricant", "fluid": "lubricant", "from": "oil-advanced", "to": "yellow-pack", "at": [54, -147], "rate": 10, "need": 1.6},
-  {"id": "gas-plastic-2", "fluid": "petroleum-gas", "from": "oil-advanced", "to": "oil2-plastic", "at": [66, -124], "rate": 39, "need": 30},
-  {"id": "water-rocket", "fluid": "water", "from": "rocket-water", "to": "rocket-oil", "at": [156, 70], "rate": 1200, "need": 57}
+  {
+   "id": "stone-out",
+   "item": "stone",
+   "from": "mine-stone-1",
+   "to": "stone-link",
+   "at": [
+    -77,
+    15
+   ],
+   "rate": 300,
+   "need": 247
+  },
+  {
+   "id": "stone-brick-1",
+   "item": "stone",
+   "from": "stone-link",
+   "to": "brick-1",
+   "at": [
+    -70,
+    -42
+   ],
+   "dir": "east",
+   "rate": 150,
+   "need": 150
+  },
+  {
+   "id": "stone-split",
+   "item": "stone",
+   "from": "stone-link",
+   "to": "stone-north",
+   "at": [
+    -72,
+    -42
+   ],
+   "rate": 150,
+   "need": 97
+  },
+  {
+   "id": "stone-rails",
+   "item": "stone",
+   "from": "stone-north",
+   "to": "purple-pack",
+   "at": [
+    62,
+    -210
+   ],
+   "dir": "north",
+   "rate": 150,
+   "need": 97
+  },
+  {
+   "id": "coal-stone-take",
+   "item": "coal",
+   "from": "mine-iron-3",
+   "to": "stone-link",
+   "at": [
+    -58,
+    -25
+   ],
+   "rate": 50,
+   "need": 5.4
+  },
+  {
+   "id": "coal-stone-mine",
+   "item": "coal",
+   "from": "stone-link",
+   "to": "mine-stone-1",
+   "at": [
+    -70,
+    17
+   ],
+   "dir": "east",
+   "rate": 50,
+   "need": 5.4
+  },
+  {
+   "id": "coal-steel",
+   "item": "coal",
+   "from": "iron-1",
+   "to": "steel-1",
+   "at": [
+    -15,
+    -30
+   ],
+   "rate": 50,
+   "need": 27
+  },
+  {
+   "id": "coal-brick-1",
+   "item": "coal",
+   "from": "steel-1",
+   "to": "brick-1",
+   "at": [
+    -57,
+    -41
+   ],
+   "dir": "west",
+   "rate": 39,
+   "need": 5.4
+  },
+  {
+   "id": "brick-lane",
+   "item": "stone-brick",
+   "from": "brick-1",
+   "to": "purple-pack",
+   "at": [
+    44,
+    -143
+   ],
+   "dir": "north",
+   "rate": 75,
+   "need": 64
+  },
+  {
+   "id": "steel-lane",
+   "item": "steel-plate",
+   "from": "steel-1",
+   "to": "blue-engine",
+   "at": [
+    41,
+    -143
+   ],
+   "dir": "north",
+   "rate": 30,
+   "need": 30
+  },
+  {
+   "id": "steel-2",
+   "item": "steel-plate",
+   "from": "steel-2",
+   "to": "steel-1",
+   "at": [
+    -38,
+    -36
+   ],
+   "rate": 60,
+   "need": 0
+  },
+  {
+   "id": "steel-east",
+   "item": "steel-plate",
+   "from": "east-iron-1",
+   "to": "steel-1",
+   "at": [
+    41,
+    -66
+   ],
+   "dir": "north",
+   "rate": 52,
+   "need": 0
+  },
+  {
+   "id": "iron-lane-59",
+   "item": "iron-plate",
+   "from": "east-iron-1",
+   "to": "purple-circuits",
+   "at": [
+    59,
+    -153
+   ],
+   "dir": "north",
+   "rate": 188,
+   "need": 100
+  },
+  {
+   "id": "east-ore-b",
+   "item": "iron-ore",
+   "from": "east-iron-2",
+   "to": "east-iron-1",
+   "at": [
+    430,
+    5
+   ],
+   "rate": 510,
+   "need": 0
+  },
+  {
+   "id": "coal-east",
+   "item": "coal",
+   "from": "coal-1",
+   "to": "east-iron-1",
+   "at": [
+    55,
+    -29
+   ],
+   "rate": 100,
+   "need": 51
+  },
+  {
+   "id": "coal-east-3",
+   "item": "coal",
+   "from": "coal-1",
+   "to": "rocket-feed",
+   "at": [
+    55,
+    -27
+   ],
+   "rate": 50,
+   "need": 40
+  },
+  {
+   "id": "copper-ore-2",
+   "item": "coal",
+   "from": "coal-1",
+   "to": "mine-copper-2",
+   "at": [
+    53,
+    -21
+   ],
+   "rate": 50,
+   "need": 24
+  },
+  {
+   "id": "plastic-lane",
+   "item": "plastic-bar",
+   "from": "oil-advanced",
+   "to": "blue-circuit",
+   "at": [
+    35,
+    -140
+   ],
+   "dir": "north",
+   "rate": 90,
+   "need": 90
+  },
+  {
+   "id": "plastic-2",
+   "item": "plastic-bar",
+   "from": "oil2-plastic",
+   "to": "oil-advanced",
+   "at": [
+    35,
+    -139
+   ],
+   "dir": "north",
+   "rate": 360,
+   "need": 277
+  },
+  {
+   "id": "plastic-2-coal",
+   "item": "coal",
+   "from": "oil2-coal",
+   "to": "oil2-plastic",
+   "at": [
+    65,
+    -118
+   ],
+   "rate": 60,
+   "need": 60
+  },
+  {
+   "id": "sulfur-lane",
+   "item": "sulfur",
+   "from": "oil-advanced",
+   "to": "blue-pack",
+   "at": [
+    38,
+    -141
+   ],
+   "dir": "north",
+   "rate": 47,
+   "need": 15
+  },
+  {
+   "id": "sulfur-acid",
+   "item": "sulfur",
+   "from": "blue-pack",
+   "to": "yellow-chem",
+   "at": [
+    38,
+    -189
+   ],
+   "dir": "north",
+   "rate": 32,
+   "need": 32
+  },
+  {
+   "id": "pipe-lane",
+   "item": "pipe",
+   "from": "blue-pipe",
+   "to": "blue-engine",
+   "at": [
+    47,
+    -143
+   ],
+   "dir": "north",
+   "rate": 101,
+   "need": 60
+  },
+  {
+   "id": "cable-lane",
+   "item": "copper-cable",
+   "from": "blue-cable",
+   "to": "blue-circuit",
+   "at": [
+    50,
+    -155
+   ],
+   "dir": "north",
+   "rate": 202,
+   "need": 180
+  },
+  {
+   "id": "engine-lane",
+   "item": "engine-unit",
+   "from": "blue-engine",
+   "to": "blue-pack",
+   "at": [
+    53,
+    -167
+   ],
+   "dir": "north",
+   "rate": 31.5,
+   "need": 30
+  },
+  {
+   "id": "red-chip-lane",
+   "item": "advanced-circuit",
+   "from": "blue-circuit",
+   "to": "blue-pack",
+   "at": [
+    56,
+    -179
+   ],
+   "dir": "north",
+   "rate": 45,
+   "need": 45
+  },
+  {
+   "id": "blue-to-labs",
+   "item": "chemical-science-pack",
+   "from": "blue-pack",
+   "to": "blue-labs",
+   "at": [
+    -45,
+    -132
+   ],
+   "rate": 30,
+   "need": 24
+  },
+  {
+   "id": "yellow-to-trunk",
+   "item": "utility-science-pack",
+   "from": "yellow-pack",
+   "to": "purple-pack",
+   "at": [
+    -70,
+    -237
+   ],
+   "rate": 19.3,
+   "need": 0
+  },
+  {
+   "id": "rocket-ore",
+   "item": "iron-ore",
+   "from": "rocket-feed",
+   "to": "rocket-smelt",
+   "at": [
+    108,
+    -16
+   ],
+   "dir": "east",
+   "rate": 450,
+   "need": 450
+  },
+  {
+   "id": "rocket-coal",
+   "item": "coal",
+   "from": "rocket-feed",
+   "to": "rocket-rows",
+   "at": [
+    110,
+    47
+   ],
+   "dir": "east",
+   "rate": 100,
+   "need": 90
+  },
+  {
+   "id": "rocket-copper",
+   "item": "copper-plate",
+   "from": "rocket-smelt",
+   "to": "rocket-rows",
+   "at": [
+    192,
+    4
+   ],
+   "rate": 292,
+   "need": 292
+  },
+  {
+   "id": "rocket-parts",
+   "item": "low-density-structure",
+   "from": "rocket-rows",
+   "to": "rocket-silo",
+   "at": [
+    126,
+    34
+   ],
+   "rate": 2.4,
+   "need": 2
+  },
+  {
+   "id": "space-science",
+   "item": "space-science-pack",
+   "from": "rocket-pad",
+   "to": "late2-military",
+   "at": [
+    101,
+    -210
+   ],
+   "dir": "north",
+   "rate": 29,
+   "need": 0
+  },
+  {
+   "id": "crude-east",
+   "fluid": "crude-oil",
+   "from": "oil-east",
+   "to": "oil-advanced",
+   "at": [
+    84,
+    -130
+   ],
+   "rate": 40.8,
+   "need": 40
+  },
+  {
+   "id": "crude-west",
+   "fluid": "crude-oil",
+   "from": "oil-west",
+   "to": "oil-advanced",
+   "at": [
+    83,
+    -129
+   ],
+   "rate": 81.7,
+   "need": 0
+  },
+  {
+   "id": "crude-block-2",
+   "fluid": "crude-oil",
+   "from": "oil-west",
+   "to": "oil-refinery-2",
+   "at": [
+    83,
+    -129
+   ],
+   "rate": 81.7,
+   "need": 40
+  },
+  {
+   "id": "crude-rocket",
+   "fluid": "crude-oil",
+   "from": "oil-east",
+   "to": "rocket-oil",
+   "at": [
+    165,
+    -18
+   ],
+   "rate": 40.8,
+   "need": 0
+  },
+  {
+   "id": "water-refinery",
+   "fluid": "water",
+   "from": "oil-water",
+   "to": "oil-advanced",
+   "at": [
+    62,
+    -137
+   ],
+   "rate": 1200,
+   "need": 70
+  },
+  {
+   "id": "water-block-2",
+   "fluid": "water",
+   "from": "oil-water",
+   "to": "oil-refinery-2",
+   "at": [
+    82,
+    -128
+   ],
+   "rate": 1200,
+   "need": 50
+  },
+  {
+   "id": "water-acid",
+   "fluid": "water",
+   "from": "oil-water",
+   "to": "yellow-chem",
+   "at": [
+    61,
+    -150
+   ],
+   "rate": 1200,
+   "need": 11
+  },
+  {
+   "id": "lubricant",
+   "fluid": "lubricant",
+   "from": "oil-advanced",
+   "to": "yellow-pack",
+   "at": [
+    54,
+    -147
+   ],
+   "rate": 10,
+   "need": 1.6
+  },
+  {
+   "id": "gas-plastic-2",
+   "fluid": "petroleum-gas",
+   "from": "oil-advanced",
+   "to": "oil2-plastic",
+   "at": [
+    66,
+    -124
+   ],
+   "rate": 39,
+   "need": 30
+  },
+  {
+   "id": "water-rocket",
+   "fluid": "water",
+   "from": "rocket-water",
+   "to": "rocket-oil",
+   "at": [
+    156,
+    70
+   ],
+   "rate": 1200,
+   "need": 57
+  },
+  {
+   "id": "coal-military",
+   "item": "coal",
+   "from": "military-coal",
+   "to": "military-pack",
+   "at": [
+    -47,
+    -189
+   ],
+   "dir": "east",
+   "rate": 120,
+   "need": 90
+  }
  ],
  "accept": [
-  {"in": "flow", "match": "(standing):", "why": "hand-built pieces outside every plan (old lab feeds, the stub at (8,-23)); the plans do not depend on them"},
-  {"in": "flow", "match": "red-science:", "why": "the first two hand-fed labs by the lake; superseded by the factory's lab rows"},
-  {"in": "flow", "match": "late2-military:", "why": "optional, after the launch: its coal lane (92,-210) and 180 more bricks/min are not designed (docs/roadmap.md, open)"},
-  {"in": "flow", "match": "carry automation-science-pack | chemical-science-pack | logistic-science-pack", "why": "a standing inserter of the old lab feed shows in the model as joining the pack belts; each lab still gets every pack"},
-  {"in": "chests", "match": "red-science:", "why": "the first two hand-fed labs; not used any more"},
-  {"in": "chests", "match": "mine-stone-1: iron-chest at (-72,17)", "why": "start-up buffer only: the coal belt behind it is fed by stone-link (handover coal-stone-mine)"},
-  {"in": "chests", "match": "defense-5-piercing:", "why": "defence: 200 copper + 100 steel a chest = 200 piercing magazines, put once by the builder; the quartermaster's rounds keep the turrets"},
-  {"in": "chests", "match": "rocket-kit:", "why": "one silo's ingredients, carried in by the endgame runners from the depots and the silo's buffer chests (agent/rocket.py kit_orders, `bin/rocket`), not by hand"},
-  {"in": "chests", "match": "rocket-oil: iron-chest at (146,48)", "why": "400 plates = 20,000 sulfuric acid: the first rocket takes 5,000. OPEN for repeated satellite launches (about 200 plates a launch)"},
-  {"in": "chests", "match": "rocket-satellite: iron-chest at (130,37)", "why": "5 radars a satellite, after the first launch. OPEN: nothing makes them on site"},
-  {"in": "power", "match": "(standing):", "why": "labs the map shows without a pole in reach are powered in the game (pole positions of hand-built rows are scanned later than the labs)"},
-  {"in": "power", "match": "rocket-pad:", "why": "OPEN (agent/rocket.py is being edited by its owner): pad() wires its two poles from the nearest pole of any plan, now one of the v2-labs draft; it should start from late2-military's pole line. The pad needs no power, its unloading inserter does"},
-  {"in": "power", "match": "defense-2-factory:", "why": "two poles of a turret group of a plan that is being rebuilt by its owner (agent/defense.py)"},
-  {"in": "lanes", "match": "copper-plate x=11", "why": "OPEN, the pace of purple and yellow: 630 copper/min against 1,632 at 19.3 packs/min. With red, green and blue running, about 330/min is left = about 5 purple + 5 yellow packs/min (docs/roadmap.md, risk 1)"},
-  {"in": "lanes", "match": "iron-plate x=59", "why": "375 of 595/min once east-iron-2 stands; copper holds the rows to a third of their design pace, which 188/min covers"},
-  {"in": "lanes", "match": "steel-plate x=41", "why": "195 of 242/min; purple at the copper-bound pace takes a third of its 150"},
-  {"in": "lanes", "match": "rocket block iron ore", "why": "450 of 684 ore/min (15 drills on bands C and D; two more sites have a tree on the ore, see docs/roadmap.md): 100 rocket parts in 78 min instead of 51; parts pile up in the chests long before the silo research ends"},
-  {"in": "lanes", "match": "crude oil per second", "why": "after oil-west"},
-  {"in": "lanes", "match": "east trunk coal", "why": "150/min by three inserters against 141 at full load; the rocket block's plastic alone decides the pace of nothing (4,500 coal a rocket)"}
+  {
+   "in": "flow",
+   "match": "(standing):",
+   "why": "hand-built pieces outside every plan (old lab feeds, the stub at (8,-23)); the plans do not depend on them"
+  },
+  {
+   "in": "flow",
+   "match": "red-science:",
+   "why": "the first two hand-fed labs by the lake; superseded by the factory's lab rows"
+  },
+  {
+   "in": "flow",
+   "match": "late2-military:",
+   "why": "optional, after the launch: its coal lane (92,-210) and 180 more bricks/min are not designed (docs/roadmap.md, open)"
+  },
+  {
+   "in": "flow",
+   "match": "carry automation-science-pack | chemical-science-pack | logistic-science-pack",
+   "why": "a standing inserter of the old lab feed shows in the model as joining the pack belts; each lab still gets every pack"
+  },
+  {
+   "in": "chests",
+   "match": "red-science:",
+   "why": "the first two hand-fed labs; not used any more"
+  },
+  {
+   "in": "chests",
+   "match": "mine-stone-1: iron-chest at (-72,17)",
+   "why": "start-up buffer only: the coal belt behind it is fed by stone-link (handover coal-stone-mine)"
+  },
+  {
+   "in": "chests",
+   "match": "defense-5-piercing:",
+   "why": "defence: 200 copper + 100 steel a chest = 200 piercing magazines, put once by the builder; the quartermaster's rounds keep the turrets"
+  },
+  {
+   "in": "chests",
+   "match": "rocket-kit:",
+   "why": "one silo's ingredients, carried in by the endgame runners from the depots and the silo's buffer chests (agent/rocket.py kit_orders, `bin/rocket`), not by hand"
+  },
+  {
+   "in": "chests",
+   "match": "rocket-oil: iron-chest at (146,48)",
+   "why": "400 plates = 20,000 sulfuric acid: the first rocket takes 5,000. OPEN for repeated satellite launches (about 200 plates a launch)"
+  },
+  {
+   "in": "chests",
+   "match": "rocket-satellite: iron-chest at (130,37)",
+   "why": "5 radars a satellite, after the first launch. OPEN: nothing makes them on site"
+  },
+  {
+   "in": "power",
+   "match": "(standing):",
+   "why": "labs the map shows without a pole in reach are powered in the game (pole positions of hand-built rows are scanned later than the labs)"
+  },
+  {
+   "in": "power",
+   "match": "rocket-pad:",
+   "why": "OPEN (agent/rocket.py is being edited by its owner): pad() wires its two poles from the nearest pole of any plan, now one of the v2-labs draft; it should start from late2-military's pole line. The pad needs no power, its unloading inserter does"
+  },
+  {
+   "in": "power",
+   "match": "defense-2-factory:",
+   "why": "two poles of a turret group of a plan that is being rebuilt by its owner (agent/defense.py)"
+  },
+  {
+   "in": "lanes",
+   "match": "copper-plate x=11",
+   "why": "OPEN, the pace of purple and yellow: 630 copper/min against 1,632 at 19.3 packs/min. With red, green and blue running, about 330/min is left = about 5 purple + 5 yellow packs/min (docs/roadmap.md, risk 1)"
+  },
+  {
+   "in": "lanes",
+   "match": "iron-plate x=59",
+   "why": "375 of 595/min once east-iron-2 stands; copper holds the rows to a third of their design pace, which 188/min covers"
+  },
+  {
+   "in": "lanes",
+   "match": "steel-plate x=41",
+   "why": "195 of 242/min; purple at the copper-bound pace takes a third of its 150"
+  },
+  {
+   "in": "lanes",
+   "match": "rocket block iron ore",
+   "why": "450 of 684 ore/min (15 drills on bands C and D; two more sites have a tree on the ore, see docs/roadmap.md): 100 rocket parts in 78 min instead of 51; parts pile up in the chests long before the silo research ends"
+  },
+  {
+   "in": "lanes",
+   "match": "crude oil per second",
+   "why": "after oil-west"
+  },
+  {
+   "in": "lanes",
+   "match": "east trunk coal",
+   "why": "150/min by three inserters against 141 at full load; the rocket block's plastic alone decides the pace of nothing (4,500 coal a rocket)"
+  }
  ]
 }

@@ -1534,6 +1534,35 @@
     "plastic-bar": 315,
     "sulfur": 52.5
    }
+  },
+  "military-coal": {
+   "class": "supply",
+   "gives": {
+    "coal": 120
+   },
+   "by": "electric-mining-drill",
+   "note": "4 drills on the NW field, belt to (-47,-189); bin/military"
+  },
+  "military-pack": {
+   "class": "science",
+   "needs": [
+    "military-coal",
+    "blue-pack",
+    "robots-fab"
+   ],
+   "tech": [
+    "military-science-pack"
+   ],
+   "gives": {
+    "pack": "military-science-pack",
+    "science": 18
+   },
+   "uses": {
+    "iron-plate": 125,
+    "copper-plate": 20,
+    "steel-plate": 10
+   },
+   "note": "18 packs/min onto blue-pack's north lane + turret piercing depot; bin/military"
   }
  }
 }
