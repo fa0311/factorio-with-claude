@@ -110,6 +110,9 @@ local function standing(s, proto, x, y)
         if tier.name == proto.name then return e, true end
         tier = tier.next_upgrade
       end
+      -- Poles have no upgrade chain in the game: any pole on the spot serves the plan's pole
+      -- (2026-12-20: a medium pole where mall-2 names a small one held the plan for good).
+      if proto.type == "electric-pole" then return e, false end
     end
   end
 end
