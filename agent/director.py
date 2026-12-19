@@ -410,6 +410,12 @@ def foreman(status, state):
         return  # one new team a pass: the next plan is looked at in 20 s
 
 
+def guards_pass(status, state):
+    """Run-time guards (agent/guards.py): repeated errors, idle builders, dry research, stuck gates."""
+    from . import guards
+    guards.runtime(state, status)
+
+
 def camera(status, state, threats=()):
     """The stream camera: agent/cameraman.py scores what is worth showing (fights, losses,
     builders, finished plans) and moves the streamed player's remote view. `bin/look` holds win."""
@@ -765,6 +771,7 @@ def main():
             part("camera", camera, status, building, threats)
         part("database", database, building)
         part("autopilot", autopilot_pass, status if ok else None, building)
+        part("guards", guards_pass, status if ok else None, building)
         part("endgame", endgame, building)
         if once:
             return

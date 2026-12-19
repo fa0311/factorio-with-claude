@@ -1,0 +1,733 @@
+"""The expansion machine: repeatable units, placed by rule as ore, ground and research allow.
+
+  bin/expand targets [--by iron|science]   1x / 10x / 100x table from the game's recipes
+  bin/expand unit KIND --at X Y [--dry] [options]   one unit -> plans/x-KIND-NN.json
+        mine    drills on both sides of belts across one strip of the ore patch nearest X Y,
+                collector belt to a pickup tile at the patch edge   [--exit north|south]
+        smelt   furnace column, top-left tile X Y   [--n N] [--rows 1|2] [--tier stone-furnace|
+                steel-furnace|electric-furnace] [--entry west|east]
+        trunk   belt + small poles along a polyline   --at X Y --to X Y [--via X Y ...]
+        supply  depot chests filled by fast inserters along a belt that starts at X Y
+                [--dir west|east|north|south] [--chests K] [--item iron-plate]
+        chain   mine + ore trunk + smelt column at a hub + local depot, one plan (what `next` places)
+  bin/expand upgrade PLAN TIER [--dry]     furnaces of a smelt/chain plan replaced in place
+  bin/expand status                        constraints in rank order, supply/demand, distance to 10x/100x
+  bin/expand next [--n K] [--save]         the K next units by the bottleneck rule, plan-graph lines
+  bin/expand check PLAN...                 agent.oil.check of x- plans
+
+Everything is read from runtime/world.db, runtime/ratio-cache.json, plans/ and config/: no RCON.
+Docs: docs/expand.md.
+"""
+import json
+import math
+import sqlite3
+import sys
+import time
+
+from .layout import OPPOSITE, PLANS, STEP, Plan, heading
+from .paths import ROOT
+
+CONFIG = ROOT / "config" / "expand.json"
+RUNTIME = ROOT / "runtime"
+DB = RUNTIME / "world.db"
+ORES = ("iron-ore", "copper-ore", "coal", "stone")
+PLATE = {"iron-ore": "iron-plate", "copper-ore": "copper-plate", "stone": "stone-brick"}
+TIERS = ["stone-furnace", "steel-furnace", "electric-furnace"]
+TIER_TECH = {"stone-furnace": None, "steel-furnace": "advanced-material-processing",
+             "electric-furnace": "advanced-material-processing-2"}
+
+
+def config():
+    return json.loads(CONFIG.read_text(encoding="utf-8"))
+
+
+# ---------------------------------------------------------------- the game's numbers
+
+class Game:
+    """Rates and costs from the recipe table and the prototype cache (nothing typed in)."""
+
+    def __init__(self):
+        from . import scale
+        self.scale = scale
+        self.d = scale.Data()
+        cache = json.loads(scale.CACHE.read_text(encoding="utf-8"))["data"]
+        self.cache = cache
+        self.machines, self.recipes = self.d.machines, self.d.recipes
+        self.mining_bonus = cache.get("force", {}).get("mining_productivity", 0)
+
+    def belt(self, item="transport-belt"):
+        """Items a minute, both lanes."""
+        return self.cache["belts"][item] * 480 * 60
+
+    def drill(self, ore="iron-ore", bonus=None):
+        """Ore a minute of one electric drill."""
+        bonus = self.mining_bonus if bonus is None else bonus
+        return self.machines["electric-mining-drill"]["speed"] / self.cache["mining"].get(ore, 1) * 60 * (1 + bonus)
+
+    def furnace(self, tier, product="iron-plate"):
+        """Products a minute of one furnace."""
+        r = self.recipes[product]
+        return self.machines[tier]["speed"] * 60 / r["seconds"] * r["out"][product]
+
+    def ore_per(self, product="iron-plate"):
+        r = self.recipes[product]
+        return sum(r["in"].values()) / r["out"][product]
+
+    def coal(self, tier):
+        """Coal a minute a working furnace burns (0 for electric)."""
+        m = self.machines[tier]
+        return m["watts"] / self.d.coal_joules * 60 if m.get("burner") else 0.0
+
+    def watts(self, item):
+        m = self.machines.get(item)
+        if m and not m.get("burner"):
+            return m["watts"] + m.get("drain", 0)
+        return self.scale.INSERTER_WATTS.get(item, 0)
+
+    def inserter(self, item):
+        """Swings a minute (one item each without stack bonus)."""
+        return self.cache["inserters"][item]["rotation"] * 3600
+
+    def raw(self, bill):
+        """{item: n} -> raw materials {ore or unmade item: amount} through the recipes."""
+        out = {}
+
+        def walk(item, n, depth=0):
+            r = self.recipes.get(item)
+            if not r or item not in r["out"] or depth > 12 or item in ORES:
+                out[item] = out.get(item, 0) + n
+                return
+            for i, a in r["in"].items():
+                walk(i, a * n / r["out"][item], depth + 1)
+
+        for item, n in bill.items():
+            walk(item, n)
+        return out
+
+    def researched(self, tech):
+        t = self.d.tech.get(tech)
+        return bool(t and t["researched"])
+
+    def best_tier(self):
+        return [t for t in TIERS if not TIER_TECH[t] or self.researched(TIER_TECH[t])][-1]
+
+
+def cost(g, plan_or_entities):
+    """Iron and copper ore (= plates) in everything the plan places."""
+    ents = plan_or_entities.entities if hasattr(plan_or_entities, "entities") else plan_or_entities
+    bill = {}
+    for e in ents:
+        bill[e["item"]] = bill.get(e["item"], 0) + 1
+    raw = g.raw(bill)
+    return {"entities": len(ents), "iron": round(raw.get("iron-ore", 0)), "copper": round(raw.get("copper-ore", 0)),
+            "kw": round(sum(g.watts(e["item"]) for e in ents) / 1000)}
+
+
+# ---------------------------------------------------------------- the map
+
+def patches(db=None):
+    """Ore patches of the atlas (table patch in world.db)."""
+    db = db or sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
+    cols = ("id name amount x1 y1 x2 y2 cx cy dist nest_dist nest_x nest_y nest_spawners partial drills per_min").split()
+    try:
+        rows = db.execute(f"select {', '.join(cols)} from patch where kind = 'ore'").fetchall()
+    except sqlite3.OperationalError:
+        return []
+    return [dict(zip(cols, r)) for r in rows]
+
+
+def strips(patch, width):
+    """Collector columns of the mine units that fit across the patch, west to east."""
+    w = patch["x2"] - patch["x1"] + 1
+    n = max(1, w // width)
+    off = patch["x1"] + (w - n * width) // 2 + width // 2
+    return [off + width * i for i in range(n)]
+
+
+def claimed(p, patch, cx, width):
+    """Drills other plans have (or the world has) inside the strip around column cx."""
+    half = width // 2
+    tiles = {t for t in list(p.reserved) + list(p.world.solid)
+             if cx - half <= t[0] <= cx + half and patch["y1"] - 1 <= t[1] <= patch["y2"] + 1}
+    return sum(1 for t in tiles if p.reserved.get(t, ("", ""))[1] == "electric-mining-drill"
+               or p.world.solid.get(t) == "electric-mining-drill") // 9
+
+
+def nearest_pole(p, x, y, reach=400):
+    """The closest small pole that stands or that another plan lays."""
+    best, at = reach * reach, None
+    for src in (p.world.solid, {t: v[1] for t, v in p.reserved.items()}):
+        for t, name in src.items():
+            if name == "small-electric-pole":
+                d = (t[0] - x) ** 2 + (t[1] - y) ** 2
+                if d < best:
+                    best, at = d, t
+    return at
+
+
+def find_site(p, w, h, near, radius, step=4):
+    """Top-left tile of the free w x h box closest to `near` (no ore, water, building, plan)."""
+    ok = lambda x, y: p._can(x, y) and (x, y) not in p.world.ore
+    cands = sorted(((dx * dx + dy * dy, dx, dy) for dx in range(-radius, radius + 1, step)
+                    for dy in range(-radius, radius + 1, step)))
+    for _, dx, dy in cands:
+        x0, y0 = int(near[0]) + dx - w // 2, int(near[1]) + dy - h // 2
+        # corners and a sparse grid first: most boxes fail fast
+        if not all(ok(x0 + i, y0 + j) for i in (0, w - 1) for j in (0, h - 1)):
+            continue
+        if all(ok(x0 + i, y0 + j) for i in range(0, w, 3) for j in range(0, h, 3)) and \
+                all(ok(x0 + i, y0 + j) for i in range(w) for j in range(h)):
+            return x0, y0
+    return None
+
+
+# ---------------------------------------------------------------- units (they add to a Plan)
+
+def mine(p, g, patch, cx, exit_="north", belt="transport-belt", width=17):
+    """(a) One strip of an ore patch: bands of drills on both sides of east-west belts, nine
+    rows apart; the west half flows east and the east half west into the collector on column
+    cx (one lane each: a full belt at 15 drills a side). The collector leaves the patch on
+    the `exit_` side. Returns counts and the ports."""
+    ore, y1, y2 = patch["name"], patch["y1"], patch["y2"]
+    half = (width - 3) // 14
+    west = east = 0
+    rows = []
+    for by in range(y1 + 3, y2 - 2, 9):
+        nw, end_w = p.mine_band(ore, by, cx - 7 * half, cx - 1, flow="east")
+        ne, end_e = p.mine_band(ore, by, cx + 2, cx + 2 + 7 * half, flow="west")
+        if nw:
+            for x in range(end_w[0] + 1, cx):
+                p.add(belt, x, by, dir="east")
+        if ne:
+            for x in range(end_e[0] - 1, cx, -1):
+                p.add(belt, x, by, dir="west")
+        if nw or ne:
+            rows.append(by)
+            west, east = west + nw, east + ne
+    if not rows:
+        return {"drills": 0}
+    sign = -1 if exit_ == "north" else 1
+    far, edge = (max(rows), y1 - 2) if exit_ == "north" else (min(rows), y2 + 2)
+    p.belt([(cx, far), (cx, edge)], item=belt)
+    for by in rows:                       # one pole column ties the bands together
+        p.add("small-electric-pole", cx - 1, by - 1, optional=True)
+        p.add("small-electric-pole", cx - 1, by + 4, optional=True)
+    p.add("small-electric-pole", cx - 1, edge, optional=True)
+    lane = g.belt(belt) / 2
+    rate = min(west * g.drill(ore), lane) + min(east * g.drill(ore), lane)
+    return {"drills": west + east, "west": west, "east": east, "ore": ore, "ore_per_min": round(rate),
+            "out": [cx, edge + sign], "flow": exit_, "pole": [cx - 1, edge], "rows": rows}
+
+
+def trunk(p, points, belt="transport-belt", pole_from=None, pole_to=None, last=None):
+    """A belt along the polyline `points` (first tile laid = points[0], last = points[-1]),
+    diving under what is in the way, with small poles beside it from pole_from to pole_to."""
+    points = [tuple(q) for q in points]
+    start = points[0]
+    path = []
+    for i in range(1, len(points)):
+        b = points[i]
+        turn = heading(b, points[i + 1]) if i + 1 < len(points) else last
+        n = len(p.problems)
+        p.route(start, b, last=turn, straight=True)
+        if len(p.problems) > n:                       # blocked on the line: search around
+            del p.problems[n:]
+            p.route(start, b, last=turn)
+        d = heading(points[i - 1], b)
+        x, y = points[i - 1]
+        while (x, y) != b:
+            path.append((x, y))
+            x, y = x + STEP[d][0], y + STEP[d][1]
+        if turn and i + 1 < len(points):
+            start = (b[0] + STEP[turn][0], b[1] + STEP[turn][1])
+    path.append(points[-1])
+    if pole_from is None:
+        return path
+    on, at, placed = set(path), tuple(pole_from), 0
+    for t in path:
+        if math.dist(at, t) < 5.5:
+            continue
+        cands = [(t[0] + dx, t[1] + dy) for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1), (1, -1), (-1, 1))]
+        cands = [c for c in cands if c not in on and p._can(*c) and math.dist(at, c) <= 7.0]
+        if cands:
+            c = max(cands, key=lambda c: math.dist(at, c))
+            p.add("small-electric-pole", *c)
+            at, placed = c, placed + 1
+    if pole_to is not None and math.dist(at, pole_to) > 0:
+        p.wire(at, tuple(pole_to))
+    return path
+
+
+def smelt(p, g, x0, y, n, rows=1, tier="stone-furnace", entry="west", belt="transport-belt", replace=False):
+    """(b) A furnace column: n furnaces a row on a three-tile pitch (room for an electric
+    furnace), one or two rows sharing the plate belt. Rows from the top:
+
+        y      coal belt              y+1    ore belt
+        y+2    inserter (ore), long-handed inserter (coal), pole every second slot
+        y+3,4  furnace (2x2; an electric furnace takes y+3..5)
+        y+6    long-handed inserter: plates from the furnace's second row onto y+8, pole
+        y+8    plate belt (flows back to the entry end)
+        y+10..16  the second row, mirrored (ore y+15, coal y+16)
+
+    Ore and coal enter at the `entry` end, run along the first row, turn at the far end and
+    come back along the second; plates leave at the entry end. The same inserters serve all
+    three furnace tiers. Returns the ports."""
+    width = 3 * n
+    X = (lambda x, w=1: x) if entry == "west" else (lambda x, w=1: 2 * x0 + width - 1 - x - (w - 1))
+    fwd, back = ("east", "west") if entry == "west" else ("west", "east")
+    size = p.size(tier)[0]
+    extra = {"replace": True} if replace else {}
+    for i in range(n):
+        sx = x0 + 3 * i
+        for r in range(rows):
+            if r == 0:
+                fy, iy, oy, d_in, d_out = y + 3, y + 2, y + 6, "south", "south"
+            else:
+                fy, iy, oy, d_in, d_out = (y + 12 if size == 2 else y + 11), y + 14, y + 10, "north", "north"
+            p.add(tier, X(sx, size), fy, **extra)
+            if replace:
+                continue
+            p.add("inserter", X(sx), iy, drop=d_in)
+            p.add("long-handed-inserter", X(sx + 1), iy, drop=d_in)
+            p.add("long-handed-inserter", X(sx), oy, drop=d_out)
+            if i % 2 == 0:
+                p.add("small-electric-pole", X(sx + 2), iy)
+                p.add("small-electric-pole", X(sx + 2), oy)
+    a, b = X(x0), X(x0 + width - 1)
+    step = 1 if entry == "west" else -1
+    if not replace:
+        if rows == 2:
+            p.belt([(a, y + 1), (b + step, y + 1), (b + step, y + 15), (a, y + 15)], item=belt)
+            p.belt([(a, y), (b + 2 * step, y), (b + 2 * step, y + 16), (a, y + 16)], item=belt)
+        else:
+            p.belt([(a, y + 1), (b, y + 1)], item=belt)
+            p.belt([(a, y), (b, y)], item=belt)
+        p.belt([(b, y + 8), (a, y + 8)], item=belt)
+    count = n * rows
+    return {"furnaces": count, "tier": tier, "n": n, "rows": rows, "entry": entry, "x": x0, "y": y,
+            "ore_in": [a - step, y + 1], "coal_in": [a - step, y], "plates_out": [a - step, y + 8],
+            "into": fwd, "out_dir": back, "pole": [X(x0 + 2), y + 2],
+            "box": [x0 - 3, y, x0 + width + 2, y + (17 if rows == 2 else 9)]}
+
+
+def smelt_rate(g, s, product="iron-plate", ore_in=None, coal_in=None, belt="transport-belt"):
+    """Plates a minute of a column: the least of furnaces, ore, coal and the plate belt."""
+    per = g.furnace(s["tier"], product)
+    limits = {"furnaces": s["furnaces"] * per, "plate belt": g.belt(belt)}
+    if ore_in is not None:
+        limits["ore"] = ore_in / g.ore_per(product)
+    burn = g.coal(s["tier"])
+    if coal_in is not None and burn:
+        limits["coal"] = coal_in / burn * per
+    key = min(limits, key=limits.get)
+    return limits[key], key, limits
+
+
+def supply(p, g, start, direction, chests, item="iron-plate", bar=8, belt="transport-belt"):
+    """(d) Local depot: a belt from `start` along `direction` with a fast inserter and an iron
+    chest on both sides of two tiles out of three (poles on the third). Returns the depot
+    entries for config/depots.json, the intake a minute and the next free belt tile."""
+    dx, dy = STEP[direction]
+    sides = ("north", "south") if dx else ("west", "east")
+    x, y = start
+    out, j = [], 0
+    while len(out) < chests:
+        p.add(belt, x, y, dir=direction)
+        for side in sides:
+            ox, oy = STEP[side]
+            if j % 3 == 2:
+                p.add("small-electric-pole", x + ox, y + oy)
+            elif len(out) < chests:
+                p.add("fast-inserter", x + ox, y + oy, drop=side)
+                p.add("iron-chest", x + 2 * ox, y + 2 * oy, bar=bar)
+                out.append({"item": item, "chest": [x + 2 * ox + 0.5, y + 2 * oy + 0.5],
+                            "stand": [x + 3 * ox + 0.5, y + 3 * oy + 0.5]})
+        x, y, j = x + dx, y + dy, j + 1
+    if j % 3 != 0:      # the last inserters need a pole within reach
+        for side in sides:
+            p.add("small-electric-pole", x + STEP[side][0], y + STEP[side][1], optional=True)
+    return {"depots": out, "intake": round(len(out) * g.inserter("fast-inserter")), "next": [x, y],
+            "pole": [start[0] + 2 * dx + STEP[sides[0]][0], start[1] + 2 * dy + STEP[sides[0]][1]]}
+
+
+def builders_need(g, status, builders=None):
+    """Iron plates a minute the builders take: workers x entities a worker a minute x iron an entity."""
+    b = status.get("build", {})
+    workers = builders or b.get("workers") or 1
+    rate = (status.get("rate") or 0) / max(1, b.get("workers") or 1)
+    per_entity = b.get("iron_left", 0) / max(1, b.get("entities_left", 1))
+    return workers * rate * per_entity
+
+
+# ---------------------------------------------------------------- plans
+
+def next_name(kind):
+    used = set()
+    for q in PLANS.glob(f"x-{kind}-*.json"):
+        tail = q.stem.split("-")[2]
+        if tail.isdigit():
+            used.add(int(tail))
+    n = 1
+    while n in used:
+        n += 1
+    return f"x-{kind}-{n:02d}"
+
+
+def finish(p, g, info, dry=False, quiet=False):
+    """Bill, cost, save. `info` goes into the plan file under "x"."""
+    c = cost(g, p)
+    info = {**info, **c}
+    if p.problems:
+        if not quiet:
+            print(f"{p.name}: cannot lay this out:\n  " + "\n  ".join(p.problems[:12]))
+        return None
+    meta = {"x": info}
+    if getattr(p, "depots", None):
+        meta["depots"] = p.depots
+    if not dry:
+        p.save(**meta)
+    p.info = info
+    return info
+
+
+def chain(name, g, cfg, patch, cx, hub, column=0, lane=0, tier=None, dry=False, quiet=False):
+    """Mine strip -> ore trunk -> furnace column at a hub -> local depot, as one plan: its
+    iron cost against its plates a minute is the payback the scheduler ranks by."""
+    ore = patch["name"]
+    product = PLATE[ore]
+    tier = tier or "stone-furnace"
+    belt = cfg["belt"]
+    p = Plan(name, "")
+    y = hub["y"] + column * hub["pitch"]
+    coal = hub.get("coal") or {}
+    burn = g.coal(tier)
+    per = g.furnace(tier, product)
+    n = hub["slots"]
+    rows = hub["rows"]
+    if burn and coal.get("spare"):          # no more furnaces than the coal feeds
+        fit = int(coal["spare"] / burn)
+        while rows * n > fit and n > 4:
+            n -= 1
+    # phase 0: the column, its coal and the depot (they stand before any ore arrives)
+    p.phase = 0
+    s = smelt(p, g, hub["x"], y, n, rows, tier, hub["entry"], belt)
+    if burn:
+        p.route(tuple(coal["from"]), tuple(s["coal_in"]), last=s["into"])
+    home = nearest_pole(p, *s["pole"])
+    if home:
+        p.wire(home, tuple(s["pole"]))
+    k = cfg["supply"]["chests_max"]
+    dep = supply(p, g, tuple(s["plates_out"]), s["out_dir"], k, product, cfg["supply"]["bar"], belt)
+    p.depots = dep["depots"]
+    p.wire(tuple(s["pole"]), tuple(dep["pole"]))
+    # phase 2 first (the trunk needs the mine's port), saved in phase order
+    p.phase = 2
+    exit_ = "north" if y < patch["y1"] else "south"
+    m = mine(p, g, patch, cx, exit_, belt, cfg["strip"])
+    if not m["drills"]:
+        p.problems.append(f"no drill site in the strip at x={cx} of patch {patch['id']}")
+        return p, finish(p, g, {}, dry, quiet)
+    p.phase = 1
+    tx = hub["trunk_x"] - 3 * lane
+    sign = -1 if exit_ == "north" else 1
+    row = m["out"][1] + sign * (3 + 3 * lane)
+    oy = s["ore_in"][1]
+    pts = [tuple(m["out"]), (m["out"][0], row), (tx, row), (tx, oy), tuple(s["ore_in"])]
+    if tx == m["out"][0]:
+        pts = [tuple(m["out"]), (tx, oy), tuple(s["ore_in"])]
+    path = trunk(p, pts, belt, last=s["into"])
+    # poles: from the column out to the mine (the grid end first)
+    trunk_poles(p, path[::-1], tuple(s["pole"]), tuple(m["pole"]))
+    rate, why, limits = smelt_rate(g, s, product, ore_in=m["ore_per_min"],
+                                   coal_in=coal.get("spare") if burn else None, belt=belt)
+    info = {"kind": "chain", "item": product, "patch": patch["id"], "strip": cx, "hub": hub["name"], "column": column,
+            "lane": lane, "gives": {product: round(rate)}, "limit": why,
+            "limits": {k_: round(v) for k_, v in limits.items()}, "mine": m, "smelt": s,
+            "coal_per_min": round(s["furnaces"] * burn, 1), "depot_intake": dep["intake"],
+            "plates_next": dep["next"], "trunk_tiles": len(path), "needs": list(coal.get("needs", [])) if burn else [],
+            "nest_dist": round(patch["nest_dist"] or 9999), "nest": [patch["nest_x"], patch["nest_y"], patch["nest_spawners"]]}
+    p.description = (f"Expansion chain: {m['drills']} drills on {ore} patch {patch['id']} (strip x={cx}), "
+                     f"{len(path)} tiles of ore belt to {s['furnaces']} {tier} at hub {hub['name']} "
+                     f"({hub['x']},{y}), {len(dep['depots'])} local depot chests: +{rate:.0f} {product}/min "
+                     f"(limit: {why}). agent/expand.py")
+    return p, finish(p, g, info, dry, quiet)
+
+
+def trunk_poles(p, path, pole_from, pole_to):
+    on, at = set(path), tuple(pole_from)
+    for t in path:
+        if math.dist(at, t) < 5.5:
+            continue
+        cands = [(t[0] + dx, t[1] + dy) for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1), (1, -1), (-1, 1))]
+        cands = [c for c in cands if c not in on and p._can(*c) and math.dist(at, c) <= 7.0]
+        if cands:
+            c = max(cands, key=lambda c: math.dist(at, c))
+            p.add("small-electric-pole", *c)
+            at = c
+    if math.dist(at, pole_to) > 7.0:
+        p.wire(at, tuple(pole_to))
+    return at
+
+
+def graph_line(name, info):
+    """The config/plan-graph.json entry of a unit (the scheduler ranks `gives` by payback)."""
+    rec = {"class": "supply" if info.get("gives") else "expansion"}
+    if info.get("needs"):
+        rec["needs"] = info["needs"]
+    tech = TIER_TECH.get((info.get("smelt") or {}).get("tier"))
+    if tech:
+        rec["tech"] = [tech]
+    if info.get("gives"):
+        rec["gives"] = info["gives"]
+        rec["by"] = "electric-mining-drill" if info.get("mine") else info.get("smelt", {}).get("tier", "stone-furnace")
+    gain = sum(info.get("gives", {}).values())
+    rec["note"] = (f"bin/expand {info.get('kind')}: {info['entities']} entities, iron {info['iron']}, {info['kw']} kW"
+                   + (f", payback {(info['iron'] + info['copper']) / gain:.1f} min" if gain else ""))
+    return f'  "{name}": {json.dumps(rec, ensure_ascii=False)},'
+
+
+def report(name, info):
+    gain = sum(info.get("gives", {}).values())
+    line = f"{name}: {info['entities']} entities, iron {info['iron']:,}, copper {info['copper']:,}, {info['kw']:,} kW"
+    if gain:
+        line += (f"; +{gain}/min {'/'.join(info['gives'])} (limit: {info.get('limit', '-')})"
+                 f" = {gain / info['entities']:.2f}/min per entity, {gain / max(1, info['iron']) * 1000:.0f}/min per 1,000 iron,"
+                 f" payback {(info['iron'] + info['copper']) / gain:.1f} min")
+    return line
+
+
+# ---------------------------------------------------------------- the expander
+
+def candidates(g, cfg, only=None, tier=None, quiet=True):
+    """Every chain that can be generated now, with its payback; and what cannot, with the reason."""
+    out, blocked = [], []
+    used_coal = {}
+    lanes = {}
+    for q in sorted(PLANS.glob("x-chain-*.json")):
+        x = json.loads(q.read_text(encoding="utf-8")).get("x", {})
+        used_coal[x.get("hub")] = used_coal.get(x.get("hub"), 0) + x.get("coal_per_min", 0)
+        lanes[x.get("hub")] = lanes.get(x.get("hub"), 0) + 1
+    probe = Plan("x-probe", "")
+    tier = tier or "stone-furnace"
+    for patch in sorted(patches(), key=lambda r: -r["amount"]):
+        ore = patch["name"]
+        if ore not in ("iron-ore", "copper-ore") or (only and PLATE[ore] != only):
+            continue
+        free = [cx for cx in strips(patch, cfg["strip"]) if claimed(probe, patch, cx, cfg["strip"]) < 4]
+        if not free:
+            blocked.append(f"{ore} patch {patch['id']} ({patch['cx']:.0f},{patch['cy']:.0f}): every strip has drills of a plan")
+            continue
+        hub = min(cfg["hubs"], key=lambda h: abs(h["x"] - patch["cx"]) + abs(h["y"] - patch["cy"]))
+        col = lanes.get(hub["name"], 0)
+        spare = (hub.get("coal") or {}).get("spare", 0) - used_coal.get(hub["name"], 0)
+        burn = g.coal(tier)
+        if col >= hub["columns"] or (burn and spare < 8 * burn):
+            blocked.append(f"{ore} patch {patch['id']} strip x={free[0]}: hub {hub['name']} is full "
+                           f"(columns {col}/{hub['columns']}, coal left {spare:.0f}/min): add a hub with coal to "
+                           f"config/expand.json, or research {TIER_TECH['electric-furnace']} (electric columns need no hub)")
+            continue
+        h = dict(hub, coal=dict(hub.get("coal") or {}, spare=spare))
+        p, info = chain("x-probe", g, cfg, patch, free[0], h, column=col, lane=col, tier=tier, dry=True, quiet=quiet)
+        if not info:
+            blocked.append(f"{ore} patch {patch['id']} strip x={free[0]}: cannot be laid out ({'; '.join(p.problems[:2])})")
+            continue
+        gain = sum(info["gives"].values())
+        extra = cfg["guard_iron"] if info["nest_dist"] < cfg["nest_guard"] else 0
+        info["payback"] = round((info["iron"] + info["copper"] + extra) / gain, 1)
+        info["warn"] = (f"nest {info['nest_dist']} tiles away at ({patch['nest_x']:.0f},{patch['nest_y']:.0f}), "
+                        f"{patch['nest_spawners']} spawner(s): bin/assault it first" if info["nest_dist"] < cfg["nest_block"]
+                        else f"nest {info['nest_dist']} tiles: needs a guard" if extra else "")
+        out.append((info["payback"], patch, free[0], h, col, info))
+    out.sort(key=lambda c: c[0])
+    return out, blocked
+
+
+def next_units(k=1, save=False, only=None, quiet=False):
+    """Generate the k best chains (shortest payback first). Returns [(name, info)]."""
+    g, cfg = Game(), config()
+    made = []
+    for _ in range(k):
+        cands, blocked = candidates(g, cfg, only)
+        if not cands:
+            if not quiet:
+                for b in blocked:
+                    print("  blocked: " + b)
+            break
+        _, patch, cx, hub, col, _ = cands[0]
+        name = next_name("chain")
+        p, info = chain(name, g, cfg, patch, cx, hub, column=col, lane=col, dry=not save, quiet=quiet)
+        if not info:
+            break
+        made.append((name, info))
+        if not save:      # a dry run cannot reserve its ground for the next pick
+            if not quiet and k > 1:
+                print("  (dry run: only the first pick is shown; --save writes it so that the next can be placed)")
+            break
+    return made
+
+
+def tick(state, keep=None, log=print):
+    """For the director, every 10 minutes: keep at least `keep` expansion units queued.
+    Writes plans/x-*.json only. Returns the names it made (the caller pins or queues them)."""
+    now = time.time()
+    if now < state.get("expand_next", 0):
+        return []
+    state["expand_next"] = now + 600
+    keep = keep or config()["keep"]
+    waiting = state.get("expand_waiting")      # callable: names of x- plans not built yet
+    open_ = len(waiting()) if callable(waiting) else 0
+    made = next_units(max(0, keep - open_), save=True, quiet=True) if open_ < keep else []
+    for name, info in made:
+        log("expand: " + report(name, info))
+    return [name for name, _ in made]
+
+
+# ---------------------------------------------------------------- command line
+
+def _opt(args, flag, n=1, default=None, cast=int):
+    if flag not in args:
+        return default
+    i = args.index(flag)
+    vals = [cast(v) for v in args[i + 1:i + 1 + n]]
+    return vals[0] if n == 1 else vals
+
+
+def unit(args):
+    g, cfg = Game(), config()
+    kind, dry = args[0], "--dry" in args
+    at = _opt(args, "--at", 2)
+    name = next_name(kind)
+    p = Plan(name, "")
+    belt = cfg["belt"]
+    if kind == "mine":
+        patch = min(patches(), key=lambda r: abs(r["cx"] - at[0]) + abs(r["cy"] - at[1]))
+        free = [cx for cx in strips(patch, cfg["strip"]) if claimed(p, patch, cx, cfg["strip"]) < 4]
+        if not free:
+            raise SystemExit(f"patch {patch['id']}: every strip has drills of a plan")
+        cx = min(free, key=lambda c: abs(c - at[0]))
+        m = mine(p, g, patch, cx, _opt(args, "--exit", default="north", cast=str), belt, cfg["strip"])
+        home = nearest_pole(p, *m["pole"], reach=60)
+        if home:
+            p.wire(home, tuple(m["pole"]))
+        info = {"kind": "mine", "patch": patch["id"], "strip": cx, "mine": m, "gives": {m["ore"]: m["ore_per_min"]},
+                "limit": "drills" if m["drills"] * g.drill(m["ore"]) < g.belt(belt) else "belt",
+                "powered": bool(home)}
+        p.description = (f"Mine unit: {m['drills']} drills on {m['ore']} patch {patch['id']}, strip x={cx}; ore leaves at "
+                         f"{m['out']} going {m['flow']}; power comes in at pole {m['pole']}. agent/expand.py")
+    elif kind == "smelt":
+        tier = _opt(args, "--tier", default="stone-furnace", cast=str)
+        s = smelt(p, g, at[0], at[1], _opt(args, "--n", default=24), _opt(args, "--rows", default=2), tier,
+                  _opt(args, "--entry", default="west", cast=str), belt)
+        home = nearest_pole(p, *s["pole"], reach=60)
+        if home:
+            p.wire(home, tuple(s["pole"]))
+        item = _opt(args, "--item", default="iron-plate", cast=str)
+        rate, why, limits = smelt_rate(g, s, item, belt=belt)
+        info = {"kind": "smelt", "smelt": s, "gives": {item: round(rate)}, "limit": why,
+                "coal_per_min": round(s["furnaces"] * g.coal(tier), 1), "powered": bool(home)}
+        p.description = (f"Smelt column: {s['furnaces']} {tier}, up to {rate:.0f} {item}/min; ore in at {s['ore_in']}, "
+                         f"coal in at {s['coal_in']}, plates out at {s['plates_out']}. agent/expand.py")
+    elif kind == "trunk":
+        pts = [at] + [args[i + 1:i + 3] for i, a in enumerate(args) if a == "--via"] + [_opt(args, "--to", 2)]
+        pts = [tuple(int(v) for v in q) for q in pts]
+        home = nearest_pole(p, *pts[0], reach=30)
+        path = trunk(p, pts, belt)
+        if home:
+            trunk_poles(p, path, home, path[-1])
+        info = {"kind": "trunk", "trunk_tiles": len(path), "powered": bool(home)}
+        p.description = f"Trunk: belt from {pts[0]} to {pts[-1]}, {len(path)} tiles. agent/expand.py"
+    elif kind == "supply":
+        from . import status
+        st = status.gather()
+        item = _opt(args, "--item", default="iron-plate", cast=str)
+        need = builders_need(g, st) * cfg["supply"]["margin"]
+        k = _opt(args, "--chests") or max(2, min(cfg["supply"]["chests_max"], math.ceil(need / g.inserter("fast-inserter"))))
+        dep = supply(p, g, tuple(at), _opt(args, "--dir", default="west", cast=str), k, item, cfg["supply"]["bar"], belt)
+        home = nearest_pole(p, *dep["pole"], reach=60)
+        if home:
+            p.wire(home, tuple(dep["pole"]))
+        p.depots = dep["depots"]
+        info = {"kind": "supply", "depot_intake": dep["intake"], "builders_need": round(need), "plates_next": dep["next"],
+                "powered": bool(home)}
+        p.description = (f"Local depot: {k} chests of {item} filled by fast inserters from the belt at {at} "
+                         f"(intake {dep['intake']}/min, builders take {need:.0f}/min). agent/expand.py")
+    elif kind == "chain":
+        made = next_units(1, save=not dry, only=_opt(args, "--item", default=None, cast=str))
+        for n_, i_ in made:
+            print(report(n_, i_))
+            print(graph_line(n_, i_))
+        return
+    else:
+        raise SystemExit(__doc__)
+    info = finish(p, g, info, dry)
+    if info:
+        print(("(dry) " if dry else "") + report(name, info))
+        print(p.description)
+        for d in getattr(p, "depots", []):
+            print("  depot: " + json.dumps(d))
+        if not dry:
+            print(graph_line(name, info))
+
+
+def upgrade(args):
+    """Furnaces of a smelt or chain plan replaced in place by a better tier."""
+    g, cfg = Game(), config()
+    src, tier = args[0], args[1]
+    x = json.loads((PLANS / f"{src}.json").read_text(encoding="utf-8"))["x"]
+    s = x["smelt"]
+    name = f"{src}-{tier.split('-')[0]}"
+    p = Plan(name, f"{s['furnaces']} {tier} in place of the furnaces of {src} (the builder upgrades in place). agent/expand.py",
+             reserve={q.stem for q in PLANS.glob("*.json") if q.stem != src})
+    smelt(p, g, s["x"], s["y"], s["n"], s["rows"], tier, s["entry"], cfg["belt"], replace=True)
+    item = x.get("item", "iron-plate")
+    rate, why, _ = smelt_rate(g, dict(s, tier=tier), item, ore_in=(x.get("mine") or {}).get("ore_per_min"), belt=cfg["belt"])
+    info = finish(p, g, {"kind": "upgrade", "of": src, "smelt": dict(s, tier=tier), "needs": [src],
+                         "gives": {item: round(rate - sum(x.get("gives", {}).values()))}, "limit": why}, "--dry" in args)
+    if info:
+        print(report(name, info))
+        print(graph_line(name, info))
+
+
+def main(argv=None):
+    args = list(sys.argv[1:] if argv is None else argv)
+    if not args:
+        sys.exit(__doc__)
+    cmd = args.pop(0)
+    if cmd == "unit":
+        unit(args)
+    elif cmd == "upgrade":
+        upgrade(args)
+    elif cmd == "check":
+        from . import oil
+        sys.exit(1 if oil.check(args or sorted(q.stem for q in PLANS.glob("x-*.json"))) else 0)
+    elif cmd == "next":
+        t = time.time()
+        made = next_units(_opt(args, "--n", default=1), "--save" in args, _opt(args, "--item", default=None, cast=str))
+        for name, info in made:
+            print(("" if "--save" in args else "(dry) ") + report(name, info))
+            if info.get("warn"):
+                print("  !! " + info["warn"])
+        if made:
+            print("config/plan-graph.json, \"plans\":")
+            for name, info in made:
+                print(graph_line(name, info))
+            deps = [d for name, info in made for d in json.loads((PLANS / f"{name}.json").read_text(encoding="utf-8")).get("depots", [])] if "--save" in args else []
+            if deps:
+                print("config/depots.json (local depot chests):")
+                for d in deps:
+                    print("  " + json.dumps(d) + ",")
+        g, cfg = Game(), config()
+        _, blocked = candidates(g, cfg)
+        for b in blocked:
+            print("  blocked: " + b)
+        print(f"({time.time() - t:.1f} s)")
+    elif cmd == "status":
+        print_status()
+    elif cmd == "targets":
+        print_targets("science" if "science" in args else "iron")
+    else:
+        sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    main()

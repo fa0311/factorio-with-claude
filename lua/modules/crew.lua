@@ -176,6 +176,10 @@ handlers.walk = function(w, cmd)
   end
   if not cmd.path_id then request_path(w, cmd) end
   if not cmd.waypoints then return end -- the pathfinder has not answered yet
+  if (cmd.nopath or 0) >= 3 then
+    stop(w)
+    return fail(w, string.format("no path to %.0f,%.0f", cmd.x, cmd.y))
+  end
 
   local target = cmd.waypoints[cmd.index]
   while target and dist(e.position, target) < 0.4 do
@@ -672,9 +676,15 @@ M.events = {
     w.path_note = (event.path and (#event.path .. " points") or (event.try_again_later and "busy" or "no path"))
       .. string.format(" to %.1f,%.1f", cmd.x, cmd.y)
     if event.path then
+      cmd.nopath = 0
       for _, point in ipairs(event.path) do table.insert(cmd.waypoints, point.position) end
+    elseif not event.try_again_later then
+      -- The pathfinder says there is no way (the goal lies in a lake, behind cliffs, inside a
+      -- wall of buildings). Walking straight at it only presses the worker against the shore
+      -- for good, so the walk fails after a third such answer and the caller decides.
+      cmd.nopath = (cmd.nopath or 0) + 1
     end
-    -- No route found (or the pathfinder is busy): head straight for the goal.
+    -- No route yet (the pathfinder is busy, or a first "no path"): head straight for the goal.
     table.insert(cmd.waypoints, {x = cmd.x, y = cmd.y})
   end,
 }

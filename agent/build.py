@@ -969,6 +969,12 @@ def run(path, workers=1, partial=False, follow=True):
     return not missing
 
 
+# Rails, signals, train stops, rolling stock and schedules (agent/rail.py, lua/modules/rail.lua):
+# survey, orders, verify and Kit.add learn the rail family here, for every caller of this module.
+from . import rail as _rail  # noqa: E402
+_rail.install(sys.modules[__name__])
+
+
 def main():
     args = sys.argv[1:]
     flags = {a for a in args if a.startswith("--") or a == "-v"}

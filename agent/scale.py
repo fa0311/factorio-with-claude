@@ -285,9 +285,11 @@ FE, CU, GEAR, CABLE, CHIP = "iron-plate", "copper-plate", "iron-gear-wheel", "co
 RED, GREEN, INS, BELT = "automation-science-pack", "logistic-science-pack", "inserter", "transport-belt"
 AM2, LAB = "assembling-machine-2", "lab"
 
-GATE_Y = -37                 # first belt of every raw lane (north-facing), just north of the rail corridor
+# The rail corridor south of the seed district is grid line y0 = -33 (see GRID): rows -37..-30,
+# the tracks on -36..-35 and -32..-31 (straight rails are 2x2 with odd centres: -35 and -31).
+GATE_Y = -37                 # first belt of every raw lane (north-facing): the corridor's north margin row
 TRUNK_POLE_Y = -29           # the pole row of the plate trunk (east-iron-1): where a slot gets its power
-MEDIAN_Y = -33               # a row of the corridor's median (between the two tracks): poles may stand there
+MEDIAN_Y = -33               # the corridor's median (rows -34 and -33, between the tracks): poles may stand there
 # The pack street: one west-flowing belt per pack, three rows apart so that a lane going north
 # can dive under each row it has to cross. The southmost row goes to the westmost riser.
 STREET = {RED: -172, GREEN: -175, "chemical-science-pack": -178, "military-science-pack": -181,
@@ -428,7 +430,10 @@ def generate(quiet=False):
 
 def check():
     from . import oil
-    return oil.check(NAMES)
+    problems = grid_problems()
+    for line in problems:
+        print("  grid: " + line)
+    return oil.check(NAMES) and not problems
 
 
 # ---------------------------------------------------------------- blocks and budgets
@@ -498,14 +503,31 @@ def print_budget(d):
 
 # The rail grid east of the seed district. Everything here is the interface other generators
 # (agent/rail.py, robots, power) build against; docs/scale.md explains the choices.
-GRID = {"x0": 256, "y0": -32, "pitch": 128,     # grid lines at x = 256 + 128 i and y = -32 + 128 j
+#
+# Grid lines are ODD: a straight rail is 2x2 and the game only puts its centre on odd
+# coordinates, so the two tracks of a corridor (centres line - 2 and line + 2) exist only when
+# the line itself is odd. y0 = -33 is the one line that fits between what stands: the turrets
+# of the east ring on rows -39..-38 and the plate trunk's pole row -29.
+GRID = {"x0": 255, "y0": -33, "pitch": 128,     # grid lines at x = 255 + 128 i and y = -33 + 128 j
         "corridor": (-4, 3),                    # rows (columns) of a corridor, relative to its line
         "tracks": ((-3, -2), (1, 2)),           # the two tracks: westbound/southbound first (right-hand running)
-        "median": (-1, 0),                      # poles and signals; belts cross here in two dives
+        "track_centres": (-2, 2),               # rail centres (odd): what agent/rail.py's main_line takes as c -/+ 2
+        "median": (-1, 0),                      # poles; belts crossing the corridor come up here
+        "margins": (-4, 3),                     # one row outside each track: signals (right-hand running puts
+                                                # them on the outer side), gates, the ends of a belt crossing
+        "crossing": (3, 0, -1, -4),             # a belt going north: dives at line+3, up at line, dives at
+                                                # line-1, up at line-4 (never a piece on a track row)
         "train": "1-4-1 double-headed now (straight shuttles), 1-4 single-headed once curves can be built",
         "platform": 44,                         # tiles of straight track a station needs (6 cars x 7 + stop)
-        "strip": 30,                            # southmost rows of a cell's interior: up to 3 station tracks
-        "station_pitch": 10}                    # rows per station track: belt, chest, inserter, 2 rail, inserter, chest, belt, 2 free
+        "first_track": 32,                      # a cell's first station track centre: this far north of its
+                                                # south line (rail.FIRST_TRACK: the switch must clear the junction)
+        "station_pitch": 10,                    # rows per station track: belt, inserter, chest, inserter, 2 rail,
+                                                # inserter, chest, inserter, belt
+        "station_tracks": 3,                    # up to three: rows line-57 .. line-28 of the south line
+        "corner": 12,                           # the junction's turns cut this square off every corner of a cell
+        "roboports": ((20, 62, 104), (22, 64, 106))}   # roboport centres (4x4), offsets from the cell's west and
+                                                # north lines: neighbours 40..44 apart (a network joins at 50),
+                                                # rows 62..65 north of the station tracks, 104..107 south of them
 
 
 def cell(i, j):
@@ -516,6 +538,76 @@ def cell(i, j):
     return (x + g["corridor"][1] + 1, y + g["corridor"][1] + 1, x + g["pitch"] + g["corridor"][0], y + g["pitch"] + g["corridor"][0])
 
 
+def station_rows(i, j):
+    """(first row, last row, [track centres]) of cell (i, j)'s station strip: up to three
+    east-west station tracks, ten rows each, the first 32 north of the cell's south line."""
+    g = GRID
+    south = g["y0"] + g["pitch"] * (j + 1)
+    centres = [south - g["first_track"] - g["station_pitch"] * k for k in range(g["station_tracks"])]
+    return centres[-1] - 5, centres[0] + 4, centres
+
+
+def roboport_sites(i, j):
+    """Centres of the nine roboports of cell (i, j) (docs/robots.md): a 3 x 3 lattice that joins
+    its neighbours across the corridors. Cells west of the grid (i < 0) continue the lattice."""
+    g = GRID
+    x, y = g["x0"] + g["pitch"] * i, g["y0"] + g["pitch"] * j
+    return [(x + dx, y + dy) for dy in g["roboports"][1] for dx in g["roboports"][0]]
+
+
+def site_tiles(x, y):
+    """Tiles kept free at a roboport site: the 4x4 roboport, and one column on each side for
+    its pole (west) and its storage chest (east)."""
+    return [(x - 3 + a, y - 2 + b) for a in range(6) for b in range(4)]
+
+
+def kept_free(i, j):
+    """Every tile of cell (i, j) a block generator must leave alone: the roboport sites and the
+    four corners the junctions' turns cut off. Use as `p.held |= scale.kept_free(i, j)`."""
+    x1, y1, x2, y2 = cell(i, j)
+    n = GRID["corner"]
+    out = {t for site in roboport_sites(i, j) for t in site_tiles(*site)}
+    for cx in (range(x1, x1 + n), range(x2 - n, x2)):
+        for cy in (range(y1, y1 + n), range(y2 - n, y2)):
+            out.update((x, y) for x in cx for y in cy)
+    return out
+
+
+def crossing(p, x, line=None, item="underground-belt"):
+    """A belt going north across the east-west corridor at column x, in two dives under the two
+    tracks: (x, line+3) down, (x, line) up, (x, line-1) down, (x, line-4) up. The last piece
+    stands on the gate tile (GATE_Y for the seed district's corridor)."""
+    line = GRID["y0"] if line is None else line
+    rows = GRID["crossing"]
+    for k, dy in enumerate(rows):
+        p.add(item, x, line + dy, dir="north", ug="input" if k % 2 == 0 else "output")
+    return (x, line + rows[0]), (x, line + rows[-1])
+
+
+def grid_problems(names=None):
+    """What the saved v2 plans (or `names`) put where the grid says nothing may stand: on a
+    track row of the corridor south of the seed district, or on a roboport site of a cell.
+    Returns strings; offline."""
+    from .layout import PLANS, Plan
+    g, out = GRID, []
+    track = {d for t in g["tracks"] for d in t}
+    west = g["x0"] + g["corridor"][0]                  # the grid's first column: west of it only line y0 runs
+    sites = {t: (i, j) for i in range(0, 3) for j in range(-3, 1) for s in roboport_sites(i, j) for t in site_tiles(*s)}
+    probe = Plan.__new__(Plan)
+    for name in names or NAMES:
+        path = PLANS / f"{name}.json"
+        if not path.exists():
+            continue
+        for e in json.loads(path.read_text(encoding="utf-8"))["entities"]:
+            for (x, y) in probe.footprint(e):
+                dx, dy = (x - g["x0"] + 4) % g["pitch"] - 4, (y - g["y0"] + 4) % g["pitch"] - 4
+                if dy in track and (x >= west or y - dy == g["y0"]) or dx in track and x >= west:
+                    out.append(f"{name}: {e['item']} at {e['x']},{e['y']} stands on a track of the rail grid")
+                elif (x, y) in sites:
+                    out.append(f"{name}: {e['item']} at {e['x']},{e['y']} stands on a roboport site of cell {sites[(x, y)]}")
+    return out
+
+
 CELLS = [((0, -1), "blue 90/min"), ((0, -2), "purple 90/min"), ((1, -1), "yellow 90/min (with (1,-2))"),
          ((1, -2), "yellow, second half"), ((2, -1), "space: rocket parts"), ((2, -2), "space: silo, satellite"),
          ((0, 0), "steel and brick smelting"), ((1, 0), "east iron: mine and smelter (outposts)"),
@@ -524,14 +616,23 @@ CELLS = [((0, -1), "blue 90/min"), ((0, -2), "purple 90/min"), ((1, -1), "yellow
 
 def print_grid(d):
     g = GRID
-    print(f"grid lines x = {g['x0']} + {g['pitch']} i, y = {g['y0']} + {g['pitch']} j; corridor = line{g['corridor'][0]}..line+{g['corridor'][1]} "
-          f"(8 tiles), tracks at line{g['tracks'][0][0]}..{g['tracks'][0][1]} and line+{g['tracks'][1][0]}..+{g['tracks'][1][1]}, median line-1..line")
-    print(f"train: {g['train']}; platform {g['platform']} tiles; station strip: the southmost {g['strip']} rows of a cell, "
-          f"{g['station_pitch']} rows a track")
-    print("seed district (not on the grid): x 104..252, y -288..-37: slot A (red, green), the pack street, the lab bus")
+    print(f"grid lines x = {g['x0']} + {g['pitch']} i, y = {g['y0']} + {g['pitch']} j (odd: rail centres are odd); "
+          f"corridor = line{g['corridor'][0]}..line+{g['corridor'][1]} (8 tiles), tracks on line{g['tracks'][0][0]}..{g['tracks'][0][1]} "
+          f"and line+{g['tracks'][1][0]}..+{g['tracks'][1][1]} (rail centres line-2 and line+2), median line-1..line, "
+          f"signals on line-4 and line+3")
+    y = g["y0"]
+    print(f"the corridor south of the seed district: rows {y - 4}..{y + 3}, tracks {y - 3}..{y - 2} (westbound) and "
+          f"{y + 1}..{y + 2} (eastbound), median {y - 1}..{y}; a belt crosses north at rows "
+          + ", ".join(str(y + r) for r in g["crossing"]) + " (down, up, down, up)")
+    print(f"train: {g['train']}; platform {g['platform']} tiles; station tracks: up to {g['station_tracks']}, "
+          f"{g['station_pitch']} rows each, the first centred {g['first_track']} north of the cell's south line")
+    print("seed district (not on the grid): x 104..250, y -288..-38: slot A (red, green), the pack street, the lab bus")
     for (i, j), use in CELLS:
         x1, y1, x2, y2 = cell(i, j)
-        print(f"  cell ({i:2},{j:2})  x {x1}..{x2 - 1}  y {y1}..{y2 - 1}  stations y {y2 - g['strip']}..{y2 - 1}  {use}")
+        top, bottom, centres = station_rows(i, j)
+        sites = roboport_sites(i, j)
+        print(f"  cell ({i:2},{j:2})  x {x1}..{x2 - 1}  y {y1}..{y2 - 1}  station rows {top}..{bottom} (tracks y {centres})  "
+              f"roboports x {[s[0] for s in sites[:3]]} y {[s[1] for s in sites[::3]]}  {use}")
     print("\nscale (level A = no modules, level D = productivity 3 + beacons everywhere):")
     for spm in (90, 300, 1000):
         for key in ("A", "D"):
