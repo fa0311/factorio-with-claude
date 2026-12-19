@@ -632,7 +632,7 @@ class Bus:
         p.add("small-electric-pole", min(l[0] for l in self.lanes.values()) - 1, y - 2)
         return y
 
-    def finish(self, priority=True):
+    def finish(self, priority=True, phase=None):
         """Place the depots asked for with depot="end" / depot_end(): each lane is laid a few
         tiles past its last tap and the chest takes from that stretch, so every row on the
         lane is upstream of it. With `priority` the last tap's splitter is marked
@@ -640,8 +640,11 @@ class Bus:
         exact; without it the chest gets at most half of what reaches the last tap.
 
         The chest stands in the free rows north of the band for a tap on N1/N2, beside the
-        band's machines for a tap on S1/S2. Call it once, after the last row."""
+        band's machines for a tap on S1/S2. Call it once, after the last row. `phase` is the
+        build phase of what it adds (default: the phase of the last row)."""
         p = self.p
+        if phase is not None:
+            p.phase = phase
         for item, stock, inserters, fallback in self.late:
             x = self.lanes[item][0]
             taps = self.taps.get(item)

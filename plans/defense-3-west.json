@@ -1,6 +1,7 @@
 {
  "name": "defense-3-west",
  "description": "The west output of the magazine assembler and a line to the iron field's west edge:\ntwo clusters of 4 facing the W and SW nests, a radar toward the west oil field.",
+ "defense": {"order": 7, "kind": "line", "facing": [[-249.8, -55.3], [-243.5, 91.2]], "after": ["defense-1-ne"]},
  "entities": [
   {"item": "inserter", "x": 0.5, "y": -18.5, "drop": "south"},
   {"item": "transport-belt", "x": 0.5, "y": -17.5, "dir": "west"},
@@ -134,8 +135,6 @@
   {"item": "inserter", "x": -73.5, "y": 1.5, "drop": "west"},
   {"item": "gun-turret", "x": -75.0, "y": 2.0, "put": {"firearm-magazine": 10}},
   {"item": "small-electric-pole", "x": -71.5, "y": 0.5},
-  {"item": "small-electric-pole", "x": -65.5, "y": 0.5},
-  {"item": "small-electric-pole", "x": -65.5, "y": -4.5},
   {"item": "small-electric-pole", "x": -71.5, "y": -12.5},
   {"item": "small-electric-pole", "x": -71.5, "y": -5.5},
   {"item": "radar", "x": -78.5, "y": -38.5},

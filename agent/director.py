@@ -229,6 +229,27 @@ def research(state):
         log("research queued: " + ", ".join(added))
 
 
+def power(state):
+    """Every 30 s: look at the power plant (power.py) and queue the next power stage before a
+    brown-out: second in the queue, or first when the plant is already at its limit."""
+    from . import power as watchdog
+    now = time.time()
+    if now < state.get("power", 0):
+        return
+    state["power"] = now + 30
+    w = watchdog.watch()
+    news = (w["queue"], tuple(w["advice"]))
+    if news != state.get("power_news"):
+        state["power_news"] = news
+        log(w["line"])
+    if w["queue"]:
+        queue = json.loads(QUEUE.read_text(encoding="utf-8")) if QUEUE.exists() else []
+        if w["queue"] not in queue:
+            queue.insert(0 if w["urgent"] else min(1, len(queue)), w["queue"])
+            QUEUE.write_text(json.dumps(queue) + "\n", encoding="utf-8")
+            log(f"power: queued {w['queue']}" + (" first" if w["urgent"] else "") + f" ({w['why']})")
+
+
 def main():
     once = sys.argv[1:] == ["once"]
     building = {}
@@ -243,6 +264,7 @@ def main():
             status, _ = step(roster, missing_since, known)
             foreman(status, building)
             research(building)
+            power(building)
             camera(status, building)
             database(building)
         except Exception as error:  # the server may be restarting; keep going

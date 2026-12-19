@@ -70,6 +70,7 @@ for _, n in ipairs(names) do
     pcall(function() if p.type == "accumulator" then r.buffer_j = p.electric_energy_source_prototype.buffer_capacity end end)
     pcall(function() r.pump = p.get_pumping_speed() * 60 end)
     pcall(function() r.target_temp = p.target_temperature end)
+    pcall(function() r.mining_speed = p.mining_speed end)
     pcall(function()
       local src = p.electric_energy_source_prototype or p.burner_prototype
       r.pollution = src.emissions_per_joule.pollution * (r.max_w or 0) * 60
@@ -255,6 +256,36 @@ def forecast():
 SUPPLY = ("boiler", "steam-engine", "offshore-pump", "solar-panel")
 
 
+def coal_summary(demand, stages):
+    """Coal once every plan stands: drills on coal (not the oil plans' plastic drills) against
+    burner furnaces and boilers at full fire."""
+    from . import world
+    db = world.connect()
+    now = coal_budget(db)
+    db.close()
+    ore = world.World().ore
+    plans = plan_files()
+    names, keys = standing()
+    drills = len({key("electric-mining-drill", e["x"], e["y"]) for n, d in plans.items() if not n.startswith("oil-")
+                  for e in d["entities"] if e["item"] == "electric-mining-drill"
+                  and ore.get((int(e["x"] - 0.5), int(e["y"] - 0.5)), ("",))[0] == "coal"} - keys)
+    furn = Counter()
+    for row in demand[1:] + stages:
+        for k, n in row[6].items():
+            if (PROTOS.get(k) or {}).get("type") == "furnace" and not PROTOS.get(k).get("electric"):
+                furn[k] += n
+    per_furnace = {k: PROTOS.get(k)["max_w"] / PROTOS.data["coal_j"] * 60 for k in furn}
+    total_drills = now["coal_drills"] + drills
+    furnace_min = now["coal_furnace_min"] + sum(n * per_furnace[k] for k, n in furn.items())
+    boilers = sum(r[6].get("boiler", 0) for r in stages) + names.get("boiler", 0)
+    fed = (total_drills * 30 - furnace_min) / (PROTOS.coal_per_boiler * 60)
+    print(f"\ncoal now: {now['coal_drills']} drills = {now['coal_drill_min']:.0f}/min, furnaces {now['coal_furnace_min']:.0f}/min "
+          f"-> {now['boilers_fed']:.1f} boilers at full fire")
+    print(f"coal when every plan stands: {total_drills} drills = {total_drills * 30}/min, furnaces "
+          f"{furnace_min:.0f}/min ({sum(furn.values())} more burner furnaces) -> {fed:.1f} boilers at full fire "
+          f"for the {boilers} boilers of the plans")
+
+
 def print_forecast():
     demand, stages = forecast()
     base_cap = demand[0][4]
@@ -281,6 +312,7 @@ def print_forecast():
         print(f"{label:40} {status[:18]:18} {c / 1e6:8.1f}M {cap / 1e6:8.1f}M {new.get('boiler', 0):8} "
               f"{cap / PROTOS.boiler_w * PROTOS.coal_per_boiler * 60:9.0f} {pol:8.0f}/m"
               + (f"  (+{new['electric-mining-drill']} coal drills, {new['electric-mining-drill'] * 30}/min)" if new.get("electric-mining-drill") else ""))
+    coal_summary(demand, stages)
     print(f"\nDesign load counts inserters at {DESIGN['inserter']:.0%} of their maximum and turrets at their drain; "
           f"'full' is everything at once. 'boilers' = boilers to keep the load under {WARN:.0%} of capacity.\n"
           f"A stage is needed when the total passes {WARN:.0%} of the capacity "
@@ -384,6 +416,24 @@ def stage_number(name):
         return 99
 
 
+def coal_budget(db):
+    """Coal for the boilers: drills standing on coal (except those of the oil plans, which feed
+    the plastic plants), minus what the burner furnaces take at full fire; the boilers it keeps."""
+    PROTOS.need(["electric-mining-drill"])
+    drills = db.execute("""select d.x, d.y from entity d join resource r on r.x = cast(d.x - 0.5 as int) and r.y = cast(d.y - 0.5 as int)
+                           where d.name = 'electric-mining-drill' and d.force = 'player' and r.name = 'coal'""").fetchall()
+    oil = {key("electric-mining-drill", e["x"], e["y"]) for n, d in plan_files().items() if n.startswith("oil-")
+           for e in d["entities"] if e["item"] == "electric-mining-drill"}
+    n = sum(1 for x, y in drills if key("electric-mining-drill", x, y) not in oil)
+    per_drill = 60 * (PROTOS.get("electric-mining-drill").get("mining_speed") or 0.5)  # coal takes 1 s to mine
+    furnaces = db.execute("""select name, count(*) from entity where force = 'player' and type = 'furnace' group by name""").fetchall()
+    furnace_min = sum(c * (PROTOS.get(f) or {}).get("max_w", 0) / PROTOS.data["coal_j"] * 60
+                      for f, c in furnaces if not (PROTOS.get(f) or {}).get("electric"))
+    left = n * per_drill - furnace_min
+    return {"coal_drills": n, "coal_drill_min": n * per_drill, "coal_furnace_min": furnace_min,
+            "boilers_fed": max(0.0, left / (PROTOS.coal_per_boiler * 60))}
+
+
 def watch(live=True):
     """One look at the power: a dict with the numbers, a one-line summary, and `queue`: the
     power stage the director should queue now (None if nothing is due)."""
@@ -397,8 +447,9 @@ def watch(live=True):
     coal_made = samples(db, "made:coal", 300)
     coal_used = samples(db, "used:coal", 300)
     boxes = plant_boxes(db)
+    coal = coal_budget(db)
     db.close()
-    r = {"time": int(time.time())}
+    r = {"time": int(time.time()), **coal}
     plant = {"boilers": [], "engines": [], "made_w": None, "pumps": names.get("offshore-pump", 0)}
     if live and boxes:
         from . import rcon
@@ -431,7 +482,7 @@ def watch(live=True):
     starving = [b for b in plant["boilers"] if b["fuel"] == 0 and b["burning"] <= 0]
     thin = [b for b in plant["boilers"] if b["fuel"] <= 1 and b not in starving]
     stages = stage_status((names, keys))
-    nxt = next((s for s, share in stages if share < 0.999), None)
+    nxt = next((s for s, share in stages if share < 0.98), None)
     r.update(now_w=now_w, peak_w=peak_w, capacity_w=cap, full_capacity_w=full_cap, made_w=plant.get("made_w"),
              committed_w=committed, standing_w=stand_d, queued_w=queued_d, low_power=low,
              boilers=n_boilers, engines=n_engines, pumps=plant.get("pumps"), starving=len(starving), thin=len(thin),
@@ -457,6 +508,13 @@ def watch(live=True):
     if coal_short:
         advice.append(f"{len(starving)} boilers have no coal: more boilers will not help until coal arrives faster "
                       f"(coal mined {r['coal_made'] or 0:.0f}/min, boilers need {r['coal_boilers']:.0f}/min at full fire)")
+    if nxt:
+        after = n_boilers + sum(1 for e in plans.get(nxt, {}).get("entities", [])
+                                if e["item"] == "boiler" and key("boiler", e["x"], e["y"]) not in keys)
+        if after > coal["boilers_fed"] + 0.5:
+            advice.append(f"coal: the drills feeding the plant give {coal['coal_drill_min']:.0f}/min, furnaces burn "
+                          f"{coal['coal_furnace_min']:.0f}/min, which keeps {coal['boilers_fed']:.1f} boilers at full fire; "
+                          f"{nxt} makes {after}")
     if reasons and not nxt:
         advice.append("every power stage is built: generate the next one (bin/power all) or see docs/power.md")
     elif reasons and nxt in queue:
@@ -482,6 +540,10 @@ def print_status(as_json=False):
     if r["coal_made"] is not None:
         print(f"coal: mined {r['coal_made']:.0f}/min, used {r['coal_used'] or 0:.0f}/min (all uses); "
               f"boilers at full fire need {r['coal_boilers']:.0f}/min")
+    print(f"coal budget: {r['coal_drills']} drills on coal for the plant and furnaces = {r['coal_drill_min']:.0f}/min, "
+          f"burner furnaces {r['coal_furnace_min']:.0f}/min at full fire -> enough for {r['boilers_fed']:.1f} boilers")
+    for a in r["advice"]:
+        print("advice: " + a)
 
 
 # --- the plant stages ---------------------------------------------------------------------
@@ -513,7 +575,7 @@ def adopt_a(p):
     p.machine("steam-engine", 18, A_Y - 5, dir="north")
     p.machine("steam-engine", 18, A_Y - 10, dir="north")
     p.add("inserter", 19, A_Y + 2, drop="north")
-    for y in (A_Y - 8, A_Y - 3):
+    for y in (A_Y - 8, A_Y - 3, A_Y + 2):
         p.add("small-electric-pole", 17, y)
     p.machine("offshore-pump", 0, 43, dir="south")
     for y in range(38, 43):

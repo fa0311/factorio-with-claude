@@ -107,6 +107,7 @@
   {"item": "small-electric-pole", "x": -70.5, "y": 7.5},
   {"item": "small-electric-pole", "x": -68.5, "y": 7.5},
   {"item": "small-electric-pole", "x": -68.5, "y": 0.5},
-  {"item": "small-electric-pole", "x": -68.5, "y": -1.5}
+  {"item": "small-electric-pole", "x": -68.5, "y": -1.5},
+  {"item": "small-electric-pole", "x": -68.5, "y": -4.5}
  ]
 }

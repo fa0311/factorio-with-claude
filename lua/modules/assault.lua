@@ -15,7 +15,8 @@
 -- While an assault is registered it also, every tick,
 --   * keeps its workers from ever looking idle (the director sends idle strangers home),
 --   * counts what dies inside the nest area (enemy and ours),
---   * pulls a worker back to the rally point when it is hurt or caught without turret cover.
+--   * keeps the workers' guns loaded and pulls a worker back to the rally point when it is
+--     hurt or its gun is empty with enemies close.
 -- Nothing here damages or removes an enemy: all killing is done by turrets and guns.
 local M = {}
 
@@ -264,17 +265,20 @@ M.on_tick = function()
       if game.tick % 15 == 0 and not (s.retreats[name] and game.tick - s.retreats[name].tick < 600) then
         local e = w.entity
         local surface = e.surface
+        local ammo = e.get_inventory(defines.inventory.character_ammo)
+        -- Keep the gun fed from the spare magazines.
+        if ammo.get_item_count() < 5 and e.get_item_count("firearm-magazine") > 0 and not ammo.is_empty() then
+          local moved = ammo.insert{name = "firearm-magazine", count = math.min(10, e.get_item_count("firearm-magazine"))}
+          if moved > 0 then e.get_main_inventory().remove{name = "firearm-magazine", count = moved} end
+        end
         if e.health < e.max_health * 0.5 then
           retreat(s, name, w, "hurt")
-        else
-          local foe = surface.find_nearest_enemy{position = e.position, max_distance = 6, force = e.force}
-          if foe and foe.type == "unit" then
-            local cover = 0
-            for _, t in pairs(surface.find_entities_filtered{name = "gun-turret", force = e.force, position = e.position, radius = 12}) do
-              if not t.get_inventory(defines.inventory.turret_ammo).is_empty() then cover = cover + 1 end
-            end
-            if cover == 0 and dist(e.position, s.rally) > 6 then retreat(s, name, w, "no cover") end
-          end
+        elseif ammo.is_empty() and e.get_inventory(defines.inventory.character_guns).get_item_count() > 0
+            and dist(e.position, s.rally) > 6
+            and surface.find_nearest_enemy{position = e.position, max_distance = 8, force = e.force} then
+          -- An armed worker holds its ground (a submachine gun out-shoots small biters); one
+          -- whose gun has run dry does not.
+          retreat(s, name, w, "out of ammunition")
         end
       end
     end

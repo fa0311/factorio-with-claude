@@ -1,12 +1,14 @@
 {
  "name": "defense-nest-ne",
- "description": "Turret creep on the nest at (108, -147): 6 gun turrets, 20 magazines each. Block centre to spawners: 9, 14, 19 tiles (turret range 18).",
+ "description": "Turret creep on the nest at (108,-148): 6 turrets x 20 magazines; every spawner and worm within 17 of 2+ turrets; builder stand (95.5, -134.4) is 16 from the nearest spawner or worm and 9.2 from the farthest turret. The builder must be armed: an unarmed one drops its job within 18 tiles of any enemy (docs/defense.md).",
+ "defense": {"order": 3, "kind": "creep", "facing": [[108.5, -147.5]], "after": ["defense-1-ne"], "armed": true, "nest": [108.5, -147.5], "centre": [102, -137], "stand": [95.5, -134.4]},
+ "armed": true,
  "entities": [
-  {"item": "gun-turret", "x": 94.0, "y": -143.0, "put": {"firearm-magazine": 20}},
-  {"item": "gun-turret", "x": 96.0, "y": -143.0, "put": {"firearm-magazine": 20}},
-  {"item": "gun-turret", "x": 98.0, "y": -143.0, "put": {"firearm-magazine": 20}},
-  {"item": "gun-turret", "x": 94.0, "y": -141.0, "put": {"firearm-magazine": 20}},
-  {"item": "gun-turret", "x": 96.0, "y": -141.0, "put": {"firearm-magazine": 20}},
-  {"item": "gun-turret", "x": 98.0, "y": -141.0, "put": {"firearm-magazine": 20}}
+  {"item": "gun-turret", "x": 104.0, "y": -138.0, "put": {"firearm-magazine": 20}, "stand": [95.5, -134.4]},
+  {"item": "gun-turret", "x": 102.0, "y": -138.0, "put": {"firearm-magazine": 20}, "stand": [95.5, -134.4]},
+  {"item": "gun-turret", "x": 104.0, "y": -136.0, "put": {"firearm-magazine": 20}, "stand": [95.5, -134.4]},
+  {"item": "gun-turret", "x": 100.0, "y": -138.0, "put": {"firearm-magazine": 20}, "stand": [95.5, -134.4]},
+  {"item": "gun-turret", "x": 102.0, "y": -136.0, "put": {"firearm-magazine": 20}, "stand": [95.5, -134.4]},
+  {"item": "gun-turret", "x": 100.0, "y": -136.0, "put": {"firearm-magazine": 20}, "stand": [95.5, -134.4]}
  ]
 }

@@ -17,8 +17,10 @@ Stages:
   mine-iron-3    16 drills on the iron rows -17..-9, 24 furnaces south of the iron plate belt
   mine-copper-2  drills on the copper rows -68..-60, 18 furnaces south of the copper plate belt
   mine-stone-1   8 drills on the stone patch west of the iron, 4 brick furnaces, two depot chests
-  mine-iron-4    drills on the iron rows 0..8, joining the iron-1 belt from behind
-  mine-coal-2    drills on the coal rows -57..-50, joining the coal-1 belt from behind
+  mine-iron-4    drills on the iron rows 1..9, joining the iron-1 belt from behind
+
+There is no coal stage: the free coal of the home patch went to power-4's drills; what is
+left lies between other plans' belts or mixed with copper (docs/mining.md, coal).
 """
 import sys
 
@@ -173,19 +175,8 @@ def mine_iron_4():
     return p
 
 
-def mine_coal_2():
-    """Drills on the free coal rows north of the oil plan's coal drills; their belt joins
-    coal-1's belt from behind (coal-1 alone has about 80k ore under it)."""
-    p = stage("mine-coal-2", mine_coal_2)
-    drills, end = p.mine_band("coal", -53, 34, 50, flow="west", min_ore=6)
-    p.route((end[0] - 1, -53), (31, -37), last="east")
-    p.wire((end[0], -54), (30, -38))
-    p.drills = drills
-    return p
-
-
 STAGES = {"mine-iron-3": mine_iron_3, "mine-copper-2": mine_copper_2, "mine-stone-1": mine_stone_1,
-          "mine-iron-4": mine_iron_4, "mine-coal-2": mine_coal_2}
+          "mine-iron-4": mine_iron_4}
 
 DEPOTS = [{"item": "stone", "chest": [STONE_DEPOT[0] + 0.5, STONE_DEPOT[1] + 0.5],
            "stand": [STONE_DEPOT[0] + 0.5, STONE_DEPOT[1] + 2.5]},

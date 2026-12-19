@@ -4,6 +4,8 @@
                         cloud against each nest, losses, turrets and ammunition, a verdict
   bin/threat line       only the one-line verdict (for the director / the stream overlay)
   bin/threat json       the raw observation plus the computed fields
+  bin/threat next       which defence plan to queue next and which research, and why
+                        (`escalate`; the director calls it every minute, see docs/defense.md)
 
 Attacks come from nests whose chunk the pollution cloud reaches (spawners absorb pollution
 and send biters toward the polluters), so `cloud` (how many chunks the nearest polluted chunk
@@ -15,9 +17,10 @@ import math
 import sys
 
 from . import rcon
-from .paths import LUA, RUNTIME
+from .paths import LUA, ROOT, RUNTIME
 
 HISTORY = RUNTIME / "threat.json"
+NESTS = RUNTIME / "threat-nests.json"
 TICKS_PER_HOUR = 60 * 3600
 # Evolution at which a new enemy starts to spawn (read from the spawner prototypes, 2.1.25).
 STEPS = [(0.2, "medium biters (75 hp, 4 flat armour: yellow ammo does 0.9 per bullet -> piercing)"),
@@ -33,7 +36,13 @@ def compass(dx, dy):
 
 
 def observe():
-    return json.loads(rcon.lua((LUA / "observe" / "threats.lua").read_text(), timeout=30))
+    obs = json.loads(rcon.lua((LUA / "observe" / "threats.lua").read_text(), timeout=30))
+    try:  # the nests as last seen, for the plan generators (agent/defense.py)
+        NESTS.write_text(json.dumps([{k: n.get(k) for k in ("x", "y", "spawners", "worms", "cloud_gap", "distance")}
+                                     for n in obs["nests"]]))
+    except OSError:
+        pass
+    return obs
 
 
 def _history(obs):
@@ -170,6 +179,218 @@ def report(obs, a):
     return "\n".join(out)
 
 
+# --- what to do about it -------------------------------------------------------------------
+
+QUEUE = ROOT / "config" / "build-queue.json"
+# Research for the guns, cheapest first, with the condition that calls for it.
+RESEARCH = [
+    # Small biters only (evo < 0.2), but attacks have started: +10% damage, +10% fire rate.
+    (["physical-projectile-damage-1", "weapon-shooting-speed-1"], "attacks have started"),
+    # Before medium biters (evo 0.2): their 4 flat armour eats yellow bullets (5 -> 0.9);
+    # damage-2 makes a piercing bullet 11.5 -> 6.8 after armour.
+    (["physical-projectile-damage-2", "weapon-shooting-speed-2"], "medium biters within 2.5 h"),
+    # Big biters (evo 0.5, 8 flat armour): guns barely hurt them. Lasers need military packs
+    # (a new production line) and blue packs: only if big biters come before the rocket.
+    (["military-science-pack", "laser", "laser-turret"], "big biters within 3 h"),
+]
+
+
+def _db():
+    from .world import World
+    return World()
+
+
+def built_fraction(name, world):
+    """How much of a plan stands, from the local map (refreshed every 2 minutes)."""
+    from . import defense  # noqa: F401  (registers turret and chest sizes)
+    from .layout import PLANS, SIZE
+    path = PLANS / f"{name}.json"
+    if not path.exists():
+        return 0.0
+    ents = json.loads(path.read_text(encoding="utf-8"))["entities"]
+    if not ents:
+        return 1.0
+    ok = 0
+    for e in ents:
+        w, h = SIZE.get(e["item"], (1, 1))
+        if e.get("dir") in ("east", "west") and w != h:
+            w, h = h, w
+        ok += world.solid.get((round(e["x"] - w / 2), round(e["y"] - h / 2))) == e["item"]
+    return ok / len(ents)
+
+
+def _match(nest_xy, obs_nests, radius=30):
+    return next((n for n in obs_nests if math.dist((n["x"], n["y"]), nest_xy) < radius), None)
+
+
+def active(n):
+    """A nest that attacks now: polluted, or near enough to our buildings anyway."""
+    return n is not None and (n["pollution"] > 0 or n["cloud_gap"] == 0 or (n.get("distance") or 1e9) < 100)
+
+
+def armed_builders():
+    """Whether bin/build arms the builders of plans marked "armed" (the patch in docs/defense.md)."""
+    try:
+        return '"armed"' in (ROOT / "agent" / "build.py").read_text(encoding="utf-8")
+    except OSError:
+        return False
+
+
+def escalate(obs=None, a=None):
+    """The next defence step from the live threat: {"plan": name or None, "why": str,
+    "research": [tech names, most urgent first], "drop": [plans to take out of the build
+    queue], "notes": [...]}. Read-only: the caller queues (see docs/defense.md)."""
+    from . import defense
+    obs = obs or observe()
+    a = a or analyse(obs)
+    world = _db()
+    try:
+        queue = json.loads(QUEUE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        queue = []
+    stock = {}
+    for item, n in world.db.execute(
+            "select item, sum(count) from stock where holder in ('iron-chest', 'wooden-chest', 'steel-chest') group by item"):
+        stock[item] = n
+    evo, steps = a["evo"], {s["at"]: s["hours"] for s in a["steps"]}
+    hours = lambda at: 0 if evo >= at else (steps.get(at) if steps.get(at) is not None else 1e9)
+    out = {"plan": None, "why": "", "research": [], "drop": [], "notes": []}
+    built = {}
+
+    def stands(name):
+        if name not in built:
+            built[name] = built_fraction(name, world)
+        return built[name] >= 0.9
+
+    names = sorted({p.stem for p in defense.PLAN_DIR.glob("defense-*.json")} | set(defense.META),
+                   key=lambda n: (defense.meta_of(n).get("order", 50), n))
+    ne = _match(defense.NE_NEST, obs["nests"])
+    for name in names:
+        meta = defense.meta_of(name)
+        if not (defense.PLAN_DIR / f"{name}.json").exists() or stands(name):
+            continue
+        faced = [(f, _match(f, obs["nests"])) for f in meta.get("facing", [])]
+        hot = [f for f, n in faced if active(n)]
+        site = meta.get("site") or []
+        site_live = [s for s in site if s in queue or built_fraction(s, world) > 0.3]
+        kind = meta.get("kind")
+        if kind == "creep":
+            if name in queue and (not ne or not armed_builders()):
+                out["drop"].append(name)
+            if not ne:
+                continue
+            if not armed_builders():
+                out["notes"].append(f"{name}: the NE nest should die before the refinery, but builders are unarmed "
+                                    "(they drop the job within 18 tiles of an enemy): apply the bin/build patch "
+                                    "in docs/defense.md, or kill it by hand")
+                continue
+            if evo >= 0.18:
+                out["notes"].append(f"{name}: evolution {evo:.2f}; with medium biters near, creep only with piercing rounds")
+                continue
+            why = "the NE nest is 20 tiles from the refinery block; killing it now costs +0.006 evolution"
+        elif kind == "piercing":
+            short = {k: v for k, v in (meta.get("needs") or {}).items() if stock.get(k, 0) < v}
+            if hours(0.2) > 3 and evo < 0.1:
+                continue
+            if short:
+                out["notes"].append(f"{name}: medium biters in {hours(0.2):.1f} h and piercing rounds wait for "
+                                    + ", ".join(f"{v} {k} (depots hold {stock.get(k, 0)})" for k, v in short.items()))
+                continue
+            why = f"medium biters in {hours(0.2):.1f} h: yellow ammo does 0.9 to them, piercing 3.6"
+        elif kind == "line" and name == "defense-1-ne":
+            why = "the magazine assembler and the first ammo line: everything else hangs off it"
+        else:
+            if not hot and not (site_live and any(n and (n.get("distance") or 1e9) < 200 for _, n in faced)):
+                continue
+            why = ("polluted nest(s) " + ", ".join(f"({f[0]:.0f},{f[1]:.0f})" for f in hot) if hot
+                   else f"its site {', '.join(site_live)} is going up within 200 tiles of a nest")
+        missing = [m for m in meta.get("after", []) if not stands(m) and m not in queue]
+        if missing:
+            out["notes"].append(f"{name} waits for {', '.join(missing)}")
+            continue
+        if name in queue:
+            continue  # already waiting its turn
+        short = {k: v for k, v in (meta.get("needs") or {}).items() if stock.get(k, 0) < v}
+        if short:
+            out["notes"].append(f"{name}: short of " + ", ".join(f"{v} {k}" for k, v in short.items()))
+            continue
+        out["plan"], out["why"] = name, why
+        break
+    # Nests that came near (expansion) and no plan faces: say so; bin/defense guards plans for them.
+    faced_all = [f for n in names for f in defense.meta_of(n).get("facing", [])]
+    for n in obs["nests"]:
+        if (n.get("distance") or 1e9) < 120 and not any(math.dist((n["x"], n["y"]), f) < 30 for f in faced_all):
+            out["notes"].append(f"nest at ({n['x']:.0f},{n['y']:.0f}) is {n['distance']:.0f} tiles from our "
+                                "buildings and no plan faces it: run bin/defense guards")
+
+    # Research.
+    techs = {name: (bool(r), (req or "-").split(",")) for name, r, req in
+             world.db.execute("select name, researched, requires from tech")}
+    killed = sum(v.get("recent", 0) for v in (obs.get("killed") or {}).values() if isinstance(v, dict))
+    calls = [killed >= 30 or evo >= 0.05 or any(active(n) for n in obs["nests"]),
+             evo >= 0.12 or hours(0.2) <= 2.5,
+             evo >= 0.3 and hours(0.5) <= 3]
+    for (group, reason), call in zip(RESEARCH, calls):
+        if not call:
+            continue
+        for t in group:
+            done, req = techs.get(t, (False, []))
+            if done or t not in techs:
+                continue
+            if all(r == "-" or techs.get(r, (False,))[0] or r in out["research"] for r in req):
+                out["research"].append(t)
+            else:
+                out["notes"].append(f"{t} ({reason}) waits for " + ", ".join(
+                    r for r in req if r != "-" and not techs.get(r, (False,))[0]))
+    if "laser-turret" in out["research"] or any("laser" in n for n in out["notes"]):
+        out["notes"].append("lasers need a military science pack line (bin/techplan rates) and blue packs")
+    return out
+
+
+RESEARCH_LUA = """
+local f = game.forces.player
+local want = {%s}
+local q = {}
+for _, t in pairs(f.research_queue) do q[#q + 1] = t.name end
+local new, seen, added = {}, {}, {}
+if q[1] then new[1] = q[1] seen[q[1]] = true end
+for _, n in ipairs(want) do
+  local t = f.technologies[n]
+  if t and not t.researched and t.enabled and not seen[n] then
+    new[#new + 1] = n seen[n] = true
+    local was = false
+    for _, m in ipairs(q) do if m == n then was = true end end
+    if not was then added[#added + 1] = n end
+  end
+end
+for _, m in ipairs(q) do if not seen[m] then new[#new + 1] = m seen[m] = true end end
+while #new > %d do table.remove(new) end
+local same = #new == #q
+for i = 1, #new do if new[i] ~= q[i] then same = false end end
+if not same then f.research_queue = new end
+rcon.print(table.concat(added, ","))
+"""
+
+
+def queue_research(names, size=7):
+    """Put `names` right after the current research (one small RCON call; this changes the
+    game: for the director, not for read-only tools). Returns the names newly queued."""
+    if not names:
+        return []
+    out = rcon.lua(RESEARCH_LUA % (",".join(json.dumps(n) for n in names), size)).strip()
+    return [n for n in out.split(",") if n]
+
+
+def describe(step):
+    out = [f"next plan: {step['plan']} ({step['why']})" if step["plan"] else "next plan: none"]
+    if step["research"]:
+        out.append("research: " + ", ".join(step["research"]))
+    if step["drop"]:
+        out.append("take out of the build queue: " + ", ".join(step["drop"]))
+    out += ["note: " + n for n in step["notes"]]
+    return "\n".join(out)
+
+
 def main():
     args = sys.argv[1:]
     cmd = args[0] if args else "report"
@@ -181,5 +402,10 @@ def main():
         print(json.dumps({"observation": obs, "analysis": a}, indent=1))
     elif cmd == "report":
         print(report(obs, a))
+    elif cmd == "next":
+        step = escalate(obs, a)
+        print(describe(step))
+        if "--json" in args:
+            print(json.dumps(step, ensure_ascii=False))
     else:
         sys.exit(__doc__)

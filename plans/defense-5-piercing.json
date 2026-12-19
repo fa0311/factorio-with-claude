@@ -1,0 +1,24 @@
+{
+ "name": "defense-5-piercing",
+ "description": "Piercing rounds for both ammo lines: an assembler beside each line just past the\nmagazine assembler (east line along y=-14 east of the builders' depot ground, west line\nalong y=-18), copper and steel from a chest. Needs steel in the depots.",
+ "defense": {"order": 4, "kind": "piercing", "facing": [], "after": ["defense-1-ne"], "needs": {"steel-plate": 200, "copper-plate": 400}},
+ "entities": [
+  {"item": "inserter", "x": 13.5, "y": -12.5, "drop": "south"},
+  {"item": "small-electric-pole", "x": 14.5, "y": -12.5},
+  {"item": "inserter", "x": 15.5, "y": -12.5, "drop": "north"},
+  {"item": "assembling-machine-1", "x": 14.5, "y": -10.5, "recipe": "piercing-rounds-magazine"},
+  {"item": "inserter", "x": 13.5, "y": -8.5, "drop": "north"},
+  {"item": "small-electric-pole", "x": 15.5, "y": -8.5},
+  {"item": "iron-chest", "x": 13.5, "y": -7.5, "put": {"copper-plate": 200, "steel-plate": 100}},
+  {"item": "small-electric-pole", "x": 14.5, "y": -8.5},
+  {"item": "inserter", "x": -5.5, "y": -16.5, "drop": "south"},
+  {"item": "small-electric-pole", "x": -6.5, "y": -16.5},
+  {"item": "inserter", "x": -7.5, "y": -16.5, "drop": "north"},
+  {"item": "assembling-machine-1", "x": -6.5, "y": -14.5, "recipe": "piercing-rounds-magazine"},
+  {"item": "inserter", "x": -5.5, "y": -12.5, "drop": "north"},
+  {"item": "small-electric-pole", "x": -7.5, "y": -12.5},
+  {"item": "iron-chest", "x": -5.5, "y": -11.5, "put": {"copper-plate": 200, "steel-plate": 100}},
+  {"item": "small-electric-pole", "x": -6.5, "y": -12.5},
+  {"item": "small-electric-pole", "x": -6.5, "y": -19.5}
+ ]
+}

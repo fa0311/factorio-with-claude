@@ -9,6 +9,7 @@
   {"item": "inserter", "x": 19.5, "y": 38.5, "drop": "north"},
   {"item": "small-electric-pole", "x": 17.5, "y": 28.5},
   {"item": "small-electric-pole", "x": 17.5, "y": 33.5},
+  {"item": "small-electric-pole", "x": 17.5, "y": 38.5},
   {"item": "offshore-pump", "x": 0.5, "y": 43.5, "dir": "south"},
   {"item": "pipe", "x": 0.5, "y": 38.5, "fluid": "water"},
   {"item": "pipe", "x": 0.5, "y": 39.5, "fluid": "water"},

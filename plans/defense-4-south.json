@@ -1,6 +1,7 @@
 {
  "name": "defense-4-south",
  "description": "The west line on to the power plants by the lake (losing the boilers stops\neverything): 4 turrets west of the old plant against the SW nest, 4 south-east of the\nnew plant over the coal belt against the S nest.",
+ "defense": {"order": 8, "kind": "line", "facing": [[75, 239.5], [-243.5, 91.2]], "after": ["defense-3-west"]},
  "entities": [
   {"item": "transport-belt", "x": -72.5, "y": 3.5, "dir": "south"},
   {"item": "transport-belt", "x": -72.5, "y": 4.5, "dir": "south"},
@@ -174,9 +175,6 @@
   {"item": "inserter", "x": 37.5, "y": 44.5, "drop": "south"},
   {"item": "gun-turret", "x": 38.0, "y": 46.0, "put": {"firearm-magazine": 10}},
   {"item": "small-electric-pole", "x": 36.5, "y": 42.5},
-  {"item": "small-electric-pole", "x": 29.5, "y": 42.5},
-  {"item": "small-electric-pole", "x": 22.5, "y": 42.5},
-  {"item": "small-electric-pole", "x": 17.5, "y": 42.5},
-  {"item": "small-electric-pole", "x": 17.5, "y": 38.5}
+  {"item": "small-electric-pole", "x": 36.5, "y": 38.5}
  ]
 }

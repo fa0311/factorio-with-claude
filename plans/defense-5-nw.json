@@ -1,0 +1,19 @@
+{
+ "name": "defense-5-nw",
+ "description": "The bus bands (rows and lanes west and east of the bus) as far north as they are planned: Faces the nests at (-104,-272).",
+ "defense": {"kind": "guard", "facing": [[-104.2, -271.8]], "notes": [], "site": ["blue-cable", "blue-circuit", "blue-engine", "blue-pack", "blue-pipe"], "order": 6},
+ "entities": [
+  {"item": "gun-turret", "x": -25.0, "y": -203.0, "put": {"firearm-magazine": 10}},
+  {"item": "gun-turret", "x": -23.0, "y": -200.0, "put": {"firearm-magazine": 10}},
+  {"item": "gun-turret", "x": -26.0, "y": -198.0, "put": {"firearm-magazine": 10}},
+  {"item": "gun-turret", "x": -28.0, "y": -201.0, "put": {"firearm-magazine": 10}},
+  {"item": "iron-chest", "x": -25.5, "y": -200.5, "put": {"firearm-magazine": 200}},
+  {"item": "inserter", "x": -25.5, "y": -201.5, "drop": "north"},
+  {"item": "inserter", "x": -24.5, "y": -200.5, "drop": "east"},
+  {"item": "inserter", "x": -25.5, "y": -199.5, "drop": "south"},
+  {"item": "inserter", "x": -26.5, "y": -200.5, "drop": "west"},
+  {"item": "small-electric-pole", "x": -24.5, "y": -201.5},
+  {"item": "small-electric-pole", "x": -17.5, "y": -201.5},
+  {"item": "small-electric-pole", "x": -16.5, "y": -201.5}
+ ]
+}

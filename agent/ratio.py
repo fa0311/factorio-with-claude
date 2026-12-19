@@ -3,6 +3,9 @@
   bin/ratio need TARGET ... [options]    the full tree: machines, item flows, ore, drills, furnaces, power, labs
   bin/ratio rows TARGET ... [options]    the bus rows for base.factory(), in bus order, with warnings
   bin/ratio check [PLAN] [options]       what a plan (default plans/factory.json) really makes, and what limits it
+  bin/ratio factory [TARGET ...]         the sizing table of base.factory() (default red=30 green=30): what each
+                                         row delivers with its inserters, the machines the targets need, and the
+                                         research rate with the builders' depots full or being emptied
   bin/ratio fetch                        refresh the cache of game data (runtime/ratio-cache.json)
 
 TARGET is ITEM=RATE: 30/min, 0.5/s, 100/30min, 1/2h. Short names: red green blue purple yellow,
@@ -113,7 +116,7 @@ class Game:
         self.belt_name = belt
         self.belt = self.data["belts"][belt] * 60 * 8   # 4 items per lane per tile, 2 lanes
         f = self.data["force"]
-        stack = 1 + f["inserter_stack"]
+        stack = self.stack = 1 + f["inserter_stack"]   # hand size: 1 until a capacity bonus is researched
         ins = self.data["inserters"]
         near = {"basic": "inserter", "fast": "fast-inserter"}.get(inserters, "inserter")
         self.ins_rate = {s: 60 * ins[near if s in ("N1", "S1") else "long-handed-inserter"]["rotation"] * stack
@@ -284,23 +287,80 @@ def labs_for(g, targets):
 
 # ---------------------------------------------------------------- rows
 
-def per_machine(g, recipe, machine, inputs, output_slot="auto"):
-    """Crafts/s one machine of a row can do, and what limits it (crafting or an inserter)."""
+def slot_rate(g, slot, near=None, far=None, double=()):
+    """Items/s the inserters of one machine move on a belt slot: the inserter item of that slot
+    (near: N1/S1, far: N2/S2; default what the Game was made with), hand size from the force's
+    stack bonus, twice that where the row has a second inserter (`double`)."""
+    name = (near if slot in ("N1", "S1") else far) or g.ins_name[slot]
+    if g.inserters == "none":
+        return 1e9, name
+    per = 60 * g.data["inserters"][name]["rotation"] * g.stack
+    return per * (2 if slot in double else 1), name
+
+
+def per_machine(g, recipe, machine, inputs, output_slot="auto", double=(), both_sides=False,
+                near=None, far=None, feeder=None):
+    """Crafts/s one machine of a row can do, and what limits it (crafting or an inserter).
+
+    The row options of Plan.machine_row / Bus.row: `double` (near belts with a second inserter),
+    `both_sides` (the product leaves on S1 and S2), `near`/`far` (other inserter items), `feeder`
+    (direct insertion: {"recipe", "inputs", "machine", "double", "inserters"}; the feeder's
+    product comes down through `inserters` near inserters instead of from a belt)."""
     if output_slot == "auto":
         output_slot = out_slot(inputs)
     best, why = g.crafts_per_machine(recipe, machine), "crafting speed"
+    solids = dict(g.solids(recipe))
     for slot, item in inputs.items():
-        a = dict(g.solids(recipe)).get(item)
+        a = solids.get(item)
         if a:
-            cap = g.ins_rate[slot] / a
+            rate, name = slot_rate(g, slot, near, far, double)
+            cap = rate / a
             if cap < best:
-                best, why = cap, f"{g.ins_name[slot]} on {slot} ({item} x{a:g} per craft)"
+                best, why = cap, f"{'2 x ' if slot in double else ''}{name} on {slot} ({item} x{a:g} per craft)"
+    if feeder:
+        fr = feeder["recipe"]
+        item = g.recipes[fr]["products"][0][0]
+        a = solids.get(item, 0)
+        if a:
+            k = feeder.get("inserters", 2)
+            rate, name = slot_rate(g, "N1", near, far)
+            if rate * k / a < best:
+                best, why = rate * k / a, f"{k} x {name} machine to machine ({item} x{a:g} per craft)"
+            fcap, fwhy = per_machine(g, fr, feeder.get("machine", machine), feeder["inputs"], None,
+                                     double=feeder.get("double", ()), near=near, far=far)
+            fcap = fcap * g.product(fr, item) / a
+            if fcap < best:
+                best, why = fcap, f"its {fr} machine: {fwhy}"
     if output_slot:
         out = g.recipes[recipe]["products"][0]
-        cap = g.ins_rate[output_slot] / out[1]
+        rate, name = slot_rate(g, output_slot, near, far, double)
+        label = f"{'2 x ' if output_slot in double else ''}{name}"
+        if both_sides:
+            rate += slot_rate(g, "S2", near, far)[0]
+            label += " + " + slot_rate(g, "S2", near, far)[1]
+        cap = rate / out[1]
         if cap < best:
-            best, why = cap, f"output {g.ins_name[output_slot]} ({out[0]} x{out[1]:g} per craft)"
+            best, why = cap, f"output {label} ({out[0]} x{out[1]:g} per craft)"
     return best, why
+
+
+def row_options(row):
+    """The per_machine keywords a row dict carries (rows from read_plan, factory_rows)."""
+    return {k: row[k] for k in ("double", "both_sides", "near", "far", "feeder") if row.get(k)}
+
+
+def row_inputs(g, row):
+    """{item: amount per craft} a row takes off the bus (a feeder's inputs instead of its product)."""
+    solids = dict(g.solids(row["recipe"]))
+    out = {i: solids[i] for i in row["inputs"].values() if i in solids}
+    fd = row.get("feeder")
+    if fd:
+        item = g.recipes[fd["recipe"]]["products"][0][0]
+        per = solids.get(item, 0) / g.product(fd["recipe"], item)
+        for i, a in g.solids(fd["recipe"]):
+            if i in fd["inputs"].values():
+                out[i] = out.get(i, 0) + a * per
+    return out
 
 
 def out_slot(inputs):
@@ -513,7 +573,8 @@ def _special(g, r, n, sol):
 
 # ---------------------------------------------------------------- simulation
 
-def simulate(g, rows_, supply, sinks=None, labs_as_sinks=False, lab_unit=None, seconds=3000, dt=0.1):
+def simulate(g, rows_, supply, sinks=None, labs_as_sinks=False, lab_unit=None, seconds=3000, dt=0.1,
+             depots=None, priority=(), one_side=False):
     """Run the rows on their lanes for `seconds` of game time and measure the last third.
 
     Each lane is a chain of belt segments, one splitter per tap. A splitter passes at most one
@@ -523,10 +584,19 @@ def simulate(g, rows_, supply, sinks=None, labs_as_sinks=False, lab_unit=None, s
     room; its product goes onto its own lane. supply {item: items/s} feeds the source lanes;
     sinks {item: items/s} drain the end of a lane (an item with no consumer and no sink drains
     freely, as into a chest; otherwise the lane end is a dead end that backs up).
+    depots {item: {"start": items/s, "end": items/s}} are the builders' chests while they are
+    being emptied: "start" takes from the lane before its first tap, "end" past its last tap.
+    priority: items whose last tap's splitter prefers the row's branch (Bus.finish).
+    one_side: every lane carries items on one side of its belt only (half a belt), as the rows
+    of Bus.row without both_sides lay them.
     Returns per-row capacity and measured rate (crafts/s; labs: units/s), lane flows, and why
     each row is held back.
     """
     sinks = dict(sinks or {})
+    depots = depots or {}
+    d_start = {i: d.get("start", 0) for i, d in depots.items() if d.get("start")}
+    d_end = {i: d.get("end", 0) for i, d in depots.items() if d.get("end")}
+    took = {i: 0.0 for i in depots}
     n_rows = len(rows_)
     caps, cons, prod = [], [], []
     for row in rows_:
@@ -542,11 +612,11 @@ def simulate(g, rows_, supply, sinks=None, labs_as_sinks=False, lab_unit=None, s
             prod.append({})
             continue
         r = row["recipe"]
-        per, why = per_machine(g, r, row["machine"], row["inputs"], out_slot(row["inputs"]) if row["output"] else None)
+        per, why = per_machine(g, r, row["machine"], row["inputs"], out_slot(row["inputs"]) if row["output"] else None,
+                               **row_options(row))
         row["limit"] = why
         caps.append(row["n"] * per)
-        solids = dict(g.solids(r))
-        cons.append({i: solids[i] for i in row["inputs"].values() if i in solids})
+        cons.append(row_inputs(g, row))
         prod.append({row["output"]: g.product(r, row["output"])} if row["output"] else {})
     consumers = {}
     for k in range(n_rows):
@@ -558,12 +628,12 @@ def simulate(g, rows_, supply, sinks=None, labs_as_sinks=False, lab_unit=None, s
     # at the splitter) unless a sink takes it there, or nothing takes it at all (a chest).
     SEG = 16
     seg = {i: [0.0] * (len(consumers.get(i, [])) + 1) for i in items}
-    endcap = {i: (0.0 if consumers.get(i) and i not in sinks else SEG) for i in items}
+    endcap = {i: (0.0 if consumers.get(i) and i not in sinks and i not in d_end else SEG) for i in items}
     inbuf = [{i: 0.0 for i in cons[k]} for k in range(n_rows)]
     incap = [{i: max(2 * a, 4) * max(rows_[k]["n"], 1) for i, a in cons[k].items()} for k in range(n_rows)]
     outbuf = [0.0] * n_rows
     outcap = [max(rows_[k]["n"], 1) * 2 * max(list(prod[k].values()) + [1]) for k in range(n_rows)]
-    step_belt = g.belt * dt
+    step_belt = g.belt * dt * (0.5 if one_side else 1)
     steps = int(seconds / dt)
     window = steps // 3
     made = [0.0] * n_rows
@@ -582,6 +652,16 @@ def simulate(g, rows_, supply, sinks=None, labs_as_sinks=False, lab_unit=None, s
                 chain[last] -= out
                 if meas:
                     passed[i][last] += out
+            if i in d_end:
+                out = min(chain[last], d_end[i] * dt)
+                chain[last] -= out
+                if meas:
+                    took[i] += out
+            if i in d_start:
+                out = min(chain[0], d_start[i] * dt)
+                chain[0] -= out
+                if meas:
+                    took[i] += out
             for j in range(last - 1, -1, -1):
                 k = taps[j]
                 x = min(chain[j], step_belt)
@@ -590,6 +670,9 @@ def simulate(g, rows_, supply, sinks=None, labs_as_sinks=False, lab_unit=None, s
                 room_b = incap[k][i] - inbuf[k][i]
                 room_t = (endcap[i] if j + 1 == last else SEG) - chain[j + 1]
                 hb = ht = x / 2
+                if j + 1 == last and i in priority:
+                    hb = min(x, room_b)
+                    ht = x - hb
                 if hb > room_b:
                     ht += hb - room_b
                     hb = room_b
@@ -604,7 +687,7 @@ def simulate(g, rows_, supply, sinks=None, labs_as_sinks=False, lab_unit=None, s
                     passed[i][j] += hb + ht
         # sources
         for i, v in supply.items():
-            seg[i][0] += max(0.0, min(min(v, g.belt) * dt, SEG - seg[i][0]))
+            seg[i][0] += max(0.0, min(min(v * dt, step_belt), SEG - seg[i][0]))
         # rows
         for k in range(n_rows):
             lim, why = caps[k] * dt, None
@@ -667,7 +750,7 @@ def simulate(g, rows_, supply, sinks=None, labs_as_sinks=False, lab_unit=None, s
             warnings.append(f"{i}: only {passed[i][-1] / span * 60:.1f}/min of the {v * 60:.1f}/min wanted reach the end of its lane")
     return {"caps": caps, "want": list(caps), "rate": rate, "push": rate, "cons": cons, "prod": prod,
             "flows": flows, "end": end, "short": short, "warnings": warnings, "bottlenecks": bottlenecks,
-            "backed": backed}
+            "backed": backed, "depots": {i: v / span for i, v in took.items()}}
 
 
 # ---------------------------------------------------------------- reading a plan
@@ -946,6 +1029,111 @@ def print_check(g, path, supply, targets=None):
     return rows_, sim
 
 
+# ---------------------------------------------------------------- base.factory()
+
+def factory_rows():
+    """The rows of base.factory() as row dicts (see FACTORY_ROWS there), with the depot stacks."""
+    from . import base
+    out = []
+    for recipe, n, inputs, stock, options in base.FACTORY_ROWS:
+        row = {"recipe": recipe, "n": n, "inputs": dict(inputs), "output": recipe, "stock": stock,
+               "machine": options.get("machine", "assembling-machine-1")}
+        row.update({k: v for k, v in options.items() if k in ("double", "both_sides", "near", "far", "feeder")})
+        out.append(row)
+    return out, dict(base.PLATE_DEPOTS)
+
+
+def _best_option(g, row, near=None):
+    """The row's capacity per machine with a second inserter wherever the far belt is free."""
+    double = [s for s in ("N1", "S1") if s[0] + "2" not in row["inputs"]
+              and (s in row["inputs"] or s == out_slot(row["inputs"]))]
+    return per_machine(g, row["recipe"], row["machine"], row["inputs"], double=double, near=near)[0], double
+
+
+def print_factory(g, targets, supply=None):
+    """The sizing table of base.factory(): what each row delivers with its inserters, what the
+    targets need, and the research rate with the builders' depots full, emptied at the lane
+    start (the first design), past the last tap, and with a priority splitter."""
+    rows_, plate_depots = factory_rows()
+    sol = solve(g, targets)
+    crafts = sol["crafts"]
+    fast = g.recipes.get("fast-inserter", {}).get("enabled")
+    print("targets: " + ", ".join(f"{SHORT.get(i, i)} {v * 60:g}/min" for i, v in targets.items()))
+    print(f"inserters: hand size {g.stack} (stack bonus {g.stack - 1}); inserter {g.ins_rate['N1'] * 60:.1f} items/min, "
+          f"long-handed {g.ins_rate['N2'] * 60:.1f}; fast-inserter "
+          f"{60 * 60 * g.data['inserters']['fast-inserter']['rotation'] * g.stack:.0f} ({'researched' if fast else 'not researched'}); "
+          f"a belt side carries {g.belt * 30:.0f}/min")
+    # what the builders can take: one inserter per depot chest
+    depot_rate = g.ins_rate["N1"]
+    depots = {r["output"]: depot_rate for r in rows_ if r["recipe"] and r.get("stock")}
+    depots.update({i: depot_rate * k for i, k in plate_depots.items()})
+    # demand per product, north to south: the targets alone, and with every depot being emptied
+    need, worst = dict(targets), dict(targets)
+    for i, v in depots.items():
+        worst[i] = worst.get(i, 0) + v
+    for row in reversed(rows_):
+        if not row["recipe"]:
+            continue
+        per = g.product(row["recipe"], row["output"])
+        for d in (need, worst):
+            for i, a in row_inputs(g, row).items():
+                d[i] = d.get(i, 0) + d.get(row["output"], 0) / per * a
+    print(f"\n{'row':24s} {'n':>3s} {'1 machine':>10s} {'row max':>8s} {'science':>8s} {'n':>3s} {'+depots':>8s} {'n':>3s} "
+          f"{'n, 2 ins':>8s} {'n, fast':>8s}  limited by")
+    for row in rows_:
+        if not row["recipe"]:
+            continue
+        r, per = row["recipe"], g.product(row["recipe"], row["output"])
+        cap, why = per_machine(g, r, row["machine"], row["inputs"], **row_options(row))
+        cap2, double = _best_option(g, row)
+        capf = per_machine(g, r, row["machine"], row["inputs"], near="fast-inserter", **{k: v for k, v in row_options(row).items() if k != "near"})[0]
+        cnt = lambda d, c: math.ceil(d.get(row["output"], 0) / per / c - 1e-6)
+        two = f"{cnt(need, cap2)}/{cnt(worst, cap2)}" if cap2 > cap * 1.01 else "-"
+        fst = f"{cnt(need, capf)}/{cnt(worst, capf)}" if capf > cap * 1.01 else "-"
+        print(f"{r:24s} {row['n']:3d} {cap * per * 60:8.1f}/m {row['n'] * cap * per * 60:8.1f} {need.get(row['output'], 0) * 60:8.1f} "
+              f"{cnt(need, cap):3d} {worst.get(row['output'], 0) * 60:8.1f} {cnt(worst, cap):3d} {two:>8s} {fst:>8s}  {why}")
+        if row["n"] * cap * per > g.belt / 2 * (2 if row.get("both_sides") else 1) + 1e-9:
+            print(f"{'':24s}     the row can make more than one belt side carries: both_sides=True or a second row")
+    print("(per minute. science: what the targets need; +depots: with every builders' chest being emptied at one\n"
+          " inserter each; n: machines for that; 2 ins / fast: machines for science/+depots with a second inserter on\n"
+          " the near belts (double=...) or fast inserters there (near=\"fast-inserter\"))")
+    for item in plate_depots:
+        print(f"{item:24s} science {need.get(item, 0) * 60:6.1f}/min, with the depots {worst.get(item, 0) * 60:6.1f}/min")
+    packs = [p for p in PACKS if targets.get(p)]
+    avg, left = g.unit_seconds(packs)
+    slow = max([sec for _, _, sec, _ in left] or [avg])
+    n_labs = sum(r["n"] for r in rows_ if r["machine"] == "lab")
+    units = max(targets[p] for p in packs) * 60
+    print(f"labs: {n_labs}; one lab does {60 * g.lab_speed / slow:.1f} units/min on the slowest remaining techs ({slow:g} s a unit), "
+          f"{60 * g.lab_speed / avg:.1f} on average ({avg:.1f} s): {units:g}/min need {math.ceil(units * slow / 60 / g.lab_speed - 1e-6)} "
+          f"and {math.ceil(units * avg / 60 / g.lab_speed - 1e-6)}")
+    # the research rate, simulated
+    sup = dict(supply or {})
+    notes = []
+    for item in plate_depots:
+        if item not in sup:
+            sup[item], note = _plan_supply(g, item)
+            notes.append(note)
+    print("\nsupply: " + "; ".join(notes or [f"{k} {_m(v)}/min" for k, v in sup.items()]))
+    scenarios = [
+        ("depots full (nobody builds)", {}, ()),
+        ("depots emptied, at the lane start (first design)", {i: {"start": v} for i, v in depots.items()}, ()),
+        ("depots emptied, past the last tap (depot=\"end\")", {i: {"end": v} for i, v in depots.items()}, ()),
+        ("the same with priority splitters (Bus.finish)", {i: {"end": v} for i, v in depots.items()}, tuple(depots)),
+    ]
+    labs = [k for k, r in enumerate(rows_) if r["machine"] == "lab"]
+    print(f"\nresearch (units/min, labs at {slow:g} s a unit), packs and what the depots get per minute:")
+    for name, dep, prio in scenarios:
+        sim = simulate(g, [dict(r) for r in rows_], sup, lab_unit=lambda row: slow, depots=dep, priority=prio, one_side=True)
+        made = {r["output"]: sim["rate"][k] * g.product(r["recipe"], r["output"]) * 60 for k, r in enumerate(rows_) if r["recipe"]}
+        got = ", ".join(f"{SHORT.get(i, i).replace('electronic-circuit', 'circuit')} {v * 60:.0f}" for i, v in sim["depots"].items())
+        print(f"  {name:52s} {sum(sim['rate'][k] for k in labs) * 60:5.1f}   "
+              + ", ".join(f"{SHORT.get(p, p)} {made.get(p, 0):.1f}" for p in packs) + (f"   depots: {got}" if got else ""))
+        short = [f"{rows_[k]['recipe'] or 'labs'} waits for {i}" for k, i in sim["short"].items() if i != "output"]
+        if short:
+            print(f"  {'':52s} " + "; ".join(short))
+
+
 def _opts(args):
     opts = {"machine": "assembling-machine-2", "furnace": "stone", "oil": "auto", "inserters": "basic", "belt": "transport-belt",
             "offline": False, "supply": None, "target": []}
@@ -977,7 +1165,7 @@ def _opts(args):
 def main():
     args = sys.argv[1:]
     cmd = args[0] if args else ""
-    if cmd not in ("need", "rows", "check", "fetch"):
+    if cmd not in ("need", "rows", "check", "fetch", "factory"):
         sys.exit(__doc__)
     if cmd == "fetch":
         blob = fetch()
@@ -987,7 +1175,10 @@ def main():
     blob = load(opts["offline"])
     print(f"(game data {blob['fetched']}, tick {blob['data']['tick']})")
     gk = {k: opts[k] for k in ("machine", "furnace", "oil", "inserters", "belt")}
-    if cmd == "need":
+    if cmd == "factory":
+        gk["machine"] = "assembling-machine-1"
+        print_factory(Game(blob, **gk), parse_targets(rest or ["red=30", "green=30"]), opts["supply"])
+    elif cmd == "need":
         print_need(Game(blob, **gk), parse_targets(rest))
     elif cmd == "rows":
         print_rows(rows(parse_targets(rest), supply=opts["supply"], blob=blob, **gk))

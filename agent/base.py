@@ -106,28 +106,48 @@ def copper_1():
     return p
 
 
+FE, CU, GEAR, CABLE, CHIP = "iron-plate", "copper-plate", "iron-gear-wheel", "copper-cable", "electronic-circuit"
+INS, BELT, RED, GREEN = "inserter", "transport-belt", "automation-science-pack", "logistic-science-pack"
+
+# The rows of factory(), south to north: (recipe, machines, belts, stacks the product's depot
+# chest takes (0: no depot), options of Bus.row). `bin/ratio factory` reads this table and
+# prints what each row delivers and how many machines the targets need; the counts follow it.
+# One inserter moves about 50 items a minute, and that, not crafting speed, limits every row
+# up to the belts; 30 red + 30 green a minute need 3 + 2 + 2 + 1 + 1 + 5 + 6 machines. What is
+# above that feeds the builders' depots, which take what the rows leave (depot="end").
+FACTORY_ROWS = [
+    (GEAR, 6, {"N1": FE}, 4, {}),
+    (CABLE, 8, {"N1": CU}, 1, {}),
+    (CHIP, 10, {"N1": FE, "N2": CABLE}, 4, {}),
+    (INS, 2, {"N1": FE, "N2": GEAR, "S2": CHIP}, 2, {}),
+    (BELT, 2, {"N1": FE, "N2": GEAR}, 8, {}),
+    (RED, 5, {"N1": CU, "N2": GEAR}, 0, {}),
+    (GREEN, 6, {"N1": INS, "N2": BELT}, 0, {}),
+    (None, 8, {"N1": RED, "N2": GREEN}, 0, {"machine": "lab"}),   # 16 labs: 32 units/min at 30 s a unit
+    (None, 8, {"N1": RED, "N2": GREEN}, 0, {"machine": "lab"}),
+]
+PLATE_DEPOTS = {FE: 2, CU: 1}   # chests (an inserter each) past the last tap of the plate lanes
+# The first depots stood beside the lane starts, upstream of every row, and took items before
+# the rows got any. They stay listed (the builders use up what is in them) for as long as they
+# stand; scrap their inserters, then the chests: see docs/base.md.
+OLD_DEPOTS = [(GEAR, 12, -36), (FE, 6, -36), (FE, 6, -38), (FE, 6, -35), (CU, 9, -36), (CABLE, 15, -48),
+              (CHIP, 18, -60), (INS, 21, -72), (BELT, 24, -84)]
+
+
 def factory():
     """The main bus north of the furnaces: gears, circuits, inserters, belts, science, labs."""
     from .layout import Bus
     p = stage("factory", factory, adopt=[(-60, -150, 8, ROW_Y - 8)])   # the rows west of the bus
-    fe, cu, gear, cable, chip = "iron-plate", "copper-plate", "iron-gear-wheel", "copper-cable", "electronic-circuit"
-    ins, belt, red, green = "inserter", "transport-belt", "automation-science-pack", "logistic-science-pack"
     bus = Bus(p, BUS_IRON, top=ROW_Y - 11, row_east=4)
-    bus.lane(fe, ROW_Y + 6)      # the iron plate belt turns north here
-    bus.lane(cu, ROW_Y + 6)
-    y = bus.row(gear, 6, {"N1": fe}, gear, stock=4)   # counts from bin/ratio: inserters, not crafting speed, limit
-    for dy in (5, 3, 6):          # builders eat iron: three inserters keep up with them
-        bus.depot(fe, y + dy)
-    bus.depot(cu, y + 5)
-    p.wire((6, ROW_Y + 2), (BUS_IRON - 1, y + 4))
-    bus.row(cable, 8, {"N1": cu}, cable, stock=1)
-    bus.row(chip, 10, {"N1": fe, "N2": cable}, chip, stock=4)   # 30/min for green, the rest for builders
-    bus.row(ins, 1, {"N1": fe, "N2": gear, "S2": chip}, ins, stock=2)
-    bus.row(belt, 1, {"N1": fe, "N2": gear}, belt)
-    bus.row(red, 5, {"N1": cu, "N2": gear}, red, stock=0)
-    bus.row(green, 6, {"N1": ins, "N2": belt}, green, stock=0)
-    bus.row(None, 7, {"N1": red, "N2": green}, machine="lab")
-    bus.row(None, 7, {"N1": red, "N2": green}, machine="lab")
+    bus.lane(FE, ROW_Y + 6)      # the iron plate belt turns north here
+    bus.lane(CU, ROW_Y + 6)
+    for k, (recipe, n, inputs, stock, options) in enumerate(FACTORY_ROWS):
+        y = bus.row(recipe, n, inputs, recipe, stock=stock, depot="end", **options)
+        if k == 0:
+            p.wire((6, ROW_Y + 2), (BUS_IRON - 1, y + 4))
+    for item, chests in PLATE_DEPOTS.items():
+        bus.depot_end(item, inserters=chests)
+    bus.finish(phase=0)             # the depots are cheap and are what un-starves the rows: build them first
     bus.lane("plastic-bar", -139)   # x = 35; the oil-chemistry plan lays the belt into it
     bus.lane("sulfur", -140)        # x = 38
     # Two chests where workers hand in what they carry home.
@@ -136,7 +156,11 @@ def factory():
     for x in (4, 5):
         p.add("iron-chest", x, ROW_Y - 2)
         returns.append({"item": "returns", "chest": [x + 0.5, ROW_Y - 1.5], "stand": [3.5, ROW_Y - 1.5], "returns": True})
-    write_depots(returns + bus.depots)
+    old = [{"item": item, "chest": [x + 0.5, y + 0.5], "stand": [x + 0.5, y + 5.5], "old": True}
+           for item, x, y in OLD_DEPOTS if p.world.solid.get((x, y)) == "iron-chest"]
+    # New depots first, the old ones after them: readers that keep one chest per item (the
+    # last listed) go on using the chest that stands until it is scrapped.
+    write_depots(returns + bus.depots + old)
     return p
 
 
