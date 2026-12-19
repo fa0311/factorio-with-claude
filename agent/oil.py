@@ -555,7 +555,8 @@ class FluidPlan(Plan):
                connects all round), or the exit of an underground pair heading `into`.
         Plain pipes cost 1, a pipe-to-ground `ug_cost`: long runs go underground, which
         also leaves them walkable and crossable by belts. `penalty(tile)` adds to the cost of
-        every tile covered (to keep a pipe out of an area, e.g. near enemies). Adjacent pipes of another fluid,
+        every tile covered (to keep a pipe out of an area, e.g. near enemies). Pipes standing
+        on a tree or rock cost a little more: the builder has to cut it down first. Adjacent pipes of another fluid,
         ports wanting another fluid and other underground pipes on the same line are
         never touched. Returns the tiles laid, or None (and a problem) when there is no way.
         """
@@ -607,7 +608,7 @@ class FluidPlan(Plan):
                     if not inside(to):
                         break
                     if self.can_ptg(to, fluid, head, avoid) and self._under_clear(t, to, axis):
-                        extra = penalty(to) * k if penalty else 0
+                        extra = (penalty(to) * k if penalty else 0) + (0.5 if to in self.world.wild else 0)
                         moves.append(((to, "x", head), ug_cost + 0.001 * k + extra, [("pipe-to-ground", to, head)]))
             else:
                 for d in DIRS:
@@ -619,7 +620,8 @@ class FluidPlan(Plan):
                     to = (t[0] + dx, t[1] + dy)
                     if not inside(to):
                         continue
-                    turn = (0.05 if head and d != head else 0) + (penalty(to) if penalty else 0)
+                    turn = (0.05 if head and d != head else 0) + (penalty(to) if penalty else 0) \
+                        + (0.5 if to in self.world.wild else 0)
                     if self.can_pipe(to, fluid, avoid):
                         moves.append(((to, "p", d), 1 + turn, [("pipe", to, None)]))
                     if self.can_ptg(to, fluid, OPPOSITE[d], avoid):

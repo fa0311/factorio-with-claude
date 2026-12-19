@@ -10,6 +10,7 @@ A snapshot is the dict agent/narrator.py builds from lua/observe/narrator.lua:
   status      {entity name: {status: count}}
   plans       [{"name", "done", "total"}] in build-queue order
   round_age   seconds since the foreman last sent builders out (None: unknown)
+  active      the plan those builders went to
   calm        seconds since the kill and loss counters last moved
 """
 import copy
@@ -33,6 +34,7 @@ class Event:
     data: dict = field(default_factory=dict)
     ttl: float = 300    # seconds it stays worth saying
     sig: object = None  # status facts are repeated only after this changed
+    once: bool = True   # False: the same key may come again with new numbers (records)
 
 
 def spm(snapshot):
@@ -62,11 +64,15 @@ def _total(snapshot, prefix):
 
 
 def building(snapshot):
-    """The first plan in the queue that does not stand yet, or None."""
-    for plan in snapshot.get("plans") or []:
-        if plan["done"] < plan["total"]:
-            return plan
-    return None
+    """The plan under construction: the one the foreman last sent builders to, else the first
+    in the queue that does not stand yet, or None."""
+    unfinished = [p for p in snapshot.get("plans") or [] if p["done"] < p["total"]]
+    age = snapshot.get("round_age")
+    if age is not None and age < 240:
+        for plan in unfinished:
+            if plan["name"] == snapshot.get("active"):
+                return plan
+    return unfinished[0] if unfinished else None
 
 
 LOG_ROUND = re.compile(r"^(\d\d:\d\d:\d\d) build (\S+): (\d+) builders placing (\d+), (\d+) left for later$")
@@ -190,8 +196,8 @@ def detect(prev, cur, mem, log=(), notable=()):
                                      "percent": 100 * done // total}, ttl=240))
 
     # Production.
-    if rate >= 5 and rate >= 1.2 * mem["spm"] and rate - mem["spm"] >= 5:
-        events.append(Event("spm_record", f"spm:{int(rate)}", WORK, {"spm": rate, "before": mem["spm"]}, ttl=300))
+    if rate >= 5 and rate >= 1.25 * mem["spm"] and rate - mem["spm"] >= 5:
+        events.append(Event("spm_record", "spm_record", WORK, {"spm": rate, "before": mem["spm"]}, ttl=300, once=False))
         mem["spm"] = rate
     made_before = dict(prev.get("made") or {}, **(prev.get("fluids") or {}))
     for item, count in dict(cur.get("made") or {}, **(cur.get("fluids") or {})).items():

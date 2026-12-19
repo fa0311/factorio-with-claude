@@ -38,7 +38,7 @@ HEAVY_EVERY = 30      # machine statuses and plan progress are counted this ofte
 MIN_GAP = 40          # seconds between two spoken lines
 STATUS_GAP = 75       # "waiting for" lines only after this much silence
 STATUS_AGAIN = 900    # the same thing being waited for comes back no sooner, and only with new numbers
-COOLDOWN = {"build_round": 240, "waiting": 180, "plan_progress": 120}  # per kind
+COOLDOWN = {"build_round": 240, "waiting": 180, "plan_progress": 120, "spm_record": 300}  # per kind
 YIELD = 30            # stay quiet this long after someone else used bin/say
 DOWN_AFTER = 60       # seconds without an answer before saying so
 
@@ -66,7 +66,7 @@ class Collector:
         self.progress = {}    # name -> {"done", "total", "at"}
         self.carried = {}     # the slow parts of the last heavy snapshot
         self.log_at = None
-        self.last_round = time.time()
+        self.last_round, self.active = time.time(), None
         self.counters, self.moved = None, time.time()
 
     def _queue(self):
@@ -85,7 +85,8 @@ class Collector:
                 for e in entities:
                     flat.setdefault(e["item"], []).extend((e["x"], e["y"]))
                 self.plans[name] = (mtime, flat)
-                self.progress.pop(name, None)
+                if name in self.progress:
+                    self.progress[name]["at"] = 0  # regenerated: count again at the next heavy look
             return self.plans[name][1]
         except (OSError, ValueError, KeyError):
             return None
@@ -143,7 +144,7 @@ class Collector:
             "kills": counters[0], "losses": counters[1], "calm": now - self.moved,
             "status": self.carried.get("status") or {},
             "plans": [dict(self.progress[n], name=n) for n in queue if n in self.progress],
-            "round_age": now - self.last_round,
+            "round_age": now - self.last_round, "active": self.active,
         }
 
 
@@ -345,9 +346,10 @@ class Narrator:
         self.silent_since, self.told_down = None, False
 
         log = parse_log(self.collector.log_lines())
-        if any(entry["type"] == "round" for entry in log):
-            self.collector.last_round = now
-            snapshot["round_age"] = 0
+        for entry in log:
+            if entry["type"] == "round":
+                self.collector.last_round, self.collector.active = now, entry["plan"]
+                snapshot.update(round_age=0, active=entry["plan"])
         events, self.mem = detect(self.prev, snapshot, self.mem, log=log, notable=words.NOTABLE)
         self.prev = snapshot
         self.offer(events, now)
@@ -363,9 +365,9 @@ class Narrator:
             del self.pending[key]
         for event in events:
             told = self.spoken.get(event.key)
-            if told and event.prio != STATUS:
+            if told and event.once and event.prio != STATUS:
                 continue
-            if told and (told[1] == _plain(event.sig) or now - told[0] < STATUS_AGAIN):
+            if told and event.prio == STATUS and (told[1] == _plain(event.sig) or now - told[0] < STATUS_AGAIN):
                 continue
             born = self.pending.get(event.key, (None, now))[1]
             self.pending[event.key] = (event, born)
@@ -501,6 +503,10 @@ def selftest():
     assert set(step(plans=[{"name": "factory", "done": 1066, "total": 1066}])[0]) == {"plan_done"}
     assert step(plans=[{"name": "factory", "done": 540, "total": 1066}])[0]["plan_progress"].data["percent"] == 50
     assert step(plans=[{"name": "factory", "done": 1200, "total": 1200}])[0] == {}, "a regenerated plan"
+    two = [{"name": "defense-1-ne", "done": 1, "total": 150}, {"name": "factory", "done": 500, "total": 1066}]
+    assert building(dict(base, plans=two))["name"] == "defense-1-ne"
+    assert building(dict(base, plans=two, active="factory"))["name"] == "factory", "where the builders are"
+    assert building(dict(base, plans=two, active="factory", round_age=900))["name"] == "defense-1-ne"
     found, mem = step(flow={"automation-science-pack": 14, "logistic-science-pack": 6})
     assert set(found) == {"spm_record"} and mem["spm"] == 20
     assert step(mem=mem, flow={"automation-science-pack": 15, "logistic-science-pack": 6})[0] == {}

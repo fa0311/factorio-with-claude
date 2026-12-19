@@ -1197,6 +1197,8 @@
   {"item": "small-electric-pole", "x": 25.5, "y": -132.5},
   {"item": "small-electric-pole", "x": 28.5, "y": -132.5},
   {"item": "small-electric-pole", "x": 31.5, "y": -132.5},
-  {"item": "small-electric-pole", "x": 7.5, "y": -138.5}
+  {"item": "small-electric-pole", "x": 7.5, "y": -138.5},
+  {"item": "transport-belt", "x": 35.5, "y": -138.5, "dir": "north"},
+  {"item": "transport-belt", "x": 38.5, "y": -139.5, "dir": "north"}
  ]
 }

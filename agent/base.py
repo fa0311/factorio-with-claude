@@ -128,6 +128,8 @@ def factory():
     bus.row(green, 6, {"N1": ins, "N2": belt}, green, stock=0)
     bus.row(None, 7, {"N1": red, "N2": green}, machine="lab")
     bus.row(None, 7, {"N1": red, "N2": green}, machine="lab")
+    bus.lane("plastic-bar", -139)   # x = 35; the oil-chemistry plan lays the belt into it
+    bus.lane("sulfur", -140)        # x = 38
     # Two chests where workers hand in what they carry home.
     p.phase = 1
     returns = []
