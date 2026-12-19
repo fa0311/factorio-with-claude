@@ -1,0 +1,135 @@
+"""agent.expand units on a synthetic map (no game, no world.db, nothing written outside a temp dir)."""
+import unittest
+
+from agent import expand
+from agent.layout import Plan
+from tests.fakes import FakeWorld, Sandbox
+
+
+class FakeGame:
+    """The rates expand.Game reads from the game, as plain numbers for the geometry tests."""
+    mining_bonus = 0
+
+    def belt(self, item="transport-belt"):
+        return 900.0
+
+    def drill(self, ore="iron-ore", bonus=None):
+        return 30.0
+
+    def furnace(self, tier, product="iron-plate"):
+        return 18.75 if tier == "stone-furnace" else 37.5
+
+    def ore_per(self, product="iron-plate"):
+        return 1.0
+
+    def coal(self, tier):
+        return 0.0 if tier == "electric-furnace" else 1.35
+
+    def inserter(self, item):
+        return 144.0
+
+
+def ore_world(x1, y1, x2, y2, name="iron-ore"):
+    return FakeWorld(ore={(x, y): (name, 1000) for x in range(x1, x2 + 1) for y in range(y1, y2 + 1)})
+
+
+PATCH = {"id": 1, "name": "iron-ore", "x1": 100, "y1": 100, "x2": 137, "y2": 135}
+
+
+class Units(unittest.TestCase):
+    def test_strips_fit_inside_the_patch(self):
+        cols = expand.strips(PATCH, 17)
+        self.assertEqual(len(cols), 2)
+        self.assertGreaterEqual(cols[0] - 8, PATCH["x1"])
+        self.assertLessEqual(cols[-1] + 8, PATCH["x2"])
+
+    def test_mine_fills_both_lanes_and_leaves_north(self):
+        with Sandbox(ore_world(100, 100, 137, 135)):
+            p = Plan("x-mine-01")
+            m = expand.mine(p, FakeGame(), PATCH, expand.strips(PATCH, 17)[0])
+            self.assertEqual(p.problems, [])
+            self.assertEqual((m["west"], m["east"]), (16, 16))
+            self.assertEqual(m["ore_per_min"], 900)          # 15 drills a lane is all a belt lane takes
+            cx = m["out"][0]
+            belts = {(e["x"] - .5, e["y"] - .5): e["dir"] for e in p.entities if e["item"] == "transport-belt"}
+            self.assertEqual(belts[(cx, PATCH["y1"] - 2)], "north")
+            for by in m["rows"]:                              # each band side-loads the collector
+                self.assertEqual(belts[(cx - 1, by)], "east")
+                self.assertEqual(belts[(cx + 1, by)], "west")
+            self.assertEqual(m["out"], [cx, PATCH["y1"] - 3])
+
+    def test_two_strips_do_not_collide(self):
+        with Sandbox(ore_world(100, 100, 137, 135)):
+            p = Plan("x-mine-01")
+            for cx in expand.strips(PATCH, 17):
+                expand.mine(p, FakeGame(), PATCH, cx)
+            self.assertEqual(p.problems, [])
+
+    def test_smelt_every_tier_fits_the_same_inserters(self):
+        for entry in ("west", "east"):
+            for rows in (1, 2):
+                base = None
+                for tier in expand.TIERS:
+                    with Sandbox():
+                        p = Plan("x-smelt-01")
+                        s = expand.smelt(p, FakeGame(), 0, 0, 6, rows, tier, entry)
+                        self.assertEqual(p.problems, [], (entry, rows, tier))
+                        self.assertEqual(s["furnaces"], 6 * rows)
+                        rest = sorted((e["item"], e["x"], e["y"], e.get("dir"), e.get("drop")) for e in p.entities
+                                      if "furnace" not in e["item"])
+                        base = base or rest
+                        self.assertEqual(rest, base)           # only the furnaces change between tiers
+                        furn = [e for e in p.entities if e["item"] == tier]
+                        ins = [e for e in p.entities if e["item"].endswith("inserter")]
+                        for e in ins:                          # every inserter picks from or drops into a furnace or a belt
+                            self.assertIn(e["drop"], ("north", "south"))
+                        size = 3 if tier == "electric-furnace" else 2
+                        for f in furn:                         # the output inserter's pickup tile is inside the furnace
+                            top = f["y"] - size / 2
+                            self.assertTrue(top <= (4 if f["y"] < 8 else 12) < top + size)
+
+    def test_smelt_ports_are_on_the_entry_end(self):
+        with Sandbox():
+            p = Plan("x-smelt-01")
+            s = expand.smelt(p, FakeGame(), 10, 0, 4, 2, "stone-furnace", "west")
+            self.assertEqual((s["ore_in"], s["coal_in"], s["plates_out"]), ([9, 1], [9, 0], [9, 8]))
+            belts = {(e["x"] - .5, e["y"] - .5): e["dir"] for e in p.entities if e["item"] == "transport-belt"}
+            self.assertEqual(belts[(10, 1)], "east")
+            self.assertEqual(belts[(10, 8)], "west")
+            self.assertEqual(belts[(10, 15)], "west")         # the ore comes back along the second row
+
+    def test_smelt_rate_names_the_limit(self):
+        s = {"tier": "stone-furnace", "furnaces": 48}
+        self.assertEqual(expand.smelt_rate(FakeGame(), s, ore_in=840)[:2], (840, "ore"))
+        self.assertEqual(expand.smelt_rate(FakeGame(), dict(s, furnaces=36), ore_in=840)[:2], (675, "furnaces"))
+        rate, why, _ = expand.smelt_rate(FakeGame(), s, ore_in=900, coal_in=27)
+        self.assertEqual((round(rate), why), (375, "coal"))
+
+    def test_supply_chests_have_known_coordinates(self):
+        with Sandbox():
+            p = Plan("x-supply-01")
+            d = expand.supply(p, FakeGame(), (0, 0), "west", 6)
+            self.assertEqual(p.problems, [])
+            self.assertEqual(len(d["depots"]), 6)
+            chests = {(e["x"], e["y"]) for e in p.entities if e["item"] == "iron-chest"}
+            self.assertEqual(chests, {tuple(x["chest"]) for x in d["depots"]})
+            self.assertEqual(d["intake"], 6 * 144)
+
+    def test_trunk_turns_and_dives(self):
+        world = FakeWorld(solid={(5, 0): "stone-wall", (6, 0): "stone-wall"})
+        with Sandbox(world):
+            p = Plan("x-trunk-01")
+            path = expand.trunk(p, [(0, 0), (12, 0), (12, 6)])
+            self.assertEqual(p.problems, [])
+            self.assertEqual(path[-1], (12, 6))
+            self.assertEqual(sum(1 for e in p.entities if e["item"] == "underground-belt"), 2)
+
+    def test_names_count_up(self):
+        with Sandbox() as box:
+            self.assertEqual(expand.next_name("chain"), "x-chain-01")
+            (box.plans / "x-chain-01.json").write_text('{"name": "x-chain-01", "entities": []}')
+            self.assertEqual(expand.next_name("chain"), "x-chain-02")
+
+
+if __name__ == "__main__":
+    unittest.main()

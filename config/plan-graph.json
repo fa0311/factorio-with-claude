@@ -42,6 +42,7 @@
   "radar-2-nne": {"class": "defence", "gives": {"covers": []}, "note": "far radar: charts ground for the megabase (docs/atlas.md)", "needs": ["v2-labs-2"]},
   "radar-2-nw": {"class": "defence", "gives": {"covers": []}, "note": "far radar: charts ground for the megabase (docs/atlas.md)", "needs": ["coal-nw-1"]},
   "radar-2-e": {"class": "defence", "gives": {"covers": []}, "note": "far radar: charts ground for the megabase (docs/atlas.md)", "needs": ["east-iron-1"]},
+  "x-chain-01": {"class": "supply", "needs": ["east-iron-1"], "gives": {"iron-plate": 675}, "by": "electric-mining-drill", "note": "bin/expand chain: 1174 entities, iron 2838, 5502 kW, payback 4.8 min"},
   "radar-1": {"class": "defence", "gives": {"covers": []}},
   "defense-1-ne": {"class": "defence", "needs": ["copper-1"], "gives": {"covers": ["copper-1", "mine-copper-2", "coal-1"]}},
   "defense-3-west": {"class": "defence", "needs": ["defense-1-ne"], "gives": {"covers": ["iron-1", "iron-2", "mine-iron-3", "mine-iron-4"]}},

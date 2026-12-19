@@ -58,8 +58,9 @@ GANG = 5                 # settlers in a gang: their bank of 8 furnaces is withi
 K = 50                   # ore mined per round (a furnace takes a stack of 50)
 MIN_ORE = 1500           # ore a stand must have in reach (50 minutes of mining)
 NEST_GAP = 80            # tiles kept from every known nest (the order was 60 or more)
-FURNACE_REACH = 8.6      # stand to the centre of every furnace of the bank
+FURNACE_REACH = 7.8      # stand to the centre of every furnace of the gang (feed looks 8 tiles around the stand)
 CHEST_REACH = 9.3
+FEED = 8.0
 STEPS = [5, 20, 50, 100, 200, 400, 800, 1600]
 UPS_MIN = 57.0
 RTT_MAX = 0.5
@@ -110,7 +111,7 @@ class Ground:
         self.blocked = set(blocked)
         self.nests = [tuple(n) for n in nests]
         self.taken = set()      # bank footprints, depot stands, settler stands
-        self.claimed = set()    # ore tiles in some settler's reach
+        self.claimed = {}       # ore tile -> settlers that mine it
 
     def free(self, t):
         return t not in self.blocked and t not in self.taken
@@ -118,14 +119,20 @@ class Ground:
     def safe(self, x, y):
         return all((x - nx) ** 2 + (y - ny) ** 2 >= NEST_GAP ** 2 for nx, ny in self.nests)
 
+    def share(self, t, name, more=None):
+        """Ore a settler on tile t can count on: every tile in reach, split with those who
+        already mine it (`more`: tiles the gang being planned has taken, {tile: settlers})."""
+        more = more or {}
+        return sum(self.ore[n][1] / (1 + self.claimed.get(n, 0) + more.get(n, 0)) for n in self.reach(t, name))
+
     def reach(self, t, name):
-        """Unclaimed ore tiles of that kind a settler standing on tile t mines."""
+        """Ore tiles of that kind a settler standing on tile t mines."""
         out = []
         for dx in range(-2, 3):
             for dy in range(-2, 3):
                 if dx * dx + dy * dy <= ORE_REACH ** 2:
                     n = (t[0] + dx, t[1] + dy)
-                    if n not in self.claimed and self.ore.get(n, ("", 0))[0] == name:
+                    if self.ore.get(n, ("", 0))[0] == name:
                         out.append(n)
         return out
 
@@ -147,7 +154,8 @@ class Ground:
         for s in gang["stands"]:
             t = (math.floor(s[0]), math.floor(s[1]))
             self.taken.add(t)
-            self.claimed.update(self.reach(t, gang["ore"]))
+            for n in self.reach(t, gang["ore"]):
+                self.claimed[n] = self.claimed.get(n, 0) + 1
 
 
 def load_ground(skip_plans=("gang-",)):
@@ -175,73 +183,103 @@ def load_ground(skip_plans=("gang-",)):
 
 # --- one gang -----------------------------------------------------------------------------
 
-def bank(bx, by, furnaces, flip=False):
-    """A bank at tile (bx, by): two rows of furnaces, two chests at the end and the tile where a
-    builder stands. Returns (furnace centres, chest centres, builder's stand, tiles)."""
-    cols = (furnaces + 1) // 2
-    spots = [(2 * i + 1, 1 + 2 * (k % 2)) for k in range(furnaces) for i in [k // 2]]
-    chests = [(2 * cols + 0.5, 1.5), (2 * cols + 0.5, 2.5)]
-    stand = (2 * cols + 1.5, 1.5)
-    tiles = [(2 * i + a, r + b) for (i, r) in [((s[0] - 1) // 2, s[1] - 1) for s in spots] for a in (0, 1) for b in (0, 1)]
-    tiles += [(2 * cols, 1), (2 * cols, 2), (2 * cols + 1, 1), (2 * cols + 1, 2)]
-    turn = (lambda p: (p[1], p[0])) if flip else (lambda p: p)
-    move = lambda p: (bx + turn(p)[0], by + turn(p)[1])  # noqa: E731
-    return [move(s) for s in spots], [move(c) for c in chests], move(stand), [move(t) for t in tiles]
-
-
-def gang_at(ground, kind, bx, by, flip, size):
-    """A gang with its bank at (bx, by), or None when the ground does not allow it."""
+def gang_at(ground, kind, cx, cy, size):
+    """A gang around tile (cx, cy), or None when the ground does not allow it: `size` stands on
+    free tiles with ore in reach, furnaces on free 2x2 spots and two chests that every stand
+    reaches, a free tile where a builder stands next to the chests. Furnaces and chests go on
+    ground without ore where there is some."""
     spec = KINDS[kind]
-    furnaces = math.ceil(spec["furnaces"] * size)
-    spots, chests, depot_stand, tiles = bank(bx, by, furnaces, flip)
-    if not all(ground.free(t) for t in tiles):
-        return None
-    cx = sum(p[0] for p in spots + chests) / len(spots + chests)
-    cy = sum(p[1] for p in spots + chests) / len(spots + chests)
     if not ground.safe(cx, cy):
         return None
-    bank_tiles = set(tiles)
     cands = []
-    for x in range(math.floor(cx) - 9, math.floor(cx) + 10):
-        for y in range(math.floor(cy) - 9, math.floor(cy) + 10):
-            t = (x, y)
-            if ground.ore.get(t, ("", 0))[0] != spec["ore"] or t in bank_tiles or not ground.free(t):
-                continue
-            p = (x + 0.5, y + 0.5)
-            if any(math.dist(p, s) > FURNACE_REACH for s in spots) or any(math.dist(p, c) > CHEST_REACH for c in chests):
-                continue
-            if abs(p[0] - depot_stand[0]) < 1.6 and abs(p[1] - depot_stand[1]) < 1.6:
-                continue
-            cands.append(t)
+    for x in range(cx - 5, cx + 6):
+        for y in range(cy - 5, cy + 6):
+            if ground.free((x, y)) and any(ground.ore.get((x + i, y + j), ("", 0))[0] == spec["ore"]
+                                           for i in (-1, 0, 1) for j in (-1, 0, 1)):
+                cands.append((x, y))
     if len(cands) < size:
         return None
-    claimed, stands, total = set(), [], 0
+    claimed, stands, total = {}, [], 0
     for _ in range(size):
-        best, best_ore, best_tiles = None, 0, None
+        best, best_ore = None, 0
         for t in cands:
             if any(abs(t[0] - s[0]) < 2 and abs(t[1] - s[1]) < 2 for s in stands):
                 continue
-            mine = [n for n in ground.reach(t, spec["ore"]) if n not in claimed]
-            amount = sum(ground.ore[n][1] for n in mine)
+            amount = ground.share(t, spec["ore"], claimed)
             if amount > best_ore:
-                best, best_ore, best_tiles = t, amount, mine
+                best, best_ore = t, amount
         if best is None or best_ore < MIN_ORE:
             return None
         stands.append(best)
-        claimed.update(best_tiles)
-        total += best_ore
+        for n in ground.reach(best, spec["ore"]):
+            claimed[n] = claimed.get(n, 0) + 1
+        total += round(best_ore)
+    centres = [(s[0] + 0.5, s[1] + 0.5) for s in stands]
+    mx, my = sum(p[0] for p in centres) / size, sum(p[1] for p in centres) / size
+    used = set(stands)
+
+    def ok(t):
+        return ground.free(t) and t not in used
+
+    def rank(tiles, p):
+        return (sum(1 for t in tiles if t in ground.ore), math.dist(p, (mx, my)))
+
+    furnaces = []
+    need = math.ceil(spec["furnaces"] * size)
+    if need:
+        spots = []
+        for x in range(math.floor(mx) - 9, math.floor(mx) + 9):
+            for y in range(math.floor(my) - 9, math.floor(my) + 9):
+                tiles = [(x, y), (x + 1, y), (x, y + 1), (x + 1, y + 1)]
+                p = (x + 1.0, y + 1.0)
+                if all(ok(t) for t in tiles) and all(math.dist(p, c) <= FURNACE_REACH for c in centres):
+                    spots.append((rank(tiles, p), p, tiles))
+        for _, p, tiles in sorted(spots):
+            if all(t not in used for t in tiles):
+                furnaces.append(p)
+                used.update(tiles)
+                if len(furnaces) == need:
+                    break
+        if len(furnaces) < need:
+            return None
+    chests, depot = [], None
+    spots = []
+    for x in range(math.floor(mx) - 9, math.floor(mx) + 10):
+        for y in range(math.floor(my) - 9, math.floor(my) + 10):
+            p = (x + 0.5, y + 0.5)
+            if ok((x, y)) and all(math.dist(p, c) <= CHEST_REACH for c in centres):
+                spots.append((rank([(x, y)], p), (x, y)))
+    spots = [t for _, t in sorted(spots)]
+    reachable = set(spots)
+    for c in spots[:60]:
+        for d in ((c[0] + 1, c[1]), (c[0] - 1, c[1]), (c[0], c[1] + 1), (c[0], c[1] - 1)):
+            if not ok(d) or all(abs(d[0] - s[0]) < 2 and abs(d[1] - s[1]) < 2 for s in stands) or not ground.open(d):
+                continue
+            second = [(d[0] + i, d[1] + j) for i in (-1, 0, 1) for j in (-1, 0, 1)
+                      if (d[0] + i, d[1] + j) in reachable and (d[0] + i, d[1] + j) not in (c, d)]
+            chests, depot = [c] + second[:1], d
+            break
+        if depot:
+            break
+    if not depot:
+        return None
+    used.update(chests)
+    used.add(depot)
     walkers = [s for s in stands if ground.open(s)]
-    depot_tile = (math.floor(depot_stand[0]), math.floor(depot_stand[1]))
-    if not walkers or not ground.open(depot_tile):
+    if not walkers:
         return None
     stands.sort(key=lambda s: s != walkers[0])  # the founder walks in: it gets a stand with a way out
-    radius = max([math.dist((cx, cy), s) for s in spots] or [0]) + 0.6
-    return {"kind": kind, "ore": spec["ore"], "product": spec["product"], "furnaces": spots,
-            "chests": chests, "depot_stand": depot_stand, "tiles": tiles,
-            "centre": (round(cx, 2), round(cy, 2)), "radius": round(radius, 2),
+    things = furnaces + [(c[0] + 0.5, c[1] + 0.5) for c in chests]
+    fx = sum(p[0] for p in (furnaces or things)) / len(furnaces or things)
+    fy = sum(p[1] for p in (furnaces or things)) / len(furnaces or things)
+    radius = max(math.dist((fx, fy), p) for p in (furnaces or things)) + 0.6
+    return {"kind": kind, "ore": spec["ore"], "product": spec["product"], "furnaces": furnaces,
+            "chests": [(c[0] + 0.5, c[1] + 0.5) for c in chests], "depot_stand": (depot[0] + 0.5, depot[1] + 0.5),
+            "tiles": sorted(used - set(stands)),
+            "centre": (round(fx, 2), round(fy, 2)), "radius": round(radius, 2),
             "stands": [(s[0] + 0.5, s[1] + 0.5) for s in stands], "ore_left": total,
-            "box": (min(t[0] for t in tiles) - 0.1, min(t[1] for t in tiles) - 0.1,
-                    max(t[0] for t in tiles) + 1.1, max(t[1] for t in tiles) + 1.1)}
+            "box": (min(p[0] for p in things) - 1.1, min(p[1] for p in things) - 1.1,
+                    max(p[0] for p in things) + 1.1, max(p[1] for p in things) + 1.1)}
 
 
 def plan_gangs(ground, patches, kind, settlers, size=GANG):
@@ -251,21 +289,19 @@ def plan_gangs(ground, patches, kind, settlers, size=GANG):
     for patch in patches:
         if patch["name"] != spec["ore"]:
             continue
-        y = patch["y1"] - 6
-        while y < patch["y2"] + 6 and left > 0:
-            x = patch["x1"] - 6
-            while x < patch["x2"] + 6 and left > 0:
+        y = patch["y1"] - 2
+        while y < patch["y2"] + 3 and left > 0:
+            x = patch["x1"] - 2
+            while x < patch["x2"] + 3 and left > 0:
                 n = min(size, left)
-                g = gang_at(ground, kind, x, y, False, n) or gang_at(ground, kind, x, y, True, n)
+                g = gang_at(ground, kind, x, y, n) or (n > 3 and gang_at(ground, kind, x, y, 3))
                 if g:
                     g["patch"] = patch["id"]
                     ground.take(g)
                     out.append(g)
-                    left -= n
-                    x += 4
-                else:
-                    x += 2
-            y += 2
+                    left -= len(g["stands"])
+                x += 3
+            y += 3
     return out
 
 
@@ -281,7 +317,7 @@ def side_stand(ground, name, near, need, used=()):
             continue
         if any(abs(t[0] - u[0]) < 2 and abs(t[1] - u[1]) < 2 for u in used):
             continue
-        if not ground.safe(*t) or sum(ground.ore[n][1] for n in ground.reach(t, name)) < need or not ground.open(t):
+        if not ground.safe(*t) or ground.share(t, name) < need or not ground.open(t):
             continue
         best, best_d = t, d
     return best and (best[0] + 0.5, best[1] + 0.5)
@@ -294,10 +330,10 @@ def cycle(g, stand):
     cmds = [{"type": "walk", "x": stand[0], "y": stand[1], "radius": 0.3},
             {"type": "mine", "name": g["ore"], "count": K}]
     if g["furnaces"]:
-        cx, cy = g["centre"]
-        cmds.append({"type": "feed", "x": cx, "y": cy, "radius": g["radius"], "entity": "stone-furnace",
+        # Around the stand, not the bank: every furnace found is in reach, a neighbour gang's too.
+        cmds.append({"type": "feed", "x": stand[0], "y": stand[1], "radius": FEED, "entity": "stone-furnace",
                      "item": g["ore"], "give": 10, "max": 40})
-        cmds.append({"type": "collect", "x": cx, "y": cy, "radius": g["radius"], "entity": "stone-furnace"})
+        cmds.append({"type": "collect", "x": stand[0], "y": stand[1], "radius": FEED, "entity": "stone-furnace"})
     for c in g["chests"]:
         cmds.append({"type": "store", "x": c[0], "y": c[1], "item": g["product"] or g["ore"], "skip": True})
     return cmds
@@ -404,13 +440,11 @@ local q = helpers.json_to_table([==[
 %s]==])
 local s, out = game.surfaces[1], {}
 for i, g in ipairs(q) do
-  local r = {f = {}, c = {}, made = 0, fuel = 0}
+  local r = {f = {}, c = {}}
   for _, e in pairs(s.find_entities_filtered{area = {{g[1], g[2]}, {g[3], g[4]}}, force = "player",
       name = {"stone-furnace", "iron-chest"}}) do
     if e.name == "stone-furnace" then
-      r.f[#r.f + 1] = {e.position.x, e.position.y}
-      r.made = r.made + e.products_finished
-      r.fuel = r.fuel + e.get_fuel_inventory().get_item_count()
+      r.f[#r.f + 1] = {e.position.x, e.position.y, e.products_finished, e.get_fuel_inventory().get_item_count()}
     else
       local inv = e.get_inventory(defines.inventory.chest)
       r.c[#r.c + 1] = {e.position.x, e.position.y, inv.get_item_count(), inv.is_full() and 1 or 0}
@@ -432,8 +466,13 @@ def look(gangs):
     if not gangs:
         return {"tick": tick(), "gangs": []}
     out = json.loads(rcon.lua(LOOK % json.dumps([list(g["box"]) for g in gangs])))
-    out["gangs"] = [{"f": [tuple(f) for f in _list(r.get("f"))], "c": [tuple(c) for c in _list(r.get("c"))],
-                     "made": r.get("made", 0), "fuel": r.get("fuel", 0)} for r in _list(out.get("gangs"))]
+    seen = []
+    for g, r in zip(gangs, _list(out.get("gangs"))):
+        mine = {(round(x, 1), round(y, 1)) for x, y in list(g["furnaces"]) + list(g["chests"])}
+        f = [tuple(f) for f in _list(r.get("f")) if (round(f[0], 1), round(f[1], 1)) in mine]
+        c = [tuple(c) for c in _list(r.get("c")) if (round(c[0], 1), round(c[1], 1)) in mine]
+        seen.append({"f": f, "c": c, "made": sum(x[2] for x in f), "fuel": sum(x[3] for x in f)})
+    out["gangs"] = seen
     return out
 
 

@@ -2,6 +2,7 @@
 
   bin/rail numbers [TILES [WAGONS]]  train sizes, loading times, trips and items a minute
   bin/rail plans [-q]              generate the example plans (rail-test-*) on empty ground
+  bin/rail line east-iron [-q] [--dry]   generate plans/rail-east-iron.json (the first real line)
   bin/rail check PLAN [N]          bin/build check with rail support (read-only): geometry, then the game
   bin/rail run PLAN [N]            bin/build run with rail support (--partial, --detach as there)
   bin/rail verify PLAN             which entities stand; signals and stops report their rail
@@ -460,7 +461,7 @@ class Line:
 
 
 def platform(p, line, stop, consist, station, mode="load", sides=(1, -1), inserter="inserter",
-             chest="iron-chest", pole="medium-electric-pole", flow=None, fuel=None):
+             chest="iron-chest", pole="medium-electric-pole", flow=None, fuel=None, bar=None):
     """A station on a straight track that already lies: the train stop (centre `stop` along the
     track, on the train's right) and, for every cargo wagon of `consist` (a string of L, l, C, F:
     locomotive, locomotive facing back, cargo wagon, fluid wagon, front first), six inserters a
@@ -475,7 +476,8 @@ def platform(p, line, stop, consist, station, mode="load", sides=(1, -1), insert
 
     `flow` is the compass direction the belts run (default: with the train when loading, against
     it when unloading). `fuel` = {"coal": 40}: a chest and an inserter per locomotive on the side
-    away from the stop, the chest filled once by the builder. Returns {"belts": {side: (first
+    away from the stop, the chest filled once by the builder. `bar`: stacks each buffer chest
+    takes (default: all 32; 7 chests-rows of 100 plates = one train load a side). Returns {"belts": {side: (first
     tile, last tile) in flow order}, "poles": [...], "carriages": [...]}.
     """
     centres = line.carriages(stop, consist)
@@ -493,7 +495,7 @@ def platform(p, line, stop, consist, station, mode="load", sides=(1, -1), insert
             for t in range(a - 3, a + 3):
                 tiles.append(t)
                 p.add(inserter, *line.tile(t, 1, side), drop=drop)
-                p.add(chest, *line.tile(t, 2, side))
+                p.add(chest, *line.tile(t, 2, side), **({"bar": bar} if bar else {}))
                 p.add(inserter, *line.tile(t, 3, side), drop=drop)
         if tiles:
             first, last = (min(tiles), max(tiles)) if sum(VEC[flow]) > 0 else (max(tiles), min(tiles))
@@ -766,6 +768,112 @@ def test_plans(quiet=False, at=None):
     return made
 
 
+# --- the first real line: east iron -> the v2 seed district ---------------------------------
+
+EAST_IRON = {
+    "name": "rail-east-iron",
+    "west": 184, "east": 408,          # rail ends (even); the track is the corridor's eastbound track
+    "stations": ("東の鉄 積み", "東の鉄 降ろし"),
+    "gate": (222, -37),                 # v2-red's iron lane starts here (scale.SITE["A"], scale.GATE_Y)
+    "plates": 363,                      # column of east-iron-1's plate belt (north-flowing, rows -25..-20)
+    "tap": (-25, -24, -23),             # rows where a fast inserter lifts plates off that belt
+    "coal": (369, -27, -25),            # east-iron-1's coal: the column x=369 (rows -28..-25), the row y=-25 east of it
+    "bar": 7,                           # stacks a buffer chest takes: 24 chests x 700 = one train load a station
+    "wait": 300,                        # seconds a train stands at most (it also leaves when full / empty)
+}
+
+
+def east_iron(quiet=False, save=True):
+    """plans/rail-east-iron.json: one 1-4-1 shuttle on the eastbound track of the corridor
+    (rail centre y = scale.GRID y0 + 2 = -31, rows -32..-31) between the east iron smelter and
+    the gates of the v2 seed district.
+
+      west  x 184..228  "東の鉄 降ろし": the platform on the NORTH side (rows -33..-36: fast inserter,
+            chest, fast inserter, belt). The belt runs east along row -36 to (222,-36) and north
+            into the iron gate (222,-37), v2-red's first lane tile. No belt crosses a track.
+      east  x 364..408  "東の鉄 積み": the platform on the SOUTH side (rows -30..-27). Its belt
+            starts at three fast inserters that lift plates off east-iron-1's plate belt
+            (column 363, rows -25..-23), runs north along x = 365, east along row -27 and under
+            the coal column x = 369.
+      fuel  at the east station, from east-iron-1's coal belts: a long-handed inserter at
+            (369,-29) straight from the coal column into the locomotive standing at x = 369,
+            and inserter -> chest (403,-27) -> long-handed inserter (403,-29) for the one at
+            x = 404. Each locomotive is also placed with 20 coal.
+
+    The train is placed at the west station. It needs v2-red (the gate) and east-iron-1 (plates,
+    coal, the pole rows it is wired to). Chests are barred to one train load a station, so a
+    line that is not emptied hands the plates back to east-iron-1's trunk within the hour."""
+    from . import scale
+    cfg = EAST_IRON
+    c = scale.GRID["y0"] + scale.GRID["track_centres"][1]
+    a1, a2 = cfg["west"], cfg["east"]
+    load_name, unload_name = cfg["stations"]
+    # Ring posts are placed around every other plan's ground (bin/perimeter update moves a post
+    # that a new plan claims), so the unbuilt ones do not hold ground against a rail line.
+    others = [q.stem for q in PLANS.glob("*.json") if not q.stem.startswith("defense-ring-")]
+    p = RailPlan(cfg["name"], "東の鉄の往復線: 1-4-1 の列車 1 本が、東の鉄の製錬所 (x 364..408) で鉄板を積み、"
+                 "v2 種の区画の鉄の門 (222,-37) の前 (x 184..228) で降ろす。線路は通路の東行きの線 (y -32..-31)。"
+                 "高速インサータ 6 本/両、チェストは 7 スタックまで。燃料は東の駅で石炭のベルトから。"
+                 " Generated by bin/rail line east-iron; regenerate, do not edit.", reserve=others)
+    track = Track(a1, c, "east").until(x=a2)
+    p.lay(track)
+    consist = "LCCCCl"
+    west, east = (Line("west", c), a1 + 1), (Line("east", c), a2 - 1)
+    p.phase += 1
+    un = platform(p, *west, consist, unload_name, "unload", sides=(-1,), inserter="fast-inserter", bar=cfg["bar"])
+    lo = platform(p, *east, consist, load_name, "load", sides=(1,), inserter="fast-inserter", bar=cfg["bar"])
+    # West: the platform belt on to the gate.
+    gx, gy = cfg["gate"]
+    end = un["belts"][-1][1]
+    p.belt([(end[0] + 1, end[1]), (gx, end[1])], last="north")
+    if gy != end[1] - 1:
+        raise SystemExit(f"{p.name}: the gate {gx},{gy} is not the tile north of the platform belt row {end[1]}")
+    # East: plates off east-iron-1's belt, round to the platform belt.
+    px, rows = cfg["plates"], cfg["tap"]
+    start = lo["belts"][1][0]                                   # first tile of the platform belt
+    for y in rows:
+        p.add("fast-inserter", px + 1, y, drop="east")
+    cx = cfg["coal"][0]
+    p.belt([(px + 2, max(rows)), (px + 2, start[1]), (cx - 2, start[1])])
+    p.add("underground-belt", cx - 1, start[1], dir="east", ug="input")
+    p.add("underground-belt", cx + 1, start[1], dir="east", ug="output")
+    if start[0] > cx + 2:
+        p.belt([(cx + 2, start[1]), (start[0] - 1, start[1])])
+    # Fuel: both locomotives at the east station, from the coal belts beside it.
+    back, front = lo["carriages"][-1], lo["carriages"][0]
+    if back != cx:
+        raise SystemExit(f"{p.name}: the rear locomotive stands at x={back}, the coal column is x={cx}")
+    p.add("long-handed-inserter", cx, c + 2, drop="north")       # coal column (cx, c+4) -> the locomotive
+    fx = front - 1
+    p.add("medium-electric-pole", fx - 1, cfg["coal"][1], optional=True)
+    p.add("inserter", fx, cfg["coal"][2] - 1, drop="north")      # coal row -> chest
+    p.add("iron-chest", fx, cfg["coal"][1], bar=1)
+    p.add("long-handed-inserter", fx, c + 2, drop="north")       # chest -> the locomotive
+    p.phase += 1
+    wait = cfg["wait"]
+    train(p, *west, consist, unload_name,
+          [record(load_name, "full", ("time", wait)), record(unload_name, "empty", ("time", wait))], {"coal": 20})
+    if not quiet:
+        print(p.draw())
+    bill = p.bill()
+    print(f"{p.name}: {len(p.entities)} entities, track {a2 - a1} tiles: "
+          + ", ".join(f"{n} {item}" for item, n in sorted(bill.items(), key=lambda kv: -kv[1])))
+    if save:
+        print(f"  -> {p.save().relative_to(ROOT)}")
+    return p
+
+
+def line_numbers(tiles, wagons=4, inserter="fast-inserter", sides=1, wait=300, supply=None, belt=900):
+    """What a one-belt-a-station shuttle delivers a minute: the least of the train (loading
+    and unloading through `sides` rows of six inserters a wagon), the station belt and the
+    supply. Returns a dict."""
+    load, stand, run, rate = cycle(tiles, wagons, inserter, sides=sides)
+    out = {"train_load": load, "stand_s": stand, "run_s": run, "train_per_min": rate, "belt_per_min": belt,
+           "per_min": min(rate, belt, supply if supply is not None else 1e9)}
+    out["round_trip_s"] = 2 * min(stand, wait) + 2 * run
+    return out
+
+
 # --- the game -----------------------------------------------------------------------------
 
 def game(fn, payload):
@@ -952,6 +1060,12 @@ def main():
         numbers(*(int(a) for a in args[1:3]))
     elif cmd == "plans":
         test_plans(quiet="-q" in flags)
+    elif cmd == "line" and args[1:] == ["east-iron"]:
+        east_iron(quiet="-q" in flags, save="--dry" not in flags)
+        n = line_numbers(EAST_IRON["east"] - EAST_IRON["west"])
+        print(f"  train {n['train_load']} plates; {n['stand_s']:.0f} s to load or unload (one side, fast inserters), "
+              f"{n['run_s']:.0f} s a run; the train could carry {n['train_per_min']:.0f}/min, the station belt "
+              f"{n['belt_per_min']}/min; the plates come from east-iron-1 (188/min, 375 with east-iron-2)")
     elif cmd == "load":
         crew.load("rail")
         print("loaded")

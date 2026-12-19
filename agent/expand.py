@@ -24,7 +24,8 @@ import sqlite3
 import sys
 import time
 
-from .layout import OPPOSITE, PLANS, STEP, Plan, heading
+from . import layout
+from .layout import STEP, Plan, heading
 from .paths import ROOT
 
 CONFIG = ROOT / "config" / "expand.json"
@@ -363,7 +364,7 @@ def builders_need(g, status, builders=None):
 
 def next_name(kind):
     used = set()
-    for q in PLANS.glob(f"x-{kind}-*.json"):
+    for q in layout.PLANS.glob(f"x-{kind}-*.json"):
         tail = q.stem.split("-")[2]
         if tail.isdigit():
             used.add(int(tail))
@@ -503,7 +504,7 @@ def candidates(g, cfg, only=None, tier=None, quiet=True):
     out, blocked = [], []
     used_coal = {}
     lanes = {}
-    for q in sorted(PLANS.glob("x-chain-*.json")):
+    for q in sorted(layout.PLANS.glob("x-chain-*.json")):
         x = json.loads(q.read_text(encoding="utf-8")).get("x", {})
         used_coal[x.get("hub")] = used_coal.get(x.get("hub"), 0) + x.get("coal_per_min", 0)
         lanes[x.get("hub")] = lanes.get(x.get("hub"), 0) + 1
@@ -697,7 +698,7 @@ def state(g=None, cfg=None):
     d["power"] = {"used_mw": f.get("power:used_kw", 0) / 1000, "capacity_mw": f.get("power:capacity_kw", 0) / 1000}
     # queued x- plans
     d["units"] = {}
-    for q in sorted(PLANS.glob("x-*.json")):
+    for q in sorted(layout.PLANS.glob("x-*.json")):
         x = json.loads(q.read_text(encoding="utf-8")).get("x")
         if x:
             d["units"][q.stem] = x
@@ -857,11 +858,11 @@ def upgrade(args):
     """Furnaces of a smelt or chain plan replaced in place by a better tier."""
     g, cfg = Game(), config()
     src, tier = args[0], args[1]
-    x = json.loads((PLANS / f"{src}.json").read_text(encoding="utf-8"))["x"]
+    x = json.loads((layout.PLANS / f"{src}.json").read_text(encoding="utf-8"))["x"]
     s = x["smelt"]
     name = f"{src}-{tier.split('-')[0]}"
     p = Plan(name, f"{s['furnaces']} {tier} in place of the furnaces of {src} (the builder upgrades in place). agent/expand.py",
-             reserve={q.stem for q in PLANS.glob("*.json") if q.stem != src})
+             reserve={q.stem for q in layout.PLANS.glob("*.json") if q.stem != src})
     smelt(p, g, s["x"], s["y"], s["n"], s["rows"], tier, s["entry"], cfg["belt"], replace=True)
     item = x.get("item", "iron-plate")
     rate, why, _ = smelt_rate(g, dict(s, tier=tier), item, ore_in=(x.get("mine") or {}).get("ore_per_min"), belt=cfg["belt"])
@@ -883,7 +884,7 @@ def main(argv=None):
         upgrade(args)
     elif cmd == "check":
         from . import oil
-        sys.exit(1 if oil.check(args or sorted(q.stem for q in PLANS.glob("x-*.json"))) else 0)
+        sys.exit(1 if oil.check(args or sorted(q.stem for q in layout.PLANS.glob("x-*.json"))) else 0)
     elif cmd == "next":
         t = time.time()
         made = next_units(_opt(args, "--n", default=1), "--save" in args, _opt(args, "--item", default=None, cast=str))
@@ -895,7 +896,7 @@ def main(argv=None):
             print("config/plan-graph.json, \"plans\":")
             for name, info in made:
                 print(graph_line(name, info))
-            deps = [d for name, info in made for d in json.loads((PLANS / f"{name}.json").read_text(encoding="utf-8")).get("depots", [])] if "--save" in args else []
+            deps = [d for name, info in made for d in json.loads((layout.PLANS / f"{name}.json").read_text(encoding="utf-8")).get("depots", [])] if "--save" in args else []
             if deps:
                 print("config/depots.json (local depot chests):")
                 for d in deps:
