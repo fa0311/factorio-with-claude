@@ -485,7 +485,8 @@ def sector_plans(d):
     out = {}
     for rank, (s, faced, hot) in enumerate(order):
         posts = sorted((c for c, v in d["posts"].items() if v == s), key=lambda c: (c not in d["standing"], c))
-        ents = [{"item": "gun-turret", "x": c[0], "y": c[1], "put": {"firearm-magazine": FILL}} for c in posts]
+        from .defense import turret_ammo   # piercing once the factory makes more than the turrets use
+        ents = [{"item": "gun-turret", "x": c[0], "y": c[1], "put": {turret_ammo(): FILL}} for c in posts]
         what = ("links (pipelines, pole lines, outpost belts): one turret in reach of each stretch" if s == "link"
                 else f"outpost ring {s}" if s.startswith("out-") else f"base outline, sector {s.upper()}")
         desc = (f"Perimeter ring, {what}: {len(posts)} gun turrets placed with {FILL} magazines each, fed by the "

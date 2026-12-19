@@ -1,15 +1,43 @@
 {
  "_doc": "bin/arsenal (docs/arsenal.md). orders: item -> target count in the armoury (weight < 1 lets an order lag behind the others); floors: what the depots keep for the builders (an item is taken only above it, summed over all depot chests); sources: extra chests set aside for the arsenal [{chest:[x,y], stand:[x,y]}]; crew: start/max crafters (the UPS governor halves the limit when the server stays below health.ups for health.seconds); block: north-west tile of the armoury. Read again on every pass of the supervisor.",
  "orders": {
-  "submachine-gun": {"target": 600},
-  "firearm-magazine": {"target": 60000},
-  "piercing-rounds-magazine": {"target": 10000, "weight": 0.5},
-  "gun-turret": {"target": 400},
-  "repair-pack": {"target": 2000, "weight": 0.5}
+  "firearm-magazine": {
+   "target": 1500
+  },
+  "piercing-rounds-magazine": {
+   "target": 2000,
+   "weight": 0.5
+  },
+  "gun-turret": {
+   "target": 60
+  },
+  "repair-pack": {
+   "target": 1000,
+   "weight": 0.5
+  }
  },
- "floors": {"iron-plate": 3000, "copper-plate": 400, "steel-plate": 300, "stone-brick": 500, "default": 100},
+ "floors": {
+  "iron-plate": 3000,
+  "copper-plate": 400,
+  "steel-plate": 300,
+  "stone-brick": 500,
+  "default": 100
+ },
  "sources": [],
- "crew": {"start": 50, "max": 320, "trip_seconds": 180, "idle_seconds": 45, "spawn_per_pass": 12},
- "health": {"ups": 57.0, "rtt": 0.3, "seconds": 20},
- "block": {"x": -7, "y": 4}
+ "crew": {
+  "start": 8,
+  "max": 24,
+  "trip_seconds": 180,
+  "idle_seconds": 45,
+  "spawn_per_pass": 12
+ },
+ "health": {
+  "ups": 57.0,
+  "rtt": 0.3,
+  "seconds": 20
+ },
+ "block": {
+  "x": -7,
+  "y": 4
+ }
 }

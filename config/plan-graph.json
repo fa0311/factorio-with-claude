@@ -1542,6 +1542,17 @@
    },
    "by": "oil-advanced",
    "note": "bin/cellfeed: tap on oil-advanced's sulfur belt onto oil-block-0's sulfur line; 540 entities, iron 1013"
+  },
+  "ammo-piercing": {
+   "class": "defence",
+   "needs": [
+    "defense-1-ne",
+    "steel-1"
+   ],
+   "gives": {
+    "covers": []
+   },
+   "note": "piercing for the haulers: 30/min off the east ammo line, steel and copper by belt (agent/defense.py)"
   }
  }
 }

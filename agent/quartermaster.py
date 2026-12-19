@@ -9,6 +9,8 @@
   bin/quartermaster depot        generate plans/ammo-depot.json: a chest on the ammo line (and one
                                  on the east piercing station) for the haulers to take from
   bin/quartermaster consolidate  loose turrets that a fed group now covers: what to pick up (printed)
+  bin/quartermaster need         magazines used last hour (by region), in piercing rounds at the kill
+                                 mix, and the piercing production 1.5 x that takes
   bin/quartermaster tick         what the director runs every minute: a sample for the rates,
                                  warnings, and a new roster entry when the turrets changed
 
@@ -40,11 +42,16 @@ ROSTER = ROOT / "config" / "roster.json"
 OUT = RUNTIME / "quartermaster-roster.json"
 HISTORY = RUNTIME / "quartermaster-history.json"
 DEPOT_PLAN = "ammo-depot"
-# Plans whose "depots" the haulers take from: military-pack has the piercing chest that a
-# machine fills from belts (agent/military.py); ammo-depot's piercing chest hangs on
-# defense-5-piercing, whose steel and copper come from a chest by hand.
-DEPOT_PLANS = (DEPOT_PLAN, "military-pack")
-PIERCING_ON = 20     # piercing in a depot before the loops carry it; they stop only when no depot stands
+# Plans whose "depots" the haulers take from: military-pack and ammo-piercing have piercing
+# chests that machines fill from belts (agent/military.py, agent/defense.py). Besides these the
+# haulers take from the config/depots.json chests of either ammunition and from the armoury
+# chests that bin/arsenal's crafters fill (runtime/arsenal.json): on 2026-12-20 02:34 the
+# armoury held 3,592 magazines and 1,326 piercing rounds while the hauled turrets ran dry.
+DEPOT_PLANS = (DEPOT_PLAN, "military-pack", "ammo-piercing")
+DEPOTS_FILE = ROOT / "config" / "depots.json"
+PIERCING_ON = 1      # any piercing in a depot: the loops carry it; they stop only when no depot stands
+HOLD = 100           # a source chest is kept while it holds this many (no roster rewrite per tick)
+NEAR = 80            # tiles: a piercing chest this close to the magazine depot is on every loop's way
 
 AMMO, PIERCING = "firearm-magazine", "piercing-rounds-magazine"
 ROUNDS = 10                      # rounds per magazine, both kinds
@@ -228,15 +235,40 @@ def turret_areas(cell=AREA_CELL, margin=4):
 
 
 def depot_chests():
-    """The depot chests of DEPOT_PLANS: {"firearm-magazine": [{chest, stand}, ...], ...}."""
-    out = {}
+    """Chests the haulers may take ammunition from: {"firearm-magazine": [{chest, stand}, ...], ...}.
+    The depots of DEPOT_PLANS, then the config/depots.json lines of either item, then the
+    armoury chests of bin/arsenal that are assigned to one (stand: the chest's door)."""
+    out, seen = {}, set()
+
+    def put(item, chest, stand):
+        chest, stand = tuple(chest), tuple(stand)
+        if item in (AMMO, PIERCING) and chest not in seen:
+            seen.add(chest)
+            out.setdefault(item, []).append({"chest": chest, "stand": stand})
+
     for name in DEPOT_PLANS:
         path = PLANS / f"{name}.json"
         if not path.exists():
             continue
         plan = json.loads(path.read_text(encoding="utf-8"))
         for k, v in plan.get("depots", {}).items():
-            out.setdefault(k, []).append({"chest": tuple(v["chest"]), "stand": tuple(v["stand"])})
+            put(k, v["chest"], v["stand"])
+    try:
+        for d in json.loads(DEPOTS_FILE.read_text(encoding="utf-8")):
+            if d.get("item") and not d.get("old") and d.get("stand"):
+                put(d["item"], d["chest"], d["stand"])
+    except (OSError, ValueError):
+        pass
+    try:
+        from . import arsenal
+        cfg, state = arsenal.load_config(), arsenal.load_state()
+        if cfg.get("block"):
+            block = arsenal.Block(cfg["block"]["x"], cfg["block"]["y"], cfg.get("cols", 40), cfg.get("rows", 4))
+            for c in state.get("chests", []):
+                if c.get("placed") and not c.get("bad"):
+                    put(c.get("item"), (c["x"], c["y"]), block.door([c["x"], c["y"]]))
+    except Exception:   # the armoury is a bonus source: never let it stop the ammunition
+        pass
     return out
 
 
@@ -452,16 +484,34 @@ def split(depot, route, k):
     return out
 
 
-def source_of(obs):
-    """Where haulers take magazines: the ammo-depot chest when it stands, else (today) the
-    hand-in chest, topped up by crafting from the old iron chest."""
-    depots = depot_chests()
-    out = {}
-    for item, ds in depots.items():
-        for d in ds:                       # of two standing chests, the fuller one
+def source_of(obs, prev=None):
+    """Where haulers take magazines and piercing rounds: one chest of each. A chest chosen
+    before is kept while it holds HOLD (a new choice rewrites every loop); otherwise the fullest
+    magazine chest, and the fullest piercing chest within NEAR tiles of it (any distance when
+    none near has rounds). Without a magazine depot: the hand-in chest, topped up by crafting
+    from the old iron chest."""
+    prev = prev or {}
+    cands = {}
+    for item, ds in depot_chests().items():
+        for d in ds:
             p = obs["probe"].get(tuple(d["chest"]))
-            if p and p["name"].endswith("chest") and p["items"].get(item, 0) >= out.get(item, {}).get("stock", -1):
-                out[item] = {**d, "stock": p["items"].get(item, 0)}
+            if p and p["name"].endswith("chest"):
+                cands.setdefault(item, []).append({**d, "stock": p["items"].get(item, 0)})
+
+    def keep(item, pool):
+        was = prev.get(item)
+        return next((c for c in pool if was and list(c["chest"]) == list(was) and c["stock"] >= HOLD), None)
+
+    out = {}
+    if cands.get(AMMO):
+        out[AMMO] = keep(AMMO, cands[AMMO]) or max(cands[AMMO], key=lambda c: c["stock"])
+    if cands.get(PIERCING):
+        pool = cands[PIERCING]
+        if AMMO in out:
+            at = out[AMMO]["stand"]
+            near = [c for c in pool if math.dist(c["stand"], at) <= NEAR and c["stock"] > 0]
+            pool = near or [c for c in pool if c["stock"] > 0] or sorted(pool, key=lambda c: math.dist(c["stand"], at))[:1]
+        out[PIERCING] = keep(PIERCING, pool) or max(pool, key=lambda c: c["stock"])
     if AMMO in out:
         return out, False
     p = obs["probe"].get(RETURNS["chest"])
@@ -472,7 +522,7 @@ def source_of(obs):
 def routes(rows, obs):
     """Hauler loops over every turret that no line or chest feeds. Returns (loops, source,
     crafting, notes); each loop is {name, route, seconds, take, craft}."""
-    src, craft = source_of(obs)
+    src, craft = source_of(obs, getattr(routes, "prev", None))
     # With piercing in stock the loops also top up the chests of chest-fed turrets with it
     # (the chest's inserter loads whatever the turret takes; piercing hits harder).
     pierce = piercing_ready(src, getattr(routes, "latched", False))
@@ -600,14 +650,13 @@ def merge_command():
 
 def depot_plan():
     """plans/ammo-depot.json: an inserter off the ammo line's first belts into an iron chest
-    limited to one stack (200 magazines: it fills, then the line runs on as before), and an
-    inserter from the east piercing assembler (defense-5-piercing) into a second chest."""
+    limited to one stack (200 magazines: it fills, then the line runs on as before), and the
+    magazine assembler's upgrade (machine 2, two plate inserters)."""
     from . import defense
     from .layout import Plan
     defense.register_sizes()
     p = Plan(DEPOT_PLAN, "Magazine depot: a chest of 200 magazines filled from the ammo line beside the "
-             "magazine assembler, and one of piercing rounds off the east piercing assembler, for the "
-             "haulers of bin/quartermaster.")
+             "magazine assembler, for the haulers of bin/quartermaster (piercing rounds: ammo-piercing).")
     depots = {}
 
     def powered(at):
@@ -653,29 +702,14 @@ def depot_plan():
     if not chest_off(line, ("west", "south"), AMMO):
         p.problems.append("no free ground beside the first belts of the ammo line")
 
-    # Piercing: a second output inserter on the east piercing assembler, into its own chest.
-    pierce = PLANS / "defense-5-piercing.json"
-    if pierce.exists():
-        machines = [e for e in json.loads(pierce.read_text(encoding="utf-8"))["entities"]
-                    if e["item"] == "assembling-machine-1" and e.get("recipe") == PIERCING]
-        machines.sort(key=lambda e: -e["x"])  # east first: the line that feeds the most turrets
-        placed = False
-        for m in machines:
-            x0, y0 = round(m["x"] - 1.5), round(m["y"] - 1.5)
-            edge = [((x0 - 1, y0 + j), "west") for j in range(3)] + [((x0 + 3, y0 + j), "east") for j in range(3)] + \
-                   [((x0 + i, y0 - 1), "north") for i in range(3)] + [((x0 + i, y0 + 3), "south") for i in range(3)]
-            for ins, side in edge:
-                chest, stand = defense.move(ins, side), defense.move(ins, side, 2)
-                if p._can(*ins) and p._can(*chest) and p._can(*stand) and powered(ins):
-                    p.add("inserter", *ins, drop=side)
-                    p.add("iron-chest", *chest, bar=1)
-                    depots[PIERCING] = {"chest": [chest[0] + 0.5, chest[1] + 0.5], "stand": [stand[0] + 0.5, stand[1] + 0.5]}
-                    placed = True
-                    break
-            if placed:
-                break
-        if not placed:
-            p.problems.append("no free powered side on the piercing assemblers")
+    # One more plate inserter into the magazine assembler: the fast inserter alone moves ~138
+    # plates/min, the machine 2 uses 180 at full speed (45 magazines/min); ammo-piercing takes
+    # up to 30 of them off the east line (2026-12-20).
+    p.add("inserter", defense.SOURCE_IN[0] + 1, defense.SOURCE_IN[1], drop="south")
+
+    # Piercing rounds: plans/ammo-piercing.json (agent/defense.py) has its own depot chest on its
+    # two machines. Before it existed, a second output inserter on the east piercing assembler of
+    # defense-5-piercing filled a chest here by hand-fed steel and copper.
     return p, depots
 
 
@@ -689,6 +723,110 @@ def save_depot():
     for item, d in depots.items():
         print(f"  {item}: chest {tuple(d['chest'])}, haulers stand at {tuple(d['stand'])}")
     return path
+
+
+# --- need: how much piercing to make --------------------------------------------------------
+
+NEED_LUA = r'''
+local f, s = game.forces.player, game.surfaces[1]
+local out = {kills = {}, enemy = {}, flow = {}}
+local ks = f.get_kill_count_statistics(s)
+local pi = defines.flow_precision_index.one_hour
+for name, _ in pairs(ks.input_counts) do
+  local n = ks.get_flow_count{name = name, category = "input", precision_index = pi, count = true}
+  local p = prototypes.entity[name]
+  if n > 0 and p and (p.type == "unit" or p.type == "turret" or p.type == "unit-spawner") then
+    out.kills[name] = n
+    local r = p.resistances and p.resistances.physical or {}
+    out.enemy[name] = {hp = p.get_max_health(), dec = r.decrease or 0, pct = r.percent or 0}
+  end
+end
+local st = f.get_item_production_statistics(s)
+for _, n in pairs({"firearm-magazine", "piercing-rounds-magazine"}) do
+  for _, w in pairs({"ten_minutes", "one_hour"}) do
+    local p = defines.flow_precision_index[w]
+    out.flow[n .. ":made:" .. w] = st.get_flow_count{name = n, category = "input", precision_index = p, count = true}
+    out.flow[n .. ":used:" .. w] = st.get_flow_count{name = n, category = "output", precision_index = p, count = true}
+  end
+end
+out.mod = {bullet = f.get_ammo_damage_modifier("bullet"), turret = f.get_turret_attack_modifier("gun-turret")}
+rcon.print(helpers.table_to_json(out))
+'''
+MARGIN = 1.5          # piercing made = this times the turrets' use (in piercing rounds)
+PER_MACHINE = 15.0    # piercing rounds a minute from one assembling machine 2 (6 s for 2, speed 0.75)
+
+
+def hit(dmg, dec, pct):
+    """Damage one round does after the target's flat and percent resistance (the game's rule)."""
+    return ((dmg - dec) if dmg > dec else 1 / (2 + dec - dmg)) * (1 - pct)
+
+
+def need(raw=None, rows=None):
+    """The turrets' magazine use over the last hour, what it is in piercing rounds at the kill
+    mix of the last hour, and the piercing production MARGIN times that takes.
+    Turret use = yellow magazines used - piercing rounds made (each craft turns 2 into 2) +
+    piercing used (military packs use piercing too: counted, a margin)."""
+    raw = raw or json.loads(rcon.lua(NEED_LUA).strip())
+    mod = raw.get("mod") or {}
+    boost = (1 + mod.get("bullet", 0)) * (1 + mod.get("turret", 0))
+    f = raw["flow"]
+    yellow_h = f[f"{AMMO}:used:one_hour"] - f[f"{PIERCING}:made:one_hour"]
+    pierce_h = f[f"{PIERCING}:used:one_hour"]
+    kills = raw.get("kills") if isinstance(raw.get("kills"), dict) else {}
+    enemy = raw.get("enemy") if isinstance(raw.get("enemy"), dict) else {}
+    rounds = {AMMO: 0.0, PIERCING: 0.0}
+    for name, n in kills.items():
+        e = enemy.get(name)
+        if not e:
+            continue
+        for item in rounds:
+            rounds[item] += n * math.ceil(e["hp"] / hit(DAMAGE[item] * boost, e["dec"], e["pct"]))
+    ratio = rounds[AMMO] / rounds[PIERCING] if rounds[PIERCING] else DAMAGE[PIERCING] / DAMAGE[AMMO]
+    in_piercing = yellow_h / ratio + pierce_h
+    target = MARGIN * in_piercing / 60
+    out = {"yellow_per_hour": yellow_h, "piercing_used_per_hour": pierce_h, "kills": kills, "ratio": ratio,
+           "piercing_per_hour": in_piercing, "target_per_min": target,
+           "machines": math.ceil(target / PER_MACHINE - 1e-9),
+           "made_per_min": f[f"{PIERCING}:made:ten_minutes"] / 10, "flow": f}
+    if rows is not None:
+        regions = {}
+        for r in rows:
+            d = math.hypot(r["x"], r["y"])
+            sector = ["E", "NE", "N", "NW", "W", "SW", "S", "SE"][int(((math.degrees(math.atan2(-r["y"], r["x"])) + 382.5) % 360) // 45)]
+            band = "<150" if d < 150 else "150-350" if d < 350 else "350+"
+            g = regions.setdefault(f"{sector} {band}", {"turrets": 0, "use": 0.0, "dry": 0})
+            g["turrets"] += 1
+            g["use"] += r["use"] * 60
+            g["dry"] += r["mags"] == 0
+        out["regions"] = dict(sorted(regions.items(), key=lambda kv: -kv[1]["use"]))
+    return out
+
+
+NEED_FILE = RUNTIME / "quartermaster-need.json"   # read by agent/defense.py turret_ammo()
+NEED_EVERY = 600     # seconds between two readings in the director's tick
+
+
+def save_need(n, obs):
+    """Write the reading with the piercing rounds the depot chests hold now."""
+    stock = sum(obs["probe"].get(tuple(d["chest"]), {}).get("items", {}).get(PIERCING, 0)
+                for d in depot_chests().get(PIERCING, []))
+    keep = {k: v for k, v in n.items() if k not in ("flow", "regions")}
+    NEED_FILE.write_text(json.dumps({**keep, "stock": stock, "time": time.time()}) + "\n", encoding="utf-8")
+
+
+def print_need(n):
+    print(f"turret magazines last hour: {n['yellow_per_hour']:.0f} yellow (used {n['flow'][AMMO + ':used:one_hour']:.0f}, "
+          f"of them {n['flow'][PIERCING + ':made:one_hour']:.0f} into piercing) + {n['piercing_used_per_hour']:.0f} piercing")
+    print("kills last hour: " + ", ".join(f"{k} {v:.0f}" for k, v in sorted(n["kills"].items(), key=lambda kv: -kv[1])))
+    print(f"one piercing magazine does the work of {n['ratio']:.2f} yellow at this mix (rounds to kill, bonuses in)")
+    print(f"use in piercing: {n['piercing_per_hour']:.0f}/h = {n['piercing_per_hour'] / 60:.1f}/min; x{MARGIN} = "
+          f"{n['target_per_min']:.1f}/min -> {n['machines']} assembling machine 2 ({PER_MACHINE:.0f}/min each)")
+    print(f"piercing made now: {n['made_per_min']:.1f}/min (last 10 min)")
+    if n.get("regions"):
+        print("use by region (magazines/h, sampled per turret):")
+        for k, g in n["regions"].items():
+            if g["use"] >= 1 or g["dry"]:
+                print(f"  {k:12} {g['turrets']:4} turrets {g['use']:6.0f}/h  dry {g['dry']}")
 
 
 # --- consolidation -------------------------------------------------------------------------
@@ -875,6 +1013,10 @@ def main():
     rows = assess(obs, history)
     if cmd == "status":
         print_status(obs, rows)
+    elif cmd == "need":
+        n = need(rows=rows)
+        save_need(n, obs)
+        print_need(n)
     elif cmd == "plan":
         print_plan(obs, rows)
     elif cmd == "job":
@@ -979,7 +1121,9 @@ def tick(state, obs=None, rows=None):
                                    f"supply {r['supply']}"}
             for r in rows if (r["left"] < LOW_MINUTES or r["mags"] < 3) and not (r["supply"] == "line" and r["detail"] != "belt 0")]
     routes.latched = bool(state.get("qm_pierce"))
+    routes.prev = state.get("qm_src")
     loops, src, craft, _ = routes(rows, obs)
+    state["qm_src"] = {k: list(v["chest"]) for k, v in src.items()}
     loops, benched = bench(state, loops)
     warn += [{"at": "bench:" + n.split(" ")[0], "text": n} for n in benched]
     pierce = piercing_ready(src, bool(state.get("qm_pierce")))
@@ -988,7 +1132,13 @@ def tick(state, obs=None, rows=None):
     # halves, the job is written again, so a loop that was quiet carries enough once attacked.
     shape = json.dumps([sorted((u["x"], u["y"]) for _, g in lp["route"] for u in g) for lp in loops] +
                        [[round(math.log2(lp["take"] + 1)) for lp in loops]] +
-                       [src[AMMO]["chest"], craft, pierce])
+                       [list(src[AMMO]["chest"]), list(src.get(PIERCING, {}).get("chest", ())), craft, pierce])
+    if time.time() - state.get("qm_need_t", 0) > NEED_EVERY:
+        state["qm_need_t"] = time.time()
+        try:
+            save_need(need(), obs)
+        except Exception as e:   # a reading is for the generators; the ammunition goes on without it
+            warn.append({"at": "need", "text": f"quartermaster need failed: {e}"})
     out = {"warn": warn, "roster": None}
     if shape != state.get("qm_shape"):
         state["qm_shape"] = shape

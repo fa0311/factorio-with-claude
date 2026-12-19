@@ -2981,5 +2981,38 @@
    -132.5
   ],
   "mall": true
+ },
+ {
+  "item": "piercing-rounds-magazine",
+  "chest": [
+   15.5,
+   -10.5
+  ],
+  "stand": [
+   15.5,
+   -9.5
+  ]
+ },
+ {
+  "item": "piercing-rounds-magazine",
+  "chest": [
+   16.5,
+   13.5
+  ],
+  "stand": [
+   16.5,
+   12.5
+  ]
+ },
+ {
+  "item": "piercing-rounds-magazine",
+  "chest": [
+   15.5,
+   14.5
+  ],
+  "stand": [
+   15.5,
+   15.5
+  ]
  }
 ]

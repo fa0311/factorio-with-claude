@@ -43,6 +43,7 @@ gate, config/plan-graph.json); the ring on the factory's outline is agent/perime
 import json
 import math
 import sys
+import time
 
 from . import layout
 from .layout import OPPOSITE, STEP, Plan
@@ -59,6 +60,26 @@ CHEST_AMMO = 100     # magazines in a pinwheel's chest (1 of its 32 slots; 400 i
 FAR_FILL = 50        # magazines per turret where there is no power for inserters
 POLE = "small-electric-pole"
 WALLS = "--walls" in sys.argv
+NEED_FILE = RUNTIME / "quartermaster-need.json"   # bin/quartermaster need (the director's tick, every 10 min)
+PIERCING_STOCK = 200  # piercing rounds in the depots before turrets are placed with them
+
+
+def turret_ammo():
+    """What a new turret (and a pinwheel's chest) is placed with: piercing rounds once the
+    factory makes more of them than the turrets use (bin/quartermaster need: piercing made over
+    the last 10 minutes against the last hour's use counted in piercing rounds) and the depot
+    chests hold PIERCING_STOCK; yellow magazines before that, or when the reading is over an
+    hour old. Builders take `put` items from the depots: a plan never asks for what is not there."""
+    if not hasattr(turret_ammo, "item"):
+        turret_ammo.item = AMMO
+        try:
+            n = json.loads(NEED_FILE.read_text(encoding="utf-8"))
+            fresh = time.time() - n.get("time", 0) < 3600
+            if fresh and n["made_per_min"] * 60 >= n["piercing_per_hour"] and n.get("stock", 0) >= PIERCING_STOCK:
+                turret_ammo.item = PIERCING
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+    return turret_ammo.item
 
 # The magazine assembler under the iron plate belt (tile row -24, moving east, powered by the
 # furnace-row pole at (1,-25)). Its two output inserters start the two ammo lines.
@@ -136,7 +157,7 @@ class Line:
                 if heading in ("west",):
                     tx -= 1
                 p.add("inserter", *ins, drop=side)
-                p.add("gun-turret", tx, ty, put={AMMO: FILL})
+                p.add("gun-turret", tx, ty, put={turret_ammo(): FILL})
                 placed.append((tx, ty))
         # poles: between the two inserters of each 2-pair block, on the first side used
         side = (LEFT if sides[0] == "left" else RIGHT)[heading]
@@ -321,21 +342,68 @@ def piercing_station(p, tiles, side, chest=PIERCING_CHEST):
 
 
 def defense_5_piercing():
-    """Piercing rounds for both ammo lines: an assembler beside each line just past the
-    magazine assembler (east line along y=-14 east of the builders' depot ground, west line
-    along y=-18), copper and steel from a chest. Needs steel in the depots."""
+    """Piercing rounds for the west ammo line: an assembler beside the line just past the
+    magazine assembler (along y=-18), copper and steel from a chest. The east line's station
+    gave way to ammo-piercing (belt-fed, two machines 2) on 2026-12-20."""
     p = Plan("defense-5-piercing", defense_5_piercing.__doc__)
-    # The east line runs east along y=-14 from x=2; the first free stretch past the depots.
-    for x in range(13, 70):
-        tiles = [(x, -14), (x + 1, -14), (x + 2, -14)]
-        side = next((s for s in ("north", "south") if station_free(p, tiles, s)), None)
-        if side:
-            piercing_station(p, tiles, side)
-            break
-    else:
-        p.problems.append("no room for the east piercing station along y=-14")
-    # The west line (defense-3-west) flows west along y=-18 from x=0: a twin south of it.
+    # The west line (defense-3-west) flows west along y=-18 from x=0: a station south of it.
     piercing_station(p, [(-6, -18), (-7, -18), (-8, -18)], "south")
+    return p
+
+
+# The piercing plant (2026-12-20). Iron is the factory's limit (1,800 plates/min, none left on the
+# bus north of y=-50), so the plant makes no magazines of its own: it takes them off the east
+# ammo line where the line starts (the magazine assembler sits on the plate belt, upstream of
+# every row), and gets steel and copper, which back up on their belts, by belt:
+#   steel   a splitter on steel-1's steel row (y=-43, east of the bus lanes), the branch down
+#           the gap between lanes 8 and 11 (x=9..10) under the coal belt and the furnace rows
+#   copper  a splitter on bus lane 11 at y=-32 (east half), the same gap
+# Sizing (bin/quartermaster need, 02:40): turrets used 1,770 magazines/h; at this kill mix one
+# piercing magazine does the work of 2.1 yellow ones, so 860 piercing/h; 1.5 x that = 21.5/min.
+# An assembling machine 2 makes 15/min (6 s for 2) -> 2 machines, 30/min at most. At 30/min
+# they take 30 magazines (120 iron), 15 steel and 30 copper a minute; a second plate inserter
+# into the magazine assembler (ammo-depot) pays for the magazines. Inserters move ~50/min
+# (long-handed ~70): 15 magazines, 7.5 steel, 15 copper a machine; no lane or inserter binds.
+PLANT_MACHINES = [(11, -12), (17, -12)]       # top-left of the two machines (3x3), under the line (y=-14)
+PLANT_CHEST, PLANT_STAND = (15, -11), (15, -10)
+PLANT_BAR = 8                                 # 8 stacks: 1,600 rounds, about an hour of turret use
+PLANT_GROUND = (11, -13, 17, -6)              # the old east piercing station stood here (scrapped)
+STEEL_TAP, STEEL_FROM = (16, -43), (17, -42)  # splitter on the steel row, the branch's first tile
+COPPER_TAP, COPPER_FROM = (11, -32), (12, -33)
+STEEL_ROW, COPPER_ROW = -8, -7                # the plant's input belts (east), under the machines
+# Where builders appear (build.SPAWN) and stand at the depot chests by the magazine assembler.
+BUILDER_GROUND = {(x, y) for x in range(3, 8) for y in range(-18, -13)} | {(7, -18), (11, -20), (5, -20)}
+
+
+def ammo_piercing():
+    """Piercing rounds for the turret haulers: two assembling machines 2 (30 rounds/min at
+    most) under the east ammo line's first tiles, taking its magazines; steel from steel-1's
+    row and copper from bus lane 11 by belt; rounds into a depot chest at (15.5,-10.5) that
+    bin/quartermaster's haulers take from."""
+    p = Plan("ammo-piercing", ammo_piercing.__doc__, adopt=[PLANT_GROUND])
+    (x1, y1), (x2, _) = PLANT_MACHINES
+    for x, y in PLANT_MACHINES:
+        p.add("assembling-machine-2", x, y, recipe=PIERCING)
+        p.add("inserter", x + 1, y - 1, drop="south")                       # magazines off the line
+    p.add("inserter", x1, STEEL_ROW - 1, drop="north")                      # steel from y=-8
+    p.add("long-handed-inserter", x1 + 1, STEEL_ROW - 1, drop="north")      # copper from y=-7
+    p.add("inserter", x2 + 2, STEEL_ROW - 1, drop="north")
+    p.add("long-handed-inserter", x2 + 1, STEEL_ROW - 1, drop="north")
+    p.add("inserter", x1 + 3, y1 + 1, drop="east")                          # rounds into the chest
+    p.add("inserter", x2 - 1, y1 + 1, drop="west")
+    p.add(CHEST, *PLANT_CHEST, bar=PLANT_BAR)
+    p.held.add(PLANT_STAND)
+    for pole in ((x1 + 3, y1 - 1), (x2 + 3, y1 - 1), (x1 + 2, STEEL_ROW - 1), (x2 + 3, STEEL_ROW - 1)):
+        p.add(POLE, *pole)
+    p.add("splitter", *COPPER_TAP, dir="north", replace=True)
+    p.add("splitter", *STEEL_TAP, dir="east", replace=True)
+    # Copper first: its tap is east of lane 11 and its way down crosses the steel's.
+    p.route(COPPER_FROM, (x1 - 2, COPPER_ROW), last="east", avoid=BUILDER_GROUND)
+    p.belt([(x1 - 1, COPPER_ROW), (x2 + 1, COPPER_ROW)], last="east")
+    p.route(STEEL_FROM, (x1 - 1, STEEL_ROW), last="east", avoid=BUILDER_GROUND)
+    p.belt([(x1, STEEL_ROW), (x2 + 2, STEEL_ROW)], last="east")
+    p.depots = {PIERCING: {"chest": [PLANT_CHEST[0] + 0.5, PLANT_CHEST[1] + 0.5],
+                           "stand": [PLANT_STAND[0] + 0.5, PLANT_STAND[1] + 0.5]}}
     return p
 
 
@@ -459,13 +527,13 @@ def pinwheel(p, cx, cy, ammo=CHEST_AMMO, chest=True):
     for the four inserters. 7 x 7 tiles. Turrets first, with ammunition: they shoot as soon as
     they stand. Returns the pole."""
     for x, y in ((cx, cy - 3), (cx + 2, cy), (cx - 1, cy + 2), (cx - 3, cy - 1)):
-        p.add("gun-turret", x, y, put={AMMO: FILL})
+        p.add("gun-turret", x, y, put={turret_ammo(): FILL})
     for x, y, d in ((cx, cy - 1, "north"), (cx + 1, cy, "east"), (cx, cy + 1, "south"), (cx - 1, cy, "west")):
         p.add("inserter", x, y, drop=d)
     p.add(POLE, cx + 1, cy - 1)
     # Last: its magazines are the dearest part, and a partial build stops at what it cannot pay.
     if chest:
-        p.add(CHEST, cx, cy, put={AMMO: ammo})
+        p.add(CHEST, cx, cy, put={turret_ammo(): ammo})
     return (cx + 1, cy - 1)
 
 
@@ -473,7 +541,7 @@ def block(p, x, y, fill=FAR_FILL, cols=2, rows=2):
     """Turrets side by side with `fill` magazines each and nothing else."""
     for j in range(rows):
         for i in range(cols):
-            p.add("gun-turret", x + 2 * i, y + 2 * j, put={AMMO: fill})
+            p.add("gun-turret", x + 2 * i, y + 2 * j, put={turret_ammo(): fill})
 
 
 def pole_distance(p, at):
@@ -493,7 +561,7 @@ def guard_group(p, spot_centre, notes):
     cx, cy = tl[0] + 3, tl[1] + 3
     if pole_distance(p, (cx + 1, cy - 1)) <= POWER_REACH:
         power(p, pinwheel(p, cx, cy, chest=False))
-        p.add(CHEST, cx, cy, put={AMMO: CHEST_AMMO})  # after the wiring: see pinwheel
+        p.add(CHEST, cx, cy, put={turret_ammo(): CHEST_AMMO})  # after the wiring: see pinwheel
     else:
         block(p, cx - 2, cy - 2)
         notes.append(f"group at ({cx},{cy}) has no pole within {POWER_REACH}: 4 turrets x {FAR_FILL} magazines")
@@ -868,20 +936,22 @@ META = {
     "defense-1-ne": {"order": 1, "kind": "line", "facing": [NE], "after": []},
     "defense-5-piercing": {"order": 4, "kind": "piercing", "facing": [], "after": ["defense-1-ne"],
                            "needs": {"steel-plate": 200, "copper-plate": 400}},
+    "ammo-piercing": {"order": 4, "kind": "piercing", "facing": [], "after": ["defense-1-ne"]},
     "defense-5-nw": {"order": 6, "kind": "guard", "facing": [NW, N], "after": []},
     "defense-3-west": {"order": 7, "kind": "line", "facing": [W, SW], "after": ["defense-1-ne"]},
     "defense-4-south": {"order": 8, "kind": "line", "facing": [S, SW], "after": ["defense-3-west"]},
 }
 
-FIXED = {"defense-1-ne": defense_1_ne, "defense-5-piercing": defense_5_piercing,
+FIXED = {"defense-1-ne": defense_1_ne, "defense-5-piercing": defense_5_piercing, "ammo-piercing": ammo_piercing,
          "defense-3-west": defense_3_west,
          "defense-4-south": defense_4_south}
 BEING_BUILT = {"defense-1-ne"}  # never regenerated by `all`
 
 
 def save(p, meta):
-    """Save the plan with its "defense" record after the description."""
-    return p.save(defense=meta)   # one atomic write
+    """Save the plan with its "defense" record (and its depot chests, if any) after the description."""
+    extra = {"depots": p.depots} if getattr(p, "depots", None) else {}
+    return p.save(defense=meta, **extra)   # one atomic write
 
 
 def refill_job():
