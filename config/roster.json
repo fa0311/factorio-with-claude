@@ -1,6 +1,6 @@
 {
  "あやめ": {
-  "role": "弾の補給(砲塔 37 基、bin/quartermaster)",
+  "role": "弾の補給(砲塔 36 基、bin/quartermaster)",
   "spawn": [
    -0.5,
    -16.5
@@ -204,6 +204,54 @@
    },
    {
     "type": "walk",
+    "x": 70,
+    "y": 12,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": 70.0,
+    "y": 10.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": 70,
+    "y": -4,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": 70.0,
+    "y": -6.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": 94,
+    "y": 4,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": 94.0,
+    "y": 2.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
     "x": 94,
     "y": 16,
     "radius": 2
@@ -300,6 +348,22 @@
    },
    {
     "type": "walk",
+    "x": 205,
+    "y": -141,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": 205.0,
+    "y": -143.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
     "x": 166,
     "y": -47,
     "radius": 2
@@ -348,54 +412,6 @@
    },
    {
     "type": "walk",
-    "x": 94,
-    "y": 4,
-    "radius": 2
-   },
-   {
-    "type": "feed",
-    "x": 94.0,
-    "y": 2.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": 70,
-    "y": 12,
-    "radius": 2
-   },
-   {
-    "type": "feed",
-    "x": 70.0,
-    "y": 10.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": 70,
-    "y": -4,
-    "radius": 2
-   },
-   {
-    "type": "feed",
-    "x": 70.0,
-    "y": -6.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
     "x": 57,
     "y": -31,
     "radius": 2
@@ -420,38 +436,6 @@
     "type": "feed",
     "x": 57.0,
     "y": -45.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": 54,
-    "y": -58,
-    "radius": 2
-   },
-   {
-    "type": "feed",
-    "x": 54.0,
-    "y": -60.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": 46,
-    "y": -62,
-    "radius": 2
-   },
-   {
-    "type": "feed",
-    "x": 46.0,
-    "y": -64.0,
     "radius": 1.5,
     "entity": "gun-turret",
     "item": "firearm-magazine",
@@ -499,7 +483,7 @@
   ]
  },
  "すみれ": {
-  "role": "弾の補給(砲塔 46 基、bin/quartermaster)",
+  "role": "弾の補給(砲塔 48 基、bin/quartermaster)",
   "spawn": [
    -0.5,
    -16.5
@@ -527,6 +511,38 @@
    },
    {
     "type": "walk",
+    "x": 46,
+    "y": -62,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": 46.0,
+    "y": -64.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": 54,
+    "y": -58,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": 54.0,
+    "y": -60.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
     "x": 102,
     "y": -88,
     "radius": 2
@@ -535,6 +551,22 @@
     "type": "feed",
     "x": 102.0,
     "y": -90.0,
+    "radius": 1.5,
+    "entity": "gun-turret",
+    "item": "firearm-magazine",
+    "give": 10,
+    "max": 20
+   },
+   {
+    "type": "walk",
+    "x": 102,
+    "y": -100,
+    "radius": 2
+   },
+   {
+    "type": "feed",
+    "x": 102.0,
+    "y": -102.0,
     "radius": 1.5,
     "entity": "gun-turret",
     "item": "firearm-magazine",
@@ -599,22 +631,6 @@
     "type": "feed",
     "x": 163.0,
     "y": -93.0,
-    "radius": 1.5,
-    "entity": "gun-turret",
-    "item": "firearm-magazine",
-    "give": 10,
-    "max": 20
-   },
-   {
-    "type": "walk",
-    "x": 102,
-    "y": -100,
-    "radius": 2
-   },
-   {
-    "type": "feed",
-    "x": 102.0,
-    "y": -102.0,
     "radius": 1.5,
     "entity": "gun-turret",
     "item": "firearm-magazine",

@@ -1,6 +1,6 @@
 """Railways: rails, signals, stations and trains as plan entities, and the generators that lay them.
 
-  bin/rail numbers                 train sizes, loading times, trips and items a minute
+  bin/rail numbers [TILES [WAGONS]]  train sizes, loading times, trips and items a minute
   bin/rail plans [-q]              generate the example plans (rail-test-*) on empty ground
   bin/rail check PLAN [N]          bin/build check with rail support (read-only): geometry, then the game
   bin/rail run PLAN [N]            bin/build run with rail support (--partial, --detach as there)
@@ -879,43 +879,60 @@ def load_plan(name):
 
 # --- numbers ------------------------------------------------------------------------------
 
-# Measured in a sandbox game (2.1.25, no research bonuses, as in the live game today): items a
-# second one inserter moves between a chest and a cargo wagon, and train runs with coal.
-INSERTER_RATE = {"inserter": 0.83, "long-handed-inserter": 1.15, "fast-inserter": 2.31, "bulk-inserter": 4.62}
+# Items a second one inserter moves between a chest and a cargo wagon with a hand of one item,
+# measured in a sandbox game (2.1.25): the same both ways. The hand grows with research:
+# bulk-inserter gives the bulk inserter 2, inserter-capacity-bonus 1..7 more (docs/rail.md).
+INSERTER_RATE = {"inserter": 0.86, "long-handed-inserter": 1.25, "fast-inserter": 2.51, "bulk-inserter": 2.51}
 WAGON_SLOTS = 40
+# Rolling stock from the game's prototypes: weight, braking force, friction force; a locomotive
+# pushes 10 a tick (600 kW) when it faces the way the train runs, air resistance 0.0075.
+PHYSICS = {"L": (2000, 10, 0.5), "l": (2000, 10, 0.5), "C": (1000, 3, 0.5), "F": (1000, 3, 0.5)}
+TOP_SPEED = 1.2   # tiles a tick, with coal
 
 
-def trip_seconds(tiles, wagons=4, locos=2):
-    """Seconds from leaving one stop to standing at the next, `tiles` apart, from the runs
-    measured in the sandbox (see RUNS): interpolated, and beyond the longest run at top speed."""
-    runs = RUNS.get((locos, wagons)) or RUNS[min(RUNS, key=lambda k: abs(k[1] - wagons) + abs(k[0] - locos))]
-    runs = sorted(runs)
-    if tiles <= runs[0][0]:
-        return runs[0][1] * math.sqrt(tiles / runs[0][0])
-    for (d1, t1), (d2, t2) in zip(runs, runs[1:]):
-        if tiles <= d2:
-            return t1 + (t2 - t1) * (tiles - d1) / (d2 - d1)
-    (d1, t1), (d2, t2) = runs[-2], runs[-1]
-    return t2 + (tiles - d2) * (t2 - t1) / (d2 - d1)
+def trip_seconds(tiles, consist="LCCCCl"):
+    """Seconds from leaving one stop to standing at the next, `tiles` of level track on, with
+    coal and no braking research: the game's train physics tick by tick (cargo weighs nothing).
+    Checked against a 1-4-1 in the sandbox: 101 tiles 9.4 s, 251 15.4 s, 481 22.2 s."""
+    weight = sum(PHYSICS[c][0] for c in consist)
+    braking = sum(PHYSICS[c][1] for c in consist)
+    friction = sum(PHYSICS[c][2] for c in consist)
+    pull = 10 * max(consist.count("L"), 1)       # the locomotives facing forward
+    slow = (braking + friction) / weight
+    v = x = 0.0
+    for tick in range(1, 10 ** 6):
+        if v * v / (2 * slow) >= tiles - x:
+            v -= slow
+            if v <= 0:
+                return tick / 60 + 0.1
+        else:
+            v = min(TOP_SPEED, (max(0.0, v - friction / weight) + pull / weight) * (1 - 0.0075 / (weight / 1000)))
+        x += v
 
 
-def numbers(distance=266, wagons=4, stack=100, sides=2):
-    """Print what one shuttle carries."""
+def cycle(tiles, wagons=4, inserter="inserter", hand=1, stack=100, sides=2):
+    """One shuttle's round trip: (items a trip, seconds standing at each station, seconds
+    running each way, items a minute)."""
     load = wagons * WAGON_SLOTS * stack
+    stand = WAGON_SLOTS * stack / (INSERTER_RATE[inserter] * hand * 6 * sides)
+    run = trip_seconds(tiles, "L" + "C" * wagons + "l")
+    return load, stand, run, load * 60 / (2 * stand + 2 * run)
+
+
+def numbers(tiles=266, wagons=4, stack=100):
+    """Print what one shuttle carries over `tiles` (default: the east iron line)."""
+    load, _, run, _ = cycle(tiles, wagons, stack=stack)
     print(f"train 1-{wagons}-1: {wagons} wagons x {WAGON_SLOTS} stacks x {stack} = {load} items; "
-          f"platform {PITCH * (wagons + 2) + 2} tiles; station {'10' if sides == 2 else '6'} rows")
-    run = trip_seconds(distance, wagons)
-    print(f"run of {distance} tiles: {run:.0f} s each way")
-    print(f"{'inserter':22} {'per wagon/s':>11} {'load s':>7} {'round trip s':>12} {'trips/h':>8} {'items/min':>10}")
-    for name, rate in INSERTER_RATE.items():
-        per_wagon = rate * 6 * sides
-        stand = WAGON_SLOTS * stack / per_wagon
-        cycle = 2 * stand + 2 * run
-        print(f"{name:22} {per_wagon:11.1f} {stand:7.0f} {cycle:12.0f} {3600 / cycle:8.1f} {load * 60 / cycle:10.0f}")
-    print("belts: the station's two belts (one a side) carry 2 x 900/min yellow; above that the belts, not the train, limit")
-
-
-RUNS = {}
+          f"platform {PITCH * (wagons + 2) + 2} tiles of straight track; station 10 rows (both sides), 6 (one side)")
+    print(f"run of {tiles} tiles: {run:.0f} s each way (top speed is not reached under about 1,500 tiles)")
+    print(f"{'inserters (12 a wagon)':34} {'items/s a wagon':>15} {'stand s':>8} {'round trip s':>12} {'trips/h':>8} {'items/min':>10}")
+    for label, name, hand in (("inserter", "inserter", 1), ("long-handed", "long-handed-inserter", 1),
+                              ("fast-inserter", "fast-inserter", 1), ("bulk-inserter, hand 2", "bulk-inserter", 2),
+                              ("bulk-inserter, hand 4", "bulk-inserter", 4), ("bulk-inserter, hand 12", "bulk-inserter", 12)):
+        load, stand, run, rate = cycle(tiles, wagons, name, hand, stack)
+        print(f"{label:34} {INSERTER_RATE[name] * hand * 12:15.1f} {stand:8.0f} {2 * stand + 2 * run:12.0f} "
+              f"{3600 / (2 * stand + 2 * run):8.1f} {rate:10.0f}")
+    print("the two belts of a station (one a side) carry 2 x 900/min (yellow) or 2 x 1,800 (red): past that the belts limit, not the train")
 
 
 def main():

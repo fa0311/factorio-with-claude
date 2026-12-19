@@ -291,9 +291,9 @@ ops.place = function(w, r, cmd)
   local check = BY_RAIL[proto.type] and defines.build_check_type.manual or nil
   if not can_place(s, proto, r, check) then
     cmd.waited = (cmd.waited or 0) + 1
-    -- Somebody passing by: give it a few seconds, as crew's place does.
+    -- Somebody passing by or at work on the spot: give it half a minute.
     for _, other in pairs(s.find_entities_filtered{type = "character", position = position, radius = 3.5}) do
-      if other ~= e and cmd.waited < 600 then return nil end
+      if other ~= e and cmd.waited < WAIT_FOR_RAIL then return nil end
     end
     -- A signal, stop or carriage whose rail another worker is still laying.
     if (rolling or check) and (not check or can_place(s, proto, r)) and cmd.waited < WAIT_FOR_RAIL then return nil end

@@ -133,12 +133,46 @@ local function request_path(w, cmd)
   state().paths[cmd.path_id] = w.name
 end
 
+-- The neutral, minable thing (tree, rock, wreckage) a worker is pressed against on its way
+-- to `target`, if any. A bounded search of 1.5 tiles around the worker.
+local function obstacle(e, target)
+  local d = dist(e.position, target)
+  if d == 0 then return end
+  local ahead = {x = e.position.x + (target.x - e.position.x) / d * 0.6,
+                 y = e.position.y + (target.y - e.position.y) / d * 0.6}
+  local best, best_d
+  for _, o in pairs(e.surface.find_entities_filtered{
+      position = e.position, radius = 1.5, force = "neutral",
+      type = {"tree", "simple-entity", "simple-entity-with-owner"}}) do
+    if o.prototype.mineable_properties.minable then
+      local b = o.bounding_box
+      local nx = math.max(b.left_top.x, math.min(ahead.x, b.right_bottom.x))
+      local ny = math.max(b.left_top.y, math.min(ahead.y, b.right_bottom.y))
+      local gap = dist(ahead, {x = nx, y = ny})
+      if gap < 0.5 and (not best or gap < best_d) then best, best_d = o, gap end
+    end
+  end
+  return best
+end
+
 handlers.walk = function(w, cmd)
   local e = w.entity
   local goal = {x = cmd.x, y = cmd.y}
   if dist(e.position, goal) <= (cmd.radius or 0.5) + 0.4 then
     stop(w)
     return done(w)
+  end
+  if cmd.clearing then
+    local wild = cmd.clearing
+    if wild.valid then
+      cmd.progress = cmd.progress + 1
+      local time = wild.prototype.mineable_properties.mining_time or 1
+      if cmd.progress < time / e.prototype.mining_speed * 60 then return end
+      w.cleared = (w.cleared or 0) + 1
+      e.mine_entity(wild, true)
+    end
+    cmd.clearing = nil
+    return request_path(w, cmd)
   end
   if not cmd.path_id then request_path(w, cmd) end
   if not cmd.waypoints then return end -- the pathfinder has not answered yet
@@ -161,6 +195,15 @@ handlers.walk = function(w, cmd)
   else
     cmd.ticks = cmd.ticks + 1
     if cmd.ticks > 60 then
+      -- The unit pathfinder routes THROUGH things of other forces (trees, rocks, the crash
+      -- site's wreckage): a biter would chew them up. A worker does what a player does and
+      -- mines the one it stands against, then walks on.
+      local wild = obstacle(e, target)
+      if wild then
+        stop(w)
+        cmd.clearing, cmd.progress, cmd.mark = wild, 0, nil
+        return
+      end
       if cmd.requests >= 15 then
         stop(w)
         return fail(w, "blocked")
@@ -287,7 +330,7 @@ handlers.fell = function(w, cmd)
   local target = cmd.target
   if not (target and target.valid) then
     if cmd.progress then return done(w) end -- somebody else got it
-    target = e.surface.find_entities_filtered{type = {"tree", "simple-entity"}, position = {cmd.x, cmd.y}, radius = 0.6}[1]
+    target = e.surface.find_entities_filtered{type = {"tree", "simple-entity", "simple-entity-with-owner"}, force = "neutral", position = {cmd.x, cmd.y}, radius = 0.6}[1]
     if not target then return done(w) end
     cmd.target, cmd.progress = target, 0
   end
@@ -626,6 +669,8 @@ M.events = {
     if not (w and w.cmd and w.cmd.path_id == event.id) then return end
     local cmd = w.cmd
     cmd.waypoints, cmd.index = {}, 1
+    w.path_note = (event.path and (#event.path .. " points") or (event.try_again_later and "busy" or "no path"))
+      .. string.format(" to %.1f,%.1f", cmd.x, cmd.y)
     if event.path then
       for _, point in ipairs(event.path) do table.insert(cmd.waypoints, point.position) end
     end
@@ -754,7 +799,7 @@ M.status = function()
       out[name] = {
         x = math.floor(w.entity.position.x * 10) / 10, y = math.floor(w.entity.position.y * 10) / 10,
         doing = w.cmd and w.cmd.type or nil, queued = #w.queue, error = w.error, items = items,
-        job = w.loop and true or nil, spent = w.spent,
+        job = w.loop and true or nil, spent = w.spent, path = w.path_note, cleared = w.cleared,
       }
     end
   end
