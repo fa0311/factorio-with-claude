@@ -3,6 +3,8 @@
  "description": "Magazine depot: a chest of 200 magazines filled from the ammo line beside the magazine assembler, and one of piercing rounds off the east piercing assembler, for the haulers of bin/quartermaster.",
  "depots": {"firearm-magazine": {"chest": [0.5, -16.5], "stand": [-0.5, -16.5]}, "piercing-rounds-magazine": {"chest": [11.5, -11.5], "stand": [10.5, -11.5]}},
  "entities": [
+  {"item": "assembling-machine-2", "x": 1.5, "y": -20.5, "recipe": "firearm-magazine", "replace": true},
+  {"item": "fast-inserter", "x": 1.5, "y": -22.5, "drop": "south", "replace": true},
   {"item": "inserter", "x": 1.5, "y": -16.5, "drop": "west"},
   {"item": "iron-chest", "x": 0.5, "y": -16.5, "bar": 1},
   {"item": "inserter", "x": 12.5, "y": -11.5, "drop": "west"},

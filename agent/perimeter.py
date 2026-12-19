@@ -34,6 +34,7 @@ import math
 import sys
 import time
 
+from . import safepath
 from .paths import ROOT, RUNTIME, write_atomic
 
 PLANS = ROOT / "plans"
@@ -50,7 +51,8 @@ MARGIN = 2          # cells the outline stands off the bulk
 OUTPOST_MIN = 12    # layout: cells of bulk (192 tiles) before a separate piece gets its own ring; an outpost does not shrink as the base grows
 RANGE = 18          # game: gun turret range
 DESIGN = 16         # physics: posts are spaced as if the range were this
-NEED, NEED_HOT = 2, 3
+NEED, NEED_HOT, NEED_NEAR = 2, 3, 4
+NEAR_NEST = 160     # physics: an outline point this close to a hot nest takes its attacks first (medium biters from evolution 0.2: 4 turrets, 2026-12-20)
 HOT_ANGLE = 40      # geometry: degrees either side of a hot nest's bearing
 HOT_CLOUD, HOT_NEAR = 1, 150   # physics: a nest is hot when the pollution cloud is this many chunks away, or it is this close (biters' reach, not the base's size)
 INSIDE = RANGE + 4  # physics: a turret this far inside the outline defends nothing on the edge
@@ -140,6 +142,7 @@ class Site:
         self.hot = [n for n in self.nests if (n.get("cloud_gap") if n.get("cloud_gap") is not None else 99) <= HOT_CLOUD
                     or (n.get("distance") or 1e9) < HOT_NEAR]
         self._walk = None
+        self.safe = safepath.load(NESTS)   # nest circles no post, link or builder goes into
 
     def walk(self):
         if self._walk is None:
@@ -251,7 +254,8 @@ def demands(site, out):
                 continue
             p = centre(cell)
             hot = [n for n in site.hot if turn(bearing(ring["centre"], p), bearing(ring["centre"], (n["x"], n["y"]))) <= HOT_ANGLE]
-            pts.append({"x": p[0], "y": p[1], "need": NEED_HOT if hot else NEED, "ring": k,
+            close = any(math.dist(p, (n["x"], n["y"])) <= NEAR_NEST for n in site.hot)
+            pts.append({"x": p[0], "y": p[1], "need": NEED_NEAR if close else NEED_HOT if hot else NEED, "ring": k,
                         "sector": sector_name(k, ring, p), "hot": bool(hot)})
     return pts
 
@@ -282,6 +286,10 @@ class Ground:
         self.taken = set()
 
     def fits(self, tx, ty, ore_ok=False):
+        # No post where a nest's guards reach the builder (agent/safepath.py): that ground is
+        # bin/assault's. Builders died there by the dozen on 2026-12-20.
+        if safepath.near((tx + 1, ty + 1), self.site.safe):
+            return False
         cells = [(tx + i, ty + j) for i in range(-1, 3) for j in range(-1, 3)]
         if any(c in self.taken or not self.plan._can(*c) for c in cells):
             return False
@@ -354,8 +362,10 @@ def design(site=None):
     queued = [c for c, plan in site.owner.items()
               if (plan in site.queue or plan.startswith(SITE)) and not plan.startswith(PREFIX)]
     have = sorted(standing | set(queued))
+    # A link inside a nest's circle is not held: the builder would not come back (the thin
+    # thing there is lost to the nest until bin/assault clears it).
     link_pts = [{"x": centre(c)[0], "y": centre(c)[1], "need": 1, "ring": -1, "sector": "link", "hot": False}
-                for c in out["links"]]
+                for c in out["links"] if not safepath.near(centre(c), site.safe)]
     # Old posts stay when they stand, or still lie on the outline (or by a link) and still fit.
     kept, dropped = [], []
     for c in sorted(old):
@@ -546,6 +556,18 @@ def feeders(site, c):
                 dx, dy = step[e["drop"]]
                 if abs(e["x"] + dx - c[0]) <= 0.6 and abs(e["y"] + dy - c[1]) <= 0.6:
                     out.append((name, e))
+    # Standing inserters on no plan (old belt-fed groups) go too: an inserter drops on the side
+    # opposite its direction (world.db: 0 north, 4 east, 8 south, 12 west).
+    drop = {0: (0, 1), 4: (-1, 0), 8: (0, -1), 12: (1, 0)}
+    have = {(e["x"], e["y"]) for _, e in out}
+    for name, x, y, d in site.world.db.execute(
+            "select name, x, y, dir from entity where force = 'player' and type = 'inserter' "
+            "and x between ? and ? and y between ? and ?", (c[0] - 2.5, c[0] + 2.5, c[1] - 2.5, c[1] + 2.5)):
+        if (x, y) in have or d not in drop:
+            continue
+        dx, dy = drop[d]
+        if abs(x + dx - c[0]) <= 1.0 and abs(y + dy - c[1]) <= 1.0:
+            out.append((None, {"item": name, "x": x, "y": y}))
     return out
 
 

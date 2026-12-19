@@ -236,6 +236,12 @@ def stalls(state, world, plans, queue):
     for item in attention.items():
         if item["source"] == "director" and item["id"].startswith("stuck:") and item["id"][6:] not in stuck:
             attention.clear("director", item["id"])
+        # A plan that stands whole needs no operator (radar-1, returns-1/3, blue-labs stood
+        # for hours while their "cannot be placed" items stayed listed).
+        if item["source"] == "director" and item["id"].startswith("build:"):
+            p = plans.get(item["id"][6:])
+            if p is not None and not p.missing:
+                attention.clear("director", item["id"])
     row = world.db.execute("select value from meta where key = 'research'").fetchone()
     idle = not row or row[0] in ("", "-", "none", "nil", None)
     since = state.setdefault("research_idle", now) if idle else state.pop("research_idle", None)

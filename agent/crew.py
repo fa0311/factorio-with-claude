@@ -57,8 +57,10 @@ def spawn(name, x, y, color=None):
 
 
 def order(name, commands, replace=False, loop=False):
-    """Queue commands. With loop=True they become the worker's standing job."""
-    return call("order", name, commands, replace, loop)
+    """Queue commands. With loop=True they become the worker's standing job. Walk legs that
+    pass a nest get waypoints round it (agent/safepath.py; the first leg is the worker's own)."""
+    from . import safepath
+    return call("order", name, safepath.walks(commands, None), replace, loop)
 
 
 def status():

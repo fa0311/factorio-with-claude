@@ -1062,7 +1062,9 @@ def start(jobs, pool=None):
     names = [n for n in (pool or NAMES) if n not in busy][:len(jobs)]
     if len(names) < len(jobs):
         raise SystemExit("not enough free builder names; wait for the last build to finish")
+    from . import safepath
     for k, (name, (part, kit, cmds)) in enumerate(zip(names, jobs)):
+        cmds = safepath.walks(cmds, (SPAWN[0] + k, SPAWN[1]))   # round every nest on the way
         # Spawn and order in one command, so the director never sees the worker idle.
         out = rcon.lua(
             f'local ok = remote.call("claude", "call", "crew", "spawn", "{name}", {SPAWN[0] + k}, {SPAWN[1]}) '

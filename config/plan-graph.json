@@ -1564,6 +1564,15 @@
     "steel-plate": 10
    },
    "note": "18 packs/min onto blue-pack's north lane + turret piercing depot; bin/military"
+  },
+  "robots-depot": {
+   "class": "supply",
+   "tech": [
+    "construction-robotics",
+    "plastics"
+   ],
+   "gives": {},
+   "note": "plastic and advanced-circuit depots for roboports, fab network storage chests; bin/robots depot"
   }
  }
 }

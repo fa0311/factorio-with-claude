@@ -32,7 +32,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import rcon
+from . import rcon, safepath
 from .paths import ROOT, RUNTIME
 
 PLANS = ROOT / "plans"
@@ -57,7 +57,10 @@ SOURCE_OUT = (2.5, -18.5)        # its east output inserter
 RETURNS = {"chest": (4.5, -31.5), "stand": (3.5, -31.5)}
 IRON = {"chest": (6.5, -34.5), "stand": (6.5, -30.5)}
 
-HAULERS = ["あやめ", "すみれ", "かえで", "つばき"]  # the first keeps the old ammo runner's name
+# The first keeps the old ammo runner's name. Ten, not four (2026-12-20 00:40): 540 hauled
+# turrets from (-430,-700) to (770,390) made one loop of 140 turrets and 650 s (estimated; far
+# longer walked), and the north-west coal's turrets ran dry between two visits.
+HAULERS = ["あやめ", "すみれ", "かえで", "つばき", "ぼたん", "ききょう", "りんどう", "なでしこ", "ひまわり", "あざみ"]
 SPEED = 9.0          # tiles per second a worker runs (0.15 per tick)
 DETOUR = 1.3         # path length over straight distance
 STOP_GAP = 8         # turrets this close share one stop
@@ -65,12 +68,14 @@ PER_TURRET = 2.0     # seconds to hand over at a turret
 AT_DEPOT = 4.0       # seconds to store and take
 LOOP_MAX = 300       # a hauler's loop above this (s) is split between more haulers
 LOOP_MIN = 180       # shorter loops wait at the depot to make this
-FILL_MIN, FILL_MAX = 20, 100     # magazines a hauled turret is topped up to
+FILL_MIN, FILL_MAX = 20, 200     # magazines a hauled turret is topped up to (one slot holds 200)
 SAFETY = 3           # target = SAFETY loops of use + 10, within FILL_MIN..FILL_MAX
-CARRY_MAX = 300      # magazines a hauler takes per loop
+SLOW = 2.0           # a loop as walked: the estimate times this (paths round cliffs, flight from biters; seen 00:40)
+CARRY_MAX = 600      # magazines a hauler takes per loop (3 of its 80 slots)
 WINDOW = 30 * 3600   # ticks of samples the rate uses
 KEEP = 2 * 3600 * 60  # ticks of samples kept
 LOW_MINUTES = 15     # warn below this many minutes left
+AREA_CELL = 128      # tiles: turrets are searched in boxes no bigger than this (plus a margin)
 COVER = 10           # consolidate: a loose turret with FED_NEAR fed turrets this close
 FED_NEAR = 2
 
@@ -90,7 +95,8 @@ local function held(e)
   end
   return t
 end
-for _, t in pairs(s.find_entities_filtered{type = "ammo-turret", force = f, area = P.area}) do
+for _, area in pairs(P.areas) do
+for _, t in pairs(s.find_entities_filtered{type = "ammo-turret", force = f, area = area}) do
   local inv = t.get_inventory(defines.inventory.turret_ammo)
   local items, rounds = {}, 0
   if inv then
@@ -127,9 +133,10 @@ for _, t in pairs(s.find_entities_filtered{type = "ammo-turret", force = f, area
   out.turrets[#out.turrets + 1] = {name = t.name, x = p.x, y = p.y, hp = t.health / t.max_health,
     items = items, rounds = rounds, dmg = t.damage_dealt, kills = t.kills, feeders = feeders}
 end
-for _, c in pairs(s.find_entities_filtered{type = "container", force = f, area = P.area}) do
+for _, c in pairs(s.find_entities_filtered{type = "container", force = f, area = area}) do
   local n = c.get_item_count(P.ammo) + c.get_item_count(P.piercing)
   if n > 0 then out.chests[#out.chests + 1] = {x = c.position.x, y = c.position.y, items = held(c)} end
+end
 end
 for _, q in pairs(P.probes) do
   local e = s.find_entities_filtered{position = {q[1], q[2]}, force = f,
@@ -201,6 +208,25 @@ def base_area(margin=24, limit=1200):
     return [[math.floor(x1), math.floor(y1)], [math.ceil(x2), math.ceil(y2)]]
 
 
+def turret_areas(cell=AREA_CELL, margin=4):
+    """Small boxes round every turret the local map knows and every planned one, outposts
+    included: the turrets grouped by AREA_CELL-tile squares, one box per square (never above
+    AREA_CELL + 2 * margin a side; docs/agents.md: bounded calls only). The local map is a few
+    minutes old at most: a turret built since is picked up by its plan's spot."""
+    import sqlite3
+    db = sqlite3.connect(RUNTIME / "world.db")
+    pts = db.execute("select x, y from entity where force = 'player' and type in ('ammo-turret', 'electric-turret')").fetchall()
+    db.close()
+    pts += list(plan_turrets())
+    boxes = {}
+    for x, y in pts:
+        k = (math.floor(x / cell), math.floor(y / cell))
+        b = boxes.get(k)
+        boxes[k] = [min(b[0], x), min(b[1], y), max(b[2], x), max(b[3], y)] if b else [x, y, x, y]
+    return [[[math.floor(b[0] - margin), math.floor(b[1] - margin)], [math.ceil(b[2] + margin), math.ceil(b[3] + margin)]]
+            for _, b in sorted(boxes.items())]
+
+
 def depot_chests():
     """The depot chests of DEPOT_PLANS: {"firearm-magazine": [{chest, stand}, ...], ...}."""
     out = {}
@@ -217,7 +243,8 @@ def depot_chests():
 def observe():
     """One bounded RCON call: turrets, their feeders, magazine chests, workers, the source."""
     probes = [SOURCE, SOURCE_OUT, RETURNS["chest"], IRON["chest"]] + [d["chest"] for ds in depot_chests().values() for d in ds]
-    params = {"area": base_area(), "ammo": AMMO, "piercing": PIERCING, "probes": [list(p) for p in probes]}
+    areas = turret_areas()
+    params = {"areas": areas, "ammo": AMMO, "piercing": PIERCING, "probes": [list(p) for p in probes]}
     t0 = time.time()
     raw = rcon.lua(LUA % json.dumps(params)).strip()
     try:
@@ -225,9 +252,13 @@ def observe():
     except ValueError:
         raise RuntimeError(f"unexpected reply from the game: {raw[:400]}")
     obs["seconds"] = time.time() - t0
-    obs["area"] = params["area"]
+    obs["area"] = [[min(a[0][0] for a in areas), min(a[0][1] for a in areas)],
+                   [max(a[1][0] for a in areas), max(a[1][1] for a in areas)]] if areas else [[0, 0], [0, 0]]
+    obs["areas"] = len(areas)
     for k in ("turrets", "chests", "workers", "probes"):
         obs[k] = _list(obs.get(k))
+    for k in ("turrets", "chests"):   # boxes that touch see the same entity twice
+        obs[k] = list({(e["x"], e["y"]): e for e in obs[k]}.values())
     for t in obs["turrets"]:
         t["feeders"] = _list(t.get("feeders"))
         t["items"] = t.get("items") if isinstance(t.get("items"), dict) else {}
@@ -462,13 +493,17 @@ def routes(rows, obs):
     loops = []
     for n, part in enumerate(split(depot, route, k)):
         secs = loop_seconds(depot, part)
-        cycle = max(secs, LOOP_MIN) / 60
+        cycle = max(secs * SLOW, LOOP_MIN) / 60
         use = 0.0
         for _, g in part:
             for u in g:
                 u["target"] = int(min(FILL_MAX, max(FILL_MIN, math.ceil(u["use"] * cycle * SAFETY) + 10)))
                 use += u["use"] * cycle
-        take = int(min(CARRY_MAX, sum(u["target"] for _, g in part for u in g)))
+        # What the loop hands out: the turrets' shortfall now plus what they use while it walks.
+        # Not the sum of the targets: a hauler that carries 600 round full turrets hoards the
+        # depot's stock (00:40: four haulers held 840 while the depot chest had 15).
+        short = sum(max(0, u["target"] - u["mags"]) for _, g in part for u in g)
+        take = int(min(CARRY_MAX, short + math.ceil(use) + 10))
         make = int(math.ceil(use)) + 2 if craft else 0  # the loop's use; the stock in the chest is the buffer
         if craft:
             secs += make  # hand-crafting: 1 s a magazine
@@ -526,6 +561,8 @@ def job(loop, src, craft, piercing=False):
                   "count": 4 * loop["craft"]},
                  {"type": "craft", "recipe": AMMO, "count": loop["craft"], "bg": True}]
     cmds.append({"type": "walk", "x": d["stand"][0], "y": d["stand"][1], "radius": 1})
+    # Round every nest on the way (agent/safepath.py): the pathfinder takes the shortest way.
+    cmds = safepath.walks(cmds, d["stand"])
     if loop["seconds"] < LOOP_MIN:
         cmds.append({"type": "wait", "ticks": int((LOOP_MIN - loop["seconds"]) * 60)})
     return cmds
@@ -603,6 +640,13 @@ def depot_plan():
                 depots[item] = {"chest": [chest[0] + 0.5, chest[1] + 0.5], "stand": [stand[0] + 0.5, stand[1] + 0.5]}
                 return True
         return False
+
+    # The magazine assembler of defense-1-ne made 12.5 magazines/min (machine 1, a basic
+    # inserter of plates) while the turrets used 17 (2026-12-20 00:45). Machine 2 and a fast
+    # inserter in its place: 45/min of machine, 2.3 plates/s in, about 34 magazines/min.
+    # An upgrade in place (bin/build: a lower tier standing there is upgraded, recipe kept).
+    p.add("assembling-machine-2", *defense.SOURCE, recipe=AMMO, replace=True)
+    p.add("fast-inserter", *defense.SOURCE_IN, drop="south", replace=True)
 
     # The east line leaves the assembler south along x=2 (y -18..-15), then east along y=-14.
     line = [(2, -17), (2, -16), (2, -15)] + [(x, -14) for x in range(3, 13)]
@@ -940,7 +984,10 @@ def tick(state, obs=None, rows=None):
     warn += [{"at": "bench:" + n.split(" ")[0], "text": n} for n in benched]
     pierce = piercing_ready(src, bool(state.get("qm_pierce")))
     state["qm_pierce"] = pierce
+    # A loop's load follows the turrets' need (take = shortfall + use): when it doubles or
+    # halves, the job is written again, so a loop that was quiet carries enough once attacked.
     shape = json.dumps([sorted((u["x"], u["y"]) for _, g in lp["route"] for u in g) for lp in loops] +
+                       [[round(math.log2(lp["take"] + 1)) for lp in loops]] +
                        [src[AMMO]["chest"], craft, pierce])
     out = {"warn": warn, "roster": None}
     if shape != state.get("qm_shape"):

@@ -3,6 +3,8 @@
  "manual": false,
  "builder": "walk",
  "first": [
+  "robots-fab",
+  "robots-depot",
   "power2-nw-line",
   "power-tie-m384-m400",
   "coal-nw-1",
@@ -16,7 +18,6 @@
   "mall-feed",
   "mall-2",
   "mine-stone-1",
-  "robots-fab",
   "oil-advanced",
   "military-coal",
   "military-pack"

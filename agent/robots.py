@@ -28,6 +28,8 @@
   bin/robots fab [--dry] [-q]         plans/robots-fab.json: the robot factory (frames, electric engines,
                                       batteries, circuits, advanced circuits for roboports) east of the
                                       bus; robots go by inserter into its roboport
+  bin/robots depot [--dry] [-q]       plans/robots-depot.json: barred depot chests tapped off the plastic and
+                                      advanced-circuit lanes (roboports are hand-crafted from them)
   bin/robots link [--dry]             plans/robots-link.json: roboports joining every planned network to
                                       the fab's, so one network's robots build all of them
 
@@ -1248,8 +1250,12 @@ def fab(units=None, save=True):
     p.route((b.west + 9, row), (FAB_EAST + 1, row), straight=True, last="east")
     port = (FAB_EAST + 3, row - 1)                    # top-left of the roboport: rows row-1 .. row+2
     p.add(late.INS, FAB_EAST + 2, row, drop="east")
+    # The roboport last of all (phase 9): it is the one piece that waits for advanced circuits,
+    # and the plan is built in order, so before it the frame band's poles and the lubricant
+    # line waited with it (2026-12-20: 50 entities, the frame machines unpowered).
+    keep, p.phase = p.phase, 9
     p.add("roboport", *port, role="fab")
-    p.phase += 1
+    p.phase = keep + 1
     for x in lube:
         late.riser(p, x, y + 2, y - 1, "lubricant")
     p.phase -= 1
@@ -1270,6 +1276,91 @@ def fab(units=None, save=True):
     if save:
         print(p.save(depots=fab_depots))
     return p, rates
+
+
+# --- builders' depots for roboport materials ----------------------------------------------
+#
+# A roboport is hand-crafted from 45 advanced circuits, and an advanced circuit from 2 plastic
+# bars, 2 electronic circuits and 4 cables. On 2026-12-20 over 6,000 plastic bars stood on the
+# belts and none in a depot, so every roboport plan waited on "plastic-bar 0/90". The depots
+# here are taps on the standing bus lanes: an inserter beside the lane drops into an iron chest
+# whose bar is its limit (the inserter stops when the chest is full; what it does not take runs
+# on). A pole between the chests; the builders stand on the tile beside the pole.
+DEPOT_NAME = "robots-depot"
+HUB_CHESTS = 3            # storage chests beside the fab roboport (the courier fills them)
+DEPOT_TAPS = [  # (item, lane x, chests, bar in stacks, first and last row to look at): first fit wins
+    ("plastic-bar", 35, 4, 8, -175, -140),           # 4 x 800 = 3,200 bars = 35 roboports
+    ("advanced-circuit", 56, 2, 1, -194, -160),      # 2 x 200: what passes to blue packs until full
+]
+
+
+def depot_taps(save=True):
+    """plans/robots-depot.json: depot chests on the plastic and advanced-circuit bus lanes."""
+    from .layout import Plan
+    p = Plan(DEPOT_NAME, "")
+    depots, notes = [], []
+    belts = ("transport-belt", "fast-transport-belt")
+    for item, lane, chests, bar, y1, y2 in DEPOT_TAPS:
+        need, mid = chests + 1, (chests + 1) // 2        # rows: the chests and the pole / stand row
+        lay = [k for k in range(need) if k != mid]         # offsets of the chests
+        found = None
+        for y0 in range(y1, y2 - need + 1):
+            rows = range(y0, y0 + need)
+            if all(p.world.solid.get((lane, y)) in belts and p.reserved.get((lane, y), ("", "x"))[1] in belts
+                   and p._can(lane + 1, y) and p._can(lane + 2, y) for y in rows):
+                found = y0
+                break
+        if found is None:
+            p.problems.append(f"{item}: no {need} free rows beside lane {lane} between y {y1} and {y2}")
+            continue
+        pole = (lane + 1, found + mid)
+        for k in lay:
+            y = found + k
+            p.add("inserter", lane + 1, y, drop="east")
+            p.add("iron-chest", lane + 2, y, bar=bar)
+            depots.append({"item": item, "chest": [lane + 2.5, y + 0.5], "stand": [lane + 2.5, found + mid + 0.5],
+                           "plan": DEPOT_NAME})
+        p.add("small-electric-pole", *pole)
+        p.held.add((lane + 2, found + mid))              # the builders' stand
+        standing = [t for t, n in p.world.solid.items() if n == "small-electric-pole" and t != pole
+                    and abs(t[0] - pole[0]) + abs(t[1] - pole[1]) < 40]
+        if not standing:
+            p.problems.append(f"{item}: no standing pole near {pole}")
+            continue
+        p.wire(min(standing, key=lambda t: math.dist(t, pole)), pole)
+        notes.append(f"{item}: {len(lay)} chests x {bar} stacks at x {lane + 2}, y {found}..{found + max(lay)} (lane {lane})")
+    # The fab's roboport is the first that stands and the one its robots are born in, but no
+    # plan gave its network a storage chest: robots.prepare() ghosts a plan only where a hub
+    # chest (role "hub") exists for the courier to fill. Three storage chests beside it.
+    port = next((e for e in json.loads((PLANS / f"{FAB_NAME}.json").read_text(encoding="utf-8"))["entities"]
+                 if e["item"] == "roboport"), None)
+    if port:
+        px, py = int(port["x"]), int(port["y"])
+        best = None
+        for dy in range(-12, 13):
+            for dx in range(-12, 13):
+                x, y = px + dx, py + dy
+                cells = [(x, y + k) for k in range(HUB_CHESTS)] + [(x - 1, y + k) for k in range(HUB_CHESTS)]
+                if all(p._can(*c) for c in cells):
+                    d = abs(dx) + abs(dy)
+                    if best is None or d < best[0]:
+                        best = (d, x, y)
+        if best is None:
+            p.problems.append(f"no room for {HUB_CHESTS} hub chests within 12 tiles of the fab roboport {px},{py}")
+        else:
+            _, x, y = best
+            for k in range(HUB_CHESTS):
+                extra = {"put": {"repair-pack": 20}} if k == HUB_CHESTS - 1 else {}
+                p.add("storage-chest", x, y + k, role="hub", stand=[x - 1 + 0.5, y + k + 0.5], **extra)
+                p.held.add((x - 1, y + k))
+            notes.append(f"fab network hub: {HUB_CHESTS} storage chests at x {x}, y {y}..{y + HUB_CHESTS - 1}")
+    p.description = ("Builders' depots for roboports (hand-crafted from advanced circuits) and the fab network's "
+                     "hub: " + "; ".join(notes)
+                     + ". Inserters off the standing lanes into barred iron chests: each stops when its chest is "
+                       "full, the rest runs on. agent/robots.py depot_taps()")
+    if save and not p.problems:
+        print(p.save(depots=depots))
+    return p, depots
 
 
 # --- the game: coverage, ghosts, status ---------------------------------------------------
@@ -1852,6 +1943,13 @@ def main():
         if "--dry" not in flags:
             from . import late, oil
             oil.check([p.name], exclude=late.NAMES)
+    elif cmd == "depot":
+        p, deps = depot_taps(save="--dry" not in flags)
+        if "-q" not in flags:
+            print(p.draw(margin=1))
+        print(p.description if not p.problems else "problems:\n  " + "\n  ".join(p.problems))
+        for d in deps:
+            print("  " + json.dumps(d) + ",")
     elif cmd == "link":
         p, rep = link(save="--dry" not in flags)
         print(f"{p.name}: roboports {rep['added']}; joins {rep['joined']}" + (f"; problems {p.problems}" if p.problems else ""))

@@ -299,6 +299,22 @@ class Ground(unittest.TestCase):
         self.assertIn("of old (not queued)", found[1]["text"])
         self.assertIn("on water", found[2]["text"])
 
+    def test_a_ghost_is_no_obstacle(self):
+        p = plan("p", ent("gun-turret", 1.0, 1.0), ent("inserter", 4.5, 0.5))
+        d = design([p], standing=[row("entity-ghost", "entity-ghost", 1.0, 1.0, 2, 2),
+                                  row("entity-ghost", "entity-ghost", 4.5, 0.5)])
+        self.assertEqual(G.rule_occupied(d), [])
+
+    def test_unbuilt_entity_by_a_nest(self):
+        p = plan("p", ent("inserter", 0.5, 0.5), ent("inserter", 100.5, 0.5))
+        far = plan("far", ent("inserter", 200.5, 0.5))
+        d = design([p, far], nests=[(110, 0, 40)], standing=[row("inserter", "inserter", 0.5, 0.5)])
+        found = G.rule_nest(d)
+        self.assertEqual([(f["rule"], f["plan"]) for f in found], [("nest", "p")])
+        self.assertIn("(110,0)", found[0]["text"])
+        built = design([p], nests=[(110, 0, 40)], standing=[row("inserter", "inserter", 100.5, 0.5)])
+        self.assertEqual(G.rule_nest(built), [])
+
     def test_many_hits_are_counted(self):
         p = plan("p", *[ent("inserter", 0.5 + k, 0.5) for k in range(7)])
         d = design([p], standing=[row("iron-chest", "container", 0.5 + k, 0.5) for k in range(7)])

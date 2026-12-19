@@ -1,0 +1,26 @@
+{
+ "name": "robots-depot",
+ "description": "Builders' depots for roboports (hand-crafted from advanced circuits) and the fab network's hub: plastic-bar: 4 chests x 8 stacks at x 37, y -168..-164 (lane 35); advanced-circuit: 2 chests x 1 stacks at x 58, y -194..-192 (lane 56); fab network hub: 3 storage chests at x 108, y -192..-190. Inserters off the standing lanes into barred iron chests: each stops when its chest is full, the rest runs on. agent/robots.py depot_taps()",
+ "depots": [{"item": "plastic-bar", "chest": [37.5, -167.5], "stand": [37.5, -165.5], "plan": "robots-depot"}, {"item": "plastic-bar", "chest": [37.5, -166.5], "stand": [37.5, -165.5], "plan": "robots-depot"}, {"item": "plastic-bar", "chest": [37.5, -164.5], "stand": [37.5, -165.5], "plan": "robots-depot"}, {"item": "plastic-bar", "chest": [37.5, -163.5], "stand": [37.5, -165.5], "plan": "robots-depot"}, {"item": "advanced-circuit", "chest": [58.5, -193.5], "stand": [58.5, -192.5], "plan": "robots-depot"}, {"item": "advanced-circuit", "chest": [58.5, -191.5], "stand": [58.5, -192.5], "plan": "robots-depot"}],
+ "entities": [
+  {"item": "inserter", "x": 36.5, "y": -167.5, "drop": "east"},
+  {"item": "iron-chest", "x": 37.5, "y": -167.5, "bar": 8},
+  {"item": "inserter", "x": 36.5, "y": -166.5, "drop": "east"},
+  {"item": "iron-chest", "x": 37.5, "y": -166.5, "bar": 8},
+  {"item": "inserter", "x": 36.5, "y": -164.5, "drop": "east"},
+  {"item": "iron-chest", "x": 37.5, "y": -164.5, "bar": 8},
+  {"item": "inserter", "x": 36.5, "y": -163.5, "drop": "east"},
+  {"item": "iron-chest", "x": 37.5, "y": -163.5, "bar": 8},
+  {"item": "small-electric-pole", "x": 36.5, "y": -165.5},
+  {"item": "small-electric-pole", "x": 36.5, "y": -168.5},
+  {"item": "inserter", "x": 57.5, "y": -193.5, "drop": "east"},
+  {"item": "iron-chest", "x": 58.5, "y": -193.5, "bar": 1},
+  {"item": "inserter", "x": 57.5, "y": -191.5, "drop": "east"},
+  {"item": "iron-chest", "x": 58.5, "y": -191.5, "bar": 1},
+  {"item": "small-electric-pole", "x": 57.5, "y": -192.5},
+  {"item": "small-electric-pole", "x": 55.5, "y": -192.5},
+  {"item": "storage-chest", "x": 108.5, "y": -191.5, "role": "hub", "stand": [107.5, -191.5]},
+  {"item": "storage-chest", "x": 108.5, "y": -190.5, "role": "hub", "stand": [107.5, -190.5]},
+  {"item": "storage-chest", "x": 108.5, "y": -189.5, "role": "hub", "stand": [107.5, -189.5], "put": {"repair-pack": 20}}
+ ]
+}

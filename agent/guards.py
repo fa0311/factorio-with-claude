@@ -70,6 +70,7 @@ RULES = {  # id: (level, heuristic, what it checks)
     "gate": ("E", False, "an item the builders of a queued plan need, cannot hand-craft, the depots do not hold and nothing delivers to a depot"),
     "overlap": ("E", False, "two queued plans put different things on one tile"),
     "occupied": ("E", False, "something else stands (another type, another owner, a cliff, water) where a plan builds"),
+    "nest": ("E", False, "an unbuilt entity of a queued plan inside a known nest's circle (agent/safepath.py): its builder walks into the nest's guards"),
     "pole-island": ("E", False, "plan poles that reach the powered network through no standing or queued pole"),
     "power-order": ("W", False, "plan poles that get power only once a plan queued later stands"),
     "unpowered": ("E", False, "an electric entity in no pole's supply area"),
@@ -92,7 +93,7 @@ RULES = {  # id: (level, heuristic, what it checks)
     "oil-check": ("E", False, "bin/oil check (only with `bin/lint PLAN`): overlaps, fluids and power of one plan against all plan files"),
     "lint": ("W", False, "a checker that could not run (missing cache, unreadable database)"),
 }
-GATE_RULES = ("plan-file", "plan-sanity", "overlap", "occupied", "pole-island", "unpowered")
+GATE_RULES = ("plan-file", "plan-sanity", "overlap", "occupied", "nest", "pole-island", "unpowered")
 ORDER = {"E": 0, "W": 1, "I": 2}
 
 
@@ -166,8 +167,10 @@ class Design:
     one by hand; `Design.load()` reads the project."""
 
     def __init__(self, plans=None, queue=None, graph=None, protos=None, recipes=None, speeds=None,
-                 standing=None, water=(), depots=(), depot=None, world=None, bad=None, scope=None, model=None):
+                 standing=None, water=(), depots=(), depot=None, world=None, bad=None, scope=None, model=None,
+                 nests=None):
         self.plans = dict(plans or {})                    # name -> plan data
+        self.nests = list(nests or [])                    # [(x, y, clearance)] agent/safepath.py
         self.bad = dict(bad or {})                        # file name -> why it is no plan
         self.queue = [n for n in (queue if queue is not None else self.plans)]
         self.graph = graph or {"plans": {}}
@@ -290,7 +293,9 @@ class Design:
             scope = list(plans)
         elif names:
             scope = list(queue) + [n for n in names if n not in queue]
-        d = cls(plans, queue, graph, protos, recipes, speeds, standing, water, _json(DEPOTS, []), depot, world, bad)
+        from . import safepath
+        d = cls(plans, queue, graph, protos, recipes, speeds, standing, water, _json(DEPOTS, []), depot, world, bad,
+                nests=safepath.load())
         if scope is not None:
             d.scope = d._live(scope)
         d.notes = notes
@@ -620,8 +625,8 @@ def rule_occupied(d):
                 continue
             for t in cells:
                 r = d.tiles.get(t)
-                if not r:
-                    continue
+                if not r or "entity-ghost" in (r[0], r[1]):
+                    continue        # builders revive a ghost of the same entity and cancel any other (crew.lua place)
                 rock = r[1] == "simple-entity" and r[8] != "player"
                 centre = (half(r[2]), half(r[3]))
                 if rock or (centre == (half(e["x"]), half(e["y"])) and r[0] in TIER and TIER.get(e["item"]) == TIER[r[0]]):
@@ -643,6 +648,30 @@ def rule_occupied(d):
             out.append(finding("occupied", name, f"{e['item']} at ({e['x']:g},{e['y']:g}) {text}", e["x"], e["y"], fix))
         if len(hits) > 4:
             out.append(finding("occupied", name, f"... {len(hits) - 4} more entities of this plan stand on something", fix=f"bin/build check plans/{name}.json --partial"))
+    return out
+
+
+def rule_nest(d):
+    """Builders walk to every unbuilt entity. Inside a nest's circle (two chunks round a nest the
+    pollution reaches, 40 tiles round a quiet one) the nest's guards kill them, the foreman sends
+    the next, and the plan never stands (2026-12-20: 30 workers in half an hour by (-413,-198)).
+    A generator routes round nests (agent/military.py safe_route); a nest that moved next to a
+    plan is bin/assault's. What stands already is not reported: nobody walks there for it."""
+    from . import safepath
+    out = []
+    if not d.nests:
+        return out
+    for name in d.scope:
+        hits = [e for e in d.plans[name]["entities"]
+                if isinstance(e.get("x"), (int, float)) and not d.stands(e) and safepath.near((e["x"], e["y"]), d.nests)]
+        if not hits:
+            continue
+        n = safepath.near((hits[0]["x"], hits[0]["y"]), d.nests)
+        out.append(finding("nest", name, f"{len(hits)} unbuilt entities within {n[2]:.0f} tiles of the nest at "
+                                         f"({n[0]:.0f},{n[1]:.0f}), first {hits[0]['item']} at ({hits[0]['x']:g},{hits[0]['y']:g})",
+                           hits[0]["x"], hits[0]["y"],
+                           "route the generator round the nest (agent/safepath.py, military.safe_route) and regenerate, "
+                           "or clear the nest: bin/assault"))
     return out
 
 
@@ -1168,7 +1197,7 @@ CHECKS = [  # (function, rules it yields, needs the flow model)
     (rule_plan_file, ("plan-file",), False), (rule_git_plans, ("git-plans",), False),
     (rule_plan_sanity, ("plan-sanity",), False), (rule_queue_graph, ("queue-graph",), False),
     (rule_needs_order, ("needs-order",), False), (rule_overlap, ("overlap",), False),
-    (rule_occupied, ("occupied",), False), (rule_poles, ("pole-island", "power-order", "standing-island"), False),
+    (rule_occupied, ("occupied",), False), (rule_nest, ("nest",), False), (rule_poles, ("pole-island", "power-order", "standing-island"), False),
     (rule_unpowered, ("unpowered",), False), (rule_gate, ("gate",), True), (rule_consumer, ("consumer",), True),
     (rule_producer, ("producer",), True),
     (rule_integrate, ("loose-end", "empty-belt", "producer", "integrate-links", "integrate-lanes", "integrate-fluids",
@@ -1243,7 +1272,7 @@ def gate(names, d=None):
     d = d or Design.load(names)
     names = set(names)
     out = defaultdict(list)
-    for fn in (rule_plan_file, rule_plan_sanity, rule_overlap, rule_occupied, rule_poles, rule_unpowered):
+    for fn in (rule_plan_file, rule_plan_sanity, rule_overlap, rule_occupied, rule_nest, rule_poles, rule_unpowered):
         try:
             for f in fn(d):
                 if f["level"] == "E" and f["rule"] in GATE_RULES and f["plan"] in names:

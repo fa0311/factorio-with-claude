@@ -826,6 +826,9 @@ def guard_spot(x, y, why, state, least=4):
     x, y = round(x), round(y)
     if any(abs(x - gx) + abs(y - gy) < 16 for gx, gy in spots):
         return None
+    from . import safepath
+    if safepath.near((x, y), safepath.load()):
+        return None  # inside a nest's circle the builder dies on the way: the ring and bin/assault hold it
     covered = rcon.lua('rcon.print(game.surfaces[1].count_entities_filtered{name="gun-turret", '
                        f'force="player", position={{{x}, {y}}}, radius=12}})').strip()
     spots.append((x, y))

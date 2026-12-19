@@ -270,5 +270,11 @@
  {"item": "returns", "chest": [34.5, 4.5], "stand": [34, 3.5], "returns": true, "plan": "returns-7"},
  {"item": "returns", "chest": [35.5, 4.5], "stand": [34, 3.5], "returns": true, "plan": "returns-7"},
  {"item": "returns", "chest": [36.5, 4.5], "stand": [34, 3.5], "returns": true, "plan": "returns-7"},
- {"item": "returns", "chest": [37.5, 4.5], "stand": [34, 3.5], "returns": true, "plan": "returns-7"}
+ {"item": "returns", "chest": [37.5, 4.5], "stand": [34, 3.5], "returns": true, "plan": "returns-7"},
+ {"item": "plastic-bar", "chest": [37.5, -167.5], "stand": [37.5, -165.5], "plan": "robots-depot"},
+ {"item": "plastic-bar", "chest": [37.5, -166.5], "stand": [37.5, -165.5], "plan": "robots-depot"},
+ {"item": "plastic-bar", "chest": [37.5, -164.5], "stand": [37.5, -165.5], "plan": "robots-depot"},
+ {"item": "plastic-bar", "chest": [37.5, -163.5], "stand": [37.5, -165.5], "plan": "robots-depot"},
+ {"item": "advanced-circuit", "chest": [58.5, -193.5], "stand": [58.5, -192.5], "plan": "robots-depot"},
+ {"item": "advanced-circuit", "chest": [58.5, -191.5], "stand": [58.5, -192.5], "plan": "robots-depot"}
 ]
