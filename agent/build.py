@@ -48,7 +48,23 @@ from . import crew, rcon
 from .paths import ROOT
 
 # Where builders fetch materials, in order of preference: [{"chest": [x, y], "stand": [x, y]}]
-DEPOTS = json.loads((ROOT / "config" / "depots.json").read_text())
+DEPOTS_FILE = ROOT / "config" / "depots.json"
+DEPOTS = json.loads(DEPOTS_FILE.read_text())
+_depots_stamp = DEPOTS_FILE.stat().st_mtime
+
+
+def refresh_depots():
+    """Reload config/depots.json when it changed. The list is updated in place, so modules that
+    imported DEPOTS see the new one too. A file being rewritten (not valid JSON) keeps the old."""
+    global _depots_stamp
+    try:
+        stamp = DEPOTS_FILE.stat().st_mtime
+        if stamp != _depots_stamp:
+            DEPOTS[:] = json.loads(DEPOTS_FILE.read_text())
+            _depots_stamp = stamp
+    except (OSError, ValueError):
+        pass
+    return DEPOTS
 SPAWN = (5, -16)
 REACH = 7.5  # place everything within this distance of where the worker stops (build reach is 10)
 NEAR = 8  # a chest this close to a depot stand is emptied from there (reach is 10)
@@ -101,6 +117,7 @@ def survey(plan, extra=()):
     """One query: per entity whether it can be placed (or already stands, and what differs),
     its footprint, existing obstacles around the site, the HQ stock and the recipes involved
     (also those of the `extra` items)."""
+    refresh_depots()   # stock[i] answers DEPOTS[i]: reload only here, before the indices are made
     payload = json.dumps({"entities": plan["entities"], "chests": [d["chest"] for d in DEPOTS],
                           "extra": list(extra)})
     code = STANDING + r'''
@@ -177,8 +194,10 @@ for i, ent in ipairs(p.entities) do
     end
     local b = result.collision_box
     r.box = {b.left_top.x, b.left_top.y, b.right_bottom.x, b.right_bottom.y}
-    x1, y1 = math.min(x1, ent.x), math.min(y1, ent.y)
-    x2, y2 = math.max(x2, ent.x), math.max(y2, ent.y)
+    if not r.exists or r.rotate or r.recipe then -- obstacles matter only around what is still to do
+      x1, y1 = math.min(x1, ent.x), math.min(y1, ent.y)
+      x2, y2 = math.max(x2, ent.x), math.max(y2, ent.y)
+    end
   end
   out.entities[i] = r
 end

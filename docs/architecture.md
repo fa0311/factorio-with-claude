@@ -135,6 +135,17 @@ foreman          資材が足りる分から、複数人で同時に建てる   
 **現場監督(foreman)** director が `config/build-queue.json` の配置図を上から順に見て、
 建設要員がいないときに、払える分があれば次の一団を出します。資材が貯まるたびに続きが建ちます。
 
+現場監督は、同じ失敗が 2 回続いた配置図を 10 分飛ばし、建設要員が出ている間もキューで前にある配置図には周回を出します。
+建っていると確かめた配置図は 5 分間(またはその建物が壊れるまで)問い合わせません。
+
+**見張り(sentinel)** `lua/modules/sentinel.lua` が、建物の破壊・被弾・攻撃隊の出発・新しい巣をゲームのイベントで受けて
+`storage` のリングバッファに書きます(走査も tick 処理もありません)。director は毎パス `agent/sentinel.py` でそれを読み、
+壊れた建物の配置図を索引(`plans/*.json` を位置で引く)から見つけて、救援の 2 人(`まもり`・`たすけ`)に
+砲塔 → 停電の燃料 → 建て直しと修理 の順で回します。警報は `runtime/alerts.json` に出ます。詳しくは `docs/defense.md` の「見張り」。
+
+**監督の 1 パス** `step`(作業者の補充と帰宅)→ sentinel → guard → defence → ammo(`quartermaster.tick`、毎分)→ foreman →
+research → power → camera → database。部分ごとに try で囲んであり、1 つが落ちてもほかは回ります。
+
 **片付け** `bin/build scrap X1 Y1 X2 Y2` は、範囲内の自分の建物のうち、どの配置図にも
 載っていないものを撤去します。`bin/build sweep` は地面に落ちたアイテムを拾います。
 作業者は持ち物を預けきるまで退場しません。

@@ -18,6 +18,7 @@ an empty directory.
   bin/chatter try N [MODEL]    offline: line for the last N spoken turns of the transcript (no speech)
 """
 import json
+import os
 import re
 import subprocess
 import sys
@@ -37,13 +38,6 @@ MAX_CHARS = 4000   # of conversation handed to the model
 MAX_LINE = 60      # characters in a spoken line
 MEMORY = 10        # own earlier lines shown to the model
 
-PRIVATE = [
-    (re.compile(r"[\w.+-]+@[\w-]+(\.[\w-]+)+"), "***"),
-    (re.compile(r"\b[0-9a-z]{4}(-[0-9a-z]{4}){3,}\b"), "***"),        # stream keys
-    (re.compile(r"(/home/|~/)[^\s`'\")]*"), "(path)"),
-    (re.compile(r"\b[A-Za-z0-9_\-]{32,}\b"), "***"),                  # tokens
-    (re.compile(r"https?://\S+"), "(link)"),
-]
 CODE = [
     (re.compile(r"```.*?```", re.S), "(コード)"),
     (re.compile(r"`[^`\n]{0,200}`"), lambda m: m[0].strip("`") if len(m[0]) < 30 else "(コード)"),
@@ -91,14 +85,9 @@ def log(text):
 
 
 def redact(text):
-    for path in SECRETS.glob("*"):
-        secret = path.read_text().strip()
-        if secret:
-            text = text.replace(secret, "***")
-    text = re.sub(r"\b\d{1,3}(\.\d{1,3}){3}\b", "***", text)
-    for pattern, to in PRIVATE:
-        text = pattern.sub(to, text)
-    return text
+    """The one redaction of agent/say.py (secrets, e-mails, paths, links, tokens, addresses)."""
+    from . import say
+    return say.redact(text, SECRETS)
 
 
 def plain(text):
@@ -109,8 +98,16 @@ def plain(text):
 
 
 def newest():
-    files = sorted(SESSIONS.glob("*.jsonl"), key=lambda p: p.stat().st_mtime)
-    return files[-1] if files else None
+    """The streamer's main conversation: CHATTER_SESSION (a session id) if set, else the largest
+    top-level session file written in the last 30 minutes. Subagents keep theirs in subfolders
+    (never read), and a short side session never outgrows the long main one."""
+    pinned = os.environ.get("CHATTER_SESSION")
+    if pinned:
+        path = SESSIONS / f"{pinned}.jsonl"
+        return path if path.exists() else None
+    now = time.time()
+    files = [p for p in SESSIONS.glob("*.jsonl") if now - p.stat().st_mtime < 1800]
+    return max(files, key=lambda p: p.stat().st_size) if files else None
 
 
 def spoken(entry):

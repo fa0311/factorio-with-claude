@@ -69,9 +69,11 @@ local function died(event)
   record(s, {t = "died", name = e.name, type = e.type, x = p.x, y = p.y, by = by, by_force = by_force})
 end
 
+-- The module host subscribes to every event without filters, so this runs for each bullet
+-- that hits a biter too: the first line is all those calls cost.
 local function damaged(event)
   local e = event.entity
-  if not (e and e.valid) or e.force_index ~= PLAYER then return end
+  if e.force_index ~= PLAYER then return end
   local force = event.force
   if not (force and force.valid) or force.index == PLAYER or e.type == "character" then return end
   local s = state()

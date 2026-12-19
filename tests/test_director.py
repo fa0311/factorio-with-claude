@@ -183,7 +183,6 @@ class Loop(QueueTest):
         for name, m in mocks.items():
             self.assertTrue(m.called, name)
 
-    @unittest.expectedFailure
     def test_a_failing_part_does_not_stop_the_others(self):
         """Known bug (docs/review.md): one try around the whole pass; a part that fails every
         second (a bad roster edit, a plan with no entities for the camera) starves the rest."""
@@ -191,7 +190,6 @@ class Loop(QueueTest):
         self.assertTrue(mocks["foreman"].called)
         self.assertTrue(mocks["database"].called)
 
-    @unittest.expectedFailure
     def test_system_exit_from_a_part_does_not_end_the_director(self):
         """Known bug (docs/review.md): build.start() and power.plant_boxes() raise SystemExit,
         which `except Exception` does not catch: the director process exits."""

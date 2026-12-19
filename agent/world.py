@@ -1,6 +1,7 @@
 """A local copy of the map in SQLite, so layouts can be planned without asking the game.
 
-  bin/world scan                 copy every charted chunk into runtime/world.db
+  bin/world scan                 refresh the base area (our entities' bounding box plus a margin)
+  bin/world scan --all           copy every charted chunk into runtime/world.db
   bin/world scan X1 Y1 X2 Y2     refresh only that area
   bin/world sync                 refresh the live tables (machines, stocks) and add a sample of all flows
   bin/world static               refresh recipes and technologies
@@ -13,9 +14,13 @@ entity(name, type, x, y, dir, force, x1, y1, x2, y2) everything that stands.
 Live tables (sync): machine(id, name, type, x, y, recipe, status, made); stock(x, y, holder,
 item, count) for chests, turrets and workers; sample(time, tick, key, value) is the history,
 keys made:ITEM / used:ITEM (per minute), power:used_kw, power:capacity_kw, research:progress,
-evolution. Static tables: recipe, ingredient, product, tech. The director keeps all of it fresh.
+evolution. Static tables: recipe, ingredient, product, tech. The director keeps all of it fresh:
+`scan()` refreshes the base area every time and the whole charted map at most every 30 minutes;
+every RCON call covers at most one 32 x 256 tile block. The base box is kept in meta 'base_box'
+and also bounds the live sync.
 `World` wraps the queries the layout generators need.
 """
+import math
 import sqlite3
 import sys
 from collections import defaultdict
@@ -49,18 +54,19 @@ create table if not exists tech(name text primary key, researched int, units int
                                 packs text, requires text, trigger text);
 """
 
+# The live sync searches only the base box (AREA is prepended by sync_live).
 LIVE = r'''
 local s, f = game.surfaces[1], game.forces.player
 local names = {}
 for k, v in pairs(defines.entity_status) do names[v] = k end
 local out = {}
-for _, e in pairs(s.find_entities_filtered{force = f, type = {"mining-drill", "furnace", "assembling-machine",
+for _, e in pairs(s.find_entities_filtered{area = AREA, force = f, type = {"mining-drill", "furnace", "assembling-machine",
     "lab", "generator", "boiler", "inserter", "rocket-silo", "ammo-turret", "electric-turret", "radar", "offshore-pump"}}) do
   local recipe = (e.type == "assembling-machine" or e.type == "furnace" or e.type == "rocket-silo") and e.get_recipe()
   out[#out + 1] = string.format("m %d %s %s %.1f %.1f %s %s %d", e.unit_number, e.name, e.type, e.position.x, e.position.y,
     recipe and recipe.name or "-", names[e.status] or "-", (e.type == "assembling-machine" or e.type == "furnace") and e.products_finished or 0)
 end
-for _, e in pairs(s.find_entities_filtered{force = f, type = {"container", "ammo-turret", "character"}}) do
+for _, e in pairs(s.find_entities_filtered{area = AREA, force = f, type = {"container", "ammo-turret", "character"}}) do
   local inv = e.get_inventory(e.type == "container" and defines.inventory.chest or e.type == "character" and defines.inventory.character_main or defines.inventory.turret_ammo)
   if inv then
     for _, st in pairs(inv.get_contents()) do
@@ -76,13 +82,13 @@ end
 for name in pairs(items.output_counts) do
   out[#out + 1] = string.format("s used:%s %.2f", name, items.get_flow_count{name = name, category = "output", precision_index = minute})
 end
-local pole = s.find_entities_filtered{type = "electric-pole", force = f, limit = 1}[1]
+local pole = s.find_entities_filtered{area = AREA, type = "electric-pole", force = f, limit = 1}[1]
 if pole then
   local stats, used, cap = pole.electric_network_statistics, 0, 0
   for name in pairs(stats.input_counts) do
     used = used + stats.get_flow_count{name = name, category = "input", precision_index = defines.flow_precision_index.five_seconds}
   end
-  for _, g in pairs(s.find_entities_filtered{force = f, type = "generator"}) do cap = cap + g.prototype.get_max_power_output() end
+  for _, g in pairs(s.find_entities_filtered{area = AREA, force = f, type = "generator"}) do cap = cap + g.prototype.get_max_power_output() end
   out[#out + 1] = string.format("s power:used_kw %.1f", used * 60 / 1000)
   out[#out + 1] = string.format("s power:capacity_kw %.1f", cap * 60 / 1000)
 end
@@ -115,7 +121,7 @@ end
 rcon.print(table.concat(out, "\n"))
 '''
 
-# One chunk column per command keeps each reply small.
+# One block of at most COLUMN x BLOCK tiles per command keeps each reply small.
 SCAN = r'''
 local s, f = game.surfaces[1], game.forces.player
 local x1, y1, x2, y2 = %d, %d, %d, %d
@@ -160,7 +166,9 @@ def connect():
 def sync_live(db):
     """Replace the live tables (machines, stocks) and append one sample of every flow."""
     import time
-    rows = [line.split(" ") for line in rcon.lua(LIVE, timeout=60).split("\n") if line]
+    x1, y1, x2, y2 = base_box(db) or FALLBACK_BOX
+    area = f"local AREA = {{{{{x1}, {y1}}}, {{{x2}, {y2}}}}}\n"
+    rows = [line.split(" ") for line in rcon.lua(area + LIVE, timeout=60).split("\n") if line]
     tick = next(int(r[1]) for r in rows if r[0] == "t")
     now = int(time.time())
     with db:
@@ -217,20 +225,88 @@ def scan_area(db, x1, y1, x2, y2):
     db.commit()
 
 
-def scan(area=None):
+COLUMN, BLOCK = 32, 256      # the largest area one SCAN call covers
+MARGIN = 64                  # tiles around our entities that count as base area
+FULL_EVERY = 30 * 60         # seconds between scans of the whole charted map
+MAX_SIDE = 4000              # never search an area larger than this a side
+FALLBACK_BOX = (-700, -700, 700, 700)
+
+
+def blocks(x1, y1, x2, y2):
+    """Split [x1,x2) x [y1,y2) into blocks of at most COLUMN x BLOCK tiles."""
+    for x in range(x1, x2, COLUMN):
+        for y in range(y1, y2, BLOCK):
+            yield x, y, min(x + COLUMN, x2), min(y + BLOCK, y2)
+
+
+def charted_blocks(chunks):
+    """Blocks covering the charted chunks: per chunk column, runs of charted chunks, cut to BLOCK."""
+    columns = defaultdict(set)
+    for cx, cy in chunks:
+        columns[cx].add(cy)
+    per = BLOCK // 32
+    for cx, ys in sorted(columns.items()):
+        ys = sorted(ys)
+        start = prev = ys[0]
+        for cy in ys[1:] + [None]:
+            if cy is None or cy != prev + 1 or cy - start >= per:
+                yield cx * 32, start * 32, cx * 32 + 32, (prev + 1) * 32
+                start = cy
+            prev = cy
+
+
+def meta(db, key):
+    row = db.execute("select value from meta where key = ?", (key,)).fetchone()
+    return row and row[0]
+
+
+def base_box(db):
+    """The base area kept in meta 'base_box', (x1, y1, x2, y2), or None before the first scan."""
+    value = meta(db, "base_box")
+    return tuple(int(v) for v in value.split()) if value else None
+
+
+def update_base_box(db, margin=MARGIN):
+    """Bounding box of our entities (not characters) plus `margin`, capped at MAX_SIDE a side."""
+    x1, y1, x2, y2 = db.execute("select min(x1), min(y1), max(x2), max(y2) from entity "
+                                "where force = 'player' and type != 'character'").fetchone()
+    if x1 is None:
+        return None
+    box = [math.floor(x1) - margin, math.floor(y1) - margin, math.ceil(x2) + margin, math.ceil(y2) + margin]
+    for lo, hi in ((0, 2), (1, 3)):   # too wide: keep MAX_SIDE around the middle
+        if box[hi] - box[lo] > MAX_SIDE:
+            mid = (box[lo] + box[hi]) // 2
+            box[lo], box[hi] = mid - MAX_SIDE // 2, mid + MAX_SIDE // 2
+    db.execute("insert or replace into meta values ('base_box', ?)", (" ".join(map(str, box)),))
+    db.commit()
+    return tuple(box)
+
+
+def scan(area=None, full=None):
+    """Refresh the map tables.
+    area=(x1, y1, x2, y2): only that area.
+    Otherwise the base area (see base_box), and the whole charted map too when full=True, or
+    when full is None (the director's call) and the last full scan is FULL_EVERY old or there is
+    no base box yet. full=False never scans the whole map."""
+    import time
     db = connect()
+    now = int(time.time())
     if area:
-        x1, y1, x2, y2 = area
-        step = 64
-        for x in range(x1, x2, step):
-            scan_area(db, x, y1, min(x + step, x2), y2)
+        for b in blocks(*area):
+            scan_area(db, *b)
     else:
-        chunks = [tuple(map(int, line.split())) for line in rcon.lua(CHARTED).split("\n") if line.strip()]
-        columns = defaultdict(list)
-        for cx, cy in chunks:
-            columns[cx].append(cy)
-        for cx, ys in sorted(columns.items()):
-            scan_area(db, cx * 32, min(ys) * 32, cx * 32 + 32, max(ys) * 32 + 32)
+        box = base_box(db) or update_base_box(db)
+        if full is None:
+            full = box is None or now - int(meta(db, "full_scanned") or 0) >= FULL_EVERY
+        if full:
+            chunks = [tuple(map(int, line.split())) for line in rcon.lua(CHARTED).split("\n") if line.strip()]
+            for b in charted_blocks(chunks):
+                scan_area(db, *b)
+            db.execute("insert or replace into meta values ('full_scanned', ?)", (str(now),))
+        else:
+            for b in blocks(*box):
+                scan_area(db, *b)
+    update_base_box(db)
     db.execute("insert or replace into meta values ('scanned', ?)", (rcon.lua("rcon.print(game.tick)").strip(),))
     db.commit()
     return db
@@ -316,7 +392,11 @@ def main():
     if not args:
         sys.exit(__doc__)
     if args[0] == "scan":
-        db = scan(tuple(map(int, args[1:5])) if len(args) >= 5 else None)
+        rest = [a for a in args[1:] if a != "--all"]
+        if len(rest) >= 4:
+            db = scan(tuple(map(int, rest[:4])))
+        else:
+            db = scan(full="--all" in args)
         print({t: db.execute(f"select count(*) from {t}").fetchone()[0] for t in ("resource", "water", "entity")})
     elif args[0] == "sync":
         db = connect()

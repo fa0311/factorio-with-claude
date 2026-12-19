@@ -28,6 +28,7 @@ What is on screen goes to runtime/camera-subject.json; the narrator shows it on 
 """
 import json
 import math
+import re
 import sqlite3
 import sys
 import time
@@ -46,6 +47,7 @@ PLANS = ROOT / "plans"
 
 MIN_CUT = 6.0        # never cut sooner than this
 EVERY = 2.0          # seconds between two looks at the signals
+LINGER = 10          # seconds a subject may vanish before the camera gives up on it
 FOLLOW = 12          # tiles a subject must move before the camera follows it
 BASE = (0.0, -60.0)
 FAR = 130            # tiles from the base where a party counts as "far away"
@@ -57,7 +59,7 @@ def zoom_for(width, height):
     """The zoom that fits a subject of this many tiles on a 1920x1080 screen, with a margin.
     At zoom 1 the screen shows 60 x 34 tiles."""
     z = min(60 / (width + 12), 33.75 / (height + 8))
-    return round(max(0.3, min(0.85, z)), 2)
+    return round(max(0.3, min(0.7, z)), 2)
 
 
 class Shot:
@@ -138,6 +140,7 @@ class Cameraman:
         self.rows_at = 0.0
         self.tour, self.tour_at = [], -1
         self.last_eval = 0.0
+        self.missing = None      # since when the current subject has not been seen
         self.written = (None, 0.0)
 
     # --- signals ------------------------------------------------------------------------
@@ -150,10 +153,11 @@ class Cameraman:
         for t in threats or []:
             self.fights.append((now, t["x"], t["y"]))
             shots.append(Shot("fight", f"fight:{t['x'] // 32},{t['y'] // 32}", f"戦闘中: {where(t['x'], t['y'])}",
-                              t["x"], t["y"], 40, 24, 100 + t.get("count", 1), 20))
+                              t["x"], t["y"], 60, 34, 100 + t.get("count", 1), 20))
         for a in _alerts(now):
-            shots.append(Shot("fight", f"alert:{a['x'] // 32},{a['y'] // 32}", a.get("label") or f"警報: {where(a['x'], a['y'])}",
-                              a["x"], a["y"], 40, 24, 95, 20))
+            kind = "fight" if a["score"] >= 85 else "damage"
+            shots.append(Shot(kind, f"alert:{a['kind']}:{a['x'] // 32},{a['y'] // 32}", a["label"],
+                              a["x"], a["y"], 60, 34, a["score"], 15))
         self.fights = [f for f in self.fights if now - f[0] < 90]
         if not threats and self.fights:
             _, x, y = self.fights[-1]
@@ -163,7 +167,7 @@ class Cameraman:
         party = [(w["x"], w["y"]) for n, w in status.items() if n in ASSAULT]
         if party:
             x, y, w, h = _spread(cluster(party, 60))
-            fighting = _recent(ASSAULT_LOG, now, 20)
+            fighting = _fighting(now)
             far = math.dist((x, y), BASE) > FAR
             if fighting or far:
                 shots.append(Shot("assault", "assault", "巣の攻略中" if fighting else f"攻略部隊が移動中: {where(x, y)}",
@@ -181,7 +185,7 @@ class Cameraman:
         if crewed:
             group = cluster(crewed)
             x, y, w, h = _spread(group)
-            plan = self.plans.at(x, y)
+            plan = _active_plan(boxes, x, y) or self.plans.at(x, y)
             label = f"建設中: {words.plan_name(plan)}" if plan else f"建設中: {where(x, y)}"
             shots.append(Shot("build", f"build:{plan or round(x / 64)}", label, x, y, w + 24, h + 16, 40 + 4 * len(group), 15))
 
@@ -274,7 +278,11 @@ class Cameraman:
         if cur.path and held < hold:  # a flyover runs to its end, unless a fight breaks out
             return (best, True) if best.score >= 100 else (cur, False)
         if same is None:  # the subject is gone: the fight is over, the builders went home
+            self.missing = self.missing or now
+            if now - self.missing < LINGER and best.score < cur.score + 30:
+                return cur, False  # a builder between two orders, a biter behind a tree: wait a moment
             return best, True
+        self.missing = None
         if best.key == cur.key:
             return same, False
         if held < hold:
@@ -298,7 +306,7 @@ class Cameraman:
             return
         shot, cut = self.choose(self.candidates(status or {}, threats or [], now), now)
         if cut:
-            self.subject, self.since, self.path_at = shot, now, 0
+            self.subject, self.since, self.path_at, self.missing = shot, now, 0, None
             if shot.kind == "tour":
                 self.tour_at += 1
                 if self.tour_at % max(1, len(self.tour)) == 0:
@@ -337,6 +345,8 @@ class Cameraman:
             return
         self.written = (label, now)
         try:
+            from .say import redact
+            label = redact(label)
             tmp = SUBJECT.with_suffix(".tmp")
             tmp.write_text(json.dumps({"label": label, "kind": kind, "x": round(x), "y": round(y), "time": now},
                                       ensure_ascii=False), encoding="utf-8")
@@ -375,8 +385,13 @@ def _manual(now):
         return None
 
 
+# runtime/alerts.json (agent/sentinel.py): kind -> (label, score, seconds it stays news)
+ALERT_KINDS = {"hurt": ("攻撃を受けている", 95, 45), "worker": ("作業員がやられた", 85, 45),
+               "lost": ("こわされた場所", 80, 90), "guard": ("タレットを置く場所", 50, 60)}
+
+
 def _alerts(now):
-    """runtime/alerts.json, if some tool writes it: a list (or {"alerts": [...]}) of {x, y, label?, time?}."""
+    """Fresh alerts with a place: [{x, y, label, score}]."""
     try:
         data = json.loads(ALERTS.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -384,11 +399,47 @@ def _alerts(now):
     items = data.get("alerts", []) if isinstance(data, dict) else data
     out = []
     for a in items if isinstance(items, list) else []:
-        if isinstance(a, dict) and isinstance(a.get("x"), (int, float)) and isinstance(a.get("y"), (int, float)):
-            if now - (a.get("time") or now) < 120:
-                label = a.get("label") if isinstance(a.get("label"), str) else None
-                out.append({"x": a["x"], "y": a["y"], "label": label and words.plan_name(label)[:20]})
+        if not (isinstance(a, dict) and isinstance(a.get("x"), (int, float)) and isinstance(a.get("y"), (int, float))):
+            continue
+        label, score, keep = ALERT_KINDS.get(a.get("kind"), (None, 0, 0))
+        if label and now - (a.get("time") or 0) < keep:
+            out.append({"x": a["x"], "y": a["y"], "label": f"{label}: {where(a['x'], a['y'])}", "score": score,
+                        "kind": a.get("kind")})
     return out
+
+
+def _active_plan(boxes, x, y):
+    """The plan the foreman last sent builders to (director.log), if the group is on its ground."""
+    try:
+        with open(RUNTIME / "logs" / "director.log", "rb") as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - 6000))
+            tail = f.read().decode("utf-8", errors="replace")
+    except OSError:
+        return None
+    found = re.findall(r"\d\d:\d\d:\d\d build (\S+): \d+ builders placing", tail)
+    if found and found[-1] in boxes:
+        x1, y1, x2, y2, _ = boxes[found[-1]]
+        if x1 - 40 <= x <= x2 + 40 and y1 - 40 <= y <= y2 + 40:
+            return found[-1]
+    return None
+
+
+FIGHT_WORDS = ("hp", "dead", "stage", "set (", "reloads", "falls back", "WITHDRAW", "retreat")
+
+
+def _fighting(now, seconds=20):
+    """The assault log shows a fight going on (not shopping, marching or waiting)."""
+    if not _recent(ASSAULT_LOG, now, seconds):
+        return False
+    try:
+        with open(ASSAULT_LOG, "rb") as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - 1500))
+            tail = f.read().decode("utf-8", errors="replace").splitlines()[-4:]
+    except OSError:
+        return False
+    return any(w in line for line in tail for w in FIGHT_WORDS)
 
 
 def _recent(path, now, seconds):
@@ -449,6 +500,8 @@ def selftest():
     g = globals()
     g["_manual"], g["_alerts"], g["_news"], g["_recent"] = (lambda now: None), (lambda now: []), (lambda now: {}), \
         (lambda path, now, seconds: False)
+    g["_active_plan"] = lambda boxes, x, y: None
+    g["_fighting"] = lambda now: False
     clock = [1000.0]
     moves = []
     man = Cameraman(move=lambda *a: moves.append(a), now=lambda: clock[0])
@@ -474,6 +527,8 @@ def selftest():
         run(builders, [{"x": 60, "y": -70, "count": 5}], dt=1)
     assert len(moves) == cuts, "a fight that stays put is not re-aimed"
     s = run(builders, [], dt=25)
+    assert s.kind == "fight", "a vanished fight lingers a moment"
+    s = run(builders, [], dt=LINGER + 1)
     assert s.kind in ("aftermath", "build"), s
     # bin/look wins over everything.
     g["_manual"] = lambda now: {"x": 1, "y": 2, "until": now + 10}

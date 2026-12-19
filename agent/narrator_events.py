@@ -21,6 +21,7 @@ PACKS = ["automation-science-pack", "logistic-science-pack", "military-science-p
          "chemical-science-pack", "production-science-pack", "utility-science-pack"]
 ENEMY = ("biter", "spitter", "worm", "spawner")
 CALM = 20  # seconds without a kill or a loss before a fight is summed up
+BASE, NEAR = (0.0, -40.0), 230  # the middle of the base, and how far from it a sighting is "at the base"
 
 # Priorities: lower is said first.
 URGENT, MILESTONE, WORK, MINOR, STATUS = 0, 1, 2, 3, 4
@@ -102,7 +103,9 @@ def parse_log(lines):
             continue
         m = LOG_NEAR.match(line.strip())
         if m:
-            count = sum(int(n) for n in re.findall(r"(\d+) at ", m[2]))
+            # Only sightings at the base: the assault team's fights far away are not "near".
+            count = sum(int(n) for n, x, y in re.findall(r"(\d+) at (-?[\d.]+),(-?[\d.]+)", m[2])
+                        if (float(x) - BASE[0]) ** 2 + (float(y) - BASE[1]) ** 2 < NEAR ** 2)
             if count:
                 out.append({"type": "near", "at": m[1], "count": count})
     return out

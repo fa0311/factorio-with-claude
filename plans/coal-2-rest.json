@@ -1,0 +1,22 @@
+{
+ "name": "coal-2-rest",
+ "description": "Steel furnaces in place of the stone furnaces of steel-1, brick-1, mine-stone-1: half the coal per plate, twice the speed (the builder upgrades in place).",
+ "entities": [
+  {"item": "steel-furnace", "x": -17.0, "y": -38.0, "replace": true},
+  {"item": "steel-furnace", "x": -19.0, "y": -38.0, "replace": true},
+  {"item": "steel-furnace", "x": -22.0, "y": -38.0, "replace": true},
+  {"item": "steel-furnace", "x": -24.0, "y": -38.0, "replace": true},
+  {"item": "steel-furnace", "x": -27.0, "y": -38.0, "replace": true},
+  {"item": "steel-furnace", "x": -29.0, "y": -38.0, "replace": true},
+  {"item": "steel-furnace", "x": -32.0, "y": -38.0, "replace": true},
+  {"item": "steel-furnace", "x": -34.0, "y": -38.0, "replace": true},
+  {"item": "steel-furnace", "x": -60.0, "y": -38.0, "replace": true},
+  {"item": "steel-furnace", "x": -62.0, "y": -38.0, "replace": true},
+  {"item": "steel-furnace", "x": -65.0, "y": -38.0, "replace": true},
+  {"item": "steel-furnace", "x": -67.0, "y": -38.0, "replace": true},
+  {"item": "steel-furnace", "x": -69.0, "y": 14.0, "replace": true},
+  {"item": "steel-furnace", "x": -67.0, "y": 14.0, "replace": true},
+  {"item": "steel-furnace", "x": -64.0, "y": 14.0, "replace": true},
+  {"item": "steel-furnace", "x": -62.0, "y": 14.0, "replace": true}
+ ]
+}

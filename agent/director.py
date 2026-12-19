@@ -8,6 +8,7 @@ Runs as a long-lived process (a tmux window started by bin/up). Every second it:
   - builds the plans named in config/build-queue.json, round after round, as fast as the
     depots can pay for them (see build.py);
   - keeps the research queue full (see techplan.py);
+  - keeps the ammo haulers' loops in step with the turrets (see quartermaster.py);
   - keeps the local database of the game fresh (see world.py);
   - points the streamed player's remote view at whoever is building (lua/modules/camera.lua);
   - reacts to losses the moment the game reports them (sentinel.py): rebuilds, guard turrets,
@@ -41,6 +42,7 @@ retiring = set()  # off-roster workers already told to hand in and leave
 retire = {}       # name -> {since, tries, next}: how the walk home is going, while the worker is there
 leaving = set()   # workers on their way home right now (the sentinel may call them back)
 RETIRE_GRACE = 60  # seconds after which a worker that cannot get home no longer holds up the foreman
+RESTART_DELAY = 30  # seconds before a rostered job that stopped is handed out again
 THREATS_EVERY = 3  # seconds between two looks for enemies near the base
 cache = {}
 
@@ -112,6 +114,9 @@ def cell_boxes(cells, margin=2, limit=60):
                 boxes.append(box)
             nxt[run] = box
         open_ = nxt
+    if len(boxes) > limit and not cache.get("boxes_warned"):
+        cache["boxes_warned"] = True
+        log(f"threats: the base needs {len(boxes)} search boxes, only the first {limit} are searched")
     return boxes[:limit] or None
 
 
@@ -192,6 +197,11 @@ def step(roster, missing_since, known):
     known.update(status)
 
     for name, spec in roster.items():
+        if name == "_seen" or not isinstance(spec, dict) or "job" not in spec or len(spec.get("spawn") or ()) != 2:
+            if not cache.get(("bad", name)):
+                cache[("bad", name)] = True
+                log(f"roster: {name} needs a spawn [x, y] and a job; ignored")
+            continue
         worker = status.get(name)
         if worker is None:
             first = missing_since.setdefault(name, now)
@@ -212,6 +222,9 @@ def step(roster, missing_since, known):
             crew.order(name, spec["job"], loop=True)
             issued[name] = spec["job"]
         elif worker.get("error") or (not worker.get("job") and not worker.get("doing") and not worker["queued"]):
+            if now < cache.get(("restart", name), 0):
+                continue  # a job that cannot run is not restarted every second
+            cache[("restart", name)] = now + RESTART_DELAY
             if worker.get("error"):
                 log(f"{name} stopped ({worker['error']}); restarting the job")
             crew.order(name, spec["job"], loop=True)
@@ -356,7 +369,12 @@ def camera(status, state):
         if not sights:
             sights = state["sights"] = []
             for path in sorted((ROOT / "plans").glob("*.json")):
-                es = json.loads(path.read_text(encoding="utf-8"))["entities"]
+                try:
+                    es = json.loads(path.read_text(encoding="utf-8"))["entities"]
+                except (OSError, ValueError, KeyError):
+                    continue  # a plan somebody is writing
+                if not es:
+                    continue
                 xs, ys = [e["x"] for e in es], [e["y"] for e in es]
                 # Long plans are shown in screens of about 70 tiles.
                 rows = max(1, round((max(ys) - min(ys)) / 60))
@@ -365,6 +383,8 @@ def camera(status, state):
                     for j in range(rows):
                         sights.append((min(xs) + (max(xs) - min(xs)) * (i + 0.5) / cols,
                                        min(ys) + (max(ys) - min(ys)) * (j + 0.5) / rows))
+        if not sights:
+            return
         state["sight"] = (state.get("sight", -1) + 1) % len(sights)
         (x, y), zoom, stay, glide = sights[state["sight"]], 0.45, 14, 240
     state["camera"] = now + stay
@@ -453,6 +473,33 @@ def defence(state):
             log("defence: " + note)
 
 
+def ammo(state):
+    """Every minute: the quartermaster samples the turrets, warns about those running low, and
+    rewrites the ammo haulers' loops in the roster when the turrets changed (quartermaster.py)."""
+    now = time.time()
+    if now < state.get("ammo", 0):
+        return
+    state["ammo"] = now + 60
+    try:
+        from . import quartermaster
+        out = quartermaster.tick(state)
+        warned = state.setdefault("ammo_warned", {})
+        for w in out.get("warn") or []:
+            if now - warned.get(w["at"], 0) >= 600:
+                warned[w["at"]] = now
+                log("ammo: " + w["text"])
+        entries = out.get("roster")
+        if entries:
+            roster = load_roster()
+            new = {n: spec for n, spec in roster.items() if n not in quartermaster.HAULERS or n in entries}
+            new.update(entries)
+            if new != roster:
+                ROSTER.write_text(json.dumps(new, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+                log("ammo: hauler loops updated")
+    except (Exception, SystemExit) as error:  # never stops the loop
+        log(f"error in ammo: {error!r}")
+
+
 GUARDS = 60  # most automatic turret pairs standing at once
 
 
@@ -534,6 +581,15 @@ def watch(status, state):
         state["power"] = min(state.get("power", 0), time.time() + 10)
 
 
+def part(name, fn, *args):
+    """Run one part of the pass. A part that fails never stops the others."""
+    try:
+        return fn(*args), True
+    except (Exception, SystemExit) as error:  # the server may be restarting; keep going
+        log(f"error in {name}: {error!r}"[:400])
+        return None, False
+
+
 def main():
     once = sys.argv[1:] == ["once"]
     building = {}
@@ -543,22 +599,30 @@ def main():
         try:
             mtime = ROSTER.stat().st_mtime
             if mtime != stamp:
-                roster, stamp = load_roster(), mtime
+                stamp = mtime  # a bad edit is reported once, not every second
+                roster = load_roster()
                 log(f"roster loaded: {len(roster)} workers")
-            status, threats = step(roster, missing_since, known)
-            try:
-                watch(status, building)
-            except Exception as error:  # the other duties go on
-                log(f"error in the sentinel: {error!r}")
-            guard(threats, building)
-            defence(building)
-            foreman(status, building)
-            research(building)
-            power(building)
-            camera(status, building)
-            database(building)
-        except Exception as error:  # the server may be restarting; keep going
-            log(f"error: {error}")
+        except (OSError, ValueError) as error:
+            log(f"roster: {error}; keeping the last good one")
+        result, ok = part("step", step, roster, missing_since, known)
+        if ok:
+            status, threats = result
+        else:
+            # The parts below need a true picture of the crew: ask again, plainly.
+            status, ok = part("crew status", crew.status)
+            threats = cache.get("threats", [])
+        if ok:
+            part("sentinel", watch, status, building)
+        part("guard", guard, threats, building)
+        part("defence", defence, building)
+        part("ammo", ammo, building)
+        if ok:
+            part("foreman", foreman, status, building)
+        part("research", research, building)
+        part("power", power, building)
+        if ok:
+            part("camera", camera, status, building)
+        part("database", database, building)
         if once:
             return
         time.sleep(1 if not known else 2)

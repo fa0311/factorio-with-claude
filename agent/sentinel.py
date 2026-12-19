@@ -125,9 +125,12 @@ class Sentinel:
             c = cell(e.get("x", 0), e.get("y", 0))
             x, y = round(e.get("x", 0)), round(e.get("y", 0))
             by = e.get("by") or "?"
+            # Worms do not come to us: whatever they hit stands in their range (an assault's
+            # turret creep). That is reported, but no rescue worker is sent under their fire.
+            worm = by.endswith("worm-turret")
             if kind == "died":
-                enemy = e.get("by_force") == "enemy"
-                owner = self.index.owner(e["name"], e["x"], e["y"])
+                enemy = e.get("by_force") == "enemy" and not worm
+                owner = None if worm else self.index.owner(e["name"], e["x"], e["y"])
                 if enemy:
                     self.hot[c] = now
                     self.mend.setdefault(c, now)
@@ -142,8 +145,9 @@ class Sentinel:
                 lost.setdefault(c, []).append((e, owner[0] if owner else None))
             elif kind == "hurt":
                 self.hot[c] = now
-                self.mend.setdefault(c, now)
-                if e.get("hp", 1) < 0.7:
+                if not worm:
+                    self.mend.setdefault(c, now)
+                if e.get("hp", 1) < 0.7 and not worm:
                     self.spots.append((x, y, f"{e['name']} under attack by {by}"))
                 if now - self.said.get(("hurt", c), 0) >= 60:
                     self.said[("hurt", c)] = now

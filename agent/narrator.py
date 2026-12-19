@@ -389,7 +389,12 @@ class Narrator:
                 snapshot.update(round_age=0, active=entry["plan"])
         if any(e["type"] == "near" for e in log) or (self.prev and _lost(snapshot)[0] > _lost(self.prev)[0]):
             self.mem["attack_at"] = now
+        hit = _last_hit()
+        if hit and hit > (self.mem.get("attack_at") or 0):
+            self.mem["attack_at"] = hit
         events, self.mem = detect(self.prev, snapshot, self.mem, log=log, notable=words.NOTABLE)
+        if _assault_busy(now):  # kills out at a nest are the assault team's, not an attack on the base
+            events = [e for e in events if not (e.kind == "attack" and not e.data["buildings"])]
         news = {n: v for n, v in (self.mem.get("news") or {}).items() if now - v[1] < 600}
         for e in events:
             if e.kind in ("plan_done", "plan_extended", "plan_repaired"):
@@ -543,6 +548,23 @@ class Narrator:
                 self.hud_ready = False
 
 
+def _assault_busy(now):
+    try:
+        return now - ASSAULT_LOG.stat().st_mtime < 180
+    except OSError:
+        return False
+
+
+def _last_hit():
+    """When agent/sentinel.py last saw something of ours hit or destroyed (runtime/alerts.json)."""
+    try:
+        data = json.loads((RUNTIME / "alerts.json").read_text(encoding="utf-8"))
+        return max((a.get("time") or 0 for a in data.get("alerts", [])
+                    if isinstance(a, dict) and a.get("kind") in ("hurt", "lost", "worker")), default=None)
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
 def _plain(sig):
     return json.loads(json.dumps(sig))
 
@@ -654,7 +676,7 @@ def selftest():
     assert step(played=216000 * 2 + 5)[0]["hour"].data["hours"] == 2
     log = ["18:53:56 build factory: 5 builders placing 40, 151 left for later",
            "18:54:15 つむぎ has nothing to do: storing items and leaving",
-           "18:55:01 enemies near: 3 at 40,-80, 2 at 44,-82", "18:55:02 enemies near: 3 at 40,-80"]
+           "18:55:01 enemies near: 3 at 40,-80, 2 at 44,-82, 7 at -251,87", "18:55:02 enemies near: 3 at 40,-80"]
     found, _ = step(log=log)
     assert found["build_round"].data["placing"] == 40 and found["build_round"].data["done"] == 500
     assert found["enemies_near"].data["count"] == 5 and len(found) == 2

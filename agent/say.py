@@ -55,13 +55,44 @@ def write_overlay(lines):
         pass  # OBS is not running; the text file is still up to date
 
 
-def redact(message):
-    """The stream is public: never show secrets or network addresses on it."""
-    for path in SECRETS.glob("*"):
-        secret = path.read_text().strip()
-        if secret:
-            message = message.replace(secret, "***")
-    return re.sub(r"\b\d{1,3}(\.\d{1,3}){3}\b", "***", message)
+# What never reaches the stream, whoever wrote the line (bin/say, the narrator, the chatter).
+PRIVATE = [
+    (re.compile(r"https?://\S+"), "(link)"),
+    (re.compile(r"[\w.+-]+@[\w-]+(\.[\w-]+)+"), "***"),                          # e-mail
+    (re.compile(r"\b[0-9a-z]{4}(-[0-9a-z]{4}){3,}\b", re.I), "***"),            # stream keys
+    (re.compile(r"(?<![\w.])(?:~|/[\w.\-]+)(?:/[\w.\-]+)+/?"), "(path)"),       # any absolute path
+    (re.compile(r"\b[A-Za-z0-9_\-]{32,}\b"), "***"),                            # tokens
+    (re.compile(r"(?<![\w+/])[A-Za-z0-9+/]{32,}={0,2}"), "***"),                # base64
+    (re.compile(r"\b\d{1,3}(\.\d{1,3}){3}\b"), "***"),                          # IPv4
+    (re.compile(r"\b(?:[0-9a-f]{1,4}:){3,7}[0-9a-f]{1,4}\b", re.I), "***"),     # IPv6
+]
+
+
+def secrets(folder=None):
+    """Every value in secrets/: each file whole, each line, and the value after = or : on a
+    line (env and JSON files), longest first. Six characters or more."""
+    found = set()
+    for path in (folder or SECRETS).rglob("*"):
+        if not path.is_file():
+            continue
+        text = path.read_text(errors="replace").strip()
+        found.add(text)
+        for line in text.splitlines():
+            line = line.strip()
+            found.add(line)
+            for sep in ("=", ":"):
+                if sep in line:
+                    found.add(line.split(sep, 1)[1].strip().strip("\"',"))
+    return sorted((s for s in found if len(s) >= 6), key=len, reverse=True)
+
+
+def redact(message, folder=None):
+    """The stream is public: never show secrets, addresses, paths or tokens on it."""
+    for secret in secrets(folder):
+        message = message.replace(secret, "***")
+    for pattern, to in PRIVATE:
+        message = pattern.sub(to, message)
+    return message
 
 
 def say(message, prio=None):

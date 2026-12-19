@@ -386,7 +386,7 @@ def plant_boxes(db):
     for b in boxes:
         x1, y1, x2, y2 = b[0] - 4, b[1] - 4, b[2] + 4, b[3] + 4
         if x2 - x1 > 300 or y2 - y1 > 300:  # a plant never gets this big; refuse rather than search widely
-            raise SystemExit(f"plant area {x1},{y1}..{x2},{y2} is too large to search")
+            raise RuntimeError(f"plant area {x1},{y1}..{x2},{y2} is too large to search")
         out.append([x1, y1, x2, y2])
     return out
 

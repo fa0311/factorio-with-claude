@@ -73,7 +73,8 @@ def say(text, prio=MANUAL):
     and make sure a player runs. Never blocks, never raises."""
     try:
         enqueue(text, prio)
-        subprocess.Popen([sys.executable, "-m", "agent.narrator_speech", "drain"], cwd=str(ROOT),
+        python = ROOT / "runtime" / "venv" / "bin" / "python"  # OBS's client lives in the venv
+        subprocess.Popen([str(python if python.exists() else sys.executable), "-m", "agent.narrator_speech", "drain"], cwd=str(ROOT),
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          start_new_session=True)
     except OSError:
