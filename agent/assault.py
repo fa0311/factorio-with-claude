@@ -1460,7 +1460,7 @@ def rally_for(nest, toward, gap):
 SAFE_CHUNKS = 2       # a rally point stands this many chunks from every spawner (the user's rule, 2026-12-19)
 READY_CHUNKS = 1      # a fighter within this many chunks of the rally point counts as there
 HURT = 0.8            # ratio: a fighter under this share of its health was hit
-ROUTE_FAILS = 3       # "no path" to one rally point before it is moved (a quarter turn around the nest)
+ROUTE_FAILS = 3       # workers with "no path" to one rally point before it is moved (an eighth turn around the nest)
 TURNS = 3             # ... and moves before the nest is skipped until the next look
 
 
@@ -1468,7 +1468,8 @@ def safe_rally(nest, toward, spawners, min_gap=SAFE_CHUNKS * 32, turn=0):
     """A rally point on the way from the nest to our nearest asset (turned by `turn` quarter
     turns after failed routes) that is min_gap from every spawner known; the asset itself if
     there is none on the way."""
-    a = math.atan2(toward[1] - nest[1], toward[0] - nest[0]) + turn * math.pi / 4 * (1 if turn % 2 else -1)
+    # turns 1, 2, 3, ... = +45, -45, +90, -90 ... degrees: always the side facing our assets first
+    a = math.atan2(toward[1] - nest[1], toward[0] - nest[0]) + math.ceil(turn / 2) * math.pi / 4 * (1 if turn % 2 else -1)
     reach = max(d(nest, toward), min_gap) + min_gap
     t = min_gap
     while t <= reach:
@@ -1935,6 +1936,7 @@ class Horde:
         self.last_pass = time.time()
         self.chests, self.chests_at = [], 0
         self.funding = True
+        self.last_pos = {}
 
     def save(self):
         self.s["saved"] = time.time()
@@ -2066,9 +2068,11 @@ class Horde:
                         wave["deaths"] = wave.get("deaths", 0) + 1
                         if wave.get("phase") == "attack":
                             wave["fight_deaths"] = wave.get("fight_deaths", 0) + 1
-                        elif wave.get("phase") == "muster":
-                            wave["muster_deaths"] = wave.get("muster_deaths", 0) + 1
+                        elif wave.get("phase") == "muster" and wave.get("rally") and name in self.last_pos \
+                                and d(self.last_pos[name], tuple(wave["rally"])) < READY_CHUNKS * 32:
+                            wave["muster_deaths"] = wave.get("muster_deaths", 0) + 1   # died at the rally point
                     log(f"  {name} ({rec.get('wave')}) is down")
+        self.last_pos = {n: (r["x"], r["y"]) for n, r in rows.items()}
         for name, r in rows.items():   # adopted after a restart of this process
             if name not in self.s["workers"]:
                 self.s["workers"][name] = {"wave": r["wave"] if r["wave"] in REGIONS else "E", "role": "rally"}
@@ -2078,6 +2082,7 @@ class Horde:
         rank = {nest_key(t): i - (10 ** 6 if any(d(xy(t), f) < G["join"] for f in self.s.get("first", [])) else 0)
                 for i, t in enumerate(self.targets)}
         self.funding = True
+        self.last_pos = {}
         for region in sorted(REGIONS, key=lambda r: rank.get((self.s["waves"].get(r) or {}).get("target_key"), 10 ** 7)):
             self.wave(region, rows, now)
         self.gather(sorted(REGIONS, key=lambda r: rank.get((self.s["waves"].get(r) or {}).get("target_key"), 10 ** 7)), rows)
@@ -2136,7 +2141,7 @@ class Horde:
             mags = magazines_for(sv, n, self.facts)
             gap = rally_gap(sv)
             rally = self.rally_point(c, t["toward"], sv)
-            w.update(toward=list(t["toward"]), safe_extra=0, turn=0, noroute=0, muster_deaths=0, ready_since=None, target=[round(c[0], 1), round(c[1], 1)], target_key=nest_key(t), size=n, need=need, mags=mags, rally=list(rally), gap=gap,
+            w.update(toward=list(t["toward"]), safe_extra=0, turn=0, noroute_by=[], muster_deaths=0, ready_since=None, target=[round(c[0], 1), round(c[1], 1)], target_key=nest_key(t), size=n, need=need, mags=mags, rally=list(rally), gap=gap,
                      phase="muster", since=now, structures=len(sv["spawners"]) + len(sv["worms"]), last_kill=now,
                      fight_deaths=0, tries=self.s["nests"].get(nest_key(t), {}).get("tries", 0))
             log(f"[{region}] target ({c[0]:.0f},{c[1]:.0f}) {t['dist']} tiles from our assets: {len(sv['spawners'])} spawners, "
@@ -2146,6 +2151,13 @@ class Horde:
             for m in self.members(region, rows):
                 if self.s["workers"][m]["role"] == "fight":
                     self.s["workers"][m]["role"] = "rally"
+        if w.pop("rerally", False) and w.get("phase") == "muster" and w.get("target"):
+            sv = survey(*w["target"], 1.5 * G["join"])
+            toward = tuple(w.get("toward") or min(self.targets, key=lambda t: d(xy(t), tuple(w["target"])))["toward"])
+            w["toward"] = list(toward)
+            w["rally"] = list(self.rally_point(tuple(w["target"]), toward, sv, w.get("turn", 0), w.get("safe_extra", 0)))
+            log(f"[{region}] rally point moved to {w['rally']} ({SAFE_CHUNKS} chunks from every spawner)")
+            self.regroup(region, rows, w, now)
         self.errors(region, rows, w)
         self.recruit(region, rows, w, now)
         self.rearm(region, rows, w)
@@ -2263,7 +2275,7 @@ class Horde:
                 rally = self.rally_point(c, here, sv)
                 log(f"[{region}] waited {now - w.get('since', now):.0f} s with {len(ready)} of {w['size']}: "
                     f"takes ({c[0]:.0f},{c[1]:.0f}) instead (needs {need})")
-                w.update(toward=list(here), turn=0, safe_extra=0, noroute=0, ready_since=None, target=[round(c[0], 1), round(c[1], 1)], target_key=nest_key(t), size=len(ready), need=need,
+                w.update(toward=list(here), turn=0, safe_extra=0, noroute_by=[], ready_since=None, target=[round(c[0], 1), round(c[1], 1)], target_key=nest_key(t), size=len(ready), need=need,
                          mags=w["mags"], rally=list(rally), gap=gap, phase="muster", since=now, last_kill=now,
                          structures=len(sv["spawners"]) + len(sv["worms"]), fight_deaths=0)
                 self.attack(region, rows, w, ready, now)
@@ -2299,7 +2311,7 @@ class Horde:
                 if r["error"] and walk_failure(r["error"]):
                     rec["walk_errors"] = rec.get("walk_errors", 0) + 1
                     if rec["role"] == "rally" and w.get("phase") == "muster":
-                        w["noroute"] = w.get("noroute", 0) + 1
+                        w["noroute_by"] = sorted(set(w.get("noroute_by") or []) | {m})   # distinct workers
                 if r["error"]:
                     log(f"  [{region}] {m}: {r['error'][:80]}")
                 if rec["role"] in ("kit", "kitwait") and not r["gun"]:
@@ -2310,9 +2322,10 @@ class Horde:
                 # a blocked walk: the second time a new route (bent a quarter leg), the fourth time home
                 if rec.get("walk_errors", 0) >= 4 or rec.get("errors", 0) >= 8:
                     rec["role"] = "home"
-        if w.get("phase") == "muster" and w.get("noroute", 0) >= ROUTE_FAILS:
-            # the way to this rally point fails again and again: a quarter turn around the nest, then skip it
-            w["noroute"] = 0
+        if w.get("phase") == "muster" and len(w.get("noroute_by") or []) >= ROUTE_FAILS:
+            # the way to this rally point fails for several workers: an eighth turn around the nest, then skip it
+            # (one worker that cannot get through swerves, then goes home: errors() above)
+            w["noroute_by"] = []
             w["turn"] = w.get("turn", 0) + 1
             if w["turn"] > TURNS:
                 log(f"[{region}] no way to a rally point of ({w['target'][0]:.0f},{w['target'][1]:.0f}) after {TURNS} moves: skipped")
@@ -2616,7 +2629,13 @@ class Horde:
 
 
 def run_horde(first=None):
-    ensure_module()
+    for wait in range(1, 1000):   # a server restart: wait for it instead of dying
+        try:
+            ensure_module()
+            break
+        except Exception as e:
+            log(f"game not reachable ({e!r}); again in {min(60, 5 * wait)} s")
+            time.sleep(min(60, 5 * wait))
     try:
         pid = int(PID.read_text())
         if pid != os.getpid():
@@ -2629,6 +2648,7 @@ def run_horde(first=None):
     h.s.pop("stop", None)
     for w in h.s["waves"].values():
         w.pop("need", None)   # computed again with the present rules
+        w["rerally"] = True   # ... and the rally point
     if first:
         h.s["first"] = [list(f) for f in first]
         for w in h.s["waves"].values():   # waves with nobody at their rally point take the named nests
@@ -2637,9 +2657,15 @@ def run_horde(first=None):
         log("first: " + " ".join(f"({f[0]:.0f},{f[1]:.0f})" for f in first))
     log(f"horde: standing campaign against every charted nest; regions {', '.join(REGIONS)}; waves of {WAVE_MIN} and more; "
         f"own share {SHARE:.0%} of the plate income; recruiting only while the server keeps {UPS_MIN:.0f} UPS")
-    h.facts = facts()
-    h.facts["_at"] = time.time()
-    h.refresh_targets(force=True)
+    while True:
+        try:
+            h.facts = facts()
+            h.facts["_at"] = time.time()
+            h.refresh_targets(force=True)
+            break
+        except Exception as e:
+            log(f"start: {e!r}; again in 15 s")
+            time.sleep(15)
     errors = 0
     try:
         while True:

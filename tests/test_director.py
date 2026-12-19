@@ -198,7 +198,8 @@ class Loop(QueueTest):
         mocks = {n: mock.Mock(return_value=({}, [])) if n == "step" else mock.Mock() for n in names}
         mocks.update(parts)
         (self.box.root / "config" / "roster.json").write_text("{}")
-        with mock.patch.multiple(director, **mocks), mock.patch.object(sys, "argv", ["director", "once"]):
+        with mock.patch.multiple(director, **mocks), mock.patch.object(sys, "argv", ["director", "once"]), \
+                mock.patch.object(director.crew, "status", lambda: {}):   # never the game: a failed step asks again
             director.main()
         return mocks
 
@@ -424,6 +425,12 @@ class HandIn(unittest.TestCase):
         room = self.room((9, 0), (0, 0), (0, 0), (9, 0))
         cmds, left = handin.route((0, 0), {"iron-ore": 400, "copper-ore": 50}, self.DEPOTS, room, (), [])
         self.assertEqual((cmds, left), ([], {"iron-ore": 400, "copper-ore": 50}))
+
+    def test_a_little_ore_may_go_into_a_mixed_chest_with_much_room(self):
+        from agent import handin
+        room = self.room((200, 0), (0, 0), (0, 0), (0, 0))
+        cmds, left = handin.route((0, 0), {"stone": 60}, self.DEPOTS, room, (), [])
+        self.assertEqual(([c["x"] for c in cmds if c["type"] == "store"], left), ([4.5], {}))
 
     def test_furnaces_fill_up_and_the_next_worker_goes_elsewhere(self):
         from agent import handin

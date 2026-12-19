@@ -425,6 +425,25 @@ handlers.place = function(w, cmd)
   local old = cmd.upgrade and entity_at(w, cmd.x, cmd.y)
   if old and old.name == name then return done(w) end -- somebody else did it
   if old and not cmd.dir then direction = old.direction end
+  -- Ghosts (left where something was destroyed) are filled or cleared, as a player does:
+  -- a ghost of this very entity is built with the item in hand; any other ghost in the way is
+  -- cancelled. A ghost never blocks a build (2026-12-19: four ghosts held coal-nw-1's engines).
+  if not old then
+    local b = prototypes.entity[name].collision_box
+    for _, g in pairs(e.surface.find_entities_filtered{type = "entity-ghost", area = {
+        {position.x + b.left_top.x, position.y + b.left_top.y}, {position.x + b.right_bottom.x, position.y + b.right_bottom.y}}}) do
+      if g.valid and g.ghost_name == name and g.position.x == position.x and g.position.y == position.y then
+        local _, revived = g.revive{raise_revive = true}
+        if revived then
+          e.remove_item{name = cmd.item, count = 1}
+          if cmd.recipe and revived.type == "assembling-machine" then set_recipe(w, revived, cmd.recipe) end
+          return done(w)
+        end
+      elseif g.valid then
+        g.destroy()
+      end
+    end
+  end
   if not old and not e.surface.can_place_entity{name = name, position = position, direction = direction, force = e.force} then
     -- Another worker passing by may be standing on the spot: give it a few seconds.
     local passer = e.surface.find_entities_filtered{type = "character", position = position, radius = 2.5}
@@ -925,7 +944,7 @@ M.events = {
     local s = state()
     local w = s.workers[s.paths[event.id] or ""]
     s.paths[event.id] = nil
-    if not (w and w.cmd and w.cmd.path_id == event.id) then return end
+    if not (w and w.cmd and w.cmd.path_id == event.id and w.entity and w.entity.valid) then return end
     local cmd = w.cmd
     local stats = s.path_stats
     if stats then

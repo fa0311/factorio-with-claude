@@ -143,22 +143,25 @@ class Chunks:
         con = con or db()
         self.charted = {(a, b) for a, b in con.execute("select cx, cy from charted")}
         self.water = defaultdict(int)
-        for (cx, cy, n) in con.execute("select x / 32 - (x < 0 and x % 32 != 0), y / 32 - (y < 0 and y % 32 != 0), "
+        for (cx, cy, n) in con.execute(f"select x / {CHUNK} - (x < 0 and x % {CHUNK} != 0), y / {CHUNK} - (y < 0 and y % {CHUNK} != 0), "
                                        "count(*) from water group by 1, 2"):
             self.water[(cx, cy)] = n
         self.nests = [(x, y) for x, y in con.execute(
             "select x, y from entity where force = 'enemy' and type = 'unit-spawner'")]
+        # Grid cells as wide as the farthest distance cost() asks about (guard + a chunk), so the
+        # 3 x 3 cells around a point hold every nest that matters.
+        self.cell = nest_rules()[1] + CHUNK
         grid = defaultdict(list)
         for x, y in self.nests:
-            grid[(int(x // 128), int(y // 128))].append((x, y))
+            grid[(int(x // self.cell), int(y // self.cell))].append((x, y))
         self.nest_grid = grid
         self.busy = defaultdict(int)
-        for (cx, cy, n) in con.execute("select cast(x / 32 as int) - (x < 0), cast(y / 32 as int) - (y < 0), count(*) "
+        for (cx, cy, n) in con.execute(f"select cast(x / {CHUNK} as int) - (x < 0), cast(y / {CHUNK} as int) - (y < 0), count(*) "
                                        "from entity where force = 'player' group by 1, 2"):
             self.busy[(cx, cy)] = n
 
     def nest_distance(self, x, y):
-        gx, gy = int(x // 128), int(y // 128)
+        gx, gy = int(x // self.cell), int(y // self.cell)
         best = 1e9
         for a in (-1, 0, 1):
             for b in (-1, 0, 1):
@@ -169,8 +172,8 @@ class Chunks:
     def cost(self, c):
         if c not in self.charted:
             return None
-        x, y = c[0] * CHUNK + 16, c[1] * CHUNK + 16
-        k = 1.0 + 3.0 * self.water[c] / 1024
+        x, y = c[0] * CHUNK + CHUNK / 2, c[1] * CHUNK + CHUNK / 2
+        k = 1.0 + 3.0 * self.water[c] / (CHUNK * CHUNK)   # by the chunk's share of water
         d = self.nest_distance(x, y)
         block, guard = nest_rules()
         if d < block - CHUNK / 2:

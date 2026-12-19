@@ -1959,13 +1959,16 @@ def uranium_mine(dry=False, blocks=MINE_BLOCKS):
     x1, y1, x2, y2 = pat["box"]
     cols = max(2, math.ceil(math.sqrt(drills / 2) * 1.5))         # a little wider than tall
     bands = max(1, math.ceil(drills / (2 * cols)))
-    # Centre the field on the patch.
-    w, h = 3 * cols, 8 * bands
+    # Centre the field on the patch. Bands 10 rows apart: 3 free rows between back-to-back drills
+    # (medium poles in the middle one) where a builder can stand; the acid passes along each row
+    # of touching drills and from the west header into the first drill of every row.
+    BAND = 10
+    w, h = 3 * cols, BAND * bands + 1
     fx = int((x1 + x2) / 2 - w / 2)
     fy = int((y1 + y2) / 2 - h / 2)
     placed = 0
-    for b in range(bands):
-        by = fy + 4 + 8 * b                                        # the band's belt row
+    bys = [fy + 6 + BAND * b for b in range(bands)]
+    for b, by in enumerate(bys):
         p.phase = b
         for c in range(cols):
             x = fx + 3 * c
@@ -1977,22 +1980,20 @@ def uranium_mine(dry=False, blocks=MINE_BLOCKS):
                 else:    # keep the acid passing along the row
                     for i in range(3):
                         p.lay_pipe((x + i, y + 1), "sulfuric-acid")
-            p.lay_pipe((x + 1, by + 4), "sulfuric-acid")          # joins this band's lower and the next band's upper drills
             if c % 2 == 0:
-                p.add("medium-electric-pole", x, by + 4)
+                p.add("medium-electric-pole", x, by + 5)
                 if b == 0:
-                    p.add("medium-electric-pole", x, by - 4)
+                    p.add("medium-electric-pole", x, by - 5)
         p.belt([(fx, by), (fx + w, by)], last="south")
     # Collector: east edge, south to below the field.
     p.phase = bands
     col_x = fx + w
-    bys = [fy + 4 + 8 * b for b in range(bands)]
-    end = (col_x, fy + h + 2)
+    end = (col_x, bys[-1] + 6)
     p.belt([(col_x, bys[0] + 1), end], last="south")
-    # Acid header on the west edge, from the top pole row to the bottom one.
+    # Acid header on the west edge, along every drill row.
     p.phase = bands + 1
     hx = fx - 1
-    for y in range(fy - 1, fy + h + 1):
+    for y in range(bys[0] - 3, bys[-1] + 4):
         p.lay_pipe((hx, y), "sulfuric-acid")
     # Barrel emptier and tank west of the header.
     tank = p.machine("storage-tank", hx - 4, fy + 2, fluid="sulfuric-acid")
@@ -2000,17 +2001,17 @@ def uranium_mine(dry=False, blocks=MINE_BLOCKS):
     if tank is None or asm is None:
         p.problems.append("no room west of the field for the acid tank and the barrel emptier")
         return p
-    header = {(hx - 1, y): "east" for y in range(fy - 1, fy + h + 1)}
+    header = {(hx - 1, y): "east" for y in range(bys[0] - 3, bys[-1] + 4)}
     for (t, into, f) in p.ports(asm, "sulfuric-acid")[:1]:
         if not p.connect((t, into), header, "sulfuric-acid", margin=8):
             return p
     for (t, into, f) in p.ports(tank)[:1]:
         if not p.connect((t, into), header, "sulfuric-acid", margin=8):
             return p
-    p.add("inserter", hx - 6, fy - 5, drop="east")
-    p.add("steel-chest", hx - 7, fy - 5)
-    p.add("inserter", hx - 6, fy - 4, drop="west")
-    p.add("steel-chest", hx - 7, fy - 4)
+    p.add("inserter", hx - 5, fy - 5, drop="east")      # full barrels into the emptier
+    p.add("steel-chest", hx - 6, fy - 5)
+    p.add("inserter", hx - 5, fy - 4, drop="west")      # empty barrels out
+    p.add("steel-chest", hx - 6, fy - 4)
     p.add("medium-electric-pole", hx - 6, fy - 3)
     join_poles(p, "medium-electric-pole", 9)
     hub = nearest_free_big(p, next((e["x"], e["y"]) for e in p.entities if e["item"] == "medium-electric-pole"), 8.5)
@@ -2020,8 +2021,8 @@ def uranium_mine(dry=False, blocks=MINE_BLOCKS):
     p.description = (f"Uranium mine on the patch at ({pat['centre'][0]:.0f},{pat['centre'][1]:.0f}) ({pat['amount']:,} ore, "
                      f"{pat['nests_100']} spawners within 100 tiles: clear them first): {placed} drills = {placed * per_drill:.0f} ore/min "
                      f"for {blocks} 2x2 blocks ({need_min:.0f}/min plain processing), sulfuric acid {acid:.0f}/min = "
-                     f"{acid / 50:.1f} barrels/min into the chest at ({hx - 7},{fy - 5}); the empty barrels collect in "
-                     f"({hx - 7},{fy - 4}). Ore handover: the collector's last tile {end}. Mining the first ore sets off the "
+                     f"{acid / 50:.1f} barrels/min into the chest at ({hx - 6},{fy - 5}); the empty barrels collect in "
+                     f"({hx - 6},{fy - 4}). Ore handover: the collector's last tile {end}. Mining the first ore sets off the "
                      f"uranium-processing technology.")
     p.hub = hub
     p.handover = end

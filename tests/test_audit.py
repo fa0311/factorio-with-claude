@@ -54,6 +54,16 @@ class Compare(unittest.TestCase):
                               game(consumed_kw=38000, produced_kw=38500))
         self.assertEqual([f["level"] for f in found if f["id"] == "power-short"], ["serious"])
 
+    def test_power_dead(self):
+        g = game(consumed_kw=0, produced_kw=0, plant={"generator:no_input_fluid": 40, "boiler:no_fuel": 13})
+        found = A.judge_power(status(power={"used_mw": 3.4, "capacity_mw": 39.6}), g)
+        self.assertIn("power-dead", ids(found))
+        self.assertNotIn("power-dead", ids(A.judge_power(status(), game(plant={"generator:working": 44}))))
+
+    def test_plant_ghosts(self):
+        found = A.judge_power(status(), game(ghosts={"steam-engine": 4, "pipe": 1}))
+        self.assertEqual([f["level"] for f in found if f["id"] == "plant-ghosts"], ["serious"])
+
     def test_labs_idle(self):
         g = game(labs={"working": 5, "missing_science_packs": 29})
         found = A.judge_science(status(science={"per_min": 22.0, "labs": {"working": 5, "missing_science_packs": 29}}), g)
@@ -174,6 +184,18 @@ class Rollback(unittest.TestCase):
         found = A.judge_rollback({}, None, "", lines, now)
         self.assertEqual(ids(found), {"director-hangs"})
         self.assertIn("2 times", found[0]["what"])
+
+
+class ServerRestart(unittest.TestCase):
+    def test_restart_with_error(self):
+        now = time.mktime((2026, 12, 19, 23, 40, 0, 0, 0, -1))
+        crash = ("Error while running event level::on_script_path_request_finished (ID 136)\n"
+                 "LuaEntity API call when LuaEntity was invalid.\nstack traceback:\n\t[C]: in function '__index'\n"
+                 "\tclaude/crew:977: in function 'handler'\n")
+        found = A.judge_rollback({}, None, crash, ["23:31:54 restarted server: no process"], now)
+        self.assertEqual(found[0]["level"], "serious")
+        self.assertIn("claude/crew:977", found[0]["evidence"])
+        self.assertEqual(A.judge_rollback({}, None, crash, ["20:31:54 restarted server: no process"], now), [])
 
 
 class Lint(unittest.TestCase):

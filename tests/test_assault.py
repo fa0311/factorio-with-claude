@@ -146,6 +146,8 @@ class Arithmetic(unittest.TestCase):
         self.assertGreaterEqual(math.dist(far, nest), 96)   # a fall-back moves it a chunk further
         turned = a.safe_rally(nest, toward, [(0, 0)], turn=1)
         self.assertGreater(abs(turned[1]), 10)               # a failed route turns it around the nest
+        third = a.safe_rally(nest, toward, [(0, 0)], turn=3)
+        self.assertGreaterEqual(third[0], -1)                # never to the far side of the nest
         boxed = a.safe_rally(nest, (40, 0), [(x, y) for x in range(-400, 401, 50) for y in range(-400, 401, 50)])
         self.assertEqual(boxed, (40, 0))                    # nothing safe on the way: the asset itself
 

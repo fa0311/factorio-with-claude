@@ -46,6 +46,7 @@ CELL = 24                # furnaces are fed by groups this many tiles wide (a fe
 FILL = 40                # ore one furnace takes from a worker (its source slot holds 50)
 BURN = 20                # coal one furnace takes into its fuel slot
 FED = 150                # seconds a fed furnace group counts as full (a stone furnace smelts 40 ore in 128 s)
+ORE_SHARE = 0.02         # of the free mixed stacks a worker's left-over ore may take (no furnace or ore chest has room)
 FAR_SHARE = 1 / 3        # furnace groups farther than this share of the factory's span are not walked to
 _cache = {}
 _fed = {}                # furnace group key -> [(until, items)] given to it a moment ago
@@ -190,7 +191,12 @@ def route(pos, items, depots, room_, bad=(), ovens_=(), now=None):
         n = to_own(item, n)
         if n > 0:
             left[item] = n
-    mixed_items = {i: n for i, n in left.items() if i not in ORES}
+    # Ore takes mixed room only in small amounts (what one worker mined by the way): at most
+    # ORE_SHARE of the free mixed stacks, so ore never fills the chests the builders draw from.
+    free = sum(room_[i]["free"] for i, d in enumerate(depots) if generic(d))
+    ore = {i: n for i, n in left.items() if i in ORES}
+    small_ore = sum(math.ceil(n / STACK) for n in ore.values()) <= ORE_SHARE * free
+    mixed_items = {i: n for i, n in left.items() if i not in ORES or small_ore}
     need = sum(math.ceil(n / STACK) for n in mixed_items.values())
     if need:
         mixed = [i for i, d in enumerate(depots) if generic(d) and room_[i]["free"] > 0 and ok(d["stand"])]
@@ -203,7 +209,7 @@ def route(pos, items, depots, room_, bad=(), ovens_=(), now=None):
             need -= got
             visits.append(("chest", i, None))
         if need <= 0:
-            left = {i: n for i, n in left.items() if i in ORES}
+            left = {i: n for i, n in left.items() if i not in mixed_items}
     cmds, at, stand = [], tuple(pos), None
 
     def spot(v):

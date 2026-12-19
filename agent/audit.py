@@ -89,6 +89,14 @@ local nets, first = {}, {}
 for _, g in pairs(s.find_entities_filtered{area = GEN, type = "generator", force = f}) do
   local id = g.electric_network_id
   if id then nets[id] = (nets[id] or 0) + g.prototype.get_max_power_output() * 60 / 1000; first[id] = first[id] or g end
+  local k = "generator:" .. (names[g.status] or "?")
+  out.plant = out.plant or {}
+  out.plant[k] = (out.plant[k] or 0) + 1
+end
+for _, b in pairs(s.find_entities_filtered{area = GEN, type = "boiler", force = f}) do
+  local k = "boiler:" .. (names[b.status] or "?")
+  out.plant = out.plant or {}
+  out.plant[k] = (out.plant[k] or 0) + 1
 end
 local main, cap = nil, 0
 for id, c in pairs(nets) do if c > cap then main, cap = id, c end end
@@ -103,6 +111,10 @@ if main then
       break
     end
   end
+end
+out.ghosts = {}
+for _, g in pairs(s.find_entities_filtered{area = GEN, type = "entity-ghost", force = f}) do
+  out.ghosts[g.ghost_name] = (out.ghosts[g.ghost_name] or 0) + 1
 end
 if LAB then
   for _, l in pairs(s.find_entities_filtered{area = LAB, type = "lab", force = f}) do
@@ -200,6 +212,19 @@ def judge_power(status, game):
     if game["gen_cap_kw"] and off(cap, game["gen_cap_kw"] / 1000, share=0.1):
         out.append(finding("power-capacity", "warn", f"bin/status says {cap} MW capacity, the game's main network {game['gen_cap_kw'] / 1000:.1f} MW",
                            "generator max output on the main network", "operator (world.db sync)", "bin/world sync; check world.py POWER block"))
+    plant = game.get("plant") or {}
+    gens = sum(v for k, v in plant.items() if k.startswith("generator:"))
+    dry = plant.get("generator:no_input_fluid", 0)
+    if gens and dry / gens > 0.5 and game["consumed_kw"] < 0.1 * (game["gen_cap_kw"] or 1):
+        out.append(finding("power-dead", "serious", f"{dry} of {gens} steam engines have no steam: the grid gives {game['consumed_kw'] / 1000:.1f} MW",
+                           "boilers: " + ", ".join(f"{k[7:]} {v}" for k, v in sorted(plant.items()) if k.startswith("boiler:")),
+                           "power", "coal to the boilers by hand-carry (the coal drills need the power they feed); then a burner/solar start-up reserve"))
+    ghosts = game.get("ghosts") or {}
+    if ghosts:
+        out.append(finding("plant-ghosts", "serious" if any(k in ghosts for k in ("steam-engine", "boiler", "pipe", "offshore-pump")) else "warn",
+                           "ghosts stand in the power plants' box: " + ", ".join(f"{n} {k}" for k, n in sorted(ghosts.items())),
+                           "entity-ghost in the generators' bounding box: destroyed entities nobody rebuilt; bin/lint reports them as 'occupied'",
+                           "builders (build.py placement) / power", "revive or remove a ghost of the same entity before placing; then the director repairs the plan"))
     if game["produced_kw"] and game["consumed_kw"] > 0.95 * game["produced_kw"] and game["gen_cap_kw"] and game["produced_kw"] > 0.9 * game["gen_cap_kw"]:
         out.append(finding("power-short", "serious", f"the plants give {game['produced_kw'] / 1000:.1f} of {game['gen_cap_kw'] / 1000:.1f} MW and it is all used",
                            "electric network statistics, one minute", "power", "bin/power status; queue more steam/solar (bin/power2)"))
@@ -382,6 +407,19 @@ def judge_rollback(state, tick, crash_text, watchdog_lines, now):
                                (f"previous server log: {m[1]} {m[2]}" if m else "runtime/server/factorio-previous.log")[:300],
                                "owner of the module in the error (lua/modules/)", "fix the error, reload the module (bin/crew load NAME), check nothing else depends on the lost minutes"))
         state["tick"] = max(tick, 0)
+    crashes = []
+    for line in watchdog_lines:
+        mm = re.match(r"(\d\d):(\d\d):(\d\d) restarted server", line)
+        if mm:
+            t = time.localtime(now)
+            if ((t.tm_hour * 3600 + t.tm_min * 60 + t.tm_sec) - (int(mm[1]) * 3600 + int(mm[2]) * 60 + int(mm[3]))) % 86400 <= 3600:
+                crashes.append(line[:8])
+    if crashes:
+        errs = re.findall(r"Error while running event (\S+)[^\n]*\n([^\n]+)\n(?:stack traceback:\n(?:\s*\[C\][^\n]*\n)?\s*([^\n]+))?", crash_text or "")
+        where = "; ".join(sorted({f"{e} {m[:80]} at {at.strip()[:40]}" for e, m, at in errs}))
+        out.append(finding(f"server-restart:{crashes[-1]}", "serious", f"the watchdog restarted the server {len(crashes)} times in the last hour ({', '.join(crashes)}): viewers were disconnected",
+                           ("last crash: " + where if where else "runtime/server/factorio-previous.log")[:300],
+                           "owner of the module in the error (lua/modules/)", "guard the failing handler (entity.valid, nil compares), reload the module"))
     recent = []
     for line in watchdog_lines:
         mm = re.match(r"(\d\d):(\d\d):(\d\d) restarted director", line)
@@ -624,7 +662,7 @@ def run_round(now=None):
     found = merge(found, prev.get("findings", []), now)
     nums = numbers()
     data = {"time": int(now), "ups": ups_value, "errors": errors,
-            "game": {k: game.get(k) for k in ("tick", "consumed_kw", "produced_kw", "gen_cap_kw", "labs", "research", "items", "depot")} if game else None,
+            "game": {k: game.get(k) for k in ("tick", "consumed_kw", "produced_kw", "gen_cap_kw", "plant", "ghosts", "labs", "research", "items", "depot")} if game else None,
             "findings": sorted(found, key=lambda f: (f["level"] != "serious", not f["new"], f["id"])),
             "numbers": numbers_summary(nums), "numbers_rows": nums, "state": state}
     write_atomic(OUT, json.dumps(data, ensure_ascii=False, indent=1) + "\n")

@@ -106,7 +106,7 @@ def crude_row(n):
 def district_home(n=0):
     """A point on the crude header of unit n (for route lengths)."""
     g = gates(n)
-    return (g["U"] + 25, crude_row(n))
+    return (g["U"] + unit_width() // 2, crude_row(n))
 
 
 def sizing(rates=None):
