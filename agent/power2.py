@@ -40,6 +40,7 @@ import time
 from collections import Counter, defaultdict
 
 from . import layout
+from .power import BOILER_FEED
 from .paths import ROOT, RUNTIME, write_atomic
 
 PLANS = ROOT / "plans"
@@ -546,7 +547,7 @@ def nw_3_at(off, dry):
             continue
         p.machine("steam-engine", tx + 4, top, dir="east")
         p.machine("steam-engine", tx + 9, top, dir="east")
-        p.add("inserter", tx + 1, top + 1, drop="east")
+        p.add(BOILER_FEED, tx + 1, top + 1, drop="east")
         if k:
             p.lay_pipe((tx + 2, top + 3), "water")
         for x in (tx + 1, tx + 8):
@@ -1341,11 +1342,11 @@ def steam_block(p, bx, y0, pairs=BLOCK_PAIRS):
             p.machine("boiler", bx + 2, top, dir="east")
             p.machine("steam-engine", bx + 4, top, dir="east")
             p.machine("steam-engine", bx + 9, top, dir="east")
-            p.add("inserter", bx + 1, top + 1, drop="east")
+            p.add(BOILER_FEED, bx + 1, top + 1, drop="east")
             p.machine("boiler", bx - 3, top, dir="west")
             p.machine("steam-engine", bx - 8, top, dir="west")
             p.machine("steam-engine", bx - 13, top, dir="west")
-            p.add("inserter", bx - 1, top + 1, drop="west")
+            p.add(BOILER_FEED, bx - 1, top + 1, drop="west")
         gap = top0 + 6
         if k < pairs - 1:
             for dy in range(3):

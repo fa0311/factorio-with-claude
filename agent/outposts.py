@@ -33,6 +33,7 @@ plans: the builder upgrades a stone furnace standing at the same spot (agent/bui
 import json
 import sys
 
+from .power import BOILER_FEED
 from .layout import PLANS, Plan
 
 # --- east iron -----------------------------------------------------------------------------
@@ -207,7 +208,7 @@ def nw_stage(name):
             continue
         p.machine("steam-engine", tx + 4, top, dir="east")
         p.machine("steam-engine", tx + 9, top, dir="east")
-        p.add("inserter", tx + 1, top + 1, drop="east")
+        p.add(BOILER_FEED, tx + 1, top + 1, drop="east")   # agent/power.py: a dry plant starts again
         if i < 19:
             p.lay_pipe((tx + 2, top + 3), "water")
         for x in (tx + 1, tx + 8):

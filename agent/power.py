@@ -85,6 +85,11 @@ out.water_t = prototypes.fluid["water"].default_temperature
 rcon.print(helpers.table_to_json(out))
 '''
 
+# A boiler's coal inserter burns coal itself: with electric ones a plant whose boilers ran dry
+# could not start again (the inserters waited for the power the boilers make; the NW plant,
+# 2026-12-20). A burner inserter feeds itself from the coal it moves (0.45 coal/s a boiler).
+BOILER_FEED = "burner-inserter"
+
 BASIC = ["boiler", "steam-engine", "offshore-pump", "solar-panel", "accumulator", "inserter",
          "long-handed-inserter", "fast-inserter", "assembling-machine-1", "assembling-machine-2",
          "electric-mining-drill", "lab", "electric-furnace", "stone-furnace", "steel-furnace",
@@ -566,7 +571,7 @@ def a_column(p, x):
     p.machine("boiler", x, A_Y, dir="north")
     p.machine("steam-engine", x, A_Y - 5, dir="north")
     p.machine("steam-engine", x, A_Y - 10, dir="north")
-    p.add("inserter", x + 1, A_Y + 2, drop="north")
+    p.add(BOILER_FEED, x + 1, A_Y + 2, drop="north")
     for y in (A_Y - 8, A_Y - 3, A_Y + 2):
         p.add("small-electric-pole", x + 3, y)
 
@@ -578,7 +583,7 @@ def adopt_a(p):
     p.machine("boiler", 18, A_Y, dir="north")
     p.machine("steam-engine", 18, A_Y - 5, dir="north")
     p.machine("steam-engine", 18, A_Y - 10, dir="north")
-    p.add("inserter", 19, A_Y + 2, drop="north")
+    p.add(BOILER_FEED, 19, A_Y + 2, drop="north")
     for y in (A_Y - 8, A_Y - 3, A_Y + 2):
         p.add("small-electric-pole", 17, y)
     p.machine("offshore-pump", 0, 43, dir="south")
