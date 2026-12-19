@@ -18,6 +18,7 @@
 --   put   {x, y, item, count}        move items into the entity at x,y
 --   take  {x, y}                     empty the entity at x,y into the inventory
 --   wait  {ticks}
+--   brave {}                         never flee from enemies again (scouts far from the base)
 --   loot  {}                         pick up everything from fallen workers within reach
 --   leave {}                         go home: the worker is removed (store items first)
 --   arm   {}                         move guns and ammo from the inventory into the weapon slots
@@ -613,6 +614,9 @@ local function flee(w)
   local e = w.entity
   if e.player or game.tick % 20 ~= 0 then return end
   if w.cmd and w.cmd.fleeing then return end
+  -- A scout never runs back: fleeing leads the pack that follows it to the turrets and the
+  -- factory behind them. It walks on along its route and is lost if they catch it.
+  if w.brave then return end
   local ammo = e.get_inventory(defines.inventory.character_ammo)
   if ammo and not ammo.is_empty() then return end
   local enemy = e.surface.find_nearest_enemy{position = e.position, max_distance = 18, force = e.force}
@@ -632,6 +636,12 @@ local function flee(w)
   end
   w.cmd = {type = "walk", x = goal.x, y = goal.y, radius = 3, fleeing = true}
   w.fled = (w.fled or 0) + 1
+end
+
+-- brave {}: this worker does not flee from enemies any more (scouts; see flee).
+handlers.brave = function(w)
+  w.brave = true
+  done(w)
 end
 
 handlers.wait = function(w, cmd)

@@ -125,6 +125,11 @@ def restart(name, state, why, dry=False):
         r = sh("tmux", "new-window", "-d", "-t", SESSION, "-n", name, command)
     recent.append(now)
     state.setdefault("started", {})[name] = now
+    if name == "client":
+        # OBS loses the game picture when the client's display restarts (a black stream):
+        # re-attach the capture once the new client is up.
+        subprocess.Popen("sleep 30; bin/obs refresh", shell=True, cwd=ROOT,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     log(f"restarted {name}: {why}" + ("" if r and r.returncode == 0 else f" (tmux said: {(r.stderr.strip() if r else 'no answer')[:120]})"))
     return True
 

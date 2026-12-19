@@ -9,7 +9,8 @@ around themselves; see lua/modules/crew.lua and CLAUDE.md).
   bin/explore status              where the scouts are, how far out, iron patches known
   bin/explore stop                dismiss the scouts
 
-Scouts are unarmed and cheap; they flee from enemies (crew.lua). State: runtime/explore.json.
+Scouts are unarmed and cheap. They never flee and never walk home (a fleeing scout leads the
+biters that chase it to the factory): one that is caught is lost and a new one starts from the base. State: runtime/explore.json.
 """
 import json
 import math
@@ -87,9 +88,9 @@ def route(start, angle, reach, nests, graves):
     danger = [d for d in danger if math.dist(d, start) > 40]  # never refuse to leave a spot
     try:
         line = scout.plan_route(start, [goal], goal, danger, 72)[0]
-        return scout.walk_orders(scout.subdivide(line, LEG)[1:], 4)
+        return [{"type": "brave"}] + scout.walk_orders(scout.subdivide(line, LEG)[1:], 4)
     except (Exception, SystemExit):  # no safe line (scout.plan_route exits): go straight, the scout flees by itself
-        return legs(start, angle, reach)
+        return [{"type": "brave"}] + legs(start, angle, reach)
 
 
 _ups = {"tick": None, "at": 0.0, "ok": True}

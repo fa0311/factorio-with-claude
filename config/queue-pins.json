@@ -3,7 +3,11 @@
  "manual": false,
  "builder": "walk",
  "first": [
+  "coal-nw-guard",
+  "defense-5-nw",
   "factory",
+  "coal-nw-1",
+  "defense-5-piercing",
   "x-iron-01",
   "x-copper-01",
   "x-radar-01",
@@ -15,8 +19,7 @@
   "mall-1",
   "east-iron-1",
   "mine-copper-2",
-  "steel-2",
-  "coal-nw-1"
+  "steel-2"
  ],
  "after": {
   "steel-1": [

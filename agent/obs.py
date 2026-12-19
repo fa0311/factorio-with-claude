@@ -4,6 +4,7 @@
   bin/obs start     start streaming
   bin/obs stop      stop streaming
   bin/obs status    show stream state
+  bin/obs refresh   re-attach the game capture (after the client or its display restarted)
 
 Needs the obsws-python package (installed in runtime/venv).
 """
@@ -118,6 +119,15 @@ def main():
     elif cmd == "stop":
         connect().stop_stream()
         print("stream stopping")
+    elif cmd == "refresh":
+        # The game display (:2) is opened by the client after OBS starts; the capture source
+        # then shows nothing (a black stream) until its settings are applied again.
+        import time
+        client = connect()
+        for cursor in (False, True):
+            client.set_input_settings(GAME, {"advanced": True, "server": ":2", "screen": 0, "show_cursor": cursor}, True)
+            time.sleep(1)
+        print("game capture refreshed")
     elif cmd == "status":
         print(status())
     else:
