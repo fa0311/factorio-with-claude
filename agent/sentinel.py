@@ -369,15 +369,35 @@ class Sentinel:
 
 # --- fuel for the boilers -------------------------------------------------------------------
 
-def fuel_sources():
-    """Chests that hold coal or wood (world.db, at most 15 s old) and a free coal tile to dig at."""
-    from . import world
+DIG_SHARE = 0.05   # share of the factory's span: coal is dug by hand only this near the boilers
+
+
+def fuel_sources(centre=None):
+    """Chests that hold coal or wood (world.db, at most 15 s old) and a free coal tile to dig at,
+    near `centre` (the boilers). The ore search is bounded to a box around the boilers: over
+    the whole map it joined every coal tile with every building and froze the director for
+    minutes in each blackout (2026-12-19)."""
+    from . import world, extent
     db = world.connect()
     chests = db.execute("select x, y, item, count from stock where item in ('coal', 'wood') and holder like '%chest' "
                         "order by item, count desc").fetchall()
-    ore = db.execute("""select r.x, r.y from resource r where r.name = 'coal' and r.amount > 50 and not exists
-                        (select 1 from entity e where e.x1 <= r.x + 2 and e.x2 >= r.x - 1 and e.y1 <= r.y + 2 and e.y2 >= r.y - 1)
-                     """).fetchall()
+    ore = []
+    if centre is not None:
+        try:
+            r = max(32.0, DIG_SHARE * extent.extent()["span"])
+        except (Exception, SystemExit):
+            r = 64.0
+        cx, cy = centre
+        tiles = db.execute("select x, y from resource where name = 'coal' and amount > 50 and x between ? and ? and y between ? and ?",
+                           (cx - r, cx + r, cy - r, cy + r)).fetchall()
+        taken = db.execute("select x1, y1, x2, y2 from entity where x2 >= ? and x1 <= ? and y2 >= ? and y1 <= ?",
+                           (cx - r - 2, cx + r + 2, cy - r - 2, cy + r + 2)).fetchall()
+        busy = set()
+        for x1, y1, x2, y2 in taken:
+            for x in range(int(x1) - 2, int(x2) + 2):
+                for y in range(int(y1) - 2, int(y2) + 2):
+                    busy.add((x, y))
+        ore = [(x, y) for x, y in tiles if (int(x), int(y)) not in busy]
     db.close()
     return chests, ore
 
@@ -389,7 +409,9 @@ def fuel_run(boilers, sources=None, depots=None, desperate=True):
     needy = [b for b in boilers if b["fuel"] < TOP]
     if not needy:
         return None, "nothing to do"
-    chests, ore = sources if sources is not None else fuel_sources()
+    if sources is None:
+        sources = fuel_sources((sum(b["x"] for b in needy) / len(needy), sum(b["y"] for b in needy) / len(needy)))
+    chests, ore = sources
     if depots is None:
         depots = json.loads((ROOT / "config" / "depots.json").read_text())
     stands = {tuple(d["chest"]): d["stand"] for d in depots}

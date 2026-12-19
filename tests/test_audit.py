@@ -2,6 +2,7 @@
 writes runtime/, config/ or plans/, and nothing talks to the game; the secrets folder and the
 agent folder used by the fixed-number scan are temporary directories."""
 import shutil
+import time
 import tempfile
 import unittest
 from pathlib import Path
@@ -151,6 +152,28 @@ class Health(unittest.TestCase):
     def test_beat_and_services(self):
         st = status(health={"director_heartbeat_s": 400, "alive": {"director": True, "client": False}})
         self.assertEqual(ids(A.judge_health(st)), {"director-beat", "services"})
+
+
+class Rollback(unittest.TestCase):
+    CRASH = ("Error while running event level::on_tick (ID 0)\nclaude/crew:320: attempt to compare number with nil\n"
+             "stack traceback:\n")
+
+    def test_tick_back(self):
+        state = {}
+        self.assertEqual(A.judge_rollback(state, 1296000, "", [], 0), [])
+        found = A.judge_rollback(state, 1228816, self.CRASH, [], 10)
+        self.assertEqual(found[0]["level"], "serious")
+        self.assertIn("claude/crew:320", found[0]["evidence"])
+        self.assertEqual(state["tick"], 1228816)
+        self.assertEqual(A.judge_rollback(state, 1229000, self.CRASH, [], 20), [])
+
+    def test_director_hangs(self):
+        now = time.mktime((2026, 12, 19, 23, 30, 0, 0, 0, -1))
+        lines = ["23:06:14 restarted director: no heartbeat for 137 s", "23:20:28 restarted director: no heartbeat for 134 s",
+                 "21:00:00 restarted director: no heartbeat for 130 s", "23:02:29 hourly backup"]
+        found = A.judge_rollback({}, None, "", lines, now)
+        self.assertEqual(ids(found), {"director-hangs"})
+        self.assertIn("2 times", found[0]["what"])
 
 
 class Lint(unittest.TestCase):
