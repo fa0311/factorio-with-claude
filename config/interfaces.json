@@ -1,6 +1,6 @@
 {
  "_doc": "The interface ledger: what every plan hands to the next one. Read by agent/integrate.py (`bin/integrate check`, docs/roadmap.md). handovers: item or fluid, from plan, to plan, at = the tile where it changes hands (a belt tile: the first belt of the taker, or the giver's belt an inserter of the taker picks from; a pipe tile for fluids), dir = heading of that belt, rate = what the giver delivers there at design, need = what the taker uses at design (items/min; fluids per second). lanes: supply and demand of every shared lane, counted per stage (a stage holds its own plans and those of the stages before it). accept: findings that are known and stay, each with its reason (`in` = the section of the check, `match` = a fragment of the finding). ignore: drafts and families of generators still being written (a trailing '-' is a prefix).",
- "ignore": ["v2-", "defense-ring-", "radar-2-", "mall-", "robots-", "iron-first", "power-link", "power2-"],
+ "ignore": ["v2-", "defense-ring-", "radar-2-", "robots-", "iron-first", "power-link", "power2-"],
  "standing": ["factory", "red-science", "iron-1", "iron-2", "mine-iron-3", "mine-iron-4", "coal-1", "copper-1", "power-2", "power-3",
               "brick-1", "oil-water", "mine-stone-1", "radar-1", "ammo-depot", "defense-0-iron", "defense-0-power", "defense-1-ne",
               "defense-3-west", "defense-4-south", "defense-g-mine-stone-1", "defense-auto-01"],

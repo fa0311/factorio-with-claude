@@ -278,7 +278,7 @@ class Foreman(QueueTest):
         self.assertEqual(data["spent"], {"walk": 50, "place": 10})
         self.assertIn("depot stock", self.state["build_limit"] or "")
 
-    def test_with_an_allocation_every_allocated_plan_is_built_with_its_builders_and_budget(self):
+    def test_with_an_allocation_every_allocated_plan_is_built_with_its_builders_in_weight_order(self):
         self.plans("a", "b", "c")
         self.set_queue(["c"])   # the queue does not matter
         alloc = {"builders": {"a": 2, "b": 5}, "plans": {"a": {"iron-plate": 10}, "b": {"iron-plate": 99}},
@@ -291,7 +291,7 @@ class Foreman(QueueTest):
         with mock.patch.object(director, "allocation", lambda *a: alloc), mock.patch.object(build, "prepare", prepare), \
                 mock.patch.object(build, "start", mock.Mock(side_effect=lambda jobs: [build.NAMES[len(calls)]])):
             director.foreman({}, self.state)
-        self.assertEqual(calls, [("a", 2, {"iron-plate": 10}), ("b", 5, {"iron-plate": 99})])   # urgent first, c gets nothing
+        self.assertEqual(calls, [("a", 2, None), ("b", 5, None)])   # urgent first, c gets nothing; shares are no caps
 
     def test_builders_are_shared_by_work_and_distance(self):
         with mock.patch.object(director, "plan_centre", lambda n: {"near": (5, -16), "far": (1005, -16)}.get(n)), \

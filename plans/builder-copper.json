@@ -1,7 +1,7 @@
 {
  "name": "builder-copper",
- "description": "Builders' copper tap: a splitter on the bus copper lane x=11 at y=-38.5 (upstream of every row) sends 1/2 of the lane (at most 450/min) under the bus to 4 iron chests at x 17..27, y -39.5 filled by fast inserters (576/min). The chests hold 12800 for the 12694 the next hour of building takes; when they are full the branch backs up and the whole lane runs on to the rows. agent/supply.py",
- "x": {"kind": "tap", "item": "copper-plate", "share": "1/2", "at": [12, -38.5], "depot_intake": 450, "chests": 4, "holds": 12800, "need_hour": 12694, "chests_for_need": 4, "chests_for_intake": 4, "needs": [], "gives": {}},
+ "description": "Builders' copper tap: a splitter on the bus copper lane x=11 at y=-38.5 (upstream of every row) sends 1/2 of the lane (at most 450/min) under the bus to 4 iron chests at x 17..27, y -39.5 filled by fast inserters (576/min). The chests hold 12800 for the 10931 the next hour of building takes; when they are full the branch backs up and the whole lane runs on to the rows. agent/supply.py",
+ "x": {"kind": "tap", "item": "copper-plate", "share": "1/2", "at": [12, -38.5], "depot_intake": 450, "chests": 4, "holds": 12800, "need_hour": 10931, "chests_for_need": 4, "chests_for_intake": 4, "needs": ["copper-1", "mine-copper-2"], "gives": {}},
  "depots": [{"item": "copper-plate", "chest": [17.5, -37.5], "stand": [17.5, -36.5]}, {"item": "copper-plate", "chest": [18.5, -37.5], "stand": [18.5, -36.5]}, {"item": "copper-plate", "chest": [20.5, -37.5], "stand": [20.5, -36.5]}, {"item": "copper-plate", "chest": [21.5, -37.5], "stand": [21.5, -36.5]}],
  "entities": [
   {"item": "splitter", "x": 12.0, "y": -38.5, "dir": "north", "replace": true},

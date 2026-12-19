@@ -220,6 +220,18 @@ def claimed(p, patch, cx, width):
                or p.world.solid.get(t) == "electric-mining-drill") // 9
 
 
+def solar_ok(dist, load_w):
+    """The user's rule (agent/power2.py wanted_ties): solar panels only for a remote and small
+    load: farther from the grid than REMOTE_SHARE of the factory's span AND drawing at most
+    SMALL_SHARE of the grid's capacity. Everything else gets a pole line to the grid."""
+    try:
+        from . import power2
+        from .extent import frac
+        return dist > frac(power2.REMOTE_SHARE) and load_w <= power2.SMALL_SHARE * power2.grid_capacity_w()
+    except Exception:
+        return False
+
+
 def nearest_pole(p, x, y, reach=None):
     """The closest small pole that stands or that another plan lays (within `reach`; by
     default a fifth of the factory's span, was 400 tiles)."""
@@ -735,7 +747,7 @@ def patch_plan(name, g, cfg, patch, dry=False, quiet=False, drop=()):
     pole = tuple(a["lanes"][0]["pole"])
     home = min(standing, key=lambda t: math.dist(t, pole), default=None)
     head = levels(g, cfg)[2].get("headroom_kw", 0) * 1000
-    grid = bool(home) and math.dist(home, pole) <= pc["grid_reach"] and head >= (load + radar_w) * (1 + cfg["power_reserve"])
+    grid = bool(home) and not solar_ok(math.dist(home, pole), load + radar_w)
     panels = 0 if grid else math.ceil((load + radar_w) / panel_w)
     p.phase = 0
     if grid:
@@ -887,7 +899,8 @@ def chain(name, g, cfg, patch, cx, hub, column=0, lane=0, tier=None, dry=False, 
         home = nearest_pole(p, *s["pole"])
     elif hub.get("power") in ("auto", "grid") and standing:
         near = min(standing, key=lambda t: math.dist(t, s["pole"]))
-        if math.dist(near, s["pole"]) <= cfg["grid_reach"]:
+        # a pole line to the grid unless the unit is remote and small (solar_ok, decided below with its load)
+        if math.dist(near, s["pole"]) <= cfg["grid_reach"] or not solar_ok(math.dist(near, s["pole"]), 0):
             home = near
     if home:
         p.wire(home, tuple(s["pole"]))
@@ -921,8 +934,8 @@ def chain(name, g, cfg, patch, cx, hub, column=0, lane=0, tier=None, dry=False, 
         load = (m["drills"] * g.watts("electric-mining-drill")
                 + 0.3 * sum(g.watts(e["item"]) for e in p.entities if e["item"].endswith("inserter")))
         radar_w = (pr.get("radar") or {}).get("max_w", 300000)
-        on_grid = bool(home) and hub.get("headroom_kw", 0) * 1000 >= (load + radar_w) * (1 + cfg["power_reserve"])
-        if hub.get("power") == "solar" or not on_grid:
+        on_grid = bool(home)
+        if not on_grid and solar_ok(9e9, load + radar_w):
             panels = math.ceil((load + radar_w) / ((pr.get("solar-panel") or {}).get("gen_w") or 60000))
         else:
             panels = 0
@@ -2262,6 +2275,52 @@ def fuel_of(plan_name, x=None):
     return None
 
 
+def degrid(name, g, via=None, dry=False, quiet=False):
+    """plans/NAME.json again, without its solar panels and accumulators (the user's rule:
+    solar_ok), with a pole line from the unit to the grid: to the nearest pole of a plan in
+    `via` (a plan on the grid), or, without `via`, to the nearest standing pole of another
+    plan. Everything else of the plan stays exactly where it is (it stands)."""
+    q = layout.PLANS / f"{name}.json"
+    d = json.loads(q.read_text(encoding="utf-8"))
+    x = d.get("x") or {}
+    keep = [e for e in d["entities"] if e["item"] not in ("solar-panel", "accumulator")]
+    gone = len(d["entities"]) - len(keep)
+    p = Plan(name, d.get("description", ""))
+    for e in keep:          # the plan's own entities, unchanged (they were checked when the unit was made)
+        for c in p.footprint(e):
+            p.tiles[c] = len(p.entities)
+        p.entities.append(dict(e))
+        p.order.append(0)
+    mine = [(math.floor(e["x"]), math.floor(e["y"])) for e in keep if e["item"] == "small-electric-pole"]
+    if via:
+        theirs = [(math.floor(e["x"]), math.floor(e["y"])) for v in via
+                  for e in json.loads((layout.PLANS / f"{v}.json").read_text(encoding="utf-8"))["entities"]
+                  if e["item"].endswith("electric-pole")]
+    else:
+        own = set(mine)
+        theirs = [t for t, nme in p.world.solid.items() if nme.endswith("electric-pole") and t not in own]
+    link = None
+    if theirs and mine:
+        a, b = min(((m, t) for m in mine for t in theirs), key=lambda mt: math.dist(*mt))
+        if math.dist(a, b) > 7:
+            p.wire(a, b)
+        link = {"from": list(a), "to": list(b), "tiles": round(math.dist(a, b), 1)}
+    elif not via:
+        p.problems.append(f"{name}: no grid pole to wire to")
+    sol = x.get("solar") or {}
+    info = {**x, "solar": None, "power": "grid" + (f", pole line {link['from']} -> {link['to']}" if link else ""),
+            "panels_removed": gone, "panel_box": sol.get("box"), "fuel_source": fuel_of(name, x)}
+    for k in ("entities", "iron", "copper", "kw"):
+        info.pop(k, None)
+    p.description = (d.get("description", "").split(" Power:")[0].rstrip(". ") + f". Power: the grid"
+                     + (f" by a pole line from {tuple(link['from'])} to {tuple(link['to'])}" if link and link["tiles"] > 7 else "")
+                     + (f" (through {', '.join(via)})" if via else "") + f"; its {gone} solar panels were taken out "
+                     f"(solar only for remote small loads). agent/expand.py")
+    extra = {k: v for k, v in d.items() if k not in ("name", "description", "entities", "x", "depots")}
+    p.depots = d.get("depots") or []
+    return p, finish(p, g, info, dry, quiet, extra=extra)
+
+
 def fuel_problems(entities, info):
     """A plan with burner machines must say where their fuel comes from by belt (or pipe):
     info["fuel_source"] in ("belt", "electric") or a coal belt into the plan. Returns the problems."""
@@ -2516,6 +2575,15 @@ def main(argv=None):
             print(("" if save else "(dry) ") + report(name, info))
             print(p.description)
             print(graph_line(name, info))
+    elif cmd == "degrid":
+        g = Game()
+        name = args[0]
+        via = (_opt(args, "--via", default="", cast=str) or "").split(",") if "--via" in args else None
+        p, info = degrid(name, g, via=[v for v in via if v] if via else None, dry="--save" not in args)
+        if info:
+            print(("" if "--save" in args else "(dry) ") + report(name, info))
+            print(p.description)
+            print(f"panels out: {info['panels_removed']}; then bin/build scrap over {info['panel_box']}")
     elif cmd == "table":
         print_table(tuple(a for a in args if a in ORES) or ("iron-ore", "copper-ore"))
     elif cmd == "status":

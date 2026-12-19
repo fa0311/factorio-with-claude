@@ -795,7 +795,9 @@ def assess(world, graph, plans, inc=None, all_tech=False, pins=None):
             continue
         dfn, left = cover.defenders(p, pts, plans)
         exposed[name] = {"machines": len(p.polluters), "exposed": len(pts), "uncovered": len(left), "defenders": dfn}
-        if left and not p.built and len(left) > HOLD * max(1, len(p.polluters)) and all(available(n) for n in p.needs if n in plans):
+        # A plan that half stands is a site we have: its repair is never held (that deadlocked
+        # coal-nw-1 after an attack); its defence is wanted with it all the same.
+        if left and p.share <= 0.5 and len(left) > HOLD * max(1, len(p.polluters)) and all(available(n) for n in p.needs if n in plans):
             later[name] = (f"held: {len(left)} of its {len(p.polluters)} machines have no turret standing or planned within {COVER} tiles"
                            f" and no defence plan covers them: `bin/defense site {name} --save` (defence agent)"
                            + (f"; {', '.join(dfn)} cover the rest" if dfn else ""))

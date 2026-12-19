@@ -2240,5 +2240,499 @@
    -228.5
   ],
   "plan": "purple-circuits"
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   17.5,
+   -35.5
+  ],
+  "stand": [
+   17.5,
+   -36.5
+  ]
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   17.5,
+   -31.5
+  ],
+  "stand": [
+   17.5,
+   -30.5
+  ]
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   18.5,
+   -35.5
+  ],
+  "stand": [
+   18.5,
+   -36.5
+  ]
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   18.5,
+   -31.5
+  ],
+  "stand": [
+   18.5,
+   -30.5
+  ]
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   20.5,
+   -35.5
+  ],
+  "stand": [
+   20.5,
+   -36.5
+  ]
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   20.5,
+   -31.5
+  ],
+  "stand": [
+   20.5,
+   -30.5
+  ]
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   21.5,
+   -35.5
+  ],
+  "stand": [
+   21.5,
+   -36.5
+  ]
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   21.5,
+   -31.5
+  ],
+  "stand": [
+   21.5,
+   -30.5
+  ]
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   23.5,
+   -35.5
+  ],
+  "stand": [
+   23.5,
+   -36.5
+  ]
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   23.5,
+   -31.5
+  ],
+  "stand": [
+   23.5,
+   -30.5
+  ]
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   24.5,
+   -35.5
+  ],
+  "stand": [
+   24.5,
+   -36.5
+  ]
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   24.5,
+   -31.5
+  ],
+  "stand": [
+   24.5,
+   -30.5
+  ]
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   26.5,
+   -35.5
+  ],
+  "stand": [
+   26.5,
+   -36.5
+  ]
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   26.5,
+   -31.5
+  ],
+  "stand": [
+   26.5,
+   -30.5
+  ]
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   27.5,
+   -35.5
+  ],
+  "stand": [
+   27.5,
+   -36.5
+  ]
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   27.5,
+   -31.5
+  ],
+  "stand": [
+   27.5,
+   -30.5
+  ]
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   29.5,
+   -35.5
+  ],
+  "stand": [
+   28.5,
+   -36.5
+  ]
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   29.5,
+   -31.5
+  ],
+  "stand": [
+   29.5,
+   -30.5
+  ]
+ },
+ {
+  "item": "copper-plate",
+  "chest": [
+   17.5,
+   -37.5
+  ],
+  "stand": [
+   17.5,
+   -36.5
+  ]
+ },
+ {
+  "item": "copper-plate",
+  "chest": [
+   18.5,
+   -37.5
+  ],
+  "stand": [
+   18.5,
+   -36.5
+  ]
+ },
+ {
+  "item": "copper-plate",
+  "chest": [
+   20.5,
+   -37.5
+  ],
+  "stand": [
+   20.5,
+   -36.5
+  ]
+ },
+ {
+  "item": "copper-plate",
+  "chest": [
+   21.5,
+   -37.5
+  ],
+  "stand": [
+   21.5,
+   -36.5
+  ]
+ },
+ {
+  "item": "transport-belt",
+  "chest": [
+   115.5,
+   -80.5
+  ],
+  "stand": [
+   116.5,
+   -80.5
+  ],
+  "mall": true
+ },
+ {
+  "item": "transport-belt",
+  "chest": [
+   118.5,
+   -80.5
+  ],
+  "stand": [
+   119.5,
+   -80.5
+  ],
+  "mall": true
+ },
+ {
+  "item": "transport-belt",
+  "chest": [
+   121.5,
+   -80.5
+  ],
+  "stand": [
+   122.5,
+   -80.5
+  ],
+  "mall": true
+ },
+ {
+  "item": "inserter",
+  "chest": [
+   124.5,
+   -80.5
+  ],
+  "stand": [
+   125.5,
+   -80.5
+  ],
+  "mall": true
+ },
+ {
+  "item": "inserter",
+  "chest": [
+   127.5,
+   -80.5
+  ],
+  "stand": [
+   128.5,
+   -80.5
+  ],
+  "mall": true
+ },
+ {
+  "item": "assembling-machine-1",
+  "chest": [
+   130.5,
+   -80.5
+  ],
+  "stand": [
+   131.5,
+   -80.5
+  ],
+  "mall": true
+ },
+ {
+  "item": "electric-mining-drill",
+  "chest": [
+   133.5,
+   -80.5
+  ],
+  "stand": [
+   134.5,
+   -80.5
+  ],
+  "mall": true
+ },
+ {
+  "item": "iron-gear-wheel",
+  "chest": [
+   136.5,
+   -80.5
+  ],
+  "stand": [
+   137.5,
+   -80.5
+  ],
+  "mall": true
+ },
+ {
+  "item": "pipe",
+  "chest": [
+   139.5,
+   -80.5
+  ],
+  "stand": [
+   140.5,
+   -80.5
+  ],
+  "mall": true
+ },
+ {
+  "item": "firearm-magazine",
+  "chest": [
+   142.5,
+   -80.5
+  ],
+  "stand": [
+   143.5,
+   -80.5
+  ],
+  "mall": true
+ },
+ {
+  "item": "repair-pack",
+  "chest": [
+   145.5,
+   -80.5
+  ],
+  "stand": [
+   146.5,
+   -80.5
+  ],
+  "mall": true
+ },
+ {
+  "item": "underground-belt",
+  "chest": [
+   128.5,
+   -107.5
+  ],
+  "stand": [
+   128.5,
+   -108.5
+  ],
+  "mall": true
+ },
+ {
+  "item": "long-handed-inserter",
+  "chest": [
+   137.5,
+   -107.5
+  ],
+  "stand": [
+   137.5,
+   -108.5
+  ],
+  "mall": true
+ },
+ {
+  "item": "pipe-to-ground",
+  "chest": [
+   146.5,
+   -107.5
+  ],
+  "stand": [
+   146.5,
+   -108.5
+  ],
+  "mall": true
+ },
+ {
+  "item": "gun-turret",
+  "chest": [
+   123.5,
+   -119.5
+  ],
+  "stand": [
+   123.5,
+   -120.5
+  ],
+  "mall": true
+ },
+ {
+  "item": "fast-inserter",
+  "chest": [
+   132.5,
+   -119.5
+  ],
+  "stand": [
+   132.5,
+   -120.5
+  ],
+  "mall": true
+ },
+ {
+  "item": "lab",
+  "chest": [
+   141.5,
+   -119.5
+  ],
+  "stand": [
+   141.5,
+   -120.5
+  ],
+  "mall": true
+ },
+ {
+  "item": "iron-chest",
+  "chest": [
+   146.5,
+   -119.5
+  ],
+  "stand": [
+   146.5,
+   -120.5
+  ],
+  "mall": true
+ },
+ {
+  "item": "steam-engine",
+  "chest": [
+   128.5,
+   -131.5
+  ],
+  "stand": [
+   128.5,
+   -132.5
+  ],
+  "mall": true
+ },
+ {
+  "item": "splitter",
+  "chest": [
+   137.5,
+   -131.5
+  ],
+  "stand": [
+   137.5,
+   -132.5
+  ],
+  "mall": true
+ },
+ {
+  "item": "offshore-pump",
+  "chest": [
+   146.5,
+   -131.5
+  ],
+  "stand": [
+   146.5,
+   -132.5
+  ],
+  "mall": true
  }
 ]

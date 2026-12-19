@@ -3,11 +3,14 @@
  "manual": false,
  "builder": "walk",
  "first": [
-  "steel-tap"
+  "builder-iron",
+  "builder-copper",
+  "steel-tap",
+  "mall-feed",
+  "mall-2"
  ],
  "after": {},
  "hold": [
-  "builder-iron",
   "red-science"
  ],
  "weights": {}

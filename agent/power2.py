@@ -1024,6 +1024,7 @@ def stages():
         ("power2-solar-1", lambda dry=False: solar(1, dry=dry), 25.0, "only if no uranium is found: 25 MW day and night"),
         ("power2-uranium-mine", lambda dry=False: uranium_mine(dry), 0.0,
          "uranium ore for 2 x (2x2) blocks; its first ore sets off uranium-processing (bin/power2 uranium)"),
+        ("power2-line-uranium", lambda dry=False: line_uranium(dry), 0.0, "big poles from the uranium mine to the east ore's poles"),
     ]
 
 
@@ -1246,7 +1247,8 @@ def generate(name, dry, quiet):
                          f"(bin/power2 {name} --dry tries the layout without writing plans/)")
     if not quiet:
         print(p.draw())
-    path = save(p, dry)
+    meta = {k: list(getattr(p, k)) for k in ("hub", "handover") if getattr(p, k, None)}
+    path = save(p, dry, **meta)
     print(path, len(p.entities), "entities", f"{getattr(p, 'mw', 0):.1f} MW", p.bill())
     if missing:
         print(f"dry: waits for the recipes of {', '.join(missing)}")
@@ -1503,13 +1505,24 @@ def big_path(p, start, goals, target, reach=None, limit=40000, cost=None, weight
     `start` ([] when start already reaches a goal), or None."""
     reach = reach or (N.e("big-electric-pole")["wire"] - 0.5)
     cost = cost or (lambda x, y: 0.0)
-    offs = _big_offsets(reach)
-    ok = {}
-    charted = {(cx, cy) for cx, cy in p.world.db.execute("select cx, cy from charted")}
     if corridor is None and math.dist(start, target) > 8 * reach:
+        # A long line: legs along the chunk route, each a short search to a waypoint.
         route = chunk_route(p, start, target)
         if route:
             corridor = {(c[0] + i, c[1] + j) for c in route for i in (-2, -1, 0, 1, 2) for j in (-2, -1, 0, 1, 2)}
+            ways = [(c[0] * 32 + 16, c[1] * 32 + 16) for c in route[4:-4:4]]
+            out, at = [], start
+            for w in ways:
+                leg = big_path(p, at, [(w, reach + 24)], w, reach, limit, cost, weight, corridor)
+                if leg is None:
+                    return None
+                out += leg
+                at = out[-1] if out else at
+            leg = big_path(p, at, goals, target, reach, limit, cost, weight, corridor)
+            return None if leg is None else out + leg
+    offs = _big_offsets(reach)
+    ok = {}
+    charted = {(cx, cy) for cx, cy in p.world.db.execute("select cx, cy from charted")}
     if corridor:
         charted &= corridor
 
@@ -1522,7 +1535,7 @@ def big_path(p, start, goals, target, reach=None, limit=40000, cost=None, weight
 
     def done(s):
         c = (s[0] + 1, s[1] + 1)
-        return any(math.dist(c, g) <= min(reach, r) - 0.5 for g, r in goals)
+        return any(math.dist(c, g) <= (r if r > reach else min(reach, r) - 0.5) for g, r in goals)
     h = lambda s: weight * math.dist((s[0] + 1, s[1] + 1), target) / reach
     best, prev, closed, costs = {start: 0.0}, {}, set(), {}
     big_path.closest = None     # the spot nearest the target reached (for the problem report)
@@ -1979,6 +1992,17 @@ def uranium_mine(dry=False, blocks=MINE_BLOCKS):
     p.handover = end
     p.mw = 0
     return p
+
+
+def line_uranium(dry=False):
+    path = (DRY if dry else PLANS) / "power2-uranium-mine.json"
+    if not path.exists():
+        p = new_plan("power2-line-uranium", "", dry)
+        p.problems.append(f"generate power2-uranium-mine first ({path} is missing)")
+        return p
+    hub = json.loads(path.read_text(encoding="utf-8")).get("hub")
+    return line_plan("power2-line-uranium", tuple(hub), LINE_TARGETS["far-east"], dry,
+                     doc="Backbone: the uranium mine to the east ore's poles.")
 
 
 def print_uranium():

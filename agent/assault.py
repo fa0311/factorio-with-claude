@@ -1366,7 +1366,7 @@ def go_now(ready, size, need, waited, march):
     longer than its march time without that: 'retarget' (a nearer nest it can beat)."""
     if ready >= GO_SHARE * size or (ready > 0 and ready >= need):
         return "attack"
-    if waited > march:
+    if ready > 0 and waited > march:
         return "retarget"
     return "wait"
 
@@ -2042,7 +2042,7 @@ class Horde:
             mags = magazines_for(sv, n, self.facts)
             gap = rally_gap(sv)
             rally = rally_for(c, t["toward"], gap)
-            w.update(target=[round(c[0], 1), round(c[1], 1)], target_key=nest_key(t), size=n, need=need, mags=mags, rally=list(rally), gap=gap,
+            w.update(ready_since=None, target=[round(c[0], 1), round(c[1], 1)], target_key=nest_key(t), size=n, need=need, mags=mags, rally=list(rally), gap=gap,
                      phase="muster", since=now, structures=len(sv["spawners"]) + len(sv["worms"]), last_kill=now,
                      fight_deaths=0, tries=self.s["nests"].get(nest_key(t), {}).get("tries", 0))
             log(f"[{region}] target ({c[0]:.0f},{c[1]:.0f}) {t['dist']} tiles from our assets: {len(sv['spawners'])} spawners, "
@@ -2063,8 +2063,12 @@ class Horde:
             w["ready"] = len(ready)
             if "need" not in w:
                 w["need"] = wave_need(survey(*w["target"], 1.5 * G["join"]), self.s["measured"], self.facts)
-            waited = now - w.get("since", now)
-            verdict = go_now(len(ready), w["size"], w["need"], waited, march_seconds(w["rally"], G["run"]))
+            # the clock runs from the first fighter at the rally point; a recruit needs its kit time and the march
+            if ready and not w.get("ready_since"):
+                w["ready_since"] = now
+            waited = now - w.get("ready_since", now) if ready else 0
+            march = march_seconds(w["rally"], G["run"]) + G["kit_s"] + w["mags"] * 1.0
+            verdict = go_now(len(ready), w["size"], w["need"], waited, march)
             if verdict == "attack":
                 self.attack(region, rows, w, ready, now)
             elif verdict == "retarget":
@@ -2095,7 +2099,7 @@ class Horde:
                 rally = rally_for(c, here, gap)
                 log(f"[{region}] waited {now - w.get('since', now):.0f} s with {len(ready)} of {w['size']}: "
                     f"takes ({c[0]:.0f},{c[1]:.0f}) instead (needs {need})")
-                w.update(target=[round(c[0], 1), round(c[1], 1)], target_key=nest_key(t), size=len(ready), need=need,
+                w.update(ready_since=None, target=[round(c[0], 1), round(c[1], 1)], target_key=nest_key(t), size=len(ready), need=need,
                          mags=w["mags"], rally=list(rally), gap=gap, phase="muster", since=now, last_kill=now,
                          structures=len(sv["spawners"]) + len(sv["worms"]), fight_deaths=0)
                 self.attack(region, rows, w, ready, now)

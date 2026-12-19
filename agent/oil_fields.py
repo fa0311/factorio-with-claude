@@ -322,6 +322,7 @@ def main(args):
             to = args[args.index("--to") + 1]
             keys = [k for k in keys if k != to]
         todo = [find_field(k) for k in keys] if args[0] == "field" else [find_field(k) for k in ASSIGN]
+        failed = False
         for f in todo:
             target = to or ASSIGN.get(f["name"])
             if not target:
@@ -330,7 +331,9 @@ def main(args):
             if p.problems:
                 if "-q" not in args:
                     print(p.draw())
-                raise SystemExit(f"{p.name}: cannot lay this out:\n  " + "\n  ".join(p.problems))
+                print(f"{p.name}: cannot lay this out:\n  " + "\n  ".join(p.problems))
+                failed = True
+                continue
             if "-q" not in args:
                 print(p.draw())
             print(p.name, len(p.entities), "entities:", p.bill())
@@ -342,7 +345,7 @@ def main(args):
             else:
                 probs = own_problems(p)
             print("check:", "; ".join(probs) if probs else "ok")
-        return
+        sys.exit(1 if failed else 0)
     raise SystemExit(__doc__)
 
 
@@ -585,8 +588,15 @@ def field_plan(f, to, quiet=True):
         if start is None:
             p.problems.append("no start for the trunk")
             return p
-        laid = p.connect(start, goal, "crude-oil", margin=CHUNK, penalty=penalty)
+        laid = None
+        for m in (CHUNK, 2 * CHUNK, 4 * CHUNK):      # wider when a lake or a nest is in the way
+            before = len(p.problems)
+            laid = p.connect(start, goal, "crude-oil", margin=m, penalty=penalty)
+            if laid is not None:
+                break
+            del p.problems[before:]
         if laid is None:
+            p.problems.append(f"no crude-oil pipe from {start[0]} to {sorted(goal)[:2]} (leg {i}) within {4 * CHUNK} tiles of the line")
             return p
         legs.append(laid)
         route += laid

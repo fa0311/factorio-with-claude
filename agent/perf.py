@@ -520,7 +520,7 @@ def run():
             prof = profile() if n % PROFILE_EVERY == 0 else None
             record(state, s, prof)
             write_atomic(OUT, json.dumps(state, ensure_ascii=False))
-            log(f"UPS {s['ups']} RCON {s['rtt'] * 1000:.0f} ms workers {s['workers']} paths {s['paths']}" + (f" | Lua {prof['ms_per_tick']:.3f} ms/tick: " + ", ".join(
+            log(f"UPS {s['ups']} (stalls {len(s['stalls'])}, {s['lost'] * 100:.1f}% lost) RCON {s['rtt'] * 1000:.0f} ms workers {s['workers']} paths {s['paths']}" + (f" | Lua {prof['ms_per_tick']:.3f} ms/tick: " + ", ".join(
                     f"{r['module']}.{r['handler']} {r['ms_per_tick']:.3f}" for r in prof["rows"][:4]) if prof else ""))
             n += 1
         except Exception as problem:  # the server restarts, RCON times out: try again next minute

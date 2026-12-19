@@ -206,8 +206,11 @@
   },
   "builder-iron": {
    "class": "supply",
+   "needs": [
+    "factory"
+   ],
    "gives": {},
-   "note": "iron intake of the builders' depots (agent/supply.py)"
+   "note": "splitter tap: 1/2 of the bus iron lane x=8 at (9,-36.5) to 18 depot chests; full chests back the branch up and the lane runs on (agent/supply.py)"
   },
   "radar-2-ssw": {
    "class": "defence",
@@ -1210,6 +1213,35 @@
    },
    "by": "steel-furnace",
    "note": "bin/expand upgrade: 36 steel furnaces in place of stone in x-chain-01; ore-limited at 900/min"
+  },
+  "builder-copper": {
+   "class": "supply",
+   "needs": [
+    "factory"
+   ],
+   "gives": {},
+   "note": "splitter tap: 1/2 of the bus copper lane x=11 at (12,-38.5) to 4 depot chests at y -37.5 (agent/supply.py)"
+  },
+  "mall-2": {
+   "class": "supply",
+   "needs": [
+    "mall-1"
+   ],
+   "gives": {},
+   "uses": {
+    "iron-plate": 431,
+    "copper-plate": 51
+   },
+   "note": "mall stage 2 (agent/mall.py): builders' items into depot chests"
+  },
+  "mall-feed": {
+   "class": "supply",
+   "needs": [
+    "x-copper-01",
+    "mall-1"
+   ],
+   "gives": {},
+   "note": "copper from x-copper-01's belt end to the mall's copper gate (153,-37)"
   }
  }
 }

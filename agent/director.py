@@ -564,7 +564,11 @@ def foreman(status, state):
         order = [n for n in alloc.get("urgent") or [] if n in planned]
         order += sorted((n for n in planned if n not in order), key=lambda n: -weights.get(n, 0))
         order = [n for n in order if n not in active and skip.get(n, 0) <= now]
-        shares, budgets = dict(planned), alloc.get("plans") or {}
+        # The scheduler's per-plan material shares are not used as caps: split over 50 plans
+        # they left every plan short of a worthwhile round and nothing was built (23:03-23:15,
+        # 1,600 iron and 8,000 copper in the depots). Plans draw in weight order instead, each
+        # planned on what the plans before it took (`taken`).
+        shares = dict(planned)
         short += len(alloc.get("short") or {})
     else:
         order = [n for n in queue if n not in active and skip.get(n, 0) <= now]
@@ -711,7 +715,50 @@ def database(state):
     if now >= state.get("db_map", 0):
         state["db_map"] = now + 120
         world.scan()
+    outposts(db, state, now)
     db.close()
+
+
+def plan_boxes():
+    """{plan: (x1, y1, x2, y2)} of every plan file, cached by modification time."""
+    boxes = cache.setdefault("plan_boxes", {})
+    for path in (ROOT / "plans").glob("*.json"):
+        stamp = path.stat().st_mtime
+        got = boxes.get(path.stem)
+        if got and got[0] == stamp:
+            continue
+        try:
+            ents = json.loads(path.read_text(encoding="utf-8")).get("entities") or []
+            xs, ys = [e["x"] for e in ents], [e["y"] for e in ents]
+            boxes[path.stem] = (stamp, (min(xs) - 2, min(ys) - 2, max(xs) + 2, max(ys) + 2) if ents else None)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            boxes[path.stem] = (stamp, None)
+    return {n: b for n, (_, b) in boxes.items() if b}
+
+
+def outposts(db, state, now):
+    """Plans outside the base box are not in the 2-minute map scan, so a loss there went unseen
+    for up to half an hour and nothing was repaired. Every database pass scans a share of them:
+    first those with enemies seen near them, then the rest in turn, so every plan is looked at
+    within OUTPOST_ROUNDS passes whatever the number of plans."""
+    from . import world
+    base = world.base_box(db)
+    boxes = plan_boxes()
+    def inside(b):
+        return base and b[0] >= base[0] and b[1] >= base[1] and b[2] <= base[2] and b[3] <= base[3]
+    out = sorted(n for n, b in boxes.items() if not inside(b))
+    if not out:
+        return
+    threats = cache.get("threats") or []
+    def hit(b):
+        return any(b[0] - 64 <= t["x"] <= b[2] + 64 and b[1] - 64 <= t["y"] <= b[3] + 64 for t in threats)
+    first = [n for n in out if hit(boxes[n])]
+    per = max(1, math.ceil(len(out) / OUTPOST_ROUNDS))
+    i = state.get("outpost_i", 0) % len(out)
+    turn = (out + out)[i:i + per]
+    state["outpost_i"] = i + per
+    for n in dict.fromkeys(first + turn):
+        world.scan(area=tuple(math.floor(v) for v in boxes[n]))
 
 
 def research(state):
@@ -1016,6 +1063,7 @@ def part(name, fn, *args):
 
 
 PARTS = {}
+OUTPOST_ROUNDS = 8   # database passes (15 s each) in which every plan outside the base box is scanned once
 _threads = {}
 
 

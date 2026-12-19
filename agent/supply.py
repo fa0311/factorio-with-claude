@@ -52,6 +52,7 @@ SHARES = ("1/2", "3/4")   # what the ground at the bus head can lay (docs/supply
 TAPS = {
     "iron-plate": {
         "plan": "builder-iron", "lane": 8, "split": -37, "exit": 15,
+        "sources": ["iron-1", "mine-iron-3", "mine-iron-4"],   # plans whose plates run on this lane
         # the second splitter for 3/4 (upstream); its right output is the old depot chest
         # (9.5,-35.5), which has to be scrapped first
         "split2": -35,
@@ -60,6 +61,7 @@ TAPS = {
     },
     "copper-plate": {
         "plan": "builder-copper", "lane": 11, "split": -39, "exit": 15,
+        "sources": ["copper-1", "mine-copper-2"],
         "path": [(16, -40, "east")],
         # x 28 is left free: a belt facing (29,-40) would side-load onto power-4's coal belt
         "row": -40, "x": (17, 27), "sides": ("south",),
@@ -210,7 +212,8 @@ def build(share="1/2", dry=False, out=print):
                 "depot_intake": min(sz["branch_per_min"], len(p.depots) * FAST_SWINGS),
                 "chests": len(p.depots), "holds": len(p.depots) * chest_holds(), "need_hour": need.get(item, 0),
                 "chests_for_need": sz["for_need"], "chests_for_intake": sz["for_intake"],
-                "needs": [], "gives": {}}
+                # the scheduler credits the tap with min(intake, what these plans make) (schedule.builder_supply)
+                "needs": t["sources"], "gives": {}}
         report[item] = {"plan": t["plan"], **info, "problems": p.problems}
         out(f"{t['plan']}: {item} share {tap_share}: branch {sz['branch_per_min']}/min, {len(p.depots)} chests "
             f"(need {sz['for_need']} for {need.get(item, 0)} an hour, {sz['for_intake']} for the intake), "

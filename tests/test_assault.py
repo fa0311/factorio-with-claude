@@ -122,6 +122,7 @@ class Arithmetic(unittest.TestCase):
         self.assertEqual(a.go_now(40, 100, 60, 30, 60), "wait")
         self.assertEqual(a.go_now(40, 100, 60, 61, 60), "retarget")
         self.assertEqual(a.go_now(0, 100, 0, 0, 60), "wait")
+        self.assertEqual(a.go_now(0, 100, 60, 999, 60), "wait")   # nobody there yet: nobody stands idle
         self.assertAlmostEqual(a.march_seconds((a.HOME[0] + 90, a.HOME[1]), 9), 10)
 
     def test_need_has_no_recruiting_floor(self):

@@ -983,7 +983,7 @@ def fab_rates(units):
     db = _db()
     t = {r: e for r, e in db.execute("select name, seconds from recipe where name in "
                                      "('flying-robot-frame','electric-engine-unit','engine-unit','battery',"
-                                     "'electronic-circuit','sulfuric-acid','construction-robot')")}
+                                     "'electronic-circuit','sulfuric-acid','construction-robot','advanced-circuit')")}
     db.close()
     robots = units * 60 * CRAFT_SPEED_AM2 / t["flying-robot-frame"]
     engine_cap = 60 * CRAFT_SPEED_AM2 / t["engine-unit"]
@@ -993,9 +993,11 @@ def fab_rates(units):
     return {"robots": robots, "engines": math.ceil(robots / engine_cap - 1e-9),
             "batteries": math.ceil(2 * robots / battery_cap - 1e-9),
             "circuit_units": math.ceil(chips / chip_cap - 1e-9), "chips": chips,
-            "iron": robots * (2 + 1 + 1 + 2) + chips + robots * 2 * 1 + robots * 0.2,   # gear 2, pipes 2... (estimate)
-            "copper": chips * 1.5 + robots * 2, "steel": robots * 2, "sulfur": robots * 2 * 20 / 50 * 5,
-            "lubricant": robots * 15}
+            # per robot (recipes 2.1.25): gear 2 + pipes 2 + 2 batteries x (1 + 20/50 acid's iron) + 7 circuits
+            "iron": robots * (2 + 2 + 2 * 1.4 + 7), "copper": robots * (2 + 7 * 1.5), "steel": robots * 2,
+            "sulfur": robots * 2 * 20 / 50 * 5, "lubricant": robots * 15,
+            # the advanced-circuit unit (roboports): 7.5/min, each 2 circuits + 4 cable + 2 plastic
+            "advanced": 60 * CRAFT_SPEED_AM2 / t["advanced-circuit"]}
 
 
 def fab(units=None, save=True):
@@ -1164,7 +1166,8 @@ def fab(units=None, save=True):
     b.take("S2", x + 9)
     p.add(late.INS, x + 8, b.y + 6, drop="south")
     p.add("iron-chest", x + 8, b.y + 7, role="fab-depot")
-    fab_depots = [{"item": AC, "chest": [x + 8.5, b.y + 7.5], "stand": [x + 7.5, b.y + 7.5]}]
+    p.held.add((x + 9, b.y + 7))                        # where a builder stands to take from it
+    fab_depots = [{"item": AC, "chest": [x + 8.5, b.y + 7.5], "stand": [x + 9.5, b.y + 7.5]}]
     tap(CU, b, "N2")
     tap(FE, b, "N1")
     tap(late.PLASTIC, b, "S2")
