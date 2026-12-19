@@ -8,6 +8,7 @@ Runs as a long-lived process (a tmux window started by bin/up). Every second it:
   - builds the plans named in config/build-queue.json, round after round, as fast as the
     depots can pay for them (see build.py);
   - keeps the research queue full (see techplan.py);
+  - points the streamed player's remote view at whoever is building (lua/modules/camera.lua);
   - logs deaths and enemy sightings to runtime/logs/director.log.
 
 Per-tick reactions (shooting back, running from enemies) live in lua/modules/crew.lua;
@@ -30,6 +31,7 @@ LOG = RUNTIME / "logs" / "director.log"
 RESPAWN_DELAY = 20  # seconds a worker stays gone before being replaced
 SAFE_DISTANCE = 45  # do not respawn into a fight
 PLAYERS = {"Claude"}  # the streamed player is never dismissed
+STREAMER = "Claude"   # whose screen is on the stream: its camera follows the work
 DEPOTS = ROOT / "config" / "depots.json"  # where builders fetch and idle workers hand in items
 stuck = {}
 
@@ -37,7 +39,8 @@ stuck = {}
 def returns():
     """Chests to hand items in to: those marked "returns" first, then the other depots."""
     depots = json.loads(DEPOTS.read_text())
-    return sorted(depots, key=lambda d: not d.get("returns"))
+    # Not the chests that hold one bus item each: leftovers would crowd the item out.
+    return sorted((d for d in depots if d.get("returns") or "item" not in d), key=lambda d: not d.get("returns"))
 
 
 def log(message):
@@ -110,7 +113,7 @@ def step(roster, missing_since, known):
             if depot["stand"] != at:
                 at = depot["stand"]
                 cmds.append({"type": "walk", "x": at[0], "y": at[1], "radius": 1})
-            cmds.append({"type": "store", "x": depot["chest"][0], "y": depot["chest"][1]})
+            cmds.append({"type": "store", "x": depot["chest"][0], "y": depot["chest"][1], "skip": True})
         crew.order(name, cmds + [{"type": "leave"}], True)
         why = f" (stopped: {worker['error']})" if worker.get("error") else ""
         log(f"{name} has nothing to do{why}: storing items and leaving")
@@ -149,6 +152,41 @@ def foreman(status, state):
         return
 
 
+def camera(status, state):
+    """Point the streamed player's remote view at the work: the busiest group of builders,
+    or, when nobody builds, each part of the factory in turn."""
+    from . import build
+    now = time.time()
+    if now < state.get("camera", 0):
+        return
+    crewed = [(w["x"], w["y"]) for n, w in status.items() if n in build.NAMES and w.get("doing")]
+    if crewed:
+        # The builder with the most company within 30 tiles, and the middle of that group.
+        def group(p):
+            return [q for q in crewed if abs(q[0] - p[0]) + abs(q[1] - p[1]) < 30]
+        best = max((group(p) for p in crewed), key=len)
+        x, y = sum(p[0] for p in best) / len(best), sum(p[1] for p in best) / len(best)
+        zoom, stay, glide = 0.6, 6, 150
+    else:
+        sights = state.get("sights")
+        if not sights:
+            sights = state["sights"] = []
+            for path in sorted((ROOT / "plans").glob("*.json")):
+                es = json.loads(path.read_text(encoding="utf-8"))["entities"]
+                xs, ys = [e["x"] for e in es], [e["y"] for e in es]
+                # Long plans are shown in screens of about 70 tiles.
+                rows = max(1, round((max(ys) - min(ys)) / 60))
+                cols = max(1, round((max(xs) - min(xs)) / 90))
+                for i in range(cols):
+                    for j in range(rows):
+                        sights.append((min(xs) + (max(xs) - min(xs)) * (i + 0.5) / cols,
+                                       min(ys) + (max(ys) - min(ys)) * (j + 0.5) / rows))
+        state["sight"] = (state.get("sight", -1) + 1) % len(sights)
+        (x, y), zoom, stay, glide = sights[state["sight"]], 0.45, 14, 240
+    state["camera"] = now + stay
+    crew.call("look", STREAMER, round(x, 1), round(y, 1), zoom, glide, module="camera")
+
+
 def research(state):
     """Keep the research queue full, following the plan in techplan.py."""
     from . import techplan
@@ -175,6 +213,7 @@ def main():
             status, _ = step(roster, missing_since, known)
             foreman(status, building)
             research(building)
+            camera(status, building)
         except Exception as error:  # the server may be restarting; keep going
             log(f"error: {error}")
         if once:

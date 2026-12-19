@@ -403,6 +403,7 @@ class Bus:
     fetch any bus item, and each band has a line of poles across the bus.
     """
     PITCH, BAND, FAR = 3, 12, 400
+    STOCK = 8  # stacks a depot chest takes before its inserter stops
 
     def __init__(self, plan, x, top, row_east):
         self.p, self.next_x, self.top, self.row_east = plan, x, top, row_east
@@ -434,8 +435,9 @@ class Bus:
         x = self.lanes[item][0]
         self.extend(item, y - 1)
         self.p.add("inserter", x - 1, y, drop="west")
-        self.p.add("iron-chest", x - 2, y)
-        self.depots.append((item, (x - 2, y)))
+        self.p.add("iron-chest", x - 2, y, bar=self.STOCK)
+        # Builders stand in the gap between this band and the one south of it.
+        self.depots.append({"item": item, "chest": [x - 1.5, y + 0.5], "stand": [x - 1.5, y + 5.5]})
 
     def tap(self, item, line_y, row):
         """Split `item` off its lane and run it west along row line_y through `row`."""

@@ -132,11 +132,34 @@ def factory():
     bus.row(green, 6, {"N1": ins, "N2": belt}, green)
     bus.row(None, 6, {"N1": red, "N2": green}, machine="lab")
     bus.row(None, 6, {"N1": red, "N2": green}, machine="lab")
+    # Two chests where workers hand in what they carry home.
+    p.phase = 1
+    returns = []
+    for x in (4, 5):
+        p.add("iron-chest", x, ROW_Y - 2)
+        returns.append({"item": "returns", "chest": [x + 0.5, ROW_Y - 1.5], "stand": [3.5, ROW_Y - 1.5], "returns": True})
+    write_depots(returns + bus.depots)
     return p
+
+
+HQ = [{"chest": [-33.5, -17.5], "stand": [-33, -15.5]}, {"chest": [-32.5, -17.5], "stand": [-33, -15.5]},
+      {"chest": [8.5, -19.5], "stand": [7.5, -17.5]}, {"chest": [10.5, -21.5], "stand": [11.5, -19.5]},
+      {"chest": [6.5, -21.5], "stand": [5.5, -19.5]}]  # the early chests, until they are scrapped
+
+
+def write_depots(depots):
+    """config/depots.json: where builders fetch materials and hand in leftovers."""
+    import json
+    from .paths import ROOT
+    lines = ",\n".join(" " + json.dumps(d, ensure_ascii=False) for d in depots + HQ)
+    (ROOT / "config" / "depots.json").write_text("[\n" + lines + "\n]\n", encoding="utf-8")
 
 
 STAGES = {"iron-1": iron_1, "coal-1": coal_1, "power-2": power_2, "copper-1": copper_1,
           "factory": factory}
+
+
+BUILT = {"iron-1", "coal-1", "power-2"}  # standing: `bin/plan all` leaves these files alone
 
 
 def main():
@@ -145,7 +168,7 @@ def main():
         for name, fn in STAGES.items():
             print(f"{name:12} {fn.__doc__}")
         return
-    for name in (STAGES if args[0] == "all" else [args[0]]):
+    for name in ([n for n in STAGES if n not in BUILT] if args[0] == "all" else [args[0]]):
         plan = STAGES[name]()
         if plan.problems or ("-q" not in args and args[0] != "all"):
             print(plan.draw())

@@ -4,7 +4,7 @@
 --   walk  {x, y, radius?}            path-find and walk there
 --   mine  {name, item?, count}       hand-mine the nearest `name` entity in reach
 --   craft {recipe, count}            hand-craft and wait for it to finish
---   place {item, x, y, dir?, recipe?, drop?, ug?}  build from the inventory, within build reach;
+--   place {item, x, y, dir?, recipe?, drop?, ug?, bar?}  build from the inventory, within build reach;
 --                                    recipe sets an assembler, drop turns an inserter to drop
 --                                    toward that side (north/east/south/west)
 --   unbuild {x, y, name?}            mine our own building at x,y back into the inventory
@@ -104,22 +104,22 @@ handlers.walk = function(w, cmd)
     return done(w)
   end
 
-  -- Re-plan when something blocks the way; give up after a few tries.
-  local last = cmd.last
-  if last and dist(last, e.position) < 0.01 then
-    cmd.stuck = (cmd.stuck or 0) + 1
-    if cmd.stuck > 45 then
+  -- Re-plan when a second passes without getting closer to the next waypoint (something was
+  -- built in the way, or a belt carries us back); give up after a few tries.
+  local d = dist(e.position, target)
+  if not cmd.mark or cmd.mark_index ~= cmd.index or d < cmd.mark - 0.5 then
+    cmd.mark, cmd.mark_index, cmd.ticks = d, cmd.index, 0
+  else
+    cmd.ticks = cmd.ticks + 1
+    if cmd.ticks > 60 then
       if cmd.requests >= 15 then
         stop(w)
         return fail(w, "blocked")
       end
-      cmd.stuck = 0
+      cmd.mark = nil
       return request_path(w, cmd)
     end
-  else
-    cmd.stuck = 0
   end
-  cmd.last = e.position
 
   local angle = math.atan2(target.y - e.position.y, target.x - e.position.x)
   local octant = math.floor((angle + math.pi / 8) / (math.pi / 4)) % 8
@@ -199,6 +199,8 @@ handlers.place = function(w, cmd)
     type = cmd.ug, -- underground belts: "input" or "output"
   }
   if cmd.recipe and built.type == "assembling-machine" then built.set_recipe(cmd.recipe) end
+  -- bar {slots}: a chest that an inserter fills takes only this many stacks.
+  if cmd.bar and built.type == "container" then built.get_inventory(defines.inventory.chest).set_bar(cmd.bar + 1) end
   -- drop {side}: turn an inserter so that it drops toward that side, whatever the
   -- direction convention of this game version is.
   if cmd.drop and built.type == "inserter" then
@@ -307,6 +309,7 @@ end
 handlers.store = function(w, cmd)
   local e = w.entity
   local target = entity_at(w, cmd.x, cmd.y)
+  if not target and cmd.skip then return done(w) end -- a chest that is not built yet
   if not target then return fail(w, "no entity") end
   if not e.can_reach_entity(target) then return fail(w, "too far") end
   for _, stack in pairs(e.get_main_inventory().get_contents()) do
@@ -591,8 +594,8 @@ end
 M.dismiss = function(name)
   local w = state().workers[name]
   if not w then return "unknown" end
-  if w.entity.valid and not w.entity.player then
-    w.entity.surface.spill_inventory{position = w.entity.position, inventory = w.entity.get_main_inventory()}
+  -- A player's character is only unregistered (in remote view it has no `player`).
+  if w.entity.valid and not w.entity.player and not w.entity.associated_player then
     w.entity.destroy()
   end
   state().workers[name] = nil

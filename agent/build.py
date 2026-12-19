@@ -4,7 +4,9 @@
   bin/build run PLAN [N]          build with N temporary workers at once (default 1) and follow them
   bin/build verify PLAN           report which entities of the plan are missing in the game
   bin/build sweep                 send a worker to pick up everything lying on the ground
-  bin/build scrap X1 Y1 X2 Y2 [N] take down what stands in the area and is in no plan (--dry to list)
+  bin/build lumber [N]            send a worker to cut the N nearest trees
+  bin/build scrap X1 Y1 X2 Y2 [N] take down what stands in the area and is in no plan
+                                  (--dry lists only; --keep=name,name spares those; turrets always stay)
 
   --partial   build as far as the depot stock reaches instead of refusing (run again later)
   --detach    start the workers and return
@@ -323,7 +325,7 @@ def orders(plan, info, kit, todo, spots):
             cmds.append({"type": "rotate", "x": ent["x"], "y": ent["y"], "dir": ent["dir"]})
             continue
         cmd = {"type": "place", "item": ent["item"], "x": ent["x"], "y": ent["y"]}
-        for key in ("dir", "recipe", "drop", "ug"):
+        for key in ("dir", "recipe", "drop", "ug", "bar"):
             if key in ent:
                 cmd[key] = ent[key]
         cmds.append(cmd)
@@ -451,11 +453,15 @@ rcon.print(helpers.table_to_json(out))''')
         cmds.append({"type": "walk", "x": x, "y": y, "radius": 3})
         cmds.append({"type": "pickup", "x": x, "y": y, "radius": 8})
     print(f"{sum(n for _, n in spots)} items in {len(cells)} places")
-    return start([(None, None, cmds)])
+    return start([(None, None, cmds)], HELPERS)
 
 
-def scrap(x1, y1, x2, y2, workers=2, dry=False):
-    """Take down everything of ours in the area that no plan file accounts for."""
+KEEP = {"gun-turret", "radar", "stone-wall"}
+
+
+def scrap(x1, y1, x2, y2, workers=2, dry=False, keep=()):
+    """Take down everything of ours in the area that no plan file accounts for, except
+    defences and whatever is named in `keep`."""
     planned = set()
     for path in (ROOT / "plans").glob("*.json"):
         for e in json.loads(path.read_text(encoding="utf-8"))["entities"]:
@@ -468,7 +474,8 @@ for _, e in pairs(game.surfaces[1].find_entities_filtered{{area = {{{{{x1}, {y1}
   end
 end
 rcon.print(helpers.table_to_json(out))''') or []
-    doomed = [e for e in found if (e["name"], round(e["x"] * 2), round(e["y"] * 2)) not in planned]
+    doomed = [e for e in found if (e["name"], round(e["x"] * 2), round(e["y"] * 2)) not in planned
+              and e["name"] not in KEEP and e["name"] not in keep]
     count = Counter(e["name"] for e in doomed)
     print(f"scrapping {len(doomed)} of {len(found)} entities: " + ", ".join(f"{n} {name}" for name, n in count.items()))
     if dry or not doomed:
@@ -484,13 +491,27 @@ rcon.print(helpers.table_to_json(out))''') or []
     return start(jobs)
 
 
-NAMES = ["つむぎ", "いろは", "ここな", "めい", "りこ", "さくら", "ほのか", "あかり"]
+def lumber(count=30, near=(40, -20)):
+    """Send one worker to cut the `count` trees nearest to a point (wood for poles)."""
+    from .world import World
+    world = World()
+    trees = [(x, y) for x, y in world.db.execute("select x, y from entity where type = 'tree'")]
+    trees.sort(key=lambda t: math.dist(t, near))
+    cmds = []
+    for x, y in trees[:count]:
+        cmds.append({"type": "walk", "x": x, "y": y, "radius": 3})
+        cmds.append({"type": "fell", "x": x, "y": y})
+    return start([(None, None, cmds)], HELPERS)
 
 
-def start(jobs):
+NAMES = ["つむぎ", "いろは", "ここな", "めい", "りこ", "さくら", "ほのか", "あかり"]  # builders
+HELPERS = ["もも", "くるみ", "ちよ"]  # sweeping, lumber: the foreman does not wait for these
+
+
+def start(jobs, pool=None):
     """Spawn one builder per job and hand each its whole order. Returns their names."""
     busy = crew.status()
-    names = [n for n in NAMES if n not in busy][:len(jobs)]
+    names = [n for n in (pool or NAMES) if n not in busy][:len(jobs)]
     if len(names) < len(jobs):
         raise SystemExit("not enough free builder names; wait for the last build to finish")
     for k, (name, (part, kit, cmds)) in enumerate(zip(names, jobs)):
@@ -540,8 +561,12 @@ def main():
     if args[:1] == ["sweep"]:
         print(sweep())
         return
+    if args[:1] == ["lumber"]:
+        print(lumber(int(args[1]) if len(args) > 1 else 30))
+        return
     if args[:1] == ["scrap"]:
-        print(scrap(*map(float, args[1:5]), workers=int(args[5]) if len(args) > 5 else 2, dry="--dry" in flags))
+        keep = next((a[7:].split(",") for a in flags if a.startswith("--keep=")), ())
+        print(scrap(*map(float, args[1:5]), workers=int(args[5]) if len(args) > 5 else 2, dry="--dry" in flags, keep=keep))
         return
     if len(args) < 2 or args[0] not in ("check", "run", "verify"):
         sys.exit(__doc__)
