@@ -4,7 +4,8 @@
   bin/scale blocks            the blocks of the site: ground, inputs, outputs, research, power
   bin/scale plans [-q]        generate plans/v2-*.json and check them (-q: no drawings)
   bin/scale check             check the saved v2 plans against every other plan
-  bin/scale budget            iron cost of each block and the payback order
+  bin/scale budget            iron cost of each v2 plan
+  bin/scale grid              the rail grid: cells, corridors, station strip; totals at 90, 300, 1000/min
 
 Recipes come from runtime/world.db (bin/world static), machine and inserter numbers from
 runtime/ratio-cache.json (bin/ratio fetch); module and beacon numbers were read from the game's
@@ -299,7 +300,7 @@ LABS_PER_ROW = 15
 # Slots: where a block's own bus starts (x of its first raw lane) and how far west its rows may go.
 SLOT_A_TOP = GATE_Y - 15 - 12 * 7      # top row of slot A's northmost band (eight bands: red 2, green 6)
 SITE = {"A": {"x": 222, "west": 176, "gates": [(FE, 675), (CU, 225)]},
-         "B": {"x": 290, "west": 252}, "C": {"x": 352, "west": 314}, "D": {"x": 414, "west": 376}}
+         "W": {"x": 150, "west": 104}}          # the strip west of slot A (military, beside the stone patch)
 
 
 def others(*mine):
@@ -405,7 +406,7 @@ def labs(name="v2-labs", first=0, rows=4):
         ax = SITE["A"]["x"] - 1
         east = LAB_X + 3 * len(LAB_LANES)
         p.poles([(east - 4, LAB_TOP + 4), (east, LAB_TOP + 4), (east, STREET[RED] + 4), (ax, STREET[RED] + 4),
-                 (ax, SLOT_A_TOP - 2)], step=6)
+                 (ax, SLOT_A_TOP - 7)], step=6)   # stops five rows short of slot A's own pole
     p.save()
     return p
 
@@ -436,8 +437,8 @@ def check():
 HANDOVER = {"iron-plate", "copper-plate", "steel-plate", "stone-brick", "plastic-bar", "sulfur", "sulfuric-acid",
             "lubricant", "battery", "rocket-fuel", "stone", "coal"}
 BLOCKS = [("red", [RED], "A"), ("green", [GREEN], "A"), ("military", ["military-science-pack"], "W"),
-          ("blue", ["chemical-science-pack"], "B"), ("purple", ["production-science-pack"], "C"),
-          ("yellow", ["utility-science-pack"], "D"), ("space", ["space-science-pack"], "E+F")]
+          ("blue", ["chemical-science-pack"], "cell (0,-1)"), ("purple", ["production-science-pack"], "cell (0,-2)"),
+          ("yellow", ["utility-science-pack"], "cells (1,-1) (1,-2)"), ("space", ["space-science-pack"], "cells (2,-1) (2,-2)")]
 NEEDS = {"military": "military-science-pack (+ stone-wall, military-2: done)",
          "blue": "chemical-science-pack, advanced-circuit, sulfur-processing, plastics",
          "purple": "production-science-pack, advanced-material-processing-2, productivity-module, railway: done",
@@ -493,6 +494,57 @@ def print_budget(d):
           " the iron that is steel: 2 steel = 10 iron per assembler 2)")
 
 
+# ---------------------------------------------------------------- the grid (megabase)
+
+# The rail grid east of the seed district. Everything here is the interface other generators
+# (agent/rail.py, robots, power) build against; docs/scale.md explains the choices.
+GRID = {"x0": 256, "y0": -32, "pitch": 128,     # grid lines at x = 256 + 128 i and y = -32 + 128 j
+        "corridor": (-4, 3),                    # rows (columns) of a corridor, relative to its line
+        "tracks": ((-3, -2), (1, 2)),           # the two tracks: westbound/southbound first (right-hand running)
+        "median": (-1, 0),                      # poles and signals; belts cross here in two dives
+        "train": "1-4-1 double-headed now (straight shuttles), 1-4 single-headed once curves can be built",
+        "platform": 44,                         # tiles of straight track a station needs (6 cars x 7 + stop)
+        "strip": 30,                            # southmost rows of a cell's interior: up to 3 station tracks
+        "station_pitch": 10}                    # rows per station track: belt, chest, inserter, 2 rail, inserter, chest, belt, 2 free
+
+
+def cell(i, j):
+    """Interior of grid cell (i, j) as (x1, y1, x2, y2), exclusive ends; j = -1 is the row north
+    of the trunk, i = 0 the first column east of the seed district."""
+    g = GRID
+    x, y = g["x0"] + g["pitch"] * i, g["y0"] + g["pitch"] * j
+    return (x + g["corridor"][1] + 1, y + g["corridor"][1] + 1, x + g["pitch"] + g["corridor"][0], y + g["pitch"] + g["corridor"][0])
+
+
+CELLS = [((0, -1), "blue 90/min"), ((0, -2), "purple 90/min"), ((1, -1), "yellow 90/min (with (1,-2))"),
+         ((1, -2), "yellow, second half"), ((2, -1), "space: rocket parts"), ((2, -2), "space: silo, satellite"),
+         ((0, 0), "steel and brick smelting"), ((1, 0), "east iron: mine and smelter (outposts)"),
+         ((0, -3), "labs 2 (when the seed's 90 are not enough)")]
+
+
+def print_grid(d):
+    g = GRID
+    print(f"grid lines x = {g['x0']} + {g['pitch']} i, y = {g['y0']} + {g['pitch']} j; corridor = line{g['corridor'][0]}..line+{g['corridor'][1]} "
+          f"(8 tiles), tracks at line{g['tracks'][0][0]}..{g['tracks'][0][1]} and line+{g['tracks'][1][0]}..+{g['tracks'][1][1]}, median line-1..line")
+    print(f"train: {g['train']}; platform {g['platform']} tiles; station strip: the southmost {g['strip']} rows of a cell, "
+          f"{g['station_pitch']} rows a track")
+    print("seed district (not on the grid): x 104..252, y -288..-37: slot A (red, green), the pack street, the lab bus")
+    for (i, j), use in CELLS:
+        x1, y1, x2, y2 = cell(i, j)
+        print(f"  cell ({i:2},{j:2})  x {x1}..{x2 - 1}  y {y1}..{y2 - 1}  stations y {y2 - g['strip']}..{y2 - 1}  {use}")
+    print("\nscale (level A = no modules, level D = productivity 3 + beacons everywhere):")
+    for spm in (90, 300, 1000):
+        for key in ("A", "D"):
+            s = summary(d, spm, LEVELS[key])
+            n = sum(math.ceil(c - 1e-9) for _, m, _, c, _ in s["rows"] if "furnace" not in m)
+            fu = sum(math.ceil(c - 1e-9) for _, m, _, c, _ in s["rows"] if "furnace" in m)
+            r = s["raw"]
+            trains = (r["iron-ore"] + r["copper-ore"]) * 60 / 16000      # plate trains a minute (4 wagons x 4,000)
+            print(f"  {spm:5} /min {key}: machines {n:5}, furnaces {fu:5}, beacons {s['beacons']:5.0f}, labs {s['labs']:4.0f}, "
+                  f"iron {r['iron-ore'] * 60:7,.0f}, copper {r['copper-ore'] * 60:7,.0f}, crude {r['crude-oil']:5,.0f}/s, "
+                  f"power {s['watts'] / 1e6:5,.0f} MW, plate trains {trains:4.1f}/min, cells ~{math.ceil(n / (150 if key == 'A' else 40))}")
+
+
 def main():
     args = sys.argv[1:]
     cmd = args[0] if args else "numbers"
@@ -503,6 +555,8 @@ def main():
     elif cmd == "blocks":
         print_blocks(d, float(args[1]) if len(args) > 1 and args[1][0].isdigit() else 90,
                      next((a for a in args[1:] if a in LEVELS), "A"))
+    elif cmd == "grid":
+        print_grid(d)
     elif cmd == "budget":
         print_budget(d)
     elif cmd == "plans":

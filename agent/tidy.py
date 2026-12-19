@@ -378,7 +378,13 @@ def plan_walk(name, walk=None, files=None):
     one of its entities helps to enclose)."""
     files = files or plan_files()
     walk = walk or Walk(plans="all", files=files)
-    stuck = [e for e in files[name]["entities"] if walk.stand_for(e["x"], e["y"]) is None]
+    con = db()
+    standing = {(half(x), half(y)) for x, y in con.execute("select x, y from entity where force = 'player'")}
+    con.close()
+    # What stands needs no builder; the rest needs a roomy spot (1.25 tiles clear: a little
+    # stricter than build.stands) that can be walked to.
+    stuck = [e for e in files[name]["entities"] if (half(e["x"]), half(e["y"])) not in standing
+             and walk.stand_for(e["x"], e["y"]) is None]
     traps = [p for p in walk.pockets() if p["room"] and any(owner == name for owner, _ in p["walls"])]
     return stuck, traps
 
@@ -797,7 +803,7 @@ def main():
                 continue
             stuck, traps = plan_walk(name, walk, files)
             bad += bool(stuck or traps)
-            print(f"{name}: {len(files[name]['entities'])} entities, {len(stuck)} with no reachable standing spot, "
+            print(f"{name}: {len(files[name]['entities'])} entities, {len(stuck)} unbuilt with no reachable standing spot, "
                   f"{len(traps)} traps")
             for e in stuck[:12]:
                 print(f"  unreachable {e['item']} at ({e['x']:g},{e['y']:g})")

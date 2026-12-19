@@ -138,6 +138,12 @@ for i, ent in ipairs(p.entities) do
   else
     local dir = defines.direction[ent.dir or "north"]
     local here, lower = standing(s, result, ent.x, ent.y)
+    if not here and result.type == "transport-belt" then
+      -- Another plan put a splitter here that carries this belt on: the belt counts as standing
+      -- (otherwise the two plans swap the piece back and forth for ever).
+      local over = s.find_entities_filtered{position = {ent.x, ent.y}, type = "splitter", force = f}[1]
+      if over and over.direction == dir then here, lower = over, nil end
+    end
     if lower then
       r.upgrade = here.name
     elseif here then
@@ -553,8 +559,13 @@ local p = helpers.json_to_table([==[
 local s = game.surfaces[1]
 local out = {}
 for i, ent in ipairs(p) do
-  local e, lower = standing(s, prototypes.item[ent.item].place_result, ent.x, ent.y)
+  local proto = prototypes.item[ent.item].place_result
+  local e, lower = standing(s, proto, ent.x, ent.y)
   if lower then e = nil end
+  if not e and proto.type == "transport-belt" then  -- a splitter of another plan carries the belt on
+    local over = s.find_entities_filtered{position = {ent.x, ent.y}, type = "splitter", force = "player"}[1]
+    if over and over.direction == defines.direction[ent.dir or "north"] then e = over end
+  end
   local r = {ok = e ~= nil}
   if e then
     for k, v in pairs(defines.entity_status) do if v == e.status then r.status = k end end

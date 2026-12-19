@@ -418,8 +418,24 @@ def priorities(d):
         near = sorted(pool, key=lambda n: math.dist((n["x"], n["y"]), (cx, cy)))[:2]
         dist = math.dist((near[0]["x"], near[0]["y"]), (cx, cy)) if near else 1e9
         faced = [[round(n["x"], 1), round(n["y"], 1)] for n in near if math.dist((n["x"], n["y"]), (cx, cy)) < 400]
-        out.append((not hot, s == "link", dist, s, faced, hot))
+        # The base before outposts, outposts that stand before those only planned, links last.
+        late = 2 if s == "link" else 0 if not s.startswith("out-") else 1 if built_share(d, s) >= 0.3 else 3
+        out.append((not hot, late, dist, s, faced, hot))
     return [(s, faced, hot) for _, _, _, s, faced, hot in sorted(out)]
+
+
+def built_share(d, sector):
+    """How much of an outpost's ground holds buildings that stand (0..1); 1 for the base."""
+    site, rings = d["site"], d["outline"]["rings"]
+    for k, ring in enumerate(rings):
+        if k and sector_name(k, ring, ring["centre"]) == sector:
+            mine = [c for c in d["outline"]["cells"] if c in ring["cells"]]
+            stand = getattr(site, "standing_cells", None)
+            if stand is None:
+                stand = site.standing_cells = {(math.floor(x / CELL), math.floor(y / CELL)) for _, kind, x, y, *_ in site.rows
+                                               if kind not in NOT_FACTORY}
+            return sum(1 for c in mine if c in stand) / max(1, len(mine))
+    return 1.0
 
 
 def numbers(d):
@@ -700,7 +716,8 @@ def tick(state=None, act=False):
             notes.append("picked up " + ", ".join(f"({t['x']:g},{t['y']:g})" for t in ready))
     order = [s for s, _, _ in priorities(d)]
     hot = {s for s, _, h in priorities(d) if h}
-    todo = [PREFIX + s for s in order if any(v == s and c not in d["standing"] for c, v in d["posts"].items())]
+    todo = [PREFIX + s for s in order if any(v == s and c not in d["standing"] for c, v in d["posts"].items())
+            and built_share(d, s) >= 0.3]
     return {"notes": notes, "queue": todo if has_ring else [], "hot": [p for p in todo if p[len(PREFIX):] in hot],
             "pickup": [(t["x"], t["y"]) for t in ready], "names": names, "unbuilt": unbuilt_old}
 
@@ -761,8 +778,10 @@ def report(d, verbose=True):
     for rank, (s, faced, hot) in enumerate(priorities(d)):
         ents = plans[PREFIX + s][2]
         todo = sum(1 for e in ents if (e["x"], e["y"]) not in d["standing"])
-        print(f"  {rank + 1}. {PREFIX + s:22} {len(ents):2} posts, {todo:2} to build, {todo * 120:5} iron"
-              + ("  HOT, faces " + ", ".join(f"({f[0]:.0f},{f[1]:.0f})" for f in faced) if hot else ""))
+        share = built_share(d, s)
+        print(f"  {rank + 1:2}. {PREFIX + s:26} {len(ents):2} posts, {todo:2} to build, {todo * 120:5} iron"
+              + ("  HOT, faces " + ", ".join(f"({f[0]:.0f},{f[1]:.0f})" for f in faced) if hot else "")
+              + (f"  (outpost, {share * 100:.0f}% of its site stands)" if s.startswith("out-") else ""))
     picks = pickups(d)
     print(f"turrets the factory has outgrown (more than {INSIDE} inside the outline): {len(picks)}")
     for t in picks:
@@ -797,7 +816,10 @@ def main():
         print("written: " + (", ".join(written) or "nothing changed") + ("; removed: " + ", ".join(removed) if removed else ""))
         print("queue lines (config/build-queue.json, most threatened first):")
         for s, _, hot in priorities(d):
-            print(f'  "{PREFIX + s}",' + ("   # hot" if hot else ""))
+            share = built_share(d, s)
+            print(f'  "{PREFIX + s}",' + ("   # hot" if hot else "")
+                  + (f"   # outpost, {share * 100:.0f}% of its site stands: queue it behind the site's own plans"
+                     if s.startswith("out-") else ""))
     elif cmd == "pickup":
         print(pickup(d, dry="--dry" in flags))
     else:
