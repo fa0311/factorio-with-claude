@@ -20,10 +20,10 @@ BUS_IRON, BUS_COPPER = 8, 11   # bus lanes are three tiles apart
 PLANT_POLE = (-8, 37)  # the pole next to the steam engines
 
 
-def stage(name, fn):
+def stage(name, fn, **options):
     """A plan that keeps off the ground of the stages before it."""
     earlier = list(STAGES)[:list(STAGES).index(name)]
-    return Plan(name, fn.__doc__, reserve=earlier)
+    return Plan(name, fn.__doc__, reserve=earlier, **options)
 
 
 def iron_1():
@@ -109,18 +109,18 @@ def copper_1():
 def factory():
     """The main bus north of the furnaces: gears, circuits, inserters, belts, science, labs."""
     from .layout import Bus
-    p = stage("factory", factory)
+    p = stage("factory", factory, adopt=[(-60, -150, 8, ROW_Y - 8)])   # the rows west of the bus
     fe, cu, gear, cable, chip = "iron-plate", "copper-plate", "iron-gear-wheel", "copper-cable", "electronic-circuit"
     ins, belt, red, green = "inserter", "transport-belt", "automation-science-pack", "logistic-science-pack"
     bus = Bus(p, BUS_IRON, top=ROW_Y - 11, row_east=4)
     bus.lane(fe, ROW_Y + 6)      # the iron plate belt turns north here
     bus.lane(cu, ROW_Y + 6)
-    y = bus.row(gear, 3, {"N1": fe}, gear, stock=4)   # counts from bin/ratio: inserters, not crafting speed, limit
+    y = bus.row(gear, 6, {"N1": fe}, gear, stock=4)   # counts from bin/ratio: inserters, not crafting speed, limit
     for dy in (5, 3, 6):          # builders eat iron: three inserters keep up with them
         bus.depot(fe, y + dy)
     bus.depot(cu, y + 5)
     p.wire((6, ROW_Y + 2), (BUS_IRON - 1, y + 4))
-    bus.row(cable, 4, {"N1": cu}, cable, stock=1)
+    bus.row(cable, 8, {"N1": cu}, cable, stock=1)
     bus.row(chip, 10, {"N1": fe, "N2": cable}, chip, stock=4)   # 30/min for green, the rest for builders
     bus.row(ins, 1, {"N1": fe, "N2": gear, "S2": chip}, ins, stock=2)
     bus.row(belt, 1, {"N1": fe, "N2": gear}, belt)

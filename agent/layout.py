@@ -35,7 +35,7 @@ def heading(a, b):
 
 
 class Plan:
-    def __init__(self, name, description="", world=None, reserve=None):
+    def __init__(self, name, description="", world=None, reserve=None, adopt=()):
         self.name, self.description = name, description
         self.world = world or World()
         self.entities = []
@@ -57,6 +57,11 @@ class Plan:
                 if all(self.world.solid.get(c) == e["item"] or
                        (e["item"] in BELTS and self.world.solid.get(c) in BELTS) for c in cells):
                     self.ignore.update(cells)
+        # Players build by hand too. Inside an `adopt` box (x1, y1, x2, y2) whatever stands is
+        # taken as part of this plan's ground: the plan is laid over it, matching pieces stay.
+        for x1, y1, x2, y2 in adopt:
+            self.ignore.update(c for c in self.world.solid
+                               if x1 <= c[0] < x2 and y1 <= c[1] < y2 and c not in self.world.wild)
         # Other plans that are not (completely) built yet keep their ground.
         self.reserved = {}
         for path in sorted(PLANS.glob("*.json")):
