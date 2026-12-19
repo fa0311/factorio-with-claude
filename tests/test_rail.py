@@ -246,5 +246,61 @@ class EastIron(unittest.TestCase):
         self.assertAlmostEqual(rail.trip_seconds(251), 15.4, delta=0.3)   # measured in the sandbox
 
 
+class OreLine(unittest.TestCase):
+    """The racetrack of bin/rail line NAME (offline: geometry and sizing only)."""
+
+    def test_racetrack_closes_and_crosses_nothing(self):
+        t, info = rail.racetrack(488, 702, -33, rail.platform_length())
+        ents = t.entities()
+        self.assertEqual(rail.open_ends(ents), [])                 # a closed circuit
+        self.assertEqual(rail.validate(ents), [])
+        # no two pieces of the circuit share a tile except where consecutive pieces join
+        owner = {}
+        for i, e in enumerate(ents):
+            for c in rail.cells(e):
+                owner.setdefault(c, set()).add(i)
+        n = len(ents)
+        for c, who in owner.items():
+            for a in who:
+                for b in who:
+                    if a < b:
+                        self.assertIn(min(b - a, n - (b - a)), (1, 2, 3, 4), f"pieces {a} and {b} meet at {c}")
+        # the trunk uses the grid's two tracks
+        self.assertEqual((info["east"], info["west"]), (-31, -35))
+
+    def test_platform_holds_the_train(self):
+        L = rail.platform_length()
+        line = rail.Line("east", -5)
+        stop = 0 + L - 1
+        cars = line.carriages(stop, rail.CONSIST)
+        self.assertGreaterEqual(min(cars) - rail.ROLLING["locomotive"][1], 0)
+        self.assertLessEqual(max(cars) + rail.ROLLING["locomotive"][1], L)
+        self.assertEqual(stop % 2, 1)                                # stops have odd centres like rails
+
+    def test_stations_and_signals_on_a_plan(self):
+        with Sandbox():
+            p = rail.RailPlan("ore", world=FakeWorld())
+            t, info = rail.racetrack(40, 260, -33, rail.platform_length())
+            p.lay(t)
+            p.phase = 1
+            rail.platform(p, rail.Line("west", info["yn"]), 260 - rail.platform_length() + 1, rail.CONSIST, "a", "load",
+                          sides=(-1,), inserter="fast-inserter", belt="fast-transport-belt")
+            rail.platform(p, rail.Line("east", info["ys"]), 40 + rail.platform_length() - 1, rail.CONSIST, "b", "unload",
+                          sides=(1,), inserter="fast-inserter")
+            n = rail.signals(p, t, info["spans"], rail.block_length())
+        self.assertEqual(p.problems, [])
+        self.assertGreaterEqual(n, t.length / rail.block_length() - 4)
+        self.assertEqual(rail.validate(p.entities), [])
+
+    def test_fleet_grows_with_the_ore(self):
+        small, big = rail.fleet(600, 550), rail.fleet(1800, 550)
+        self.assertLess(small["trains"], big["trains"] + 1)
+        self.assertEqual(rail.fleet(1800, 550)["train_load"], 8000)  # four wagons of ore
+        far = rail.fleet(1800, 2000)
+        self.assertGreaterEqual(far["trains"], big["trains"])
+        self.assertGreater(far["fuel_per_lap"], big["fuel_per_lap"])
+        self.assertGreater(big["platform_max_per_min"], 1800)        # one platform carries a fast belt
+
+
 if __name__ == "__main__":
     unittest.main()

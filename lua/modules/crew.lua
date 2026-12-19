@@ -66,6 +66,12 @@ local function lap(key)
   sp.reset()
 end
 
+-- Ticks a character takes to mine `target` by hand. Reading mineable_properties builds a whole
+-- table (about 7 us), so the handlers ask once per target and keep the answer in the command.
+local function mining_ticks(e, target, default)
+  return (target.prototype.mineable_properties.mining_time or default) / e.prototype.mining_speed * 60
+end
+
 -- Periodic checks (defend, flee, charting) run for each worker on its own tick of the period,
 -- spread by its unit number, so a thousand workers never all search on the same tick.
 local function phase(w)
@@ -211,12 +217,12 @@ handlers.walk = function(w, cmd)
     local wild = cmd.clearing
     if wild.valid then
       cmd.progress = cmd.progress + 1
-      local time = wild.prototype.mineable_properties.mining_time or 1
-      if cmd.progress < time / e.prototype.mining_speed * 60 then return end
+      cmd.needed = cmd.needed or mining_ticks(e, wild, 1)
+      if cmd.progress < cmd.needed then return end
       w.cleared = (w.cleared or 0) + 1
       e.mine_entity(wild, true)
     end
-    cmd.clearing = nil
+    cmd.clearing, cmd.needed = nil, nil
     return request_path(w, cmd)
   end
   if not cmd.path_id then request_path(w, cmd) end
@@ -250,7 +256,7 @@ handlers.walk = function(w, cmd)
       local wild = obstacle(e, target)
       if wild then
         stop(w)
-        cmd.clearing, cmd.progress, cmd.mark = wild, 0, nil
+        cmd.clearing, cmd.progress, cmd.mark, cmd.needed = wild, 0, nil, nil
         return
       end
       if cmd.requests >= 15 then
@@ -264,7 +270,14 @@ handlers.walk = function(w, cmd)
 
   local angle = math.atan2(target.y - pos.y, target.x - pos.x)
   local octant = math.floor((angle + math.pi / 8) / (math.pi / 4)) % 8
-  e.walking_state = {walking = true, direction = (4 + octant * 2) % 16}
+  local direction = (4 + octant * 2) % 16
+  -- A character without a player keeps walking until told otherwise (tried 2026-12-19: 7.7
+  -- tiles in 65 ticks from one order), and setting the state costs about five times reading it,
+  -- so it is set only when it changes.
+  local now = e.walking_state
+  if not now.walking or now.direction ~= direction then
+    e.walking_state = {walking = true, direction = direction}
+  end
 end
 
 handlers.mine = function(w, cmd)
@@ -283,14 +296,14 @@ handlers.mine = function(w, cmd)
     }
     if #found == 0 then return fail(w, "nothing to mine in reach") end
     target = e.surface.get_closest(e.position, found)
-    cmd.target, cmd.progress = target, 0
+    cmd.target, cmd.progress, cmd.needed = target, 0, nil
   end
   -- A character without a player cannot hold the mine button, so do the same work by
   -- hand: spend the time the mining would take, then collect the result.
   e.mining_state = {mining = true, position = target.position}
-  local needed = target.prototype.mineable_properties.mining_time / e.prototype.mining_speed * 60
+  cmd.needed = cmd.needed or mining_ticks(e, target)
   cmd.progress = cmd.progress + 1
-  if cmd.progress >= needed then
+  if cmd.progress >= cmd.needed then
     e.mine_entity(target, false)
     cmd.target = nil
   end
@@ -315,6 +328,29 @@ end
 local OPPOSITE = {north = "south", south = "north", east = "west", west = "east"}
 local VECTOR = {north = {0, -1}, south = {0, 1}, east = {1, 0}, west = {-1, 0}}
 
+-- Step aside: a crew worker standing where another must build walks away from that spot for
+-- ASIDE_TICKS (about 9 tiles at running speed, more than the largest building's half-width),
+-- then carries on with its own command from there.
+local ASIDE_TICKS = 60
+
+local function make_way(passers, position, builder)
+  local s = state()
+  local by_unit = {}
+  for name, other in pairs(s.workers) do
+    if other.entity and other.entity.valid and other ~= builder then by_unit[other.entity.unit_number] = other end
+  end
+  for _, c in pairs(passers) do
+    local other = c.valid and not c.player and by_unit[c.unit_number]
+    if other then
+      local dx, dy = c.position.x - position.x, c.position.y - position.y
+      local dir
+      if math.abs(dx) >= math.abs(dy) then dir = (dx >= 0) and "east" or "west"
+      else dir = (dy >= 0) and "south" or "north" end
+      other.aside = {dir = dir, untill = game.tick + ASIDE_TICKS}
+    end
+  end
+end
+
 handlers.place = function(w, cmd)
   local e = w.entity
   local position = {x = cmd.x, y = cmd.y}
@@ -335,6 +371,10 @@ handlers.place = function(w, cmd)
     -- Another worker passing by may be standing on the spot: give it a few seconds.
     local passer = e.surface.find_entities_filtered{type = "character", position = position, radius = 2.5}
     cmd.waited = (cmd.waited or 0) + 1
+    -- A worker that stands still (a fighter at its post, a worker waiting) never moves on by
+    -- itself: ask every crew worker on the spot to step aside, so a build can never be held
+    -- forever by someone standing on it. Real players are not moved.
+    if #passer > 0 and cmd.waited % 30 == 1 then make_way(passer, position, w) end
     if #passer > 0 and cmd.waited < 600 then return end
     -- Items lying on the spot: pick them up and try again.
     local b = prototypes.entity[name].collision_box
@@ -381,12 +421,12 @@ handlers.fell = function(w, cmd)
     if cmd.progress then return done(w) end -- somebody else got it
     target = e.surface.find_entities_filtered{type = {"tree", "simple-entity", "simple-entity-with-owner"}, force = "neutral", position = {cmd.x, cmd.y}, radius = 0.6}[1]
     if not target then return done(w) end
-    cmd.target, cmd.progress = target, 0
+    cmd.target, cmd.progress, cmd.needed = target, 0, nil
   end
   if dist(e.position, target.position) > e.reach_distance then return fail(w, "too far") end
   cmd.progress = cmd.progress + 1
-  local props = target.prototype.mineable_properties
-  if cmd.progress >= (props.mining_time or 1) / e.prototype.mining_speed * 60 then
+  cmd.needed = cmd.needed or mining_ticks(e, target, 1)
+  if cmd.progress >= cmd.needed then
     e.mine_entity(target, true)
     done(w)
   end
@@ -426,11 +466,12 @@ handlers.unbuild = function(w, cmd)
     if cmd.name and target and target.name ~= cmd.name then target = nil end
     if not target then return done(w) end -- already gone
     if not target.minable then return fail(w, "cannot mine " .. target.name) end
-    cmd.target, cmd.progress = target, 0
+    cmd.target, cmd.progress, cmd.needed = target, 0, nil
   end
   if not e.can_reach_entity(target) then return fail(w, "too far") end
   cmd.progress = cmd.progress + 1
-  if cmd.progress >= target.prototype.mineable_properties.mining_time / e.prototype.mining_speed * 60 then
+  cmd.needed = cmd.needed or mining_ticks(e, target)
+  if cmd.progress >= cmd.needed then
     if not e.mine_entity(target, false) then return fail(w, "inventory full") end
     done(w)
   end
@@ -744,12 +785,22 @@ local function chart(w, tick)
 end
 
 local function step(s, name, w, tick)
+  -- "overhead": nothing but the timing itself (and the loop step); bin/perf takes it off the rest.
+  if perf then lap("overhead") end
   if not (w.entity and w.entity.valid) then
     s.workers[name] = nil
     return
   end
   chart(w, tick)
   if perf then lap("chart") end
+  if w.aside then -- asked to make way for a build (make_way): walk off the spot first
+    if tick < w.aside.untill then
+      w.entity.walking_state = {walking = true, direction = defines.direction[w.aside.dir]}
+      return
+    end
+    w.aside = nil
+    stop(w)
+  end
   defend(w, tick)
   if perf then lap("defend") end
   flee(w, tick)
@@ -946,17 +997,60 @@ M.threats = function(boxes)
   return helpers.table_to_json(out)
 end
 
+local function describe(w, want)
+  local e = w.entity
+  local out = {}
+  if not want or want.x or want.y then
+    local p = e.position
+    out.x, out.y = math.floor(p.x * 10) / 10, math.floor(p.y * 10) / 10
+  end
+  if not want or want.items then
+    local items = {}
+    for _, stack in pairs(e.get_main_inventory().get_contents()) do items[stack.name] = stack.count end
+    out.items = items
+  end
+  if not want or want.doing then out.doing = w.cmd and w.cmd.type or nil end
+  if not want or want.queued then out.queued = #w.queue end
+  if not want or want.error then out.error = w.error end
+  if not want or want.job then out.job = w.loop and true or nil end
+  if not want or want.spent then out.spent = w.spent end
+  if not want or want.path then out.path = w.path_note end
+  if not want or want.cleared then out.cleared = w.cleared end
+  return out
+end
+
+-- Every worker with every field. With 275 workers this took 13 ms of one tick (most of it the
+-- JSON of `spent` and `items`), and several tools ask every few seconds: a tool that needs less
+-- asks status_of.
 M.status = function()
   local out = {}
   for name, w in pairs(state().workers) do
     if w.entity and w.entity.valid then -- a worker killed since the last tick is left out (seen as missing)
-      local items = {}
-      for _, stack in pairs(w.entity.get_main_inventory().get_contents()) do items[stack.name] = stack.count end
-      out[name] = {
-        x = math.floor(w.entity.position.x * 10) / 10, y = math.floor(w.entity.position.y * 10) / 10,
-        doing = w.cmd and w.cmd.type or nil, queued = #w.queue, error = w.error, items = items,
-        job = w.loop and true or nil, spent = w.spent, path = w.path_note, cleared = w.cleared,
-      }
+      out[name] = describe(w)
+    end
+  end
+  return helpers.table_to_json(out)
+end
+
+-- status_of(json): {names = [...]?, fields = ["x", "y", "doing", "queued", "error", "items", "job",
+-- "spent", "path", "cleared"]?}: only those workers (all without names) and only those fields
+-- (all without fields); x and y come together. The same shape as status otherwise.
+M.status_of = function(json)
+  local q = json and helpers.json_to_table(json) or {}
+  local want
+  if q.fields then
+    want = {}
+    for _, f in pairs(q.fields) do want[f] = true end
+  end
+  local workers, out = state().workers, {}
+  if q.names then
+    for _, name in pairs(q.names) do
+      local w = workers[name]
+      if w and w.entity and w.entity.valid then out[name] = describe(w, want) end
+    end
+  else
+    for name, w in pairs(workers) do
+      if w.entity and w.entity.valid then out[name] = describe(w, want) end
     end
   end
   return helpers.table_to_json(out)

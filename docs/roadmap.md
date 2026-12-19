@@ -23,10 +23,8 @@ bin/rocket status            # the endgame: kit, silo, parts, launch
   edit `config/queue-pins.json` (`first`, `after`, `hold`), never the queue.
 - A plan is queued only when its recipes are researched and its `needs` (config/plan-graph.json)
   stand. `bin/schedule queue` lists every plan that waits and the research it waits for.
-- All research on the way is in the rocket-silo tree and is queued by `agent/techplan.py` by
-  itself. Outside the tree it also takes (list `OPTIONAL`): fast-inserter (done), military-2
-  (done), mining-productivity-1 and -2, research-speed-1 and -2, circuit-network,
-  military-science-pack. oil-processing is a trigger: the first pumpjack of oil-east sets it off.
+- Research is queued by `agent/techplan.py` (the director, every minute; `bin/techplan plan` shows
+  the order). See "Research order" below. oil-processing was a trigger (first pumpjack).
 - The ledger of who hands what to whom is `config/interfaces.json`. `bin/integrate links`
   prints every handover with its tile; `bin/integrate lanes` the supply and demand of each lane.
 - Regenerating a generator (`bin/late all`, `bin/oil2 all`, `bin/links all`, ...) moves poles and
@@ -50,6 +48,35 @@ late2-military > late2-labs
 
 Plans of generators still being written (v2-*, mall-*, robots-*, power2-*, radar-2-*,
 defense-ring-*) are not part of this chain; the ledger ignores them.
+
+## Research order (agent/techplan.py `TIERS`, 2026-12-19 23:10)
+
+One technology researches at a time, so the order is a priority list:
+
+1. **survival**: physical-projectile-damage-3, weapon-shooting-speed-3, -4, -4, -5, -5, laser,
+   laser-turret, laser-weapons-damage-1/2, laser-shooting-speed-1/2, military-3. They need military
+   packs. A tech that no lab can feed stops all research, so each one waits until the military
+   packs in stock (made minus used, from the production statistics) cover its whole military
+   cost. Then it goes to the head of the queue; the interrupted tech keeps its progress. They are
+   taken strictly in order. laser comes only together with laser-turret. stronger-explosives is
+   left out: no turret uses explosives. `bin/techplan military` shows the stock, when each tech is
+   due by the evolution forecast (0.4 = medium spitters, 0.5 = big biters; from bin/threat's
+   history) and the packs/min that meets every deadline (about 6/min at 23:00).
+2. **growth** (the user: growing the factory comes before research): mining-productivity-2,
+   bulk-inserter, inserter-capacity-bonus-1/2 (-2 gives every inserter 2 items a swing; red and
+   green only), advanced-material-processing-2, worker-robots-speed-2, worker-robots-storage-1,
+   logistic-robotics.
+3. **robots** and **mining** of the purple/yellow stage: worker-robots-speed-3/4, storage-2/3,
+   logistic-system, mining-productivity-3.
+4. **rocket**: the rest of the rocket-silo tree.
+5. **later**: uranium-mining, uranium-processing, nuclear-power (power use is 13% of capacity). Move
+   it up when the power forecast says steam cannot keep 2x headroom.
+
+Big biter (375 hp, 8 flat and 10% physical armour) against a gun turret with piercing rounds,
+damage per turret-second: about 41 now (damage-2, speed-2), 104 after the -3s, 202 after the -4s,
+338 after the -5s.
+
+Military packs are not made yet: see "Open" 2. Until they are, the survival tier simply waits.
 
 ## Stage 1: stone, bricks, steel (now)
 
@@ -135,8 +162,15 @@ planned growth and comes with the satellite stage.
    north to y=-23, west beside rocket-feed's ore belt to the gate x=96, into the head of the
    copper plate belt (52,-24): up to 375/min more on lane 11 (belt limit 900). It needs
    rocket-smelt early and a change in `agent/rocket.py`, which its owner was editing.
-2. `late2-military` has no coal: its lane (92,-210) wants 180 coal/min and 180 more bricks/min.
-   The plan still carries space science north; military packs are not made.
+2. **Military packs are not made.** `late2-military` (band -293, 36/min) waits for yellow-pack and
+   rocket-pad in plan-graph, and that is not just a wrong edge: it takes its iron, steel and copper
+   from lanes that the stage-1 plans lay north, coal from (92,-210), which nothing feeds, and it
+   sends its packs only to the late2-labs. A 15/min block that puts packs on the free north lane of
+   blue-pack's pack belt (y=-190, heading west to the labs) would feed all 32 old labs. It was
+   tried at band -206 and does not fit there: the defence ring (defense-ring-nw turrets at
+   (-14,-206), (-10,-206), (2,-206); defense-5-nw poles at y=-202 x=-31..-16; a power2 big pole at
+   (-22,-205)) and robots-fab east of the bus (x 64..120, y -203..-189) hold that ground. Coal has
+   no route north outside the bus columns. Open.
 3. The sulfuric acid plant of the rocket block eats iron plates from a chest (146,48) loaded once
    with 400 (= 20,000 acid): enough for the first rocket and one satellite, then about 200 a launch.
 4. Radars for the satellite (5 a launch) come from a chest (130,37) nothing fills.

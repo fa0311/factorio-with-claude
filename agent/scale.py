@@ -1520,12 +1520,11 @@ def print_wave_lines(d, out):
     for p, info in out:
         fe, cu, n = plan_cost(d, PLANS / f"{p.name}.json")
         tot = [tot[0] + fe, tot[1] + cu, tot[2] + n]
-        gives = {RED: info["spm"], GREEN: info["spm"], BLUE: info["spm"]}
         needs = {}
         for g in info["gates"].values():
             needs[g["item"]] = round(needs.get(g["item"], 0) + g["per_min"], 1)
-        print(f'  "{p.name}": ' + json.dumps({"class": "science", "tech": ["chemical-science-pack"],
-                                               "gives": {"science": info["spm"], "packs": gives}, "takes": needs,
+        print(f'  "{p.name}": ' + json.dumps({"class": "science", "needs": [], "tech": ["chemical-science-pack"],
+                                               "gives": {"science": info["spm"]}, "uses": needs,
                                                "note": f"bin/scale wave: science cell, {info['machines']} assembler 2, {info['labs']} labs, "
                                                        f"{n} entities, iron {fe:,.0f}, copper {cu:,.0f}, ~{info['mw']} MW; gates in runtime/scale-gates.json"}))
     print("\ndepots.json entries:")

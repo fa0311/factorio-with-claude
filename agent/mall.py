@@ -5,8 +5,9 @@
                                and who makes it
   bin/mall plan [--dry] [-q]   plans/mall-1.json (the first band, unchanged) and plans/mall-2.json
                                (more bands on the same bus, sized from `demand`)
-  bin/mall feed [--dry] [-q]   plans/mall-feed.json: plates from the expansion depots' belt ends
-                               to the mall's gates, across the trunk and the rail corridor
+  bin/mall feed [--dry] [-q]   plans/mall-feed.json: copper from x-copper-01's belt end to the
+                               mall's copper gate, under the trunk and the rail corridor (iron:
+                               x-east-trunk, agent/expand.py)
   bin/mall depots              the config/depots.json lines of every mall chest
   bin/mall rates               what each lane must carry for the targets, against what the
                                intermediate rows make
@@ -42,9 +43,11 @@ POLE = "small-electric-pole"
 # chest; the chests are depots for the walking builders and become passive provider chests the
 # day robots take over (bin/mall plan --logistic).
 MALL_X, MALL_WEST = 150, 104
-MALL_ROWS = [  # mall-1's chest band, as built on 2026-12-19 (do not change: it stands)
+MALL_ROWS = [  # mall-1's chest band as built on 2026-12-19; only recipes may change (machines stand).
+    # The last machine was a lab, which takes transport belts that no belt of this band carries
+    # (bin/lint: consumer): it makes repair packs now, labs are a mall-2 unit (belt feeder).
     (["transport-belt", "transport-belt", "transport-belt", "inserter", "inserter", "assembling-machine-1",
-      "electric-mining-drill", "iron-gear-wheel", "pipe", "firearm-magazine", "lab"], None),
+      "electric-mining-drill", "iron-gear-wheel", "pipe", "firearm-magazine", "repair-pack"], None),
 ]
 MALL_CHEST_INPUTS = {"N1": FE, "N2": GEAR, "S2": CHIP}
 MALL_BAR = 4   # mall-1's chests as built (stacks)
@@ -59,15 +62,12 @@ MALL2_WEST = 119
 # Bus rule (layout.Bus): N1's lane west of N2's, S2's west of S1's.
 MALL2_BELTS = {"N1": FE, "N2": GEAR, "S2": CU, "S1": CHIP}
 
-# Feed. Iron: a splitter in east-iron-1's plate belt where it runs north on x = 94 (upstream of
-# the builders' depot x-east-link and of lane 59): half of the east iron, all of it while the
-# other side backs up, none while the mall's chests are full; the branch runs east north of the
-# rail corridor and joins the iron lane from the side. Copper: x-copper-01's belt goes on past
-# its depot chests (the chests are served first), east of the rocket block's ground (rocket-*,
-# x 108..245, y -17..71), west along the south side of the trunk and under the trunk (y -28..-26;
-# its pole row -29 is free between poles) and the rail corridor (scale.crossing) to the gate.
-IRON_TAP = (94, -42)          # the splitter's west tile; east-iron-1's belt there runs north
-IRON_JOIN = (MALL_X - 1, -40)   # east-facing belt beside the iron lane: side-loads onto it
+# Feed. Iron comes from x-east-plant's second belt (plans/x-east-trunk.json, agent/expand.py: a
+# fast belt west along the corridor to (150,-36), north into the iron gate (150,-37), priority
+# over the v2 gate). Copper: x-copper-01's belt goes on past its depot chests (the chests are
+# served first), east of the rocket block's ground (rocket-*, x 108..245, y -17..71), west along
+# the south side of the trunk and under the trunk (y -28..-26; its pole row -29 is free between
+# poles) and the rail corridor (scale.crossing) to the copper gate.
 CU_START = (166, 149)         # x-copper-01's plates_next (its belt runs west and ends at 167)
 CU_VIA = [(166, 120), (256, 120), (256, -14)]
 TRUNK_UNDER = (-24, -29)      # copper dives south of the trunk, surfaces on the pole row
@@ -243,6 +243,22 @@ def choose(want, made_by_mall1, rec, data, belts, width, rows, single=5, pair=9)
     return out, left
 
 
+def keep_order(rows, saved):
+    """The saved band layout when it holds the same units (so a new demand count does not move
+    standing machines); otherwise the new one."""
+    norm = lambda rs: sorted(tuple(u) for r in rs for u in r)
+    if saved and norm(saved) == norm(rows) and len(saved) <= len(rows):
+        return [[tuple(u) for u in r] for r in saved] + [[] for _ in range(len(rows) - len(saved))]
+    return rows
+
+
+def saved_rows():
+    try:
+        return json.loads((PLANS / "mall-2.json").read_text(encoding="utf-8")).get("units")
+    except (OSError, ValueError):
+        return None
+
+
 def bar_for(item, per_min, chest="iron-chest"):
     """Stacks a chest takes before its inserter stops: one hour of the item's target rate."""
     return max(1, min(CHEST_SLOTS[chest], math.ceil(per_min * 60 / STACK.get(item, 50))))
@@ -369,7 +385,7 @@ def mall(logistic=False, rows2=None, bars=None, draw=False):
     p = Plan("mall-1", "Builder-supply mall, stage 1 (today's research), south part of v2 slot W: own bus "
              f"(iron x={MALL_X}, copper x={MALL_X + 3}, gates at y={scale.GATE_Y}), 3 gear and 3 cable>circuit "
              "assembler 2, then one band of eleven machines each filling its own chest: belt (3), inserter (2), "
-             "assembler 1, electric drill, gear, pipe, magazine, lab. Iron joins the iron lane from the side "
+             "assembler 1, electric drill, gear, pipe, magazine, repair pack. Iron joins the iron lane from the side "
              "(plans/mall-feed.json); the copper gate is the last piece of the crossing under the trunk and the "
              "rail corridor that mall-feed brings. "
              "The chests are builder depots now and passive providers once robots fetch from them "
@@ -444,18 +460,13 @@ def chain(p, points, last=None, avoid=()):
 
 
 def feed(quiet=False):
-    """plans/mall-feed.json: iron from the east plates, copper from x-copper-01, to the mall's lanes."""
+    """plans/mall-feed.json: copper from x-copper-01 to the mall's copper gate."""
     from . import scale
     from .layout import Plan
-    p = Plan("mall-feed", "Plates for the mall (agent/mall.py). Iron: a splitter in east-iron-1's plate belt at "
-             f"({IRON_TAP[0]},{IRON_TAP[1]}) (x = 94, north of the trunk; upstream of x-east-link and lane 59), the "
-             f"branch east to the mall's iron lane, joining it from the side at ({IRON_JOIN[0] + 1},{IRON_JOIN[1]}). "
-             f"Copper: x-copper-01's belt on past its depot chests from {CU_START}, east of the rocket block, west "
+    p = Plan("mall-feed", "Copper for the mall (agent/mall.py; iron comes from x-east-trunk's belt B): "
+             f"x-copper-01's belt on past its depot chests from {CU_START}, east of the rocket block, west "
              f"south of the trunk, under the trunk and the rail corridor to the gate ({CU_GATE},{scale.GATE_Y}).",
              reserve=[q.stem for q in PLANS.glob("*.json") if q.stem not in ("mall-feed", "mall-1")])
-    tx, ty = IRON_TAP
-    p.add("splitter", tx, ty, dir="north", replace=True)
-    chain(p, [(tx + 1, ty - 1), IRON_JOIN], last="east")
     south, out = TRUNK_UNDER
     chain(p, [CU_START] + CU_VIA + [(CU_GATE, south + 1)], last="north", avoid={(CU_GATE, y) for y in range(out, south + 1)})
     p.add("underground-belt", CU_GATE, south, dir="north", ug="input")
@@ -488,6 +499,7 @@ def design():
         for item in items:
             made1[item] += min(plain, craft_rate(rec, data, item, item))
     rows2, left = choose(want, made1, rec, data, MALL2_BELTS, MALL_X - 4 - MALL2_WEST + 1, MALL2_BANDS)
+    rows2 = keep_order(rows2, saved_rows())
     bars = {item: bar_for(item, want.get(item, 0)) for row in rows2 for item, _ in row}
     return dict(rec=rec, data=data, names=names, need=need, rate=rate, growth=growth, income=inc,
                 iron_cap=iron_cap, want=want, scale=scale_, made1=made1, rows2=rows2, left=left, bars=bars)
@@ -575,7 +587,7 @@ def save_plan(logistic=False, quiet=False, dry=False):
         return 0
     print(p1.save())
     if p2:
-        print(p2.save())
+        print(p2.save(units=[[list(u) for u in row] for row in d["rows2"]]))
     from . import oil
     oil.check([p1.name] + ([p2.name] if p2 else []))
     print("config/depots.json lines (the owner adds them):")

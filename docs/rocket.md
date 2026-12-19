@@ -105,6 +105,15 @@ rocket-kit のチェストに手で入れる量: 鉄板 400 + 500、鋼材 200 +
 
 段階 1 はほぼ釣り合う(ガスがわずかに足りず、軽油が 3% 余る。タンク 2 つで受ける)。軽油分解は置かない。
 
+## 建てる前の詰まり(2026-12-19 23:10)
+
+- rocket-smelt の電気炉 72 台は発展基板 360 個が要る。ビルダーが持てるのは purple-circuits の発展基板チェスト(docs/late.md)からだけ。
+  だから rocket-smelt は purple-circuits が動いてから。
+- rocket-rows は `bin/build check` が「no free spot to stand near fast-inserter at 157.5,13.5」で止まる。build.py の立ち位置探しが
+  ±6 タイルまでしか見ず、REACH は 7.5 のため。探す範囲を ±REACH にすれば置ける(試した)。build.py の担当への修正案。
+- rocket-water、rocket-feed は今すぐ置ける(bin/build check で確かめた)。
+- 軽油分解のしきい値 `CRACK_ABOVE` はタンク容量の割合(`CRACK_SHARE` = 0.8)になった。
+
 ## 建てる順番
 
 1. rocket-water(今すぐ置ける)

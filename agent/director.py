@@ -335,7 +335,6 @@ FLOOR = {"iron-plate": 0.25, "copper-plate": 0.25, "repair-pack": 2.0}   # minut
 EXEMPT = ("defense-", "returns-")   # plans that may pay from the floor
 PASS = 3          # seconds between two looks at the queue
 SURVEYS = 2.5     # seconds of plan surveys in one pass; the queue is taken up again where it stopped
-RETRY = 45        # seconds before a plan the depots could not pay for is surveyed again
 UPS_MIN = 57.0    # below this no new team is sent (the server is the limit)
 LEAST_SHARE = 1 / 30   # of the builder names: the server limit never goes below this
 FOREMAN = RUNTIME / "foreman.json"   # what bin/status shows on its BUILD line
@@ -397,6 +396,7 @@ def plan_centre(name):
     return centre
 
 
+WHY_EVERY = 60       # seconds between two 'nothing sent' explanations
 ALLOCATE_EVERY = 15   # seconds a schedule.allocation (about 0.4 s, no RCON) is used for
 
 
@@ -503,7 +503,8 @@ def foreman(status, state):
     a pass spends at most SURVEYS seconds asking the game and the next one goes on where it
     stopped. A team's takes stay reserved for HOLD seconds, so a plan further down never takes
     what a plan before it was promised; FLOOR minutes of income stay in the depots for repairs and defence.
-    A plan the depots cannot pay a worthwhile round for is looked at again after RETRY
+    A plan the depots cannot pay a worthwhile round for is looked at again once every other
+    plan in the order has been surveyed (state["surveys"] counts them)
     seconds and holds nobody up. A plan that fails twice the same way sits out for ten
     minutes. No new team is sent while the game runs below UPS_MIN."""
     from collections import Counter
@@ -554,6 +555,7 @@ def foreman(status, state):
     started, sent, short, deadline = 0, 0, 0, time.time() + SURVEYS
     alloc = allocation(state, now, room)
     budgets = {}
+    done = state.setdefault("surveys", 0)
     if alloc:
         # No queue order: every plan the scheduler gave materials is built at once (urgent first
         # when builders are scarce), each with its builders and drawing at most its share.
@@ -566,23 +568,28 @@ def foreman(status, state):
         short += len(alloc.get("short") or {})
     else:
         order = [n for n in queue if n not in active and skip.get(n, 0) <= now]
-        shares = builder_shares([n for n in order if starved.get(n, 0) <= now and n not in stands_now(stands, now)],
+        shares = builder_shares([n for n in order if starved.get(n, 0) <= done and n not in stands_now(stands, now)],
                                 state.setdefault("afford", {}), room, cap)
+    why = {}   # plan -> why this pass did not send it (logged every WHY_EVERY seconds)
     for name in order:
         if room <= 0:
             break
-        if starved.get(name, 0) > now:
+        if starved.get(name, 0) > state["surveys"]:
             short += 1
+            why[name] = f"starved for {starved[name] - state['surveys']} more surveys"
             continue
         path = ROOT / "plans" / f"{name}.json"
         try:
             stamp = path.stat().st_mtime
             seen = stands.get(name)
             if seen and seen[0] == stamp and now - seen[1] < STANDS:
+                why[name] = "stands"
                 continue
             if time.time() > deadline:
+                why[name] = "survey time over"
                 break   # the next pass goes on: what was looked at is remembered (stands, starved, active)
             floor = None if name.startswith(EXEMPT) else depot_floor()
+            state["surveys"] += 1
             plan, info, jobs, left = team_prepare(path, min(shares.get(name, room), room), taken, floor, budgets.get(name))
         except (SystemExit, OSError, ValueError, KeyError, RuntimeError) as problem:
             if failure(name, problem, state, now):
@@ -605,8 +612,9 @@ def foreman(status, state):
             if name not in state.setdefault("starved_told", set()):
                 state["starved_told"].add(name)
                 log(f"build {name}: waiting for materials ({placing} of {placing + left} affordable); the plans behind it go on")
-            starved[name] = now + RETRY
+            starved[name] = state["surveys"] + len(order)   # after one look at every other plan
             short += 1
+            why[name] = f"affords {placing} of {placing + left}"
             continue
         state.setdefault("starved_told", set()).discard(name)
         state.setdefault("unfinished", set()).add(name)
@@ -632,6 +640,12 @@ def foreman(status, state):
         log(f"build {name}: {len(jobs)} builders placing {placing}, {left} left for later"
             + (f" ({len(active)} plans at once)" if len(active) > 1 else ""))
     short += sum(1 for n in active if state.get("lefts", {}).get(n))
+    skipped = [n for n in ((alloc or {}).get("builders") or {}) if skip.get(n, 0) > now]
+    if now >= state.get("why_next", 0) and not started:
+        state["why_next"] = now + WHY_EVERY
+        told = ", ".join(f"{n}: {w}" for n, w in list(why.items())[:12])
+        log(f"build: nothing sent (room {room}, active {len(active)}, order {len(order)},"
+            f" sitting out {len(skipped)}): {told}"[:600])
     if room <= 0:
         limit = f"builders ({cap} out)"
     elif short:
@@ -981,15 +995,47 @@ def endgame(state):
 
 
 def part(name, fn, *args):
-    """Run one part of the pass. A part that fails never stops the others."""
+    """Run one part of the pass. A part that fails never stops the others. Each part's time
+    goes to runtime/director-parts.json, so a slow pass names the part that made it slow."""
+    began = time.time()
     try:
         return fn(*args), True
     except (Exception, SystemExit) as error:  # the server may be restarting; keep going
         log(f"error in {name}: {error!r}"[:400])
         return None, False
+    finally:
+        took = time.time() - began
+        PARTS[name] = round(took, 2)
+        if took > PASS_SLOW:
+            log(f"slow part: {name} took {took:.0f} s")
+        if name == "endgame":
+            try:
+                PARTS_FILE.write_text(json.dumps(PARTS))
+            except OSError:
+                pass
+
+
+PARTS = {}
+_threads = {}
+
+
+def aside(name, fn, *args):
+    """Run a slow part (map scan, perimeter) in its own thread, so the builders, guards and
+    repairs are never held up by it: the main pass never waits. One run per part at a time."""
+    import threading
+    t = _threads.get(name)
+    if t and t.is_alive():
+        return
+    t = threading.Thread(target=part, args=(name, fn) + args, name=name, daemon=True)
+    _threads[name] = t
+    t.start()
+PARTS_FILE = ROOT / "runtime" / "director-parts.json"
+PASS_SLOW = 10  # seconds: a pass of the director should take about one second
 
 
 def main():
+    import faulthandler, signal   # kill -USR1 <pid>: every thread's stack into director-stack.txt
+    faulthandler.register(signal.SIGUSR1, file=open(ROOT / "runtime" / "logs" / "director-stack.txt", "a"), all_threads=True)
     once = sys.argv[1:] == ["once"]
     building = {}
     roster, stamp = {}, 0
@@ -1021,10 +1067,10 @@ def main():
         part("research", research, building)
         part("frontier", robot_frontier, building)
         part("power", power, building)
-        part("perimeter", perimeter, building)
+        aside("perimeter", perimeter, building)
         if ok:
             part("camera", camera, status, building, threats)
-        part("database", database, building)
+        aside("database", database, building)
         part("autopilot", autopilot_pass, status if ok else None, building)
         part("guards", guards_pass, status if ok else None, building)
         part("endgame", endgame, building)

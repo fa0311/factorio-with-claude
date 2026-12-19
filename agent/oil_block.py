@@ -157,6 +157,27 @@ def chem_columns():
     return cols
 
 
+def hop_line(p, y, keep, fluid, plain_tail=False):
+    """A header on row y through the columns `keep` (plain pipes there): between two of them a
+    pipe-to-ground pair, so the tiles between stay walkable. With plain_tail the last stretch is
+    plain pipe (an inlet others join anywhere)."""
+    from .oil import _dive  # noqa: F401  (same module family: pairs are laid like _dive does)
+    keep = sorted(keep)
+    for k, (u, v) in enumerate(zip(keep, keep[1:])):
+        last = k == len(keep) - 2
+        start = u + 1 if (u, y) in p.tiles else u
+        if (last and plain_tail) or v - u < 4:
+            p.line((start, y), (v, y), fluid)
+            continue
+        if start == u:
+            p.lay_pipe((u, y), fluid)
+        p.lay_pipe((u + 1, y), fluid, "pipe-to-ground", "west")
+        p.lay_pipe((v - 1, y), fluid, "pipe-to-ground", "east")
+        for xx in range(u + 2, v - 1):
+            p.dive[(xx, y)].add("x")
+        p.lay_pipe((v, y), fluid)
+
+
 def unit(n, quiet=True):
     """Refinery unit n as a FluidPlan (not saved)."""
     from . import oil
@@ -196,8 +217,10 @@ def unit(n, quiet=True):
     p.line((a(PLASTIC_PLANTS[0]), G), (a(max(lights) ), G), "petroleum-gas")
     p.line((a(heavy + 4), H), (a(REFINERIES[-1]), H), "heavy-oil")
     p.line((a(heavy), L), (a(max(lights) + 4), L), "light-oil")
-    p.line((a(REFINERIES[0] + 3), CR), (a(max(lights) + 6), CR), "crude-oil")
-    p.line((a(REFINERIES[0] + 1), WR), (a(REFINERIES[-1] + 1), WR), "water")
+    # Crude and water headers hop underground between the refineries' pipes: builders walk in
+    # through the gaps to the refineries in the middle.
+    hop_line(p, CR, [a(r + 3) for r in REFINERIES] + [a(max(lights) + 6)], "crude-oil", plain_tail=True)
+    hop_line(p, WR, [a(r + 1) for r in REFINERIES], "water")
     for nref in refs:
         (t, _, _), = p.ports(nref, "heavy-oil")
         _dive(p, t[0], t[1], H + 1, "heavy-oil")

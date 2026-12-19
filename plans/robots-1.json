@@ -4,7 +4,7 @@
  "entities": [
   {"item": "storage-chest", "x": -23.5, "y": -55.5, "role": "hub", "stand": [-24.5, -55.5]},
   {"item": "storage-chest", "x": -23.5, "y": -54.5, "role": "hub", "stand": [-24.5, -54.5]},
-  {"item": "roboport", "x": -21.0, "y": -55.0, "put": {"construction-robot": 100}},
+  {"item": "roboport", "x": -21.0, "y": -55.0},
   {"item": "small-electric-pole", "x": -23.5, "y": -56.5},
   {"item": "small-electric-pole", "x": -23.5, "y": -58.5},
   {"item": "small-electric-pole", "x": -22.5, "y": -58.5},
@@ -24,15 +24,16 @@
   {"item": "storage-chest", "x": -23.5, "y": -103.5, "role": "hub", "stand": [-24.5, -103.5]},
   {"item": "storage-chest", "x": 15.5, "y": -103.5, "role": "hub", "stand": [15.5, -102.5]},
   {"item": "storage-chest", "x": 22.5, "y": -58.5, "role": "hub", "stand": [22.5, -57.5]},
-  {"item": "roboport", "x": -23.0, "y": -150.0},
-  {"item": "small-electric-pole", "x": -25.5, "y": -151.5},
-  {"item": "small-electric-pole", "x": -25.5, "y": -144.5},
-  {"item": "small-electric-pole", "x": -25.5, "y": -139.5},
-  {"item": "small-electric-pole", "x": -25.5, "y": -134.5},
+  {"item": "roboport", "x": -21.0, "y": -150.0},
+  {"item": "small-electric-pole", "x": -23.5, "y": -151.5},
+  {"item": "small-electric-pole", "x": -23.5, "y": -144.5},
+  {"item": "small-electric-pole", "x": -23.5, "y": -139.5},
+  {"item": "small-electric-pole", "x": -22.5, "y": -139.5},
+  {"item": "small-electric-pole", "x": -22.5, "y": -134.5},
   {"item": "roboport", "x": 25.0, "y": -150.0},
   {"item": "small-electric-pole", "x": 22.5, "y": -151.5},
   {"item": "small-electric-pole", "x": 22.5, "y": -156.5},
-  {"item": "storage-chest", "x": -25.5, "y": -150.5, "role": "hub", "stand": [-26.5, -150.5]},
+  {"item": "storage-chest", "x": -23.5, "y": -150.5, "role": "hub", "stand": [-24.5, -150.5]},
   {"item": "storage-chest", "x": 22.5, "y": -150.5, "role": "hub", "stand": [21.5, -150.5]}
  ]
 }

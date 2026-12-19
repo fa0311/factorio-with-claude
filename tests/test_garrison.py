@@ -249,7 +249,7 @@ class Budget(unittest.TestCase):
         self.assertAlmostEqual(g.share_for(1500, 400, 400, 230), g.SHARE)           # reached: the least share
         self.assertAlmostEqual(g.share_for(1500, 0, 400, 230), g.SHARE_MAX)        # 1533/min wanted: capped
         self.assertAlmostEqual(g.share_for(10000, 100, 400, 230), 300 * 230 / 60 / 10000 if 300 * 230 / 60 / 10000 > g.SHARE else g.SHARE)
-        self.assertAlmostEqual(g.share_for(2000, 100, 400, 230), 300 * 230 / 60 / 2000)
+        self.assertAlmostEqual(g.share_for(2000, 100, 400, 230), min(g.SHARE_MAX, max(g.SHARE, 300 * 230 / 60 / 2000)))
 
 
 class Orders(unittest.TestCase):

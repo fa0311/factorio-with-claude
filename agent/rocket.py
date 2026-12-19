@@ -835,7 +835,9 @@ def satellite():
 
 LIGHT_TANK = (187, 52)         # top-left of the light oil tank (rocket-oil)
 CRACK2 = (193, 52)             # top-left of the light oil cracker (stage 2), east of the tanks
-CRACK_ABOVE = 20000            # the cracker's pump runs while the light oil tank holds more than this (of 25,000)
+TANK_CAPACITY = 25000          # fluid a storage tank holds (game data)
+CRACK_SHARE = 0.8              # the cracker's pump runs while the light oil tank is fuller than this share
+CRACK_ABOVE = round(CRACK_SHARE * TANK_CAPACITY)
 
 
 def crack():

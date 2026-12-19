@@ -725,8 +725,7 @@
     "blue-pack",
     "mine-copper-2",
     "mine-iron-3",
-    "east-iron-1",
-    "oil2-plastic"
+    "east-iron-1"
    ],
    "tech": [
     "advanced-circuit",
@@ -783,7 +782,7 @@
   "yellow-chem": {
    "class": "science",
    "needs": [
-    "yellow-lds",
+    "purple-pack",
     "oil-advanced"
    ],
    "tech": [
@@ -811,11 +810,11 @@
    }
   },
   "rocket-water": {
-   "class": "expansion",
+   "class": "science",
    "gives": {}
   },
   "rocket-feed": {
-   "class": "expansion",
+   "class": "science",
    "needs": [
     "east-iron-1",
     "east-iron-guard"
@@ -827,11 +826,12 @@
    "note": "bin/links: iron ore of east bands C and D to the rocket block's inlet (108,-16), coal off the east trunk to (110,47)"
   },
   "rocket-smelt": {
-   "class": "expansion",
+   "class": "science",
    "needs": [
     "power-5",
     "oil-east",
-    "rocket-feed"
+    "rocket-feed",
+    "purple-circuits"
    ],
    "tech": [
     "advanced-material-processing-2",
@@ -842,7 +842,7 @@
    }
   },
   "rocket-oil": {
-   "class": "expansion",
+   "class": "science",
    "needs": [
     "rocket-water",
     "rocket-smelt"
@@ -855,7 +855,7 @@
    "gives": {}
   },
   "rocket-crude": {
-   "class": "expansion",
+   "class": "science",
    "needs": [
     "rocket-oil",
     "oil-east",
@@ -864,7 +864,7 @@
    "gives": {}
   },
   "rocket-rows": {
-   "class": "expansion",
+   "class": "science",
    "needs": [
     "rocket-smelt",
     "rocket-oil"
@@ -877,7 +877,7 @@
    "gives": {}
   },
   "rocket-kit": {
-   "class": "expansion",
+   "class": "science",
    "needs": [
     "rocket-rows"
    ],
@@ -890,7 +890,7 @@
    "gives": {}
   },
   "rocket-silo": {
-   "class": "expansion",
+   "class": "science",
    "needs": [
     "rocket-kit"
    ],
@@ -1173,6 +1173,43 @@
    ],
    "gives": {},
    "note": "rail line to the east iron (agent/rail.py)"
+  },
+  "steel-tap": {
+   "class": "supply",
+   "needs": [
+    "east-iron-1"
+   ],
+   "gives": {},
+   "note": "builders' steel depot on the east steel trunk; agent/steel.py"
+  },
+  "steel-3": {
+   "class": "supply",
+   "needs": [
+    "x-chain-01",
+    "east-iron-1"
+   ],
+   "gives": {
+    "steel-plate": 135
+   },
+   "uses": {
+    "iron-plate": 675
+   },
+   "by": "stone-furnace",
+   "note": "bin/steel column; upgrade: bin/expand upgrade steel-3 steel-furnace"
+  },
+  "x-chain-01-steel": {
+   "class": "supply",
+   "needs": [
+    "x-chain-01"
+   ],
+   "tech": [
+    "advanced-material-processing"
+   ],
+   "gives": {
+    "iron-plate": 225
+   },
+   "by": "steel-furnace",
+   "note": "bin/expand upgrade: 36 steel furnaces in place of stone in x-chain-01; ore-limited at 900/min"
   }
  }
 }

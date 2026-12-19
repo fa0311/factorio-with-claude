@@ -369,8 +369,26 @@ def stands(plan, info, todo):
         b = r["box"]
         boxes.append((ent["x"] + b[0], ent["y"] + b[1], ent["x"] + b[2], ent["y"] + b[3]))
 
+    # Boxes by 8-tile cell (a box in every cell it touches): a spot only looks at the boxes of
+    # the cells within CLEARANCE of it. The same answer as testing every box, without the
+    # half a million distance tests a 70-entity plan took (1.1 s of each foreman survey).
+    cell = 8
+    grid = {}
+    for b in boxes:
+        for cx in range(math.floor(b[0] / cell), math.floor(b[2] / cell) + 1):
+            for cy in range(math.floor(b[1] / cell), math.floor(b[3] / cell) + 1):
+                grid.setdefault((cx, cy), []).append(b)
+
     def free(px, py):
-        return all(_gap(px, py, b) >= CLEARANCE for b in boxes)
+        seen = set()
+        for cx in range(math.floor((px - CLEARANCE) / cell), math.floor((px + CLEARANCE) / cell) + 1):
+            for cy in range(math.floor((py - CLEARANCE) / cell), math.floor((py + CLEARANCE) / cell) + 1):
+                for b in grid.get((cx, cy), ()):
+                    if id(b) not in seen:
+                        seen.add(id(b))
+                        if _gap(px, py, b) < CLEARANCE:
+                            return False
+        return True
 
     spots, current = {}, None
     for k, i in enumerate(todo):
@@ -380,8 +398,9 @@ def stands(plan, info, todo):
             continue
         best, best_score = None, None
         rest = [plan["entities"][j] for j in todo[k:]]
-        for gx in range(-12, 13):
-            for gy in range(-12, 13):
+        n = int(REACH * 2)   # half-tile steps over the whole reach
+        for gx in range(-n, n + 1):
+            for gy in range(-n, n + 1):
                 px, py = ent["x"] + gx / 2, ent["y"] + gy / 2
                 if math.dist((px, py), (ent["x"], ent["y"])) > REACH or not free(px, py):
                     continue

@@ -100,6 +100,15 @@ class Ground(unittest.TestCase):
         self.assertEqual([c for _, c, _ in got], [(2, 0), (1, 0), (0, 0)])
         self.assertEqual([c for _, c, _ in C.chunks(ts, skip={(2, 0)})], [(1, 0), (0, 0)])
 
+    def test_small_chunks_join_their_neighbours(self):
+        ts = {}
+        for i, (x, n) in enumerate(((5, 10), (40, 10), (70, 1), (100, 1), (300, 1))):
+            for k in range(n):
+                ts[f"{i}-{k}"] = dict(tree(x, 5 + k), rank=0, band=0)
+        got = C.group(C.chunks(ts))
+        self.assertEqual(sorted(len(t) for _, _, t in got), [1, 2, 10, 10])   # 70 and 100 go together
+        self.assertEqual(sum(len(cs) for _, cs, _ in got), 5)
+
 
 class Jobs(unittest.TestCase):
     def test_stops_within_reach(self):

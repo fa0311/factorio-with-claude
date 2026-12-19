@@ -1022,6 +1022,8 @@ def stages():
         ("power2-nuclear-2", lambda dry=False: nuclear(2, 4, dry), nuclear_layout(4)["out_w"] / 1e6,
          "megabase: 2x4 blocks of 1.12 GW, repeat"),
         ("power2-solar-1", lambda dry=False: solar(1, dry=dry), 25.0, "only if no uranium is found: 25 MW day and night"),
+        ("power2-uranium-mine", lambda dry=False: uranium_mine(dry), 0.0,
+         "uranium ore for 2 x (2x2) blocks; its first ore sets off uranium-processing (bin/power2 uranium)"),
     ]
 
 
@@ -1455,7 +1457,46 @@ def _big_offsets(reach):
     return sorted(out)
 
 
-def big_path(p, start, goals, target, reach=None, limit=40000, cost=None, weight=1.5):
+
+
+
+def chunk_route(p, a, b):
+    """Chunks (32 x 32) from the chunk of tile a to the chunk of tile b over charted ground: A* on
+    the chunk graph (8 neighbours), dear through water and near nests. The big-pole search then
+    stays within one chunk of this route, so a long line costs seconds, not minutes."""
+    db_ = p.world.db
+    charted = {(cx, cy) for cx, cy in db_.execute("select cx, cy from charted")}
+    wet = {(cx, cy): n for cx, cy, n in db_.execute(
+        "select (x + 1048576) / 32 - 32768, (y + 1048576) / 32 - 32768, count(*) from water group by 1, 2")}
+    nests = defaultdict(int)
+    for x, y in db_.execute("select x, y from entity where type = 'unit-spawner'"):
+        for i in (-2, -1, 0, 1, 2):
+            for j in (-2, -1, 0, 1, 2):
+                nests[(int(x // 32) + i, int(y // 32) + j)] += 1
+    s0, g0 = (int(a[0] // 32), int(a[1] // 32)), (int(b[0] // 32), int(b[1] // 32))
+    best, prev, heap = {s0: 0.0}, {}, [(0.0, 0.0, s0)]
+    while heap:
+        _, g, c = heapq.heappop(heap)
+        if c == g0:
+            out = [c]
+            while c in prev:
+                c = prev[c]
+                out.append(c)
+            return out[::-1]
+        if g > best.get(c, 1e18):
+            continue
+        for i in (-1, 0, 1):
+            for j in (-1, 0, 1):
+                n = (c[0] + i, c[1] + j)
+                if (i or j) and (n in charted or n == g0):
+                    step = math.hypot(i, j) * (1 + 30 * wet.get(n, 0) / 1024 + min(3, nests.get(n, 0)))
+                    if g + step < best.get(n, 1e18):
+                        best[n], prev[n] = g + step, c
+                        heapq.heappush(heap, (g + step + math.dist(n, g0), g + step, n))
+    return None
+
+
+def big_path(p, start, goals, target, reach=None, limit=40000, cost=None, weight=1.5, corridor=None):
     """Top-left tiles of big poles from the big pole whose top-left is `start` to a pole that
     stands in `goals` [(centre, wire reach)]: weighted A* over 2 x 2 spots, each hop at most
     `reach`. `cost(x, y)`: extra cost of a spot (ore, nests, trees). Returns the spots after
@@ -1464,24 +1505,35 @@ def big_path(p, start, goals, target, reach=None, limit=40000, cost=None, weight
     cost = cost or (lambda x, y: 0.0)
     offs = _big_offsets(reach)
     ok = {}
+    charted = {(cx, cy) for cx, cy in p.world.db.execute("select cx, cy from charted")}
+    if corridor is None and math.dist(start, target) > 8 * reach:
+        route = chunk_route(p, start, target)
+        if route:
+            corridor = {(c[0] + i, c[1] + j) for c in route for i in (-2, -1, 0, 1, 2) for j in (-2, -1, 0, 1, 2)}
+    if corridor:
+        charted &= corridor
 
     def free(t):
         v = ok.get(t)
         if v is None:
-            v = ok[t] = free2(p, *t)
+            v = ok[t] = ((t[0] // 32, t[1] // 32) in charted and ((t[0] + 1) // 32, (t[1] + 1) // 32) in charted
+                         and free2(p, *t))
         return v
 
     def done(s):
         c = (s[0] + 1, s[1] + 1)
         return any(math.dist(c, g) <= min(reach, r) - 0.5 for g, r in goals)
     h = lambda s: weight * math.dist((s[0] + 1, s[1] + 1), target) / reach
-    best, prev, closed = {start: 0.0}, {}, set()
+    best, prev, closed, costs = {start: 0.0}, {}, set(), {}
+    big_path.closest = None     # the spot nearest the target reached (for the problem report)
     heap = [(h(start), 0.0, start)]
     while heap and len(closed) < limit:
         _, g, s = heapq.heappop(heap)
         if s in closed:
             continue
         closed.add(s)
+        if big_path.closest is None or h(s) < h(big_path.closest):
+            big_path.closest = s
         if done(s):
             path = []
             while s != start:
@@ -1492,13 +1544,19 @@ def big_path(p, start, goals, target, reach=None, limit=40000, cost=None, weight
             t = (s[0] + dx, s[1] + dy)
             if t in closed or not free(t):
                 continue
-            c = g + 1.0 + cost(*t)
+            k = costs.get(t)
+            if k is None:
+                k = costs[t] = cost(*t)
+            c = g + 1.0 + k
             if c == math.inf:
                 continue
             if c < best.get(t, 1e18):
                 best[t], prev[t] = c, s
                 heapq.heappush(heap, (c + h(t), c, t))
     return None
+
+
+big_path.closest = None
 
 
 def standing_poles(p, near, radius=None):
@@ -1559,13 +1617,14 @@ def line_cost(p, ore=0.5):
                 if t in p.world.wild:
                     c += 0.05
         gx, gy = int(x // cell), int(y // cell)
+        danger = 0.0
         for a in (-1, 0, 1):
             for b in (-1, 0, 1):
                 for n in grid.get((gx + a, gy + b), ()):
                     d = math.dist((x, y), n)
                     if d < near:
-                        c += 5 * (near - d) / near
-        return c
+                        danger += (near - d) / near
+        return c + 3 * min(1.0, danger)     # at most 3 hops' worth: a line may pass nests when there is no other way
     return cost
 
 
@@ -1585,7 +1644,7 @@ def line_plan(name, start_spot, target, dry=False, start_is_new=False, doc=""):
         p.add("big-electric-pole", *start_spot)
     path = big_path(p, tuple(start_spot), goals, target, cost=line_cost(p))
     if path is None:
-        p.problems.append(f"no big-pole route from {start_spot} to the poles near {target}")
+        p.problems.append(f"no big-pole route from {start_spot} to the poles near {target} (got as far as {big_path.closest})")
         return p
     for k, s in enumerate(path):
         p.phase = 1 + k // 10
@@ -1800,6 +1859,151 @@ def print_steam():
             print(f"wave {wave} {name:9} {blocks} blocks {n['mw']:5.0f} MW  coal {n['coal_min']:5.0f}/min = {n['drills']:3} drills on "
                   f"({pt.get('cx', 0):.0f},{pt.get('cy', 0):.0f}) {pt.get('amount', 0):,} ({pt.get('drills')} drills max, "
                   f"{hours:.0f} h at this rate, nest {pt.get('nest_dist', 0):.0f})")
+
+
+# --- (e) the nuclear path: uranium patch, mine with sulfuric acid, research chain ------------------
+
+URANIUM_POINT = (847, 837)         # patch 70 in world.db: 4.38M, 1,228 tiles from the base, a lake beside it
+NUCLEAR_TECHS = ["uranium-mining", "uranium-processing", "nuclear-power", "kovarex-enrichment-process",
+                 "nuclear-fuel-reprocessing"]
+MINE_BLOCKS = 2                    # 2x2 reactor blocks the first mine is sized for (960 MW of fuel)
+
+
+def uranium_patches():
+    """Uranium patches of world.db with distance, nests within 100 / 160 tiles of the patch edge,
+    water near it."""
+    con = db()
+    rows = con.execute("select id, amount, x1, y1, x2, y2 from patch where kind = 'ore' and name = 'uranium-ore'").fetchall()
+    out = []
+    for pid, amount, x1, y1, x2, y2 in rows:
+        cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
+        sp = con.execute("select x, y from entity where type = 'unit-spawner' and x between ? and ? and y between ? and ?",
+                         (x1 - 160, x2 + 160, y1 - 160, y2 + 160)).fetchall()
+        d = sorted(math.dist((x, y), (max(x1, min(x2, x)), max(y1, min(y2, y)))) for x, y in sp)
+        water = con.execute("select count(*) from water where x between ? and ? and y between ? and ?",
+                            (x1 - 60, x2 + 60, y1 - 60, y2 + 60)).fetchone()[0]
+        out.append({"id": pid, "amount": amount, "box": (x1, y1, x2, y2), "centre": (cx, cy),
+                    "dist": math.dist((cx, cy), BASE_CENTRE), "nests_100": sum(1 for v in d if v <= 100),
+                    "nests_160": len(d), "nearest_nest": round(d[0]) if d else None, "water_60": water})
+    con.close()
+    return sorted(out, key=lambda r: (r["nests_100"], r["dist"]))
+
+
+def uranium_mine(dry=False, blocks=MINE_BLOCKS):
+    """plans/power2-uranium-mine.json: electric drills in touching rows on both sides of east-flowing
+    belts on the uranium patch at URANIUM_POINT, so the sulfuric acid passes from drill to drill;
+    a pipe and medium poles in the row between back-to-back drills; an acid header on the west
+    edge fed by an assembler emptying acid barrels (chest in, chest for the empty barrels out)
+    into a storage tank. The belts end on a collector at the east edge, its last tile is the
+    handover to the processing plan (centrifuges, later). Sized for `blocks` 2x2 reactor blocks."""
+    p = new_plan("power2-uranium-mine", "", dry)
+    pat = next((u for u in uranium_patches() if u["box"][0] <= URANIUM_POINT[0] <= u["box"][2]
+                and u["box"][1] <= URANIUM_POINT[1] <= u["box"][3]), None)
+    if not pat:
+        p.problems.append(f"no uranium patch at {URANIUM_POINT} in world.db")
+        return p
+    lay = nuclear_layout(2)
+    ore = uranium_per_cell()["plain"]
+    need_min = blocks * lay["cells_min"] * ore                   # ore per minute, plain processing
+    u = N.load().d["uranium_ore"]
+    per_drill = 30.0 / u["time"]                                  # electric drill: speed 0.5
+    drills = math.ceil(need_min / per_drill)
+    x1, y1, x2, y2 = pat["box"]
+    cols = max(2, math.ceil(math.sqrt(drills / 2) * 1.5))         # a little wider than tall
+    bands = max(1, math.ceil(drills / (2 * cols)))
+    # Centre the field on the patch.
+    w, h = 3 * cols, 8 * bands
+    fx = int((x1 + x2) / 2 - w / 2)
+    fy = int((y1 + y2) / 2 - h / 2)
+    placed = 0
+    for b in range(bands):
+        by = fy + 4 + 8 * b                                        # the band's belt row
+        p.phase = b
+        for c in range(cols):
+            x = fx + 3 * c
+            for y, facing in ((by - 3, "south"), (by + 1, "north")):
+                under = sum(1 for i in range(-1, 4) for j in range(-1, 4)
+                            if p.world.ore.get((x + i, y + j), ("",))[0] == "uranium-ore")
+                if under and p.machine("electric-mining-drill", x, y, dir=facing) is not None:
+                    placed += 1
+                else:    # keep the acid passing along the row
+                    for i in range(3):
+                        p.lay_pipe((x + i, y + 1), "sulfuric-acid")
+            p.lay_pipe((x + 1, by + 4), "sulfuric-acid")          # joins this band's lower and the next band's upper drills
+            if c % 2 == 0:
+                p.add("medium-electric-pole", x, by + 4)
+                if b == 0:
+                    p.add("medium-electric-pole", x, by - 4)
+        p.belt([(fx, by), (fx + w, by)], last="south")
+    # Collector: east edge, south to below the field.
+    p.phase = bands
+    col_x = fx + w
+    bys = [fy + 4 + 8 * b for b in range(bands)]
+    end = (col_x, fy + h + 2)
+    p.belt([(col_x, bys[0] + 1), end], last="south")
+    # Acid header on the west edge, from the top pole row to the bottom one.
+    p.phase = bands + 1
+    hx = fx - 1
+    for y in range(fy - 1, fy + h + 1):
+        p.lay_pipe((hx, y), "sulfuric-acid")
+    # Barrel emptier and tank west of the header.
+    tank = p.machine("storage-tank", hx - 4, fy + 2, fluid="sulfuric-acid")
+    asm = p.machine("assembling-machine-2", hx - 4, fy - 6, recipe="empty-sulfuric-acid-barrel")
+    if tank is None or asm is None:
+        p.problems.append("no room west of the field for the acid tank and the barrel emptier")
+        return p
+    header = {(hx - 1, y): "east" for y in range(fy - 1, fy + h + 1)}
+    for (t, into, f) in p.ports(asm, "sulfuric-acid")[:1]:
+        if not p.connect((t, into), header, "sulfuric-acid", margin=8):
+            return p
+    for (t, into, f) in p.ports(tank)[:1]:
+        if not p.connect((t, into), header, "sulfuric-acid", margin=8):
+            return p
+    p.add("inserter", hx - 6, fy - 5, drop="east")
+    p.add("steel-chest", hx - 7, fy - 5)
+    p.add("inserter", hx - 6, fy - 4, drop="west")
+    p.add("steel-chest", hx - 7, fy - 4)
+    p.add("medium-electric-pole", hx - 6, fy - 3)
+    join_poles(p, "medium-electric-pole", 9)
+    hub = nearest_free_big(p, next((e["x"], e["y"]) for e in p.entities if e["item"] == "medium-electric-pole"), 8.5)
+    if hub:
+        p.add("big-electric-pole", *hub)
+    acid = placed * per_drill * u["amount"] / 10
+    p.description = (f"Uranium mine on the patch at ({pat['centre'][0]:.0f},{pat['centre'][1]:.0f}) ({pat['amount']:,} ore, "
+                     f"{pat['nests_100']} spawners within 100 tiles: clear them first): {placed} drills = {placed * per_drill:.0f} ore/min "
+                     f"for {blocks} 2x2 blocks ({need_min:.0f}/min plain processing), sulfuric acid {acid:.0f}/min = "
+                     f"{acid / 50:.1f} barrels/min into the chest at ({hx - 7},{fy - 5}); the empty barrels collect in "
+                     f"({hx - 7},{fy - 4}). Ore handover: the collector's last tile {end}. Mining the first ore sets off the "
+                     f"uranium-processing technology.")
+    p.hub = hub
+    p.handover = end
+    p.mw = 0
+    return p
+
+
+def print_uranium():
+    print("uranium patches (world.db), fewest nests first:")
+    for u in uranium_patches():
+        print(f"  #{u['id']} ({u['centre'][0]:.0f},{u['centre'][1]:.0f}) {u['amount']:,} ore, {u['dist']:.0f} tiles from the base, "
+              f"spawners within 100 tiles {u['nests_100']} (160: {u['nests_160']}, nearest {u['nearest_nest']}), water within 60: {u['water_60']}")
+    print(f"chosen: the patch at {URANIUM_POINT} (bin/assault before the mine)")
+    tech = researched(NUCLEAR_TECHS + ["production-science-pack", "rocket-fuel", "concrete", "sulfur-processing"])
+    print("research chain (queue in this order):")
+    for t in NUCLEAR_TECHS:
+        cost = tech_cost(t)
+        note = {"uranium-processing": "trigger: mine one uranium ore (power2-uranium-mine standing)",
+                "kovarex-enrichment-process": "needs production-science-pack and rocket-fuel; at 300 MW+",
+                "nuclear-fuel-reprocessing": "after kovarex"}.get(t, "")
+        print(f"  {t:28} {'done' if tech.get(t) else ', '.join(f'{n} {p.replace('-science-pack', '')}' for p, n in cost.items()) or 'trigger'}"
+              + (f"  ({note})" if note else ""))
+    lay2, lay4 = nuclear_layout(2), nuclear_layout(4)
+    ore = uranium_per_cell()
+    u = N.load().d["uranium_ore"]
+    for name, lay in (("2x2", lay2), ("2x4", lay4)):
+        m = lay["cells_min"] * ore["plain"]
+        print(f"{name}: {lay['out_w'] / 1e6:.0f} MW, fuel cells {lay['cells_min'] * 60:.0f}/h, ore {m:.0f}/min plain = "
+              f"{math.ceil(m / (30 / u['time']))} drills, acid {m * u['amount'] / 10:.0f}/min, centrifuges "
+              f"{math.ceil(m / 10 * 12 / 60)}, uranium-fuel-cell assembler 1")
 
 
 # --- ties: islands of poles wired to the main network ---------------------------------------------

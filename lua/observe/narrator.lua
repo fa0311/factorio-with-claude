@@ -1,5 +1,9 @@
 -- Read-only: what the stream narrator and HUD need, as JSON (agent/narrator.py).
--- The caller prepends `local ARG = {heavy = bool, plans = {name = {item = {x, y, x, y, ...}}}}`.
+-- The caller prepends `local ARG = {gens = {{x, y}, ...}, pole = {x, y}, plans = {name = {item = {x, y, x, y, ...}}}}`.
+-- gens: a few generators of the main network (from the world database); pole: any one pole.
+-- Nothing here searches without a bounded area: a search of the whole map for one generator took
+-- 86 ms, and the machine and generator census of a heavy look 200-300 ms (docs/perf.md). The
+-- machine statuses and the generating capacity come from the world database instead.
 local s, f = game.surfaces[1], game.forces.player
 local o = {tick = game.tick, played = game.ticks_played}
 
@@ -36,11 +40,22 @@ o.fluids = f.get_fluid_production_statistics(s).input_counts
 
 -- The main network: the pole next to a steam engine (any pole may stand alone, e.g. a radar's).
 local pole
-for _, g in pairs(s.find_entities_filtered{type = "generator", force = f, limit = 8}) do
-  pole = s.find_entities_filtered{type = "electric-pole", force = f, position = g.position, radius = 9, limit = 1}[1]
+for _, g in ipairs(ARG.gens or {}) do
+  pole = s.find_entities_filtered{type = "electric-pole", force = f, position = {g[1], g[2]}, radius = 9, limit = 1}[1]
   if pole then break end
 end
-pole = pole or s.find_entities_filtered{type = "electric-pole", force = f, limit = 1}[1]
+if not pole and ARG.pole then
+  pole = s.find_entities_filtered{type = "electric-pole", force = f, position = {ARG.pole[1], ARG.pole[2]}, radius = 1, limit = 1}[1]
+end
+if not ARG.gens then
+  -- LEGACY: a caller that does not pass gens yet (agent/narrator.py before its db_power patch).
+  -- Unbounded searches; delete this block together with the heavy block below once it is applied.
+  for _, g in pairs(s.find_entities_filtered{type = "generator", force = f, limit = 8}) do
+    pole = s.find_entities_filtered{type = "electric-pole", force = f, position = g.position, radius = 9, limit = 1}[1]
+    if pole then break end
+  end
+  pole = pole or s.find_entities_filtered{type = "electric-pole", force = f, limit = 1}[1]
+end
 if pole then
   local p = pole.electric_network_statistics
   local made, used = 0, 0
@@ -58,8 +73,8 @@ o.rockets = f.rockets_launched
 local k = f.get_kill_count_statistics(s)
 o.kills, o.losses = k.input_counts, k.output_counts
 
-if ARG.heavy then
-  -- What the generators could give at most (kW), and machines by status.
+if ARG.heavy and not ARG.gens then
+  -- LEGACY (see above): the caller now takes statuses and capacity from the world database.
   local cap = 0
   for _, e in pairs(s.find_entities_filtered{force = f, type = {"generator", "solar-panel"}}) do
     cap = cap + e.prototype.get_max_energy_production(e.quality) * 60 / 1000

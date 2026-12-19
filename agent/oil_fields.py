@@ -22,6 +22,7 @@ Numbers (read from the game 2026-12-19, 2.1.25, see docs/oil.md):
   1,200/s (get_pumping_speed() = 20 a tick). So a trunk is legs of at most LEG tiles a side with
   one pump between legs: 1,200/s whatever its length; two trunks carry twice that.
 """
+import functools
 import heapq
 import json
 import math
@@ -36,7 +37,7 @@ CYCLE_TAKE = 10             # amount taken a cycle (infinite_depletion_amount)
 CYCLES_PER_S = 1.0          # pumpjack mining speed 1, crude mining time 1
 PUMP_RATE = 1200.0          # crude/s through one pump (game: 20 a tick)
 EXTENT = 320                # default_pipeline_extent (game)
-LEG = 250                   # a trunk leg's bounding box side at most: room for detours under EXTENT
+LEG = EXTENT - 2 * 32       # a trunk leg's bounding box side at most: a chunk of room for detours each side
 CHUNK = 32
 BLUE_GAS = 37.5             # petroleum gas a blue pack: 3 plastic (10 gas each) + 1/2 sulfur (15 gas each)
 
@@ -171,10 +172,11 @@ class Chunks:
         x, y = c[0] * CHUNK + 16, c[1] * CHUNK + 16
         k = 1.0 + 3.0 * self.water[c] / 1024
         d = self.nest_distance(x, y)
-        if d < 48:
-            return None                      # through a nest: never
-        if d < 128:
-            k += 4.0 * (128 - d) / 80        # pumps and poles near nests get attacked
+        block, guard = nest_rules()
+        if d < block - CHUNK / 2:
+            return None                      # through a nest: never (the chunk's centre; tiles are checked later)
+        if d < guard + CHUNK:
+            k += 4.0 * (guard + CHUNK - d) / (guard + CHUNK)   # pumps and poles near nests get attacked
         k += min(self.busy[c], 400) / 400    # through the base: slower to lay, but allowed
         return k
 
@@ -257,7 +259,7 @@ def table(home=None, lines=None):
         note = []
         if f["partial"]:
             note.append("runs into uncharted ground")
-        if f["nest_dist"] is not None and f["nest_dist"] < 120:
+        if f["nest_dist"] is not None and f["nest_dist"] < nest_rules()[1]:
             note.append("clear the nest first")
         if length is None:
             note.append("no charted route")
@@ -303,7 +305,11 @@ def own_problems(p):
     return out
 
 
-ASSIGN = {}     # field name -> plan whose crude header it feeds (filled in below, after wave 1)
+# Field -> the refinery unit whose crude header it feeds. Wave 1 (300 blue/min, units 0-2 of
+# agent/oil_block.py, about 67 crude/s each): the strongest charted field on each side.
+ASSIGN = {"oil-f-m166-m1380": "oil-block-1",     # N, 11 wells, 230/s -> unit of v2-cell-1b (west)
+          "oil-f-m325-1263": "oil-block-2",      # SSW, 5 wells, 103/s -> unit of v2-cell-1c (south)
+          "oil-f-1298-693": "oil-block-0"}       # ESE, 5 wells, 94/s -> unit of v2-cell-1a (south-east)
 
 
 def main(args):
@@ -375,6 +381,7 @@ def grid_link(p, to, item="small-electric-pole"):
 
 # --- a field's plan: pumpjacks, trunk with pumps, poles ------------------------------------------
 
+@functools.lru_cache(maxsize=1)
 def nest_rules():
     """Distances to nests the expansion rules use (config/expand.json): never closer than
     nest_block; a guard is due closer than nest_guard. Shared with agent/expand.py."""

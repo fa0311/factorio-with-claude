@@ -6,6 +6,8 @@
   bin/perf run             the logger: a sample every minute, a profile every PROFILE_EVERY samples,
                            into runtime/perf.json (lives in the tmux window `perf`)
   bin/perf show            the last sample and profile from runtime/perf.json
+  bin/perf stalls [SECONDS] read the tick 4 times a second (default 60 s): when frames stall and for how long
+  bin/perf check [MODULE]  does lua/modules/MODULE.lua (crew) compile in the game (compiled, not run)
   bin/perf unwrap          take the profiling wrappers off every module (after a crash mid-profile)
 
 Governor for the supervisors (reads runtime/perf.json, never the game):
@@ -276,6 +278,22 @@ def parse_report(text):
     return {"tick": tick, "workers": workers, "rows": rows, "parts": parts}
 
 
+def correct_parts(parts, span):
+    """crew's parts with the cost of the timing taken off: each part is one lap, and the "overhead"
+    part is a lap with nothing in it, so every part pays its calls x the overhead per call."""
+    over = next(((c, ms) for k, c, ms in parts if k == "overhead"), None)
+    per = over[1] / over[0] if over and over[0] else 0.0
+    out = []
+    for k, c, ms in parts:
+        if k == "overhead":
+            continue
+        net = max(0.0, ms - c * per)
+        out.append({"section": k, "calls": c, "ms": round(net, 3), "ms_per_tick": round(net / span, 4),
+                    "us_per_call": round(net / c * 1000, 2) if c else 0.0})
+    out.sort(key=lambda r: -r["ms"])
+    return out
+
+
 def modules():
     return [n for n in json.loads(rcon.lua("rcon.print(helpers.table_to_json(storage.claude_order))")) if n != "hello"]
 
@@ -304,18 +322,71 @@ def profile(ticks=PROFILE_TICKS, names=None, parts=False):
             for m, k, c, ms in raw["rows"]]
     rows.sort(key=lambda r: -r["ms"])
     total = sum(r["ms"] for r in rows)
-    parts = [{"section": k, "calls": c, "ms": round(ms, 3), "ms_per_tick": round(ms / span, 4)}
-             for k, c, ms in raw["parts"]]
+    parts = correct_parts(raw["parts"], span)
     parts.sort(key=lambda r: -r["ms"])
     return {"at": time.time(), "ticks": span, "parts": parts, "workers": raw["workers"], "rows": rows, "crew": parts, "ms_per_tick": round(total / span, 4),
             "tick_share": round(total / span / (1000 / TICK_RATE), 4),
             "wrapped": w["wrapped"], "skipped": w["skipped"], "unwrapped": u["unwrapped"]}
 
 
+def stalls(seconds=WINDOW, every=0.25, rate=TICK_RATE):
+    """Read game.tick every `every` s for `seconds`. A read that comes back late, or after which the
+    game gained fewer ticks than the wall clock allows, marks a stall: a frame that took long, most
+    often a slow RCON command of some tool (the server runs commands between ticks). Returns
+    {"lost": share of the ticks the wall clock allowed that did not happen, "stalls": [[clock,
+    seconds lost]]} for stalls longer than three ticks."""
+    out, prev = [], None
+    end = time.time() + seconds
+    first = None
+    while time.time() < end:
+        t0 = time.time()
+        tick = int(rcon.lua("rcon.print(game.tick)"))
+        t1 = time.time()
+        if first is None:
+            first = (t0, tick)
+        if prev:
+            wall = t1 - prev[0]
+            lost = wall - (tick - prev[1]) / rate
+            if lost > 3 / rate:
+                out.append([time.strftime("%H:%M:%S", time.localtime(t1)), round(lost, 3)])
+        prev = (t1, tick)
+        time.sleep(max(0.0, every - (time.time() - t0)))
+    wall = prev[0] - first[0] if prev and first else 0
+    gained = prev[1] - first[1] if prev and first else 0
+    return {"seconds": round(wall, 1), "ups": round(gained / wall, 2) if wall else None,
+            "lost": round(max(0.0, 1 - gained / (wall * rate)), 4) if wall else None, "stalls": out}
+
+
+def check(name):
+    """Does lua/modules/NAME.lua compile in the game's Lua? The source goes into a scratch buffer
+    of the boot script (never committed, emptied again) and is only compiled, not run."""
+    from .crew import CHUNK, _lua_value
+    from .paths import LUA
+    source = (LUA / "modules" / f"{name}.lua").read_text()
+    scratch = f"perfcheck-{name}"
+    if rcon.lua(f'rcon.print(storage.claude_buffer[ {_lua_value(scratch)} ] == nil)').strip() != "true":
+        return "busy: another check is under way"
+    try:
+        for i in range(0, len(source), CHUNK):
+            out = rcon.lua(f'remote.call("claude", "append", {_lua_value(scratch)}, {_lua_value(source[i:i + CHUNK])})')
+            if out.strip():
+                return out.strip()
+        return rcon.lua(f'local f, err = load(storage.claude_buffer[ {_lua_value(scratch)} ], "=claude/{name}", "t") '
+                        f'rcon.print(f and "compiles" or err)').strip()
+    finally:
+        rcon.lua(f'storage.claude_buffer[ {_lua_value(scratch)} ] = nil')
+
+
 # --- samples and perf.json -----------------------------------------------------------------
 
 def sample(pools=None, seconds=WINDOW):
-    u = ups(seconds)
+    """UPS read four times a second over `seconds` (so the stalls are seen too), then the census."""
+    t0 = time.time()
+    rcon.lua("rcon.print(game.tick)")
+    rtt = time.time() - t0
+    st = stalls(seconds)
+    u = {"ups": st["ups"], "share": round(st["ups"] / TICK_RATE, 4), "rtt": round(rtt, 3), "lost": st["lost"],
+         "stalls": st["stalls"]}
     c = census()
     pools = pools if pools is not None else _pools()
     return {"at": time.time(), **u, "paths": c["paths"], "path_stats": c["path_stats"],
@@ -334,7 +405,7 @@ def record(state, s=None, prof=None, history=HISTORY):
     if s:
         state["last"] = s
         state.setdefault("history", []).append(
-            {k: s.get(k) for k in ("at", "ups", "rtt", "workers", "paths")})
+            {k: s.get(k) for k in ("at", "ups", "lost", "rtt", "workers", "paths")})
         del state["history"][:-history]
     if prof:
         state["profile"] = prof
@@ -383,7 +454,9 @@ def headroom(state=None, now=None):
 def per_worker_share(state):
     """Share of the tick one worker costs (crew + endgame + rail, which loop over every worker)."""
     prof, last = state.get("profile") or {}, state.get("last") or {}
-    n = last.get("workers") or 0
+    if prof.get("parts"):
+        return None   # crew timed its parts: its total carries the timing's own cost
+    n = prof.get("workers") or last.get("workers") or 0
     ms = sum(r["ms_per_tick"] for r in prof.get("rows", []) if r["handler"] == "on_tick"
              and r["module"] in ("crew", "endgame", "rail"))
     if not n or not ms:
@@ -393,8 +466,9 @@ def per_worker_share(state):
 
 def allow(role, now_count, state=None, now=None):
     """How many workers `role` may have: what it has now plus its SHARES part of the workers that fit
-    in the free script share of the tick. When the server is below UPS_OK, the role shrinks by the
-    share UPS is short of it. Without fresh data the count stays as it is."""
+    in the free script share of the tick (headroom x SCRIPT_SHARE over one worker's measured share).
+    Below UPS_OK the role shrinks in proportion to how far UPS is short of it. Without fresh data
+    (or without a profile) the count stays as it is."""
     state = state if state is not None else load_state()
     last = _fresh(state, now)
     if not last:
@@ -404,9 +478,7 @@ def allow(role, now_count, state=None, now=None):
     cost = per_worker_share(state)
     if not cost:
         return now_count
-    prof = state.get("profile") or {}
-    free = max(0.0, SCRIPT_SHARE - prof.get("tick_share", 0)) * min(1.0, headroom(state, now) or 0) \
-        if prof else 0.0
+    free = headroom(state, now) * SCRIPT_SHARE   # share of a tick the scripts may still take
     return now_count + int(free / cost * SHARES.get(role, 0.0))
 
 
@@ -414,7 +486,9 @@ def allow(role, now_count, state=None, now=None):
 
 def show(s=None, prof=None):
     if s:
-        print(f"UPS {s['ups']} ({s['share'] * 100:.1f}% of {TICK_RATE:.0f}), RCON {s['rtt'] * 1000:.0f} ms, "
+        st = s.get("stalls") or []
+        print(f"UPS {s['ups']} ({s['share'] * 100:.1f}% of {TICK_RATE:.0f}; {len(st)} stalls of 3+ ticks, "
+              f"{sum(x[1] for x in st) * 1000:.0f} ms in them), RCON {s['rtt'] * 1000:.0f} ms, "
               f"{s['workers']} workers ({s['armed']} armed, {s['brave']} brave), "
               f"path requests in flight {s['paths']} (since load: " + ", ".join(
                   f"{k} {v}" for k, v in sorted((s.get("path_stats") or {}).items())) + ")")
@@ -429,9 +503,10 @@ def show(s=None, prof=None):
         if prof.get("skipped"):
             print("  not measured: " + ", ".join(prof["skipped"]))
         if prof.get("crew"):
-            print("  crew inside:")
+            print("  crew inside (the timing's own cost taken off):")
             for r in prof["crew"]:
-                print(f"    {r['section']:24} {r['calls']:>7} {r['ms']:9.2f} ms {r['ms_per_tick']:7.4f} ms/tick")
+                print(f"    {r['section']:24} {r['calls']:>7} {r['ms']:9.2f} ms {r['ms_per_tick']:7.4f} ms/tick"
+                      f" {r.get('us_per_call', 0):8.2f} us/call")
 
 
 def run():
@@ -469,6 +544,14 @@ def main():
         show(state.get("last"), state.get("profile"))
         print(f"governor: ups_ok {ups_ok(state)}, headroom {headroom(state)}, "
               + ", ".join(f"{r} +{allow(r, 0, state)}" for r in SHARES))
+    elif cmd == "stalls":
+        r = stalls(float(args[1]) if len(args) > 1 else 60.0)
+        print(f"{r['seconds']} s: {r['ups']} UPS, {r['lost'] * 100:.1f}% of the ticks lost; "
+              f"{len(r['stalls'])} stalls of 3+ ticks, {sum(x[1] for x in r['stalls']):.2f} s in them")
+        for at, lost in r["stalls"]:
+            print(f"  {at}  {lost * 1000:.0f} ms")
+    elif cmd == "check":
+        print(check(args[1] if len(args) > 1 else "crew"))
     elif cmd == "unwrap":
         print(unwrap())
     else:

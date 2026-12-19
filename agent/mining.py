@@ -400,9 +400,31 @@ def relocate(save=False, plans=None, quiet=False, dry_scrap=False):
         write_atomic(path, text)
         if not quiet:
             print(f"{path.name}: {n} dry drills taken out of the plan")
-        for x1, y1, x2, y2 in clusters([(d["x"], d["y"]) for d in gone]):
-            build.scrap(x1, y1, x2, y2, dry=dry_scrap, only=[(DRILL, d["x"], d["y"]) for d in gone])
+        if dry_scrap:
+            for x1, y1, x2, y2 in clusters([(d["x"], d["y"]) for d in gone]):
+                build.scrap(x1, y1, x2, y2, dry=True, only=[(DRILL, d["x"], d["y"]) for d in gone])
+    if found and not dry_scrap:
+        names = walk_scrap([d for gone in found.values() for d in gone])
+        if not quiet:
+            print("scrapping with " + (", ".join(names) if names else "nobody: every helper is out, next pass"))
     return found
+
+
+def walk_scrap(drills, workers=2):
+    """Helpers walk to the drills (off every plan now) and mine them, handing in as bin/build
+    scrap does. Not through robots.deconstruct: it orders deconstruction wherever a roboport is
+    planned, and where none stands yet nobody ever takes the drill down."""
+    from . import build, handin
+    doomed = [{"name": DRILL, "x": d["x"], "y": d["y"]} for d in drills]
+    free = build.helpers_free()
+    if free <= 0 or not doomed:
+        return []
+    depots = handin.load()
+    room = handin.room(depots)
+    ovens = handin.ovens()
+    return build.start(build.scrap_jobs(doomed, min(workers, free),
+                                        lambda pos, items: handin.route(pos, items, depots, room, (), ovens)[0]),
+                       build.HELPERS)
 
 
 def tick(state, log=print):

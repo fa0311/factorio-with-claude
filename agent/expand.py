@@ -22,6 +22,10 @@
   bin/expand status                        constraints in rank order, supply/demand, distance to 10x/100x
   bin/expand next [--n K] [--save]         the K next units by the bottleneck rule, plan-graph lines
   bin/expand check PLAN...                 agent.oil.check of x- plans
+  bin/expand east [--save]                 the east iron plant (x-east-plant) and its trunk (x-east-trunk)
+  bin/expand fuel UNIT... --from PLAN [--taker X,Y,DROP] [--save]   coal by belt from PLAN's coal tail to each unit
+  bin/expand patch ID|X,Y [--save]         a plant on one patch (atlas id, or the patch nearest X,Y)
+  bin/expand all-iron|all-copper [--save]  plants on every charted patch, safe and nearest first
 
 Everything is read from runtime/world.db, runtime/ratio-cache.json, plans/ and config/: no RCON.
 Docs: docs/expand.md.
@@ -1893,6 +1897,9 @@ def plant(name, g, cfg, patch, dry=False, quiet=False, over=None):
         lane["ore_per_min"] = round(l["ore"])
         lane["furnaces"] = c
         lane["plates_per_min"] = round(min(c * per, l["ore"] / opp, g.belt(plate_belt) / 2))
+    # the coal ends are kept free while the plates are routed
+    p.held |= {tuple(over["coal_from"])} if over.get("coal_from") else set()
+    p.held |= {tuple(over["coal_out"][:2])} if over.get("coal_out") else set()
     # --- plates: collector columns (one per output belt as far as the sides allow), a builders'
     # depot row on each, then on to the handover tiles
     p.phase = 1
@@ -1910,8 +1917,10 @@ def plant(name, g, cfg, patch, dry=False, quiet=False, over=None):
         p.problems.append(f"plates: {len(groups)} collector belts but {len(outs)} handover tiles")
     per_out = math.ceil(n_depot / len(groups))
     depots = []
+    xc = edge
     for k, gr in enumerate(groups):
-        xc = edge + f * (1 + 4 * k)
+        # the next column clears this one's U-turns (two tiles downstream) and nothing more
+        xc = xc + f * (1 if k == 0 else (3 if groups[k - 1]["down"] else 2))
         row = lambda m: y0 + 10 * m + 6
         j = gr["turner"]
         p.belt([(a["lanes"][j]["plates_next"][0], row(j)), (xc, row(j)), (xc, top)], item=plate_belt)
@@ -1952,6 +1961,7 @@ def plant(name, g, cfg, patch, dry=False, quiet=False, over=None):
             retier(p, n0, plate_belt)
     # --- coal into the main (laid after the plates: the routes go round them)
     p.phase = 0
+    p.held -= {tuple(over.get("coal_from") or ()), tuple((over.get("coal_out") or [None, None])[:2])}
     if over.get("coal_out"):
         p.add("splitter", left, y0 - 3, dir="south")
         p.belt([(cx, y0 - 2)], last="south")
@@ -2018,6 +2028,142 @@ def plant(name, g, cfg, patch, dry=False, quiet=False, over=None):
                      f"({', '.join(str(h['per_min']) for h in heads)}/min) to {[h['at'] for h in heads]}. Power {info['mw']} MW ({info['power']})."
                      + (f" Later: {upg} in place (bin/expand upgrade {name} {upg})." if upg else "") + " agent/expand.py")
     return p, finish(p, g, info, dry, quiet, extra={"replaces": sorted(drop & set(over.get("replaces", drop)))} if over.get("replaces") else None)
+
+
+# ---------------------------------------------------------------- the east plant and its trunk
+
+# The east iron patch (452,9): what the plant replaces, where it stands, where its plates go.
+# config/expand.json "plants": {"east": {...}} overrides any key.
+EAST = {
+    "near": [452, 9], "ore": "iron-ore", "name": "x-east-plant", "trunk": "x-east-trunk",
+    "at": [426, -22],
+    "replaces": ["east-iron-1", "east-iron-2", "coal-2-east"],
+    "drop": ["east-iron-1", "east-iron-2", "coal-2-east", "rocket-feed", "rail-east-iron",
+             "defense-ring-e", "defense-ring-out-p26-m0"],
+    # standing parts of east-iron-1 that are scrapped before the plant is built (x1, y1, x2, y2; ends exclusive)
+    "adopt": [[364, -25, 432, -6], [429, -16, 476, 31], [369, -28, 370, -24], [362, -25, 364, -6]],
+    "coal_from": [369, -28], "coal_out": [370, -14, "west"],
+    # belt A onto the old plate row of the trunk, belt B north of the trunk to the mall and v2 inlets
+    "outs": [[364, -27, "west"], [367, -31, "west"]], "pole": [366, -29],
+    "rows": {"poles": -29, "coal": -28, "a": -27, "steel": -26}, "x_east": 363,
+    # belt A: priority to the science lane (sideload beside its head), the rest on to bus lane 59
+    # and the x-east-link depot chests. Belt B: the v2 gate, priority to the mall-1 inlet further on.
+    "science": [9, -25, "west"], "science_split_y": [-32, -70],
+    "b": {"from": [366, -31], "split_x": 223, "split_y": -32, "v2": [222, -36, "north"], "mall": [150, -36, "north"]},
+}
+
+
+def east_cfg(cfg):
+    return {**EAST, **((cfg.get("plants") or {}).get("east") or {})}
+
+
+def east_plant(g, cfg, dry=False, quiet=False):
+    e = east_cfg(cfg)
+    ore = e["ore"]
+    patch = min((r for r in patches() if r["name"] == ore), key=lambda r: math.dist((r["cx"], r["cy"]), e["near"]))
+    over = {k: e[k] for k in ("at", "drop", "adopt", "coal_from", "coal_out", "outs", "pole", "replaces")}
+    over["needs"] = [e["trunk"]]
+    return plant(e["name"], g, cfg, patch, dry=dry, quiet=quiet, over=over)
+
+
+def east_trunk(g, cfg, dry=False, quiet=False):
+    """plans/x-east-trunk.json: the trunk from the east plant to its consumers. It takes over
+    everything of east-iron-1 west of the old furnace block (so that east-iron-1 can be
+    retired): the coal takers at coal-1 (now fast inserters), the coal belt east to the plant,
+    the steel row to bus lane 41 (steel-3 puts its steel on it), the pole line; and the plate
+    path: belt A along the old plate row and north along x = 94 to the head of bus lane 59
+    (past x-east-link's depot chests), now fast belt. On x = 94 a splitter with priority to
+    the science lane: its branch goes to the side of lane 8 just above its head. Belt B (the
+    plant's second output) runs north of the trunk west to the v2 gate (222,-37), a splitter
+    there with priority to the belt going on to the mall-1 inlet (150,-37)."""
+    e = east_cfg(cfg)
+    name = e["trunk"]
+    rows = e["rows"]
+    drop = set(e["drop"])
+    xa = e["x_east"]
+    p = Plan(name, "", reserve={q.stem for q in layout.PLANS.glob("*.json") if q.stem not in drop and q.stem != name},
+             adopt=[(40, -160, xa + 6, rows["steel"] + 1)])
+    src = layout.PLANS / "east-iron-1.json"
+    if not src.exists():
+        src = layout.PLANS / f"{name}.json"
+    old = json.loads(src.read_text(encoding="utf-8"))["entities"] if src.exists() else []
+    if not old:
+        p.problems.append("east trunk: neither east-iron-1 nor an earlier x-east-trunk to take the trunk over from")
+        return p, None
+    tile = lambda ent: (math.floor(ent["x"]), math.floor(ent["y"]))
+    fast = "fast-transport-belt"
+    # where belt A meets the science branch: a north-facing splitter on x = 94
+    col = {tile(ent)[1] for ent in old if tile(ent)[0] == 94 and ent["item"] == "transport-belt" and ent.get("dir") == "north"}
+    split_y = None
+    for y in range(e["science_split_y"][0], e["science_split_y"][1], -1):
+        if y in col and y - 1 in col and p._can(93, y) and p._can(93, y - 1):
+            split_y = y
+            break
+    if split_y is None:
+        p.problems.append("east trunk: no room for the science splitter beside x = 94")
+        return p, None
+    # 1. what is taken over (west of the old furnace block), plate path as fast belt
+    p.phase = 0
+    kept = 0
+    for ent in old:
+        x, y = tile(ent)
+        item = ent["item"]
+        if x > xa + 5 or (x > xa and item != "small-electric-pole" and not (y == rows["coal"] and item.endswith("belt"))):
+            continue
+        if item == "small-electric-pole" and y > rows["steel"] and x > 97:
+            continue
+        if (x, y) in ((94, split_y), (94, split_y - 1)):
+            continue
+        if item.endswith("belt") and x > 97 and (y > rows["steel"] or (x == xa and y == rows["steel"])):
+            continue        # the old furnace block's columns into the trunk rows: scrapped
+        plate = item.endswith("belt") and ((y == rows["a"] and x >= 94) or (x == 94 and y <= rows["a"] and ent.get("dir") == "north")
+                                           or y == -152)
+        extra = {k: v for k, v in ent.items() if k in ("dir", "ug", "drop")}
+        if item == "inserter" and x == 56:
+            p.add("fast-inserter", x, y, replace=True, **extra)
+        elif plate:
+            p.add(FAST.get(item, item), x, y, replace=True, **extra)
+        else:
+            p.add(item, x, y, replace=True, **extra)
+        kept += 1
+    # 2. belt A: priority to the science lane
+    p.add(FAST["splitter"], 93, split_y, dir="north", priority="left", replace=True)
+    p.add(fast, 94, split_y - 1, dir="north", replace=True)
+    sx, sy, sd = e["science"]
+    n0 = len(p.entities)
+    p.route((93, split_y - 1), (sx, sy), last=sd)
+    retier(p, n0, fast)
+    science = {"split": [93, split_y], "into": [sx, sy], "pieces": len(p.entities) - n0}
+    # 3. belt B: from the plant's handover west, the v2 gate, then the mall-1 inlet
+    b = e["b"]
+    bx, by_ = b["split_x"], b["split_y"]
+    n0 = len(p.entities)
+    p.route(tuple(b["from"]), (bx + 1, by_ + 1), last="west")
+    retier(p, n0, fast)
+    long_b = len(p.entities) - n0
+    p.add(FAST["splitter"], bx, by_, dir="west", priority="left")
+    vx, vy, vd = b["v2"]
+    n0 = len(p.entities)
+    p.route((bx - 1, by_), (vx, vy), last=vd)
+    retier(p, n0, fast)
+    v2 = len(p.entities) - n0
+    mx, my, md = b["mall"]
+    n0 = len(p.entities)
+    p.route((bx - 1, by_ + 1), (mx, my), last=md)
+    retier(p, n0, fast)
+    mall = len(p.entities) - n0
+    info = {"kind": "trunk", "item": "iron-plate", "kept": kept, "science": science, "needs": [], "gives": {},
+            "fuel_source": "electric", "b": {"to_v2": long_b + v2, "to_mall": mall, "split": [bx, by_]},
+            "order": {"belt A": ["science lane: side of lane 8 at (8,-25), splitter priority",
+                                 "bus lane 59 head (59,-152) and x-east-link's 12 depot chests on the way"],
+                      "belt B": ["mall-1 inlet (150,-37), splitter priority", "v2 gate (222,-37)"]}}
+    p.description = (f"East trunk: {kept} pieces of east-iron-1 taken over (coal takers at (56,-29),(56,-28) now fast inserters, the coal belt "
+                     f"east to x={xa + 5}, the steel row to bus lane 41, the pole line; the plate row and the path north along x=94 to "
+                     f"(59,-152) now fast belt). Belt A: a splitter at (93,{split_y}) with priority to the science lane, a fast belt "
+                     f"({science['pieces']} pieces) to the side of lane 8 at ({sx},{sy}); the rest north to bus lane 59 past x-east-link's "
+                     f"depot chests. Belt B (the plant's second output): north of the trunk west to a splitter at ({bx},{by_}), the v2 gate "
+                     f"(222,-37) on one side, the mall-1 inlet (150,-37) on the other (priority). agent/expand.py")
+    return p, finish(p, g, info, dry, quiet, extra={"replaces": ["east-iron-1"]})
 
 
 # ---------------------------------------------------------------- fuel: coal by belt, never by hand
@@ -2272,7 +2418,10 @@ def upgrade(args):
              reserve={q.stem for q in layout.PLANS.glob("*.json") if q.stem != src})
     smelt(p, g, s["x"], s["y"], s["n"], s["rows"], tier, s["entry"], cfg["belt"], replace=True)
     item = x.get("item", "iron-plate")
-    rate, why, _ = smelt_rate(g, dict(s, tier=tier), item, ore_in=(x.get("mine") or {}).get("ore_per_min"), belt=cfg["belt"])
+    m = x.get("mine") or {}
+    # the ore of today's drills (mining productivity rises), not the number written when the unit was made
+    ore_in = min(m["drills"] * g.drill(m.get("ore", "iron-ore")), g.belt(cfg["belt"])) if m.get("drills") else None
+    rate, why, _ = smelt_rate(g, dict(s, tier=tier), item, ore_in=ore_in, belt=cfg["belt"])
     info = finish(p, g, {"kind": "upgrade", "of": src, "smelt": dict(s, tier=tier), "needs": [src], "fuel_source": fuel_of(src, x),
                          "gives": {item: round(rate - sum(x.get("gives", {}).values()))}, "limit": why}, "--dry" in args)
     if info:
@@ -2337,6 +2486,36 @@ def main(argv=None):
                 print(graph_line(name, info))
             print("depots and feeders: the \"depots\" and \"feeders\" lists of each plan file")
         print(f"({time.time() - t:.1f} s)")
+    elif cmd == "east":
+        g, cfg = Game(), config()
+        save = "--save" in args
+        for fn in (east_plant, east_trunk):
+            p, info = fn(g, cfg, dry=not save)
+            if info:
+                print(("" if save else "(dry) ") + report(p.name, info))
+                print(p.description)
+                print(graph_line(p.name, info))
+                for d in getattr(p, "depots", None) or []:
+                    print("  depots: " + json.dumps(d) + ",")
+            else:
+                print(f"{p.name}: " + "; ".join(p.problems[:8]))
+    elif cmd == "fuel":
+        g = Game()
+        save = "--save" in args
+        units = [a for a in args if not a.startswith("--")]
+        src = _opt(args, "--from", default=None, cast=str)
+        if not src or not units:
+            sys.exit("bin/expand fuel UNIT... --from PLAN [--taker X,Y,DROP ...] [--save]")
+        units = [u for u in units if u != src]
+        takers = [tuple(int(v) if v.lstrip("-").isdigit() else v for v in t.split(",")) for t in
+                  [args[i + 1] for i, a in enumerate(args) if a == "--taker"]]
+        units = [u for u in units if u not in {",".join(map(str, t)) for t in takers}]
+        name = _opt(args, "--name", default=None, cast=str) or next_name("coal")
+        p, info = fuel_unit(name, g, units, src, takers=takers, dry=not save)
+        if info:
+            print(("" if save else "(dry) ") + report(name, info))
+            print(p.description)
+            print(graph_line(name, info))
     elif cmd == "table":
         print_table(tuple(a for a in args if a in ORES) or ("iron-ore", "copper-ore"))
     elif cmd == "status":

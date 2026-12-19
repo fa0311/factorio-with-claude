@@ -5,9 +5,10 @@
   bin/steel column [--dry]       plans/steel-3.json: a steel column fed by the plates x-chain-01's depot
                                  lets through, coal from the east trunk, steel to a local depot and on
                                  into the steel trunk (lane 41)
-  bin/steel block PLAN [--tier T] [--dry]
-                                 plans/steel-x-NN.json: one steel lane east of every lane of the expand
-                                 array in plans/PLAN.json (its plates and its coal belt go on into it)
+  bin/steel block PLAN [--tier T] [--lanes K] [--dry]
+                                 plans/steel-x-NN.json: steel lanes after the last lanes of the expand
+                                 array in plans/PLAN.json (their plates and coal belts go straight on),
+                                 as many as keep steel lanes at steel's share of all iron lanes
   bin/steel check [PLAN...]      agent.oil.check of the steel plans
 
 No fixed sizes. Every count is derived from the game's recipes (expand.Game), the plans and
@@ -407,13 +408,39 @@ def steel_lane(p, g, lane, tier, belt="transport-belt", depot=0, bar=8):
     return out
 
 
-def block_plan(array_plan, name=None, g=None, tier=None, dry=False, quiet=False):
-    """plans/steel-x-NN.json: a steel lane after every lane of the array in plans/ARRAY.json."""
+def lanes_due(share, array_lanes, iron_lanes, steel_lanes):
+    """Steel lanes the next array should get so that steel lanes stay `share` of the iron lanes
+    (all arrays so far plus this one): never fewer than none, never more than the array has."""
+    want = round(share * (iron_lanes + array_lanes)) - steel_lanes
+    return max(0, min(array_lanes, want))
+
+
+def lane_counts():
+    """(iron array lanes in x- plans, steel lanes in steel-x plans) from plans/."""
+    iron = steel = 0
+    for q in PLANS.glob("*.json"):
+        x = (json.loads(q.read_text(encoding="utf-8")).get("x") or {})
+        if x.get("kind") == "steel-block":
+            steel += len(x.get("lanes") or [])
+        elif (x.get("array") or {}).get("lanes") and x.get("item") == PLATE:
+            iron += len(x["array"]["lanes"])
+    return iron, steel
+
+
+def block_plan(array_plan, name=None, g=None, tier=None, lanes_n=None, share=None, dry=False, quiet=False):
+    """plans/steel-x-NN.json: steel lanes after the last lanes of the array in plans/ARRAY.json,
+    as many as keep steel at its share of the iron (demand()), or `lanes_n`."""
     g = g or expand.Game()
     src = plan_data(array_plan)
     arr = ((src or {}).get("x") or {}).get("array")
     if not arr:
         raise SystemExit(f"{array_plan}: no expand array in the plan (x.array)")
+    if lanes_n is None:
+        share = demand(g)["share"] if share is None else share
+        iron, done = lane_counts()
+        lanes_n = lanes_due(share, len(arr["lanes"]), iron - (len(arr["lanes"]) if (src.get("x") or {}).get("item") == PLATE else 0), done)
+    if not lanes_n:
+        raise SystemExit(f"{array_plan}: steel already has its share of the iron lanes (no lane due)")
     tier = tier or [t for t in TIERS_BY_COST if t == "stone-furnace" or g.researched(expand.TIER_TECH[t])][-1]
     if name is None:
         k = 1
@@ -434,17 +461,17 @@ def block_plan(array_plan, name=None, g=None, tier=None, dry=False, quiet=False)
     own = len(p.entities)
     lanes = []
     belt = arr.get("plate_belt") or "transport-belt"
-    for lane in arr["lanes"]:
+    for lane in arr["lanes"][-lanes_n:]:
         lanes.append(steel_lane(p, g, lane, tier, belt))
     p.entities, p.order = p.entities[own:], p.order[own:]
     p.tiles = {t: i - own for t, i in p.tiles.items() if i >= own}
     if lanes:
-        p.wire(tuple(arr["lanes"][0]["pole"]), tuple(lanes[0]["pole"]))
+        p.wire(tuple(arr["lanes"][-lanes_n]["pole"]), tuple(lanes[0]["pole"]))
     for a, b in zip(lanes, lanes[1:]):
         p.wire(tuple(a["pole"]), tuple(b["pole"]))
     steel = sum(l["steel_per_min"] for l in lanes)
-    info = {"kind": "steel-block", "item": STEEL, "array": array_plan, "tier": tier, "lanes": lanes,
-            "gives": {STEEL: steel}, "uses": {PLATE: steel * g.ore_per(STEEL)}, "needs": [array_plan],
+    info = {"kind": "steel-block", "item": STEEL, "array_plan": array_plan, "tier": tier, "lanes": lanes,
+            "gives": {STEEL: steel}, "uses": {PLATE: steel * g.ore_per(STEEL)}, "needs": [array_plan], "smelt": {"tier": tier},
             "tech": [t for t in (expand.TIER_TECH.get(tier),) if t], "fuel_source": "belt" if g.coal(tier) else "electric"}
     p.description = (f"Steel block after {array_plan}: {len(lanes)} lanes of {lanes[0]['furnaces'] if lanes else 0} {tier} "
                      f"taking the array's plates and coal straight on = {steel} steel/min; steel leaves east from "
@@ -493,7 +520,8 @@ def main():
     elif cmd == "column":
         p, info = column_plan(tier=tier or "stone-furnace", dry=dry, quiet=quiet)
     elif cmd == "block":
-        p, info = block_plan(args[1], tier=tier, dry=dry, quiet=quiet)
+        n = int(args[args.index("--lanes") + 1]) if "--lanes" in args else None
+        p, info = block_plan(args[1], tier=tier, lanes_n=n, dry=dry, quiet=quiet)
     else:
         raise SystemExit(__doc__)
     if not info:
@@ -503,5 +531,5 @@ def main():
         print(p.draw())
     print(expand.report(p.name, info))
     print(expand.graph_line(p.name, info))
-    for d in p.depots or []:
+    for d in getattr(p, "depots", None) or []:
         print("  depot:", json.dumps(d))

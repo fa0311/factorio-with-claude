@@ -1,6 +1,6 @@
 {
  "name": "mall-1",
- "description": "Builder-supply mall, stage 1 (today's research), south part of v2 slot W: own bus (iron x=150, copper x=153, gates at y=-37), 3 gear and 3 cable>circuit assembler 2, then one band of eleven machines each filling its own chest: belt (3), inserter (2), assembler 1, electric drill, gear, pipe, magazine, lab. Iron joins the iron lane from the side (plans/mall-feed.json); the copper gate is the last piece of the crossing under the trunk and the rail corridor that mall-feed brings. The chests are builder depots now and passive providers once robots fetch from them (bin/mall plan --logistic). agent/mall.py",
+ "description": "Builder-supply mall, stage 1 (today's research), south part of v2 slot W: own bus (iron x=150, copper x=153, gates at y=-37), 3 gear and 3 cable>circuit assembler 2, then one band of eleven machines each filling its own chest: belt (3), inserter (2), assembler 1, electric drill, gear, pipe, magazine, repair pack. Iron joins the iron lane from the side (plans/mall-feed.json); the copper gate is the last piece of the crossing under the trunk and the rail corridor that mall-feed brings. The chests are builder depots now and passive providers once robots fetch from them (bin/mall plan --logistic). agent/mall.py",
  "entities": [
   {"item": "transport-belt", "x": 150.5, "y": -36.5, "dir": "north"},
   {"item": "underground-belt", "x": 153.5, "y": -36.5, "dir": "north", "ug": "output"},
@@ -284,7 +284,7 @@
   {"item": "inserter", "x": 142.5, "y": -81.5, "drop": "south"},
   {"item": "small-electric-pole", "x": 143.5, "y": -81.5},
   {"item": "iron-chest", "x": 142.5, "y": -80.5, "bar": 4, "role": "mall"},
-  {"item": "assembling-machine-2", "x": 145.5, "y": -83.5, "recipe": "lab"},
+  {"item": "assembling-machine-2", "x": 145.5, "y": -83.5, "recipe": "repair-pack"},
   {"item": "inserter", "x": 144.5, "y": -85.5, "drop": "south"},
   {"item": "long-handed-inserter", "x": 145.5, "y": -85.5, "drop": "south"},
   {"item": "small-electric-pole", "x": 146.5, "y": -85.5},

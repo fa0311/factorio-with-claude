@@ -497,6 +497,94 @@ def extend(names, name, sites=None, limit=40, extra_points=(), chests=1):
     return p, report
 
 
+def groups_of(centres):
+    """The roboport centres split into networks (logistic areas joined: LINK)."""
+    left, out = list(centres), []
+    while left:
+        group, stack = [left.pop(0)], None
+        stack = list(group)
+        while stack:
+            a = stack.pop()
+            near = [b for b in left if abs(b[0] - a[0]) <= LINK and abs(b[1] - a[1]) <= LINK]
+            for b in near:
+                left.remove(b)
+                group.append(b)
+                stack.append(b)
+        out.append(group)
+    return out
+
+
+def link(name="robots-link", root=None, save=False):
+    """Roboports that join every planned or standing network to the one at `root` (default: the
+    robot fab's roboport, where the robots are made), so there is one network and its robots
+    build everything the others cover. A straight chain toward the nearest port of each other
+    network, one port per STEP, each on free ground within SNAP of its point and within LINK of
+    the one before (so robots build the chain from the root outward). Each port gets a pole
+    wired to the nearest pole. Returns (Plan, report)."""
+    from .layout import Plan
+    sites = roboport_sites()
+    if root is None:
+        fabp = PLANS / f"{FAB_NAME}.json"
+        ports = [(e["x"], e["y"]) for e in json.loads(fabp.read_text(encoding="utf-8"))["entities"]
+                 if e["item"] == "roboport"] if fabp.exists() else []
+        root = ports[0] if ports else (sites[0] if sites else None)
+    p = Plan(name, f"roboports joining every robot network to the one at {root}: one network, robots built in "
+                   f"{FAB_NAME} reach all of them; agent/robots.py link()")
+    report = {"added": [], "joined": [], "problems": []}
+    if root is None:
+        p.problems.append("no roboport planned")
+        return p, report
+    world = p.world
+    poles = [t for t, n in world.solid.items() if n in POLES] + sorted(planned_poles())
+    size = ROBOPORT["size"]
+    ring = lambda x, y: ([(x - 1, y + k) for k in range(size)] + [(x + size, y + k) for k in range(size)]
+                         + [(x + k, y - 1) for k in range(size)] + [(x + k, y + size) for k in range(size)])
+    nets = groups_of([s for s in sites if s != root])
+    joined = [root]
+    for g in [n for n in nets if not any(abs(a[0] - b[0]) <= LINK and abs(a[1] - b[1]) <= LINK
+                                         for a in n for b in [root])]:
+        a, b = min(((a, b) for a in joined for b in g), key=lambda ab: math.dist(*ab))
+        chain, cur = [], a
+        while abs(b[0] - cur[0]) > LINK or abs(b[1] - cur[1]) > LINK:
+            d = max(abs(b[0] - cur[0]), abs(b[1] - cur[1]))
+            k = min(STEP, d - STEP / 2) / d
+            want = (round(cur[0] + (b[0] - cur[0]) * k), round(cur[1] + (b[1] - cur[1]) * k))
+            best = None
+            for dx in range(-SNAP, SNAP + 1):
+                for dy in range(-SNAP, SNAP + 1):
+                    x, y = want[0] - 2 + dx, want[1] - 2 + dy
+                    c = (x + 2, y + 2)
+                    if abs(c[0] - cur[0]) > LINK or abs(c[1] - cur[1]) > LINK:
+                        continue
+                    if not all(p._can(x + i, y + j) for i in range(size) for j in range(size)):
+                        continue
+                    pole = next((t for t in ring(x, y) if p._can(*t)), None)
+                    if pole is None:
+                        continue
+                    score = math.hypot(dx, dy) - 0.01 * (max(abs(b[0] - c[0]), abs(b[1] - c[1])) < d)
+                    if best is None or score < best[0]:
+                        best = (score, x, y, pole)
+            if best is None:
+                report["problems"].append(f"no ground for a roboport near {want} (from {cur} toward {b})")
+                break
+            _, x, y, pole = best
+            p.phase = len(report["added"])
+            p.add("roboport", x, y)
+            p.add("small-electric-pole", *pole)
+            q = min(poles, key=lambda t: abs(t[0] - pole[0]) + abs(t[1] - pole[1]))
+            p.wire(pole, q)
+            poles.append(pole)
+            cur = (x + 2, y + 2)
+            chain.append(cur)
+            report["added"].append(cur)
+        joined += g + chain
+        report["joined"].append((b, len(chain)))
+    p.problems += report["problems"]
+    if save and report["added"] and not p.problems:
+        print(p.save())
+    return p, report
+
+
 def queue_coverage():
     """Every plan of config/build-queue.json: share of its entity tiles inside the coverage of the
     roboports that stand (world.db) and of those standing or planned (plans/robots-*.json)."""
@@ -563,7 +651,7 @@ def frontier(save=False, limit=12, quiet=False):
 
 ROBOTS_1 = ["factory", "steel-1", "brick-1", "blue-pipe", "blue-cable", "blue-engine", "blue-labs",
             "blue-circuit", "blue-pack"]
-ROBOTS_1_BOTS = 100
+ROBOTS_1_BOTS = 0   # robots come from robots-fab through robots-link (one network), not carried in by walkers
 
 
 def robots_1(quiet=False):
@@ -712,6 +800,7 @@ def check_grid():
 # --- the mall: building items for the build-out ------------------------------------------------
 
 AM1, AM2 = "assembling-machine-1", "assembling-machine-2"
+AC = "advanced-circuit"
 FE, CU, GEAR, CABLE, CHIP, STEEL = ("iron-plate", "copper-plate", "iron-gear-wheel", "copper-cable",
                                     "electronic-circuit", "steel-plate")
 # Stage 1 (today's research): its own little bus in the south of slot W (docs/scale.md: x 104..156,
@@ -881,9 +970,9 @@ def print_mall(logistic=False, quiet=False, save=True):
 FAB_NAME = "robots-fab"
 SULFUR = "sulfur"
 FAB_TOP = {"frames": -203, "chem": -191, "engines": -179, "circuits": -167}
-FAB_EAST = 97                    # east edge of the machines; the roboport and the lanes are east of it
-FAB_WEST = 65                    # stone-north's lanes stand on 62..63
-FAB_LANES = {"electronic-circuit": 105, "battery|engine-unit": 108, "engine-unit": 111}
+FAB_EAST = 103                   # east edge of the machines; the roboport and the lanes are east of it
+FAB_WEST = 71                    # stone-north lanes on 62..63, an inner-ring turret on 69..70 (y -203..-202)
+FAB_LANES = {"electronic-circuit": 111, "battery|engine-unit": 114, "engine-unit": 117}
 FAB_UNIT = 11                    # one [a > b > c] unit: three machines and two gap columns
 CRAFT_SPEED_AM2 = 0.75
 
@@ -961,9 +1050,9 @@ def fab(units=None, save=True):
     p = FabPlan(FAB_NAME, "", reserve=reserve)
 
     class FabBand(late.Band):
-        def __init__(self, y):
+        def __init__(self, y, east=FAB_EAST):
             super().__init__(p, y)
-            self.x, self.west, self.east = FAB_EAST + 1, FAB_EAST, {}
+            self.x, self.west, self.east, self.edge = east + 1, east, {}, east
 
         def _mark(self, belt, x):
             self.east[belt] = max(self.east.get(belt, x), x)
@@ -985,9 +1074,9 @@ def fab(units=None, save=True):
                 proto = oil.PROTOS.entity(e["item"])
                 if not proto or not proto["electric"] or proto["type"] == "electric-pole":
                     continue
-                if y + 2 <= e["y"] <= y + 7 and self.west - 1 <= e["x"] <= FAB_EAST + 2:
+                if y + 2 <= e["y"] <= y + 7 and self.west - 1 <= e["x"] <= self.edge + 2:
                     need.append((e["x"] + proto["box"][0], e["y"] + proto["box"][1], e["x"] + proto["box"][2], e["y"] + proto["box"][3]))
-            spots = [(x, yy) for x in range(self.west - 1, FAB_EAST + 2) for yy in (y + 2, y + 6) if p._can(x, yy)]
+            spots = [(x, yy) for x in range(self.west - 1, self.edge + 2) for yy in (y + 2, y + 6) if p._can(x, yy)]
             covers = lambda s, b: b[0] < s[0] + 3 and b[2] > s[0] - 2 and b[1] < s[1] + 3 and b[3] > s[1] - 2
             placed = []
             while need:
@@ -1056,7 +1145,7 @@ def fab(units=None, save=True):
     grid = p.nearest_pole(FAB_EAST, FAB_TOP["circuits"] + 10, built=False)
     # --- circuits
     p.phase = 1
-    b = FabBand(FAB_TOP["circuits"])
+    b = FabBand(FAB_TOP["circuits"], east=FAB_LANES[CHIP] - 4)     # this band has no roboport beside it
     for _ in range(rates["circuit_units"]):
         x = b.unit(FAB_UNIT)
         b.machine(x, CABLE), b.machine(x + 4, CHIP), b.machine(x + 8, CABLE)
@@ -1064,8 +1153,21 @@ def fab(units=None, save=True):
         b.take("N2", x + 1), b.take("N2", x + 9)
         b.take("N1", x + 5, late.FAST)
         b.give("S1", x + 5, late.FAST)
+    # Advanced circuits for roboports (45 each; a roboport is hand-craftable, an advanced circuit
+    # is not made anywhere but for the blue packs): [cable > circuit > ADVANCED < cable], the
+    # product into a chest on the S1 row (free west of the circuit unit) = a depot.
+    x = b.unit(FAB_UNIT + 4, gap=1)
+    b.machine(x, CABLE), b.machine(x + 4, CHIP), b.machine(x + 8, AC), b.machine(x + 12, CABLE)
+    b.pass_(x + 3, "east", late.FAST), b.pass_(x + 7, "east"), b.pass_(x + 11, "west", late.FAST)
+    b.take("N2", x + 1), b.take("N2", x + 13)
+    b.take("N1", x + 5, late.FAST)
+    b.take("S2", x + 9)
+    p.add(late.INS, x + 8, b.y + 6, drop="south")
+    p.add("iron-chest", x + 8, b.y + 7, role="fab-depot")
+    fab_depots = [{"item": AC, "chest": [x + 8.5, b.y + 7.5], "stand": [x + 7.5, b.y + 7.5]}]
     tap(CU, b, "N2")
     tap(FE, b, "N1")
+    tap(late.PLASTIC, b, "S2")
     out(b, "S1", FAB_LANES[CHIP])
     yard.start(CHIP, FAB_LANES[CHIP], b.rows["S1"])
     grid = b.poles(grid)
@@ -1158,7 +1260,7 @@ def fab(units=None, save=True):
         print(p.draw(margin=1))
         raise SystemExit("robots-fab: cannot lay this out:\n  " + "\n  ".join(p.problems))
     if save:
-        print(p.save())
+        print(p.save(depots=fab_depots))
     return p, rates
 
 

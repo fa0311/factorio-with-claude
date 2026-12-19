@@ -2,10 +2,6 @@
  "name": "purple-pack",
  "description": "Band -245: engines (lane x = 83), rails, electric furnaces, productivity modules and 3 production science pack machines; pair lanes steel|brick x = 65 and iron|stone x = 68, stone lane x = 62; packs leave west through a buffer chest.",
  "entities": [
-  {"item": "transport-belt", "x": 41.5, "y": -175.5, "dir": "north"},
-  {"item": "transport-belt", "x": 41.5, "y": -176.5, "dir": "north"},
-  {"item": "transport-belt", "x": 41.5, "y": -177.5, "dir": "north"},
-  {"item": "transport-belt", "x": 41.5, "y": -178.5, "dir": "north"},
   {"item": "transport-belt", "x": 41.5, "y": -179.5, "dir": "north"},
   {"item": "transport-belt", "x": 41.5, "y": -180.5, "dir": "north"},
   {"item": "transport-belt", "x": 41.5, "y": -181.5, "dir": "north"},

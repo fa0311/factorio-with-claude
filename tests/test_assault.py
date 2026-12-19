@@ -114,6 +114,24 @@ class Arithmetic(unittest.TestCase):
         r = a.rearm_cmds(site["mags"], 31, (300, 0), (290, 0), "firearm-magazine")
         self.assertNotIn("craft", [c["type"] for c in r])
 
+    def test_no_fighter_waits_for_ever(self):
+        # complete, or enough for the nest's own need: go
+        self.assertEqual(a.go_now(90, 100, 300, 0, 60), "attack")
+        self.assertEqual(a.go_now(40, 100, 35, 0, 60), "attack")
+        # short of both: wait while a march lasts, then look for a nest it can beat (or disband)
+        self.assertEqual(a.go_now(40, 100, 60, 30, 60), "wait")
+        self.assertEqual(a.go_now(40, 100, 60, 61, 60), "retarget")
+        self.assertEqual(a.go_now(0, 100, 0, 0, 60), "wait")
+        self.assertAlmostEqual(a.march_seconds((a.HOME[0] + 90, a.HOME[1]), 9), 10)
+
+    def test_need_has_no_recruiting_floor(self):
+        f = {"damage": 5, "bonus": 0.2, "spawner_phys": [2, 0.15], "phys": {}}
+        sv = {"spawners": [{"hp": 350}], "worms": [], "units": {"small-biter": 4}}
+        self.assertLess(a.wave_need(sv, (0, 0), f), a.WAVE_MIN)
+        self.assertEqual(a.wave_size(1, 0, 4, guns=a.guns_per_structure(sv, f)), a.WAVE_MIN)
+        self.assertTrue(a.walk_failure("walk: blocked") and a.walk_failure("walk: no path to 1,2"))
+        self.assertFalse(a.walk_failure("take: not enough iron-plate"))
+
     def test_medium_share_from_spawn_points(self):
         spawn = {"small-biter": [[0.0, 0.3], [0.6, 0.0]], "medium-biter": [[0.2, 0.0], [0.6, 0.3]]}
         self.assertEqual(a.medium_share(spawn, 0.1), 0.0)

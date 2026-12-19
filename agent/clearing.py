@@ -58,6 +58,7 @@ CH = 32               # a game chunk
 WALK_R = 2            # a worker stops this close to its stop (crew.lua walk radius)
 RETRIES = 2           # a target still standing after this many visits is left alone (unreachable)
 HOME = (5, -16)       # build.SPAWN: where every worker appears
+SUSTAIN = 60.0        # seconds below UPS_MIN before workers already out are called back
 
 # Real Japanese given names. Whatever another pool uses (builders, helpers, scouts, gang,
 # garrison, assault, arsenal, haulers, rescue, runners, the roster) is taken out at run time.
@@ -160,6 +161,11 @@ def governor(ups, active, cap, want, throttled=False, ups_min=None):
     share = (ups - ups_min) / scale
     grow = max(1, math.floor(active * share)) if share > 0 else 0
     return max(0, min(want, active + grow))
+
+
+def director_min():
+    from . import director
+    return director.UPS_MIN
 
 
 def name_pool(taken):
@@ -354,6 +360,37 @@ def chunks(targets, skip=()):
     return out
 
 
+def group(work_chunks):
+    """Join small chunks to their neighbours of the same plan, so that nobody walks out for one
+    tree: a job grows by adjacent chunks (8-neighbours) until it holds as many obstacles as the
+    average chunk of the work. [(priority, [chunks], targets)], most urgent first."""
+    if not work_chunks:
+        return []
+    quota = sum(len(ts) for _, _, ts in work_chunks) / len(work_chunks)
+    index = {c: (p, ts) for p, c, ts in work_chunks}
+    used, out = set(), []
+    for prio, c, ts in work_chunks:
+        if c in used:
+            continue
+        used.add(c)
+        cs, all_ts = [c], list(ts)
+        frontier = [c]
+        while len(all_ts) < quota and frontier:
+            here = frontier.pop(0)
+            for n in sorted(((here[0] + i, here[1] + j) for i in (-1, 0, 1) for j in (-1, 0, 1)),
+                            key=lambda n: -len(index.get(n, (0, ()))[1])):
+                if n in used or n not in index or index[n][0][0] != prio[0]:
+                    continue
+                used.add(n)
+                cs.append(n)
+                all_ts += index[n][1]
+                frontier.append(n)
+                if len(all_ts) >= quota:
+                    break
+        out.append((prio, cs, all_ts))
+    return out
+
+
 # --- a worker's job --------------------------------------------------------------------------
 
 def tour(points, start):
@@ -425,8 +462,12 @@ def job(targets, start, info, hand_in):
                 more.update(yields.get(t["name"], {}))
         trip_cmds.append({"type": "walk", "x": x, "y": y, "radius": WALK_R})
         for t in ts:
+            # a no-op when the target is in reach; otherwise (pushed off, fled from biters) it
+            # steps closer instead of failing the whole job with "too far"
+            trip_cmds.append({"type": "walk", "x": t["x"], "y": t["y"], "radius": reach - 1})
             trip_cmds.append({"type": "fell", "x": t["x"], "y": t["y"]})
-        trip_cmds.append({"type": "pickup", "x": x, "y": y, "radius": reach - 1})
+        # what overflowed lies at the worker's feet (only that: ore spilled by drills is not ours to carry)
+        trip_cmds.append({"type": "pickup", "x": x, "y": y, "radius": WALK_R + 1})
         load, pos = more, (x, y)
         trip.extend(ts)
     else:
@@ -724,8 +765,8 @@ class Supervisor:
             return
         # 2. the work
         todo, ranks, plans, boxes, depots = self.targets()
-        busy = {tuple(j["chunk"]) for j in s["jobs"].values()}
-        work_chunks = chunks(todo, skip=busy)
+        busy = {tuple(c) for j in s["jobs"].values() for c in j.get("chunks") or [j["chunk"]]}
+        work_chunks = group(chunks(todo, skip=busy))
         want = len(work_chunks) + len(s["jobs"])
         active = len(s["jobs"])
         held = builders_held()
@@ -735,9 +776,10 @@ class Supervisor:
                 f", {want} chunks want a worker)")
         s["cap"] = cap
         # 3. too many out: below UPS_MIN nobody new goes out at once; when the next window is
-        #    low as well, the last ones (lowest priority) stop and the director takes them home
-        s["low"] = s.get("low", 0) + 1 if cap < active else 0
-        if active > cap and s["low"] >= 2:
+        #    stays low for SUSTAIN seconds, the last ones (lowest priority) stop and the director
+        #    takes them home (one 20 s window is noisy: a worker called back wastes its walk)
+        s["low"] = s.get("low", 0) + 1 if ups < director_min() else 0
+        if active > cap and s["low"] * ROUND >= SUSTAIN:
             order = sorted(s["jobs"].items(), key=lambda kv: kv[1].get("priority", [0]), reverse=True)
             for n, _ in order[:active - cap]:
                 crew.order(n, [], True)
@@ -758,14 +800,15 @@ class Supervisor:
             hand_in = projected_hand_in(depots, hroom, handin.ovens(now))
             limit = max(limits())
             sent = 0
-            for prio, c, ts in work_chunks:
+            for prio, cs, ts in work_chunks:
                 if sent >= room or not free:
                     break
+                c = cs[0]
                 alive = standing(ts)
+                for t in ts:
+                    if not alive.get(key_of(t["name"], t["x"], t["y"]), True):
+                        s["felled"][key_of(t["name"], t["x"], t["y"])] = now   # gone since the last scan
                 ts = [t for t in ts if alive.get(key_of(t["name"], t["x"], t["y"]))]
-                gone = [t for t in todo.values() if chunk_of(t["x"], t["y"]) == c and not alive.get(key_of(t["name"], t["x"], t["y"]), True)]
-                for t in gone:
-                    s["felled"][key_of(t["name"], t["x"], t["y"])] = now
                 if not ts:
                     continue
                 cmds, inside = job(ts, HOME, self.info, hand_in)
@@ -783,14 +826,15 @@ class Supervisor:
                 if not ok:
                     log(f"could not start {name}: {out}")
                     break
-                tiles = zone_tiles(c, ranks, plans, boxes, depots, limit) \
+                tiles = sum(zone_tiles(k, ranks, plans, boxes, depots, limit) for k in cs) \
                     if len(inside) == len(ts) else 0
-                s["jobs"][name] = {"chunk": list(c), "priority": list(prio), "started": now, "tiles": tiles,
+                s["jobs"][name] = {"chunk": list(c), "chunks": [list(k) for k in cs], "priority": list(prio),
+                                   "started": now, "tiles": tiles,
                                    "keys": [key_of(t["name"], t["x"], t["y"]) for t in inside],
                                    "targets": [{"name": t["name"], "x": t["x"], "y": t["y"]} for t in inside]}
                 sent += 1
                 plan = next((n for r, n in ranks if r == prio[0]), "?")
-                log(f"{name} out: chunk {c[0]},{c[1]} for {plan} ({len(inside)} of {len(ts)} obstacles, "
+                log(f"{name} out: chunk {c[0]},{c[1]}" + (f" +{len(cs) - 1}" if len(cs) > 1 else "") + f" for {plan} ({len(inside)} of {len(ts)} obstacles, "
                     f"{('on', 'around', 'corridor')[prio[1]]})")
         s["history"].append([now, s["cleared_tiles"], s["felled_count"]])
         s["last"] = {"time": now, "ups": ups, "cap": cap, "out": len(s["jobs"]), "want": want,

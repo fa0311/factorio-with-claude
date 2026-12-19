@@ -2228,5 +2228,17 @@
    -261.5,
    139.5
   ]
+ },
+ {
+  "item": "advanced-circuit",
+  "chest": [
+   -62.5,
+   -228.5
+  ],
+  "stand": [
+   -63.5,
+   -228.5
+  ],
+  "plan": "purple-circuits"
  }
 ]

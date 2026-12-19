@@ -231,10 +231,10 @@ def judge_science(status, game):
 
 def judge_income(status, game):
     out = []
-    for item, key in (("iron-plate", "iron"), ("copper-plate", "copper")):
+    for item, key in (("iron-plate", "iron"), ("copper-plate", "copper"), ("steel-plate", "steel")):
         said = status["income"].get(item, 0)
-        real = game["items"][item]["made"]
-        if off(said, real, floor=50):
+        real = (game["items"].get(item) or {}).get("made", 0)
+        if off(said, real, floor=50 if key != "steel" else 15):
             out.append(finding(f"income-{key}", "warn", f"bin/status INCOME {key} {said}/min, game 10-min mean {real:.0f}/min",
                                "status: max(made over 2 min, 0.8 x design of supply plans)", "scheduler (agent/schedule.py income)",
                                "if status is higher: the design term counts mines that do not deliver; use the measured rate"))
@@ -565,6 +565,8 @@ def run_round(now=None):
     ups_value = None
     try:
         ups_value = ups()
+        if ups_value < UPS_SERIOUS:   # one 20-s dip (a profile, a save) is not a slow server: measure again
+            ups_value = max(ups_value, ups())
     except Exception as e:
         errors.append(f"ups: {e}"[:200])
     step("ups", lambda: judge_ups(ups_value))
@@ -583,7 +585,7 @@ def run_round(now=None):
     found = merge(found, prev.get("findings", []), now)
     nums = numbers()
     data = {"time": int(now), "ups": ups_value, "errors": errors,
-            "game": {k: game.get(k) for k in ("tick", "consumed_kw", "produced_kw", "gen_cap_kw", "labs", "research")} if game else None,
+            "game": {k: game.get(k) for k in ("tick", "consumed_kw", "produced_kw", "gen_cap_kw", "labs", "research", "items", "depot")} if game else None,
             "findings": sorted(found, key=lambda f: (f["level"] != "serious", not f["new"], f["id"])),
             "numbers": numbers_summary(nums), "numbers_rows": nums, "state": state}
     write_atomic(OUT, json.dumps(data, ensure_ascii=False, indent=1) + "\n")

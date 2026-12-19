@@ -1056,7 +1056,7 @@ def _nearest_pole(p, x, y):
     return best[1] if best else None
 
 
-def ore_line(name, quiet=False, save=True):
+def ore_line(name, quiet=False, save=True, drop=()):
     """plans/rail-NAME.json: drills on the patch, the loading loop beside it, the trunk on the
     corridor, the unloading loop at the first free ground to the west, poles from the grid,
     signals, and the trains the ore needs (docs/rail.md, "Ore lines")."""
@@ -1082,7 +1082,7 @@ def ore_line(name, quiet=False, save=True):
     found = [(abs(b["y"] - main_row), b["y"], k, b["ore"]) for k, part in enumerate(parts)
              for b in expand.field(trial, g, part, "west", pc)]
     for _, y, k, ore in sorted(found):
-        if have < cap:
+        if have < cap and y not in drop:
             keep.setdefault(k, set()).add(y)
             have += ore
     p.phase = 3
@@ -1184,7 +1184,8 @@ def ore_line(name, quiet=False, save=True):
                      "trains": placed, "fleet": f, "lap_tiles": round(t.length), "trunk": [w, e, c],
                      "loading": [e - length, yn], "unloading": [w, ys], "handover": {"at": list(hand), "dir": "west",
                                                                                       "item": cfg["ore"], "rate": round(ore_rate)},
-                     "signals": nsig, "block": block, "materials": mats}}
+                     "signals": nsig, "block": block, "materials": mats, "bands": sorted(b["y"] for b in bands),
+                     "dropped_bands": sorted(drop)}}
     if not quiet:
         print(p.draw())
     print(f"{p.name}: {len(p.entities)} entities; " + ", ".join(f"{n} {i}" for i, n in sorted(bill.items(), key=lambda kv: -kv[1])))
@@ -1403,7 +1404,23 @@ def main():
     elif cmd == "plans":
         test_plans(quiet="-q" in flags)
     elif cmd == "line" and len(args) == 2 and args[1] in LINES:
-        ore_line(args[1], quiet="-q" in flags, save="--save" in flags)
+        drop = set()
+        for _ in range(4):
+            p, meta = ore_line(args[1], quiet="-q" in flags, save="--save" in flags, drop=drop)
+            if "--save" not in flags:
+                break
+            # A band whose drills no builder can walk to is dropped and the plan laid again.
+            from . import tidy
+            stuck, _traps = tidy.plan_walk(p.name)
+            rows = {min(meta["line"]["bands"], key=lambda y: abs(y - e["y"])) for e in stuck
+                    if e["item"] in ("electric-mining-drill", "transport-belt", "small-electric-pole")}
+            if not rows - drop:
+                if stuck:
+                    print(f"  {len(stuck)} entities no builder can reach: " + ", ".join(
+                        f"{e['item']} {e['x']},{e['y']}" for e in stuck[:5]))
+                break
+            drop |= rows
+            print(f"  bands {sorted(rows)} cannot be reached on foot: laying the plan again without them")
     elif cmd == "size" and len(args) >= 3:
         print(json.dumps(fleet(float(args[1]), float(args[2])), ensure_ascii=False))
     elif cmd == "line" and args[1:] == ["east-iron"]:

@@ -1,0 +1,26 @@
+{
+ "name": "robots-link",
+ "description": "roboports joining every robot network to the one at (108.0, -194.0): one network, robots built in robots-fab reach all of them; agent/robots.py link()",
+ "entities": [
+  {"item": "roboport", "x": 66.0, "y": -172.0},
+  {"item": "small-electric-pole", "x": 68.5, "y": -173.5},
+  {"item": "small-electric-pole", "x": 75.5, "y": -173.5},
+  {"item": "small-electric-pole", "x": 80.5, "y": -173.5},
+  {"item": "small-electric-pole", "x": 85.5, "y": -173.5},
+  {"item": "small-electric-pole", "x": 85.5, "y": -172.5},
+  {"item": "roboport", "x": 140.0, "y": -165.0},
+  {"item": "small-electric-pole", "x": 137.5, "y": -166.5},
+  {"item": "small-electric-pole", "x": 137.5, "y": -159.5},
+  {"item": "small-electric-pole", "x": 137.5, "y": -152.5},
+  {"item": "small-electric-pole", "x": 137.5, "y": -147.5},
+  {"item": "small-electric-pole", "x": 134.5, "y": -147.5},
+  {"item": "small-electric-pole", "x": 127.5, "y": -147.5},
+  {"item": "small-electric-pole", "x": 120.5, "y": -147.5},
+  {"item": "small-electric-pole", "x": 113.5, "y": -147.5},
+  {"item": "small-electric-pole", "x": 106.5, "y": -147.5},
+  {"item": "small-electric-pole", "x": 106.5, "y": -153.5},
+  {"item": "small-electric-pole", "x": 106.5, "y": -158.5},
+  {"item": "small-electric-pole", "x": 104.5, "y": -158.5},
+  {"item": "small-electric-pole", "x": 104.5, "y": -164.5}
+ ]
+}
