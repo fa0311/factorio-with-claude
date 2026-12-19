@@ -600,7 +600,9 @@ def grid_problems(names=None):
     from .layout import PLANS, Plan
     g, out = GRID, []
     track = {d for t in g["tracks"] for d in t}
-    west = g["x0"] + g["corridor"][0]                  # the grid's first column: west of it only line y0 runs
+    west = g["x0"] + g["corridor"][0]                  # the grid's first column: west of it only line y0 runs,
+                                                       # and only as far west as the seed district (x 104): the old
+                                                       # base stands on the line beyond
     sites = {t: (i, j) for i in range(0, 3) for j in range(-3, 1) for s in roboport_sites(i, j) for t in site_tiles(*s)}
     probe = Plan.__new__(Plan)
     for name in names or NAMES:
@@ -610,7 +612,7 @@ def grid_problems(names=None):
         for e in json.loads(path.read_text(encoding="utf-8"))["entities"]:
             for (x, y) in probe.footprint(e):
                 dx, dy = (x - g["x0"] + 4) % g["pitch"] - 4, (y - g["y0"] + 4) % g["pitch"] - 4
-                if dy in track and (x >= west or y - dy == g["y0"]) or dx in track and x >= west:
+                if dy in track and (x >= west or (y - dy == g["y0"] and x >= SITE["W"]["west"])) or dx in track and x >= west:
                     out.append(f"{name}: {e['item']} at {e['x']},{e['y']} stands on a track of the rail grid")
                 elif (x, y) in sites:
                     out.append(f"{name}: {e['item']} at {e['x']},{e['y']} stands on a roboport site of cell {sites[(x, y)]}")
@@ -789,6 +791,463 @@ def block(name, pack, spm, x0, gate_y, d, reserve=None, level=None, save=True, w
     if save:
         p.save(x={"kind": "block", **{k: v for k, v in info.items() if k != "depots"}}, depots=bus.depots)
     return p, info
+
+
+# ---------------------------------------------------------------- science cells (the unit that tiles)
+#
+# A cell makes red, green and blue at cell_spm() a minute each and researches them in its own labs:
+# one bus from its gates (the south edge) to its last row of labs (the north edge). No pack
+# leaves a cell, so there is no pack street: cells depend on nothing but their gates, a wave is
+# cells stamped side by side, and builders raise as many cells at once as there are crews.
+# Lanes are keyed by item, or item@k for a second lane of the same item (one yellow belt each).
+
+LAB_ROW = "lab"
+FE_A, FE_B, CU_A, CU_B = FE + "@a", FE + "@b", CU + "@a", CU + "@b"
+CELL = {"packs": [RED, GREEN, BLUE],
+        "raw": [FE_A, FE_B, CU_A, CU_B, STEEL, PLASTIC, SULFUR],     # gate order, west to east
+        "rows": [                                                    # south to north
+            (GEAR, {"N1": FE_A}, {"double": ("N1",)}),
+            (PIPE, {"N1": FE_B}, {}),
+            (ENGINE, {"N1": STEEL, "N2": GEAR, "S2": PIPE}, {}),
+            (CABLE, {"N1": CU_A}, {"double": ("S1",)}),
+            (CHIP, {"S1": FE_B}, {"feeder": {"recipe": CABLE, "inputs": {"N1": CU_B}}}),
+            (RCHIP, {"N1": PLASTIC, "N2": CABLE, "S2": CHIP}, {}),
+            (BLUE, {"N1": SULFUR, "N2": ENGINE, "S2": RCHIP}, {}),
+            (RED, {"N1": CU_A, "N2": GEAR}, {}),
+            (INS, {"N1": GEAR, "N2": CHIP, "S2": FE_A}, {}),
+            (BELT, {"N1": FE_A, "N2": GEAR}, {}),
+            (GREEN, {"N1": INS, "N2": BELT}, {}),
+            (LAB_ROW, {"N1": RED, "N2": GREEN, "S1": BLUE}, {})]}
+CELL_DEPOTS = {FE_A: 16, CU_A: 16, STEEL: 8, GEAR: 8, CHIP: 8, INS: 8, BELT: 8, PIPE: 4}   # stacks for the builders
+
+
+def item_of(key):
+    """The item a lane key carries ("iron-plate@b" -> "iron-plate")."""
+    return key.split("@")[0]
+
+
+def labs_for(spm, level):
+    """Labs that use `spm` of each pack on 60 s research (every infinite technology)."""
+    return spm / (1 + level["lab_speed"])
+
+
+def split(n, most):
+    """n machines as rows of at most `most`, as even as possible: 27, 23 -> [14, 13]."""
+    k = max(1, math.ceil(n / most))
+    return [n // k + (1 if i < n % k else 0) for i in range(k)]
+
+
+def hook_power(p, item="small-electric-pole"):
+    """Wire the plan's poles to the nearest standing pole (runtime/world.db): a line of small
+    poles from the plan's pole nearest to it to a free tile in its reach."""
+    mine = [c for c, i in p.tiles.items() if p.entities[i]["item"] == item]
+    if not mine:
+        return
+    best = None
+    for name, sx, sy in p.world.db.execute("select name, x, y from entity where type = 'electric-pole'"):
+        for c in mine:
+            dd = math.dist((c[0] + 0.5, c[1] + 0.5), (sx, sy))
+            if best is None or dd < best[0]:
+                best = (dd, c, (sx, sy))
+    if best is None:
+        p.problems.append("no standing pole to wire to")
+        return
+    _, a, (sx, sy) = best
+    spots = [(int(math.floor(sx)) + i, int(math.floor(sy)) + j) for i in range(-6, 7) for j in range(-6, 7)]
+    spots = [t for t in spots if math.dist((t[0] + 0.5, t[1] + 0.5), (sx, sy)) <= 6.5 and p._can(*t)]
+    if not spots:
+        p.problems.append(f"no free tile beside the pole at ({sx}, {sy})")
+        return
+    if best[0] > 7:
+        p.wire(a, min(spots, key=lambda t: math.dist(t, a)))
+
+
+def cell_spm(d, level=None):
+    """The rate a cell is made for: the most of each pack a minute (a multiple of 5) at which no
+    lane carries more than one belt (BLOCK_BELT). Nothing else sets the size of a cell."""
+    level = level or level_now(d)
+    unit = cell_design(d, 60, level, row_max=10 ** 6, check=False)
+    worst = max(v / 60 for v in unit["lanes"].values())
+    return 5 * math.floor(_game(level).belt * 60 / worst / 5)
+
+
+def row_max(d, spm, level=None):
+    """Machines a row: the largest row of an intermediate (so that only pack and lab rows,
+    the long ones, are split; a split row's parts share one product lane)."""
+    rows = cell_design(d, spm, level, row_max=10 ** 6, check=False)["rows"]
+    return max(r["n"] for r in rows if r["recipe"] not in CELL["packs"] and r["recipe"] != LAB_ROW)
+
+
+def cell_design(d, spm=None, level=None, row_max=None, check=True):
+    """The rows of one science cell at `spm` of each pack (default cell_spm): machines per row
+    exact for its inserters (agent/ratio.per_machine), what every gate brings, the load of every
+    lane. Returns {"rows", "gates", "lanes", "problems", "machines", "labs", "watts"}."""
+    from . import ratio
+    level = level or level_now(d)
+    spm = spm or cell_spm(d, level)
+    if row_max is None:
+        row_max = globals()["row_max"](d, spm, level)
+    g = _game(level)
+    crafts, raw = expand(d, {p: spm / 60 for p in CELL["packs"]}, level, HANDOVER)
+    cap_belt = g.belt * 60
+    for recipe, _, opt in CELL["rows"]:
+        fd = opt.get("feeder")
+        if fd:      # the feeder's machines make what their row eats: that part needs no row of its own
+            crafts[fd["recipe"]] -= crafts.get(recipe, 0) * d.recipes[recipe]["in"][fd["recipe"]] / d.recipes[fd["recipe"]]["out"][fd["recipe"]]
+    rows, lanes, problems, made, watts = [], {}, [], {}, 0.0
+    for recipe, inputs, opt in CELL["rows"]:
+        if recipe == LAB_ROW:
+            n = math.ceil(labs_for(spm, level) - 1e-9)
+            for key in inputs.values():
+                lanes[key] = lanes.get(key, 0) + spm
+            watts += n * d.machines["lab"]["watts"]
+            rows.append({"recipe": recipe, "n": n, "parts": split(n, row_max), "inputs": inputs, "opt": opt,
+                         "crafts": spm, "cap": 0, "why": "60 s research", "makes": 0, "load": labs_for(spm, level) / n})
+            continue
+        per, out_n = d.recipes[recipe]["in"], d.recipes[recipe]["out"][recipe]
+        want = crafts.get(recipe, 0) * 60
+        fd = opt.get("feeder")
+        eaten = want * per[fd["recipe"]] / d.recipes[fd["recipe"]]["out"][fd["recipe"]] if fd else 0
+        kw = {"double": opt.get("double", ())}
+        if fd:
+            kw["feeder"] = {**fd, "inputs": {s: item_of(k) for s, k in fd["inputs"].items()}}
+        cap, why = ratio.per_machine(g, recipe, level["assembler"], {s: item_of(k) for s, k in inputs.items()},
+                                     near=level["near"], **kw)
+        n = math.ceil(want / (cap * 60) - 1e-9)
+        use = {k: want * per[item_of(k)] for k in inputs.values()}
+        if fd:
+            for k in fd["inputs"].values():
+                use[k] = use.get(k, 0) + eaten * d.recipes[fd["recipe"]]["in"][item_of(k)]
+        for k, v in use.items():
+            lanes[k] = lanes.get(k, 0) + v
+            if check and v > cap_belt + 1e-6:
+                problems.append(f"cell {spm:g}: the {recipe} row takes {v:.0f} {k}/min from one branch belt ({cap_belt:.0f})")
+        made[recipe] = want * out_n
+        m = d.machines[level["assembler"]]
+        watts += n * (2 if fd else 1) * (m["watts"] + m.get("drain", 0))
+        rows.append({"recipe": recipe, "n": n, "parts": split(n, row_max), "inputs": inputs, "opt": opt, "crafts": want,
+                     "cap": cap * 60, "why": why, "makes": want * out_n, "load": want / (n * cap * 60) if n else 0})
+    for k, v in lanes.items():
+        if check and v > cap_belt + 1e-6:
+            problems.append(f"cell {spm:g}: lane {k} carries {v:.0f}/min, a {BLOCK_BELT} takes {cap_belt:.0f}")
+        if k in made and abs(made[k] - v) > 1e-6 * max(1, v):
+            problems.append(f"cell {spm:g}: {k} made {made[k]:.1f}/min, used {v:.1f}/min")
+    gates = {k: lanes.get(k, 0) for k in CELL["raw"]}
+    for item, v in raw.items():
+        got = sum(g_ for k, g_ in gates.items() if item_of(k) == item)
+        if abs(got - v * 60) > 1e-6 * max(1, v * 60):
+            problems.append(f"cell {spm:g}: the recipe tree wants {v * 60:.1f} {item}/min, the gates bring {got:.1f}")
+    machines = sum(r["n"] * (2 if r["opt"].get("feeder") else 1) for r in rows if r["recipe"] != LAB_ROW)
+    return {"spm": spm, "rows": rows, "gates": gates, "lanes": lanes, "problems": problems, "machines": machines,
+            "labs": next(r["n"] for r in rows if r["recipe"] == LAB_ROW), "watts": watts}
+
+
+def _cell_bus():
+    from .layout import Bus
+
+    class CellBus(Bus):
+        """A Bus whose rows may come in parts: a later part puts its product onto the lane the
+        first part started (side-loaded from the west, the first part's items run on the east
+        side), instead of starting a lane of its own."""
+        merge = False
+
+        def _product(self, row, out_lane, output, stock, depot, y, second=None):
+            if not (self.merge and output in self.lanes) or second:
+                return super()._product(row, out_lane, output, stock, depot, y, second)
+            p, x = self.p, self.lanes[output][0]
+            line = row.lanes[out_lane][0]
+            self.extend(output, line)
+            p.held.difference_update((row.x + i, line) for i in range(row.width))
+            p.route((row.x, line), (x - 1, line), last="east", straight=True)
+    return CellBus
+
+
+def science_cell(name, x0, gate_y, d, spm=None, level=None, reserve=None, save=True, world=None, power=None):
+    """One science cell as a plan. x0 = column of its first (westmost) gate, gate_y = the row of
+    the gate tiles (first belt of every raw lane, north-facing); the rows stand west of the lanes.
+    `power` = a tile next to a powered pole: the cell wires itself there. Returns (plan, info)."""
+    from .layout import Plan
+    level = level or level_now(d)
+    des = cell_design(d, spm, level)
+    spm = des["spm"]
+    p = Plan(name, "", world=world, reserve=others() if reserve is None else reserve)
+    p.problems += des["problems"]
+    bus = _cell_bus()(p, x0, top=gate_y - GATE_ROWS, row_east=x0 - 4)
+    gates = {k: bus.lane(k, gate_y) for k in CELL["raw"]}
+    for r in des["rows"]:
+        lab = r["recipe"] == LAB_ROW
+        for k, n in enumerate(r["parts"]):
+            bus.merge = k > 0
+            stock = CELL_DEPOTS.get(r["recipe"], 0) if k == 0 else 0
+            bus.row(None if lab else r["recipe"], n, r["inputs"], None if lab else r["recipe"],
+                    "lab" if lab else level["assembler"], stock=stock, near=level["near"], **r["opt"])
+    bus.merge = False
+    # The builders' depot row: a chest beside each plate lane five rows north of its gate,
+    # filled before the rows get anything (16 stacks, then its inserter stops at the bar).
+    p.phase = 0
+    for k, x in gates.items():
+        if CELL_DEPOTS.get(k):
+            p.add("small-electric-pole", x - 1, gate_y - 5)
+            p.add(level["near"], x - 1, gate_y - 3, drop="west")
+            p.add("iron-chest", x - 2, gate_y - 3, bar=CELL_DEPOTS[k])
+            bus.depots.append({"item": item_of(k), "chest": [x - 1.5, gate_y - 2.5], "stand": [x - 1.5, gate_y - 0.5]})
+    if power == "auto":
+        hook_power(p)
+    elif power:
+        p.wire((x0 - 1, gate_y - 5), tuple(power))
+    for dp in bus.depots:
+        dp["item"] = item_of(dp["item"])
+    xs, ys = [c[0] for c in p.tiles], [c[1] for c in p.tiles]
+    info = {"name": name, "spm": spm, "x0": x0, "gate_y": gate_y,
+            "gates": {k: {"item": item_of(k), "at": [x, gate_y], "dir": "north", "per_min": round(des["gates"][k], 1)}
+                      for k, x in gates.items()},
+            "box": [min(xs), min(ys), max(xs) + 1, max(ys) + 1], "depots": bus.depots, "machines": des["machines"],
+            "labs": des["labs"], "mw": round(des["watts"] / 1e6, 1),
+            "rows": [(r["recipe"], r["parts"], round(r["load"], 3)) for r in des["rows"]]}
+    p.description = (f"v2 science cell: red, green and blue {spm:g}/min each, researched in its own {des['labs']} labs; "
+                     f"{des['machines']} {level['assembler']} ("
+                     + ", ".join(f"{r['recipe']} {'+'.join(map(str, r['parts']))}"
+                                 + (f" (+{r['n']} {r['opt']['feeder']['recipe']} feeding them directly)" if r["opt"].get("feeder") else "")
+                                 for r in des["rows"] if r["recipe"] != LAB_ROW)
+                     + "). Gates (north-facing belts, one yellow belt each): "
+                     + ", ".join(f"{v['item']} {v['per_min']:g}/min at ({v['at'][0]},{v['at'][1]})" for v in info["gates"].values())
+                     + ". Nothing leaves the cell. agent/scale.py (bin/scale cell)")
+    if save:
+        p.save(x={"kind": "cell", **{k: v for k, v in info.items() if k != "depots"}}, depots=bus.depots)
+    return p, info
+
+
+# ---------------------------------------------------------------- where cells go (waves)
+#
+# A wave is cells side by side, one pitch apart, gates on one row. Its size is a proportion:
+# wave 1 makes WAVE1_GROWTH times the science measured today (runtime/world.db samples), every
+# later wave as many cells as all waves before it (the factory doubles with each wave). The
+# ground comes from runtime/world.db: charted, no water, cliff, building or ore, no tile of
+# another plan, and one free row per gate (plus one) south of the gates where the trunks arrive.
+# Once a cell's plan is saved its place is read back from the plan, so regenerating never moves it.
+
+WAVE1_GROWTH = 10       # wave 1 = ten times today's science (the user's "10x first, then exponential")
+NEST_SHARE = 0.1        # no cell nearer to a spawner than this share of the factory's span (agent/extent)
+WALKWAY = 4             # tiles between two cells of a wave: one lane pitch and one for walking (layout geometry)
+
+
+def feed_rows():
+    """Rows south of the gates kept free for the trunks: one per gate, so each can turn in, and one more."""
+    return len(CELL["raw"]) + 1
+
+
+def search_box():
+    """Where cells are looked for: the factory's own box (agent/extent), whole tiles."""
+    from .extent import extent
+    x1, y1, x2, y2 = extent()["box"]
+    return (math.floor(x1), math.floor(y1), math.ceil(x2), math.ceil(y2))
+
+
+def pitch(d, level=None):
+    west, _, east = _cell_extent(d, level or level_now(d))
+    return west + east + WALKWAY
+
+
+def science_today(d, packs=(RED, GREEN, BLUE)):
+    """Science a minute today: the best of the cell's packs, each averaged over the last hour of
+    samples (runtime/world.db; a five-minute average swings with every research change)."""
+    latest = d.db.execute("select max(time) from sample").fetchone()[0] or 0
+    rates = [d.db.execute("select avg(value) from sample where key = ? and time > ?", (f"made:{p}", latest - 3600)).fetchone()[0] or 0
+             for p in packs]
+    return max(rates)
+
+
+def wave_cells(d, n):
+    """Cells of wave n: what is saved, else WAVE1_GROWTH x today's science for wave 1 and the
+    sum of the earlier waves for the others."""
+    from .layout import PLANS
+    saved = sorted(PLANS.glob(f"v2-cell-{n}[a-z]*.json"))
+    if saved:
+        return len(saved)
+    if n == 1:
+        return max(1, math.ceil(WAVE1_GROWTH * science_today(d) / cell_spm(d)))
+    return sum(wave_cells(d, m) for m in range(1, n))
+
+
+def cell_name(wave, k):
+    import string
+    letters = string.ascii_lowercase
+    return f"v2-cell-{wave}{letters[k % 26] * (k // 26 + 1)}"
+
+
+def _cell_extent(d, level):
+    """(west, north, east) of a cell relative to its first gate (x0, gate_y), from a dry run."""
+    import functools
+    key = (level["assembler"], level["near"], level["lab_speed"])
+    if key not in _EXTENT:
+        from .layout import Plan
+        p, info = science_cell("v2-probe", 0, 0, d, level=level, reserve=[], save=False)
+        x1, y1, x2, y2 = info["box"]
+        _EXTENT[key] = (-x1, -y1, x2)
+    return _EXTENT[key]
+
+
+_EXTENT = {}
+
+
+def ground(world, box, skip=()):
+    """Tiles in box (x1, y1, x2, y2) a cell may not stand on, and the charted chunks there."""
+    from .layout import PLANS, Plan
+    x1, y1, x2, y2 = box
+    inside = lambda t: x1 <= t[0] < x2 and y1 <= t[1] < y2
+    bad = {t for t in world.water if inside(t)}
+    bad |= {t for t in world.solid if inside(t) and t not in world.wild}
+    bad |= {t for t in world.ore if inside(t) and world.ore[t][0] != "crude-oil"}
+    probe = Plan.__new__(Plan)
+    for path in PLANS.glob("*.json"):
+        if path.stem in skip:
+            continue
+        for e in json.loads(path.read_text(encoding="utf-8"))["entities"]:
+            if x1 - 8 <= e["x"] <= x2 + 8 and y1 - 8 <= e["y"] <= y2 + 8:
+                bad.update(t for t in probe.footprint(e) if inside(t))
+    g = GRID       # the rail grid's corridors (grid_problems): line y0 at every x, every line east of x0 - 4
+    west = g["x0"] + g["corridor"][0]
+    for x in range(x1, x2):
+        for y in range(y1, y2):
+            dx, dy = (x - g["x0"] + 4) % g["pitch"] - 4, (y - g["y0"] + 4) % g["pitch"] - 4
+            if (dy <= 3 and (x >= west or (y - dy == g["y0"] and x >= SITE["W"]["west"]))) or (dx <= 3 and x >= west):
+                bad.add((x, y))
+    charted = {(cx, cy) for cx, cy in world.db.execute(
+        "select cx, cy from charted where cx between ? and ? and cy between ? and ?", (x1 // 32, x2 // 32, y1 // 32, y2 // 32))}
+    for cx in range(x1 // 32, x2 // 32 + 1):
+        for cy in range(y1 // 32, y2 // 32 + 1):
+            if (cx, cy) not in charted:
+                bad.update((x, y) for x in range(cx * 32, cx * 32 + 32) for y in range(cy * 32, cy * 32 + 32) if inside((x, y)))
+    return bad
+
+
+def sites(d, box=None, cells=1, skip=(), world=None, level=None, step=4):
+    """Rows of `cells` free cell places one pitch apart: [(score, [(x0, gate_y), ...])], best
+    first (nearest the factory's centre, agent/extent). Offline."""
+    from .extent import extent, frac
+    from .world import World
+    world = world or World()
+    level = level or level_now(d)
+    box = box or search_box()
+    SITE_PITCH, FEED_ROWS, NEST_CLEAR = pitch(d, level), feed_rows(), frac(NEST_SHARE)
+    ox, oy = extent()["centre"]
+    west, north, east = _cell_extent(d, level)
+    bad = ground(world, box, skip)
+    nests = [(x, y) for x, y in world.db.execute("select x, y from entity where type = 'unit-spawner'")]
+    x1, y1, x2, y2 = box
+    W, H = x2 - x1, y2 - y1
+    # prefix sums of blocked tiles
+    S = [[0] * (W + 1) for _ in range(H + 1)]
+    for j in range(H):
+        row, above, acc = S[j + 1], S[j], 0
+        for i in range(W):
+            acc += (x1 + i, y1 + j) in bad
+            row[i + 1] = above[i + 1] + acc
+    def free(ax, ay, bx, by):       # tiles ax..bx-1, ay..by-1
+        ax, ay, bx, by = ax - x1, ay - y1, bx - x1, by - y1
+        if ax < 0 or ay < 0 or bx > W or by > H:
+            return False
+        return S[by][bx] - S[ay][bx] - S[by][ax] + S[ay][ax] == 0
+    def fits(x0, gy):
+        return (free(x0 - west - 1, gy - north - 1, x0 + east + 1, gy + 1)
+                and free(x0 - west, gy + 1, x0 + east, gy + 1 + FEED_ROWS)
+                and all(math.dist((x0, gy - north / 2), n) >= NEST_CLEAR for n in nests))
+    out = []
+    for gy in range(y1 + north + 1, y2 - FEED_ROWS, step):
+        for x0 in range(x1 + west + 1, x2 - east - 1, step):
+            row = [(x0 + SITE_PITCH * k, gy) for k in range(cells)]
+            if all(fits(*c) for c in row):
+                cx = x0 + SITE_PITCH * (cells - 1) / 2
+                out.append((round(math.hypot(cx - ox, gy - north / 2 - oy)), row))
+    out.sort()
+    return out
+
+
+def placed(name):
+    """(x0, gate_y) of a saved cell plan, or None."""
+    from .layout import PLANS
+    path = PLANS / f"{name}.json"
+    if not path.exists():
+        return None
+    x = json.loads(path.read_text(encoding="utf-8")).get("x", {})
+    return (x["x0"], x["gate_y"]) if "x0" in x else None
+
+
+def wave_places(d, n, level=None, world=None):
+    """[(plan name, (x0, gate_y))] of wave n: saved plans keep their place; the rest are searched
+    on the ground every saved plan leaves (earlier waves must be saved first): a row of cells one
+    pitch apart if one fits, else the best single places, a cell's width or height apart."""
+    level = level or level_now(d)
+    count = wave_cells(d, n)
+    names = [cell_name(n, k) for k in range(count)]
+    got = {x: placed(x) for x in names if placed(x)}
+    if len(got) == count:
+        return [(x, got[x]) for x in names]
+    for m in range(1, n):
+        if not all(placed(cell_name(m, k)) for k in range(wave_cells(d, m))):
+            raise SystemExit(f"wave {m} is not saved yet: `bin/scale wave {m} --save` first")
+    todo = [x for x in names if x not in got]
+    rows = sites(d, cells=len(todo), skip=todo, world=world, level=level) if len(todo) > 1 else []
+    if rows:
+        got.update(zip(todo, rows[0][1]))
+        return [(x, got[x]) for x in names]
+    west, north, east = _cell_extent(d, level)
+    apart = lambda a, b: abs(a[0] - b[0]) >= west + east + WALKWAY or abs(a[1] - b[1]) >= north + feed_rows() + WALKWAY
+    for _, [c] in sites(d, cells=1, skip=todo, world=world, level=level):
+        if len(got) == count:
+            break
+        if all(apart(c, o) for o in got.values()):
+            got[todo[len(got) - (count - len(todo))]] = c
+    if len(got) < count:
+        raise SystemExit(f"wave {n}: {count} cells, only {len(got)} free places in {search_box()}: chart more ground "
+                         "(bin/atlas) or retire what stands on free ground")
+    return [(x, got[x]) for x in names]
+
+
+def wave(d, n, save=False, quiet=False):
+    """Generate the cells of wave n. Returns [(plan, info)]."""
+    from .world import World
+    level = level_now(d)
+    world = World()
+    out, done = [], []
+    for name, (x0, gy) in wave_places(d, n, level, world):
+        p, info = science_cell(name, x0, gy, d, level=level, save=save, world=world, power="auto",
+                               reserve=None)
+        out.append((p, info))
+        done.append(name)
+        if not quiet:
+            print(f"{name}: gates at y={gy}, x {x0}..{x0 + 3 * (len(CELL['raw']) - 1)}; box {info['box']}; "
+                  f"{len(p.entities)} entities; {info['machines']} assemblers, {info['labs']} labs, ~{info['mw']} MW")
+    return out
+
+
+def ends(names):
+    """What bin/integrate would say about the belts of `names` (offline): heads that nothing
+    feeds (the gates count as fed: expand's trunks end there), belts that end in nothing,
+    machines that miss an ingredient. Uses agent/integrate's model with the plans added even
+    though config/interfaces.json ignores the v2- family."""
+    from . import integrate
+    inlets = {}
+    for n in names:
+        x = json.loads((integrate.PLANS / f"{n}.json").read_text(encoding="utf-8")).get("x", {})
+        for g in x.get("gates", {}).values():
+            inlets[tuple(g["at"])] = g["item"]
+    m = integrate.Model(names=integrate.scope(names), inlets=inlets)
+    out = [f"{plan}: {text}" for plan, text in m.flow_problems() if plan in names]
+    for t in m.heads():
+        n = m.belts[t]
+        if (m.owners[n] & set(names) and m.ents[n]["item"] != "splitter"
+                and not any(u in m.drops or u in m.drill_on or u in m.inlets for u in m.chain(t))):
+            out.append(f"{m.who(n)}: belt head {t} is fed by nothing")
+    return out
+
+
+def check_wave(names):
+    from . import oil
+    problems = list(oil.check(names) or [])
+    problems += grid_problems(names)
+    problems += ends(names)
+    return problems
 
 
 # ---------------------------------------------------------------- need: the arithmetic of "big"

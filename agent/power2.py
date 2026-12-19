@@ -1243,8 +1243,10 @@ def generate(name, dry, quiet):
 
 # --- (d) tiling steam blocks on far coal, the big-pole backbone -----------------------------------
 
-BLOCK_ROWS = 10                    # boilers on each side of a block's belt
-BLOCK_W, BLOCK_H = 27, 4 * BLOCK_ROWS + 1
+BLOCK_PAIRS = 5                    # pairs of touching boilers on each side of a block's belt
+BLOCK_ROWS = 2 * BLOCK_PAIRS       # boilers on each side
+PAIR_STEP = 9                      # 6 rows of a boiler pair + 3 free rows a builder can stand in
+BLOCK_W, BLOCK_H = 27, 3 + PAIR_STEP * BLOCK_PAIRS
 # Waves: (site name, a point in the coal patch, blocks). The patch is looked up by that point in
 # world.db's patch table (ids change when bin/atlas rebuilds). Wave 1 takes the grid to 160 MW,
 # wave 2 to 500 MW (docs/power2.md section 10).
@@ -1274,42 +1276,53 @@ def block_numbers(blocks=1):
     boilers = 2 * BLOCK_ROWS * blocks
     engines = round(boilers * r["engines_per_boiler"])
     coal = boilers * r["coal_per_boiler_min"]
-    return {"blocks": blocks, "boilers": boilers, "engines": engines, "pumps": 2 * blocks,
+    return {"blocks": blocks, "boilers": boilers, "engines": engines, "pumps": math.ceil(boilers * r["water_per_boiler"] / N.pump),
             "mw": min(boilers * N.boiler_w, engines * N.engine_w) / 1e6, "coal_min": coal,
             "drills": math.ceil(coal / 30.0), "belts_yellow": coal / 900}
 
 
-def steam_block(p, bx, y0, rows=BLOCK_ROWS):
-    """One block, 27 x 41 from (bx - 13, y0): a north-flowing coal belt on column bx (fed at its
-    south end, (bx, y0 + 4 rows)), on each side `rows` boilers chained by one-tile pipes, each
-    boiler with an inserter from the belt and two engines; medium poles on every other gap row.
-    Returns the two water chains: [(x of the boilers' water ports, side)]."""
-    p.belt([(bx, y0 + 4 * rows), (bx, y0 + 1)], last="north")
-    for k in range(rows):
-        top = y0 + 4 * k
-        p.machine("boiler", bx + 2, top, dir="east")
-        p.machine("steam-engine", bx + 4, top, dir="east")
-        p.machine("steam-engine", bx + 9, top, dir="east")
-        p.add("inserter", bx + 1, top + 1, drop="east")
-        p.machine("boiler", bx - 3, top, dir="west")
-        p.machine("steam-engine", bx - 8, top, dir="west")
-        p.machine("steam-engine", bx - 13, top, dir="west")
-        p.add("inserter", bx - 1, top + 1, drop="west")
-        if k < rows - 1:
-            p.lay_pipe((bx + 2, top + 3), "water")
-            p.lay_pipe((bx - 2, top + 3), "water")
-        if k % 2 == 0:
-            for x in (bx - 8, bx - 1, bx + 7):
-                p.add("medium-electric-pole", x, top + 3)
-    return [(bx + 2, "east"), (bx - 2, "west")]
+def steam_block(p, bx, y0, pairs=BLOCK_PAIRS):
+    """One block, 27 x (3 + 9 pairs) from (bx - 13, y0): a north-flowing coal belt on column bx
+    (fed at its south end, (bx, y0 + height)); on each side pairs of touching boilers (their water
+    ports meet) with three free rows after each pair, so a builder can stand within reach of
+    everything; each boiler with an inserter from the belt and two engines; three pipes join the
+    pairs across the free rows; a five-pipe bar on row y0 + 2 joins the two chains' north ends, so
+    one offshore pump (1 : 20 boilers) feeds the block; medium poles in the free rows. Returns
+    the water goals {tile: direction into the network} for the pump's pipe."""
+    h = 3 + PAIR_STEP * pairs
+    p.belt([(bx, y0 + h), (bx, y0 + 4)], last="north")
+    for x in range(bx - 2, bx + 3):
+        p.lay_pipe((x, y0 + 2), "water")
+    for x in (bx - 8, bx - 1, bx + 7):
+        p.add("medium-electric-pole", x, y0 + 1)
+    for k in range(pairs):
+        top0 = y0 + 3 + PAIR_STEP * k
+        for top in (top0, top0 + 3):
+            p.machine("boiler", bx + 2, top, dir="east")
+            p.machine("steam-engine", bx + 4, top, dir="east")
+            p.machine("steam-engine", bx + 9, top, dir="east")
+            p.add("inserter", bx + 1, top + 1, drop="east")
+            p.machine("boiler", bx - 3, top, dir="west")
+            p.machine("steam-engine", bx - 8, top, dir="west")
+            p.machine("steam-engine", bx - 13, top, dir="west")
+            p.add("inserter", bx - 1, top + 1, drop="west")
+        gap = top0 + 6
+        if k < pairs - 1:
+            for dy in range(3):
+                p.lay_pipe((bx + 2, gap + dy), "water")
+                p.lay_pipe((bx - 2, gap + dy), "water")
+        for x in (bx - 8, bx - 1, bx + 7):
+            p.add("medium-electric-pole", x, gap + 1)
+    south = y0 + 3 + PAIR_STEP * (pairs - 1) + 6
+    return {(bx - 3, y0 + 2): "east", (bx + 3, y0 + 2): "west", (bx - 2, y0 + 1): "south", (bx + 2, y0 + 1): "south",
+            (bx, y0 + 1): "south", (bx - 2, south): "north", (bx + 2, south): "north"}
 
 
-def water_chain(p, x, y0, rows, rect):
-    """An offshore pump on the nearest shore, piped to the north or south end of one boiler chain."""
+def water_chain(p, goals, near, rect):
+    """An offshore pump on the nearest shore, piped to one of `goals` (steam_block's)."""
     from .oil import offshore_spots
-    goals = {(x, y0 - 1): "south", (x, y0 + 4 * rows - 1): "north"}
     avoid = {t for t in rect if t not in goals}
-    for land, d, back in offshore_spots(p, (x, y0 + 2 * rows))[:12]:
+    for land, d, back in offshore_spots(p, near)[:16]:
         saved, p.problems = p.problems, []
         ok = p.machine("offshore-pump", *land, dir=d) is not None and \
             p.connect((back, d), goals, "water", avoid=avoid, margin=40, ug_cost=4)
@@ -1318,7 +1331,7 @@ def water_chain(p, x, y0, rows, rect):
             return True
         if p.entities and p.entities[-1]["item"] == "offshore-pump":
             drop_last(p)
-    p.problems.append(f"no offshore pump could be piped to the boiler chain at x={x}, y={y0}")
+    p.problems.append(f"no offshore pump could be piped to the block near {near}")
     return False
 
 
@@ -1359,14 +1372,13 @@ def steam_site(name, point, blocks, wave, dry=False):
         bx = x0 + 13
         rect = {(x, y) for x in range(x0 - 1, x0 + BLOCK_W + 1) for y in range(y0 - 1, y0 + BLOCK_H + 1)}
         p.phase = 10 * b
-        chains = steam_block(p, bx, y0)
+        goals = steam_block(p, bx, y0)
         p.phase = 10 * b + 1
-        for x, _ in chains:
-            water_chain(p, x, y0, BLOCK_ROWS, rect)
-        feeds.append({"block": b + 1, "feed": [bx, y0 + 4 * BLOCK_ROWS + 1], "dir": "north",
+        water_chain(p, goals, (bx, y0 + BLOCK_H // 2), rect)
+        feeds.append({"block": b + 1, "feed": [bx, y0 + BLOCK_H], "dir": "north", "box": [x0, y0, x0 + BLOCK_W, y0 + BLOCK_H],
                       "coal_min": round(block_numbers()["coal_min"])})
         # keep the feed tile and the column south of it free for the expander's belt
-        p.held |= {(bx, y0 + 4 * BLOCK_ROWS + k) for k in range(1, 4)}
+        p.held |= {(bx, y0 + BLOCK_H + k) for k in range(1, 4)}
     p.phase = 10 * blocks
     # Each block's medium poles are one group; a big pole beside each block, and big-pole hops
     # (searched, kept off the ore) join the blocks: no small wiring across the coal patch.
@@ -1374,7 +1386,7 @@ def steam_site(name, point, blocks, wave, dry=False):
     reach_big = N.e("big-electric-pole")["wire"] - 0.5
     bigs = []
     for b, f in enumerate(feeds):
-        bx, y0 = f["feed"][0], f["feed"][1] - 4 * BLOCK_ROWS - 1
+        bx, y0 = f["feed"][0], f["feed"][1] - BLOCK_H
         mine = [(e["x"], e["y"]) for e in p.entities if e["item"] == "medium-electric-pole"
                 and bx - 13 <= e["x"] <= bx + 14 and y0 <= e["y"] <= y0 + BLOCK_H]
         spots = [(x, y) for (mx, my) in mine for x in range(int(mx) - 9, int(mx) + 9) for y in range(int(my) - 9, int(my) + 9)
@@ -1399,7 +1411,7 @@ def steam_site(name, point, blocks, wave, dry=False):
             p.add("big-electric-pole", *s_)
         joined += [bigs[i]] + path
     n = block_numbers(blocks)
-    p.description = (f"Steam wave {wave}, site {name}: {blocks} blocks of 20 boilers / 40 engines / 2 offshore pumps "
+    p.description = (f"Steam wave {wave}, site {name}: {blocks} blocks of 20 boilers / 40 engines / 1 offshore pump "
                      f"(2.1 ratio 1 pump : 20 boilers : 40 engines) = {n['mw']:.0f} MW, coal {n['coal_min']:.0f}/min from the "
                      f"patch at ({cx:.0f},{cy:.0f}) ({patch['amount']:,} coal, {patch['drills']} drills max = "
                      f"{patch['per_min']:.0f}/min): one yellow belt of {n['coal_min'] / max(1, blocks):.0f}/min into each feed tile. "

@@ -5,6 +5,14 @@
   bin/techplan status        one line: current research, progress, queue, mandatory techs left
   bin/techplan cost          raw materials for the rocket silo + its rocket parts, and for the remaining science
   bin/techplan rates [SPM]   factory needed to make every pack at SPM per minute (default 60)
+  bin/techplan military      military packs: stock, the survival techs, when each is due by the evolution forecast,
+                             and the packs/min that meets every deadline
+
+Priority (user, 2026-12-19): survival, then robots, then mining productivity, then the rocket path
+(TIERS). Research runs one technology at a time and a technology whose packs no lab holds stops all
+research, so a technology that needs military packs is queued only when the military packs made
+and not yet used cover its whole military cost; then it goes to the head of the queue (the
+interrupted research keeps its progress). The threshold is the technology's own cost, not a number.
 
 Everything (tech tree, recipes, machine speeds, the win condition) is read from the running game.
 """
@@ -48,7 +56,66 @@ OPTIONAL = {
     "mining-productivity-2": (True, "+10% more from every drill and pumpjack without draining the wells faster (docs/oil2.md); blue-stage"),
     "military-science-pack": (True, "30 units: late2-military carries the space science lane to the new labs and does not build with its recipe locked (docs/roadmap.md)"),
     "construction-robotics": (True, "blue-stage; robots build blueprints with one command instead of worker walk-and-place"),
+    # survival (docs/roadmap.md "Research order"): gun turrets with piercing rounds, then lasers
+    "physical-projectile-damage-3": (True, "+20% bullet damage and +20% turret attack: big biter (8 flat armour) 3 -> 7 per piercing bullet"),
+    "weapon-shooting-speed-3": (True, "+20% gun turret fire rate"),
+    "physical-projectile-damage-4": (True, "+20%/+20%: 11 per piercing bullet on a big biter; red, green and military only"),
+    "weapon-shooting-speed-4": (True, "+30% fire rate; red, green and military only"),
+    "physical-projectile-damage-5": (True, "+20%/+20%: 16 per piercing bullet on a big biter (evolution 0.5)"),
+    "weapon-shooting-speed-5": (True, "+30% fire rate"),
+    "laser": (True, "prerequisite of laser turrets"),
+    "laser-turret": (True, "turrets that need power, not ammo: no magazine hauling to 250 turrets"),
+    "laser-weapons-damage-1": (True, "+20% laser damage"),
+    "laser-weapons-damage-2": (True, "+20% laser damage"),
+    "laser-shooting-speed-1": (True, "+10% laser fire rate"),
+    "laser-shooting-speed-2": (True, "+20% laser fire rate"),
+    "military-3": (True, "poison and slowdown capsules for the assault waves; cheap (100)"),
+    # inserters (the rows are limited by single inserters, bin/doctor); red and green only
+    "bulk-inserter": (True, "prerequisite of inserter-capacity-bonus; bulk inserters for chest and furnace lines"),
+    "inserter-capacity-bonus-1": (True, "bulk inserters +1 item; prerequisite of -2"),
+    "inserter-capacity-bonus-2": (True, "every non-bulk inserter carries 2 items a swing: up to twice a row's input"),
+    # robots
+    "worker-robots-speed-2": (True, "+35% robot speed"),
+    "worker-robots-storage-1": (True, "robots carry 2 items: half the trips"),
+    "logistic-robotics": (True, "logistic robots, roboports' logistic network, requester chests later"),
+    "worker-robots-speed-3": (True, "+45% robot speed (yellow)"),
+    "worker-robots-speed-4": (True, "+55% robot speed (yellow)"),
+    "worker-robots-storage-2": (True, "3 items a trip (purple)"),
+    "worker-robots-storage-3": (True, "4 items a trip (yellow)"),
+    "logistic-system": (True, "requester and buffer chests (yellow)"),
+    # mining
+    "mining-productivity-3": (True, "+10% ore from every drill (purple and yellow)"),
 }
+
+# The research order by the user's priority. A tech in no tier is the rocket path (tier "rocket").
+# Within "survival" the list order is the order; elsewhere the stage and cost decide.
+TIERS = {
+    "survival": ["physical-projectile-damage-3", "weapon-shooting-speed-3", "physical-projectile-damage-4",
+                 "weapon-shooting-speed-4", "physical-projectile-damage-5", "weapon-shooting-speed-5",
+                 "laser", "laser-turret", "laser-weapons-damage-1", "laser-shooting-speed-1",
+                 "laser-weapons-damage-2", "laser-shooting-speed-2", "military-3"],
+    "robots": ["bulk-inserter", "inserter-capacity-bonus-1", "inserter-capacity-bonus-2", "worker-robots-speed-2", "worker-robots-storage-1", "logistic-robotics", "worker-robots-speed-3",
+               "worker-robots-storage-2", "worker-robots-speed-4", "worker-robots-storage-3", "logistic-system"],
+    "mining": ["mining-productivity-2", "mining-productivity-3"],
+    "rocket": [],
+    # power is 13% used (5 of 40 MW): nuclear after the rocket path
+    "later": ["uranium-mining", "uranium-processing", "nuclear-power"],
+}
+TIER_RANK = {name: k for k, name in enumerate(TIERS)}
+# Evolution at which each survival tech should be done (agent/threat.py STEPS: 0.4 medium
+# spitters, 0.5 big biters). The forecast turns these into deadlines (bin/techplan military).
+DUE = {"physical-projectile-damage-3": 0.4, "weapon-shooting-speed-3": 0.4,
+       "physical-projectile-damage-4": 0.4, "weapon-shooting-speed-4": 0.4,
+       "physical-projectile-damage-5": 0.5, "weapon-shooting-speed-5": 0.5,
+       "laser": 0.5, "laser-turret": 0.5}
+MIL = "military-science-pack"
+
+
+def tier_of(name):
+    for tier, names in TIERS.items():
+        if name in names:
+            return tier
+    return "rocket"
 
 LEAVES = {"iron-ore", "copper-ore", "stone", "coal", "crude-oil", "water"}
 OIL_FLUIDS = ("heavy-oil", "light-oil", "petroleum-gas")
@@ -145,12 +212,15 @@ class Plan:
         for n in list(wanted):  # an auto optional tech drags its own missing prerequisites in
             wanted |= {a for a in self._closure([n]) if not self.techs[a]["researched"]}
 
-        early = self._closure(["construction-robotics"])   # robots first in their stage (docs/robots.md)
+        self.tier = self._tiers(wanted)
 
         def key(n):
             t = self.techs[n]
-            g = -1 if n in early else 0 if n in self.optional and self.optional[n][0] else gate.get(n, 99)
-            return (self.stage(n), g, t["count"] * t["seconds"] * max(1, len(t["ingredients"])), n)
+            tier = self.tier[n]
+            rank = TIERS[tier].index(n) if n in TIERS[tier] else -1
+            g = 0 if n in self.optional and self.optional[n][0] else gate.get(n, 99)
+            return (TIER_RANK[tier], rank, self.stage(n), g,
+                    t["count"] * t["seconds"] * max(1, len(t["ingredients"])), n)
 
         done = {n for n, t in self.techs.items() if t["researched"]}
         order, left = [], set(wanted)
@@ -163,6 +233,31 @@ class Plan:
             done.add(n)
             left.remove(n)
         return order
+
+    def _tiers(self, wanted):
+        """Each wanted tech's tier; a prerequisite that is not on the rocket path takes the most
+        urgent tier of what needs it (laser goes with laser-turret)."""
+        tier = {n: tier_of(n) for n in wanted}
+        for n in wanted:
+            for a in self._closure([n]):
+                if a in tier and a not in self.mandatory and TIER_RANK[tier_of(n)] < TIER_RANK[tier[a]]:
+                    tier[a] = tier_of(n)
+        return tier
+
+    def military_cost(self, n, progress=0.0):
+        t = self.techs[n]
+        return t["ingredients"].get(MIL, 0) * t["count"] * (1 - progress)
+
+    def ready(self, n, before):
+        """Can n be researched once `before` (a list) is done: prerequisites researched or in
+        `before`, its packs unlocked, not a trigger tech."""
+        t = self.techs[n]
+        if t["researched"] or t["trigger"] or not t["enabled"]:
+            return False
+        if not all(self.techs[p]["researched"] or p in before for p in t["prerequisites"]):
+            return False
+        return all(not self.pack_tech.get(pk) or self.techs[self.pack_tech[pk]]["researched"]
+                   for pk in t["ingredients"])
 
     def pack_totals(self, names):
         totals = {}
@@ -236,18 +331,18 @@ def print_plan(tree):
     print(f"  packs for all mandatory: {_fmt_packs(plan.pack_totals(plan.mandatory))}")
     print(f"  packs still to make:     {_fmt_packs(plan.packs_left())}")
 
-    stages = {}
-    for n in plan.order:
-        stages.setdefault(plan.stage(n), []).append(n)
+    print("\n== Order (survival > robots > mining > rocket > later; military techs wait for their packs: "
+          "bin/techplan military)")
     step = 0
-    for s in sorted(stages):
-        names = stages[s]
-        label = "+".join(SHORT[p] for p in PACKS[:s + 1] if p != "military-science-pack")
-        print(f"\n-- Stage {label}: {_fmt_packs(plan.pack_totals([n for n in names if n in plan.mandatory]))}")
+    for tier in TIERS:
+        names = [n for n in plan.order if plan.tier[n] == tier]
+        if not names:
+            continue
+        print(f"\n-- {tier}: {_fmt_packs(plan.pack_totals(names))}")
         for n in names:
             step += 1
             t = techs[n]
-            tag = "" if n in plan.mandatory else "  [optional, auto-queued]"
+            tag = f"  [{plan.tier[n]}]" + ("" if n in plan.mandatory else " [optional]")
             if t["trigger"]:
                 what = f"TRIGGER: {_trigger_text(t['trigger'])}"
             else:
@@ -271,37 +366,97 @@ def print_plan(tree):
 
 # ---------------------------------------------------------------- the queue
 
-def fill_queue(tree):
-    plan = Plan(tree)
-    queue = list(tree["queue"])
-    added = []
+STOCK_LUA = ("local s=game.forces.player.get_item_production_statistics(game.surfaces[1]) "
+             "rcon.print(s.get_input_count('%s')..' '..s.get_output_count('%s'))") % (MIL, MIL)
+
+
+def fetch_stock():
+    """Military packs made and not yet used (on belts, in chests and in labs): one O(1) read."""
+    made, used = rcon.lua(STOCK_LUA).split()
+    return max(0, int(float(made)) - int(float(used)))
+
+
+def plan_queue(plan, live, stock, progress=0.0, size=QUEUE_SIZE):
+    """The research queue we want, from the live one (head = current research) and the military
+    packs in stock. Pure: returns (queue, added).
+
+    - a tech that needs military packs is taken only when the stock covers its whole military
+      cost (the stock is spent in order, so two need the sum); taken, it goes to the head;
+    - the current research stays first otherwise (switching loses nothing, but we do not churn);
+      a current tech that needs military packs and has none left moves behind the next one;
+    - everything else in plan order; techs in the live queue that the plan does not know
+      (queued by hand or by another tool) keep their place after ours."""
+    cur = live[0] if live else None
+    left = stock
+    chosen = []
+    if cur in plan.techs and plan.military_cost(cur) and stock <= 0:
+        demote = cur
+    else:
+        demote = None
+        if cur in plan.techs and plan.military_cost(cur):
+            chosen.append(cur)                      # under way: finish it with what comes
+            left -= plan.military_cost(cur, progress)
+    blocked = False                                 # military techs are taken strictly in order
     for n in plan.order:
-        if len(queue) >= QUEUE_SIZE:
-            break
-        if plan.queueable(n, queue):
-            queue.append(n)
-            added.append(n)
-    if not added:
-        return [], tree["queue"]
-    names = ",".join(f'"{n}"' for n in added)
-    out = rcon.lua(
-        "local f=game.forces.player local r={} "
-        f"for _,n in ipairs({{{names}}}) do r[#r+1]=n..'='..tostring(f.add_research(n)) end "
-        "local q={} for _,t in pairs(f.research_queue) do q[#q+1]=t.name end "
-        "rcon.print(table.concat(r,' ')..'|'..table.concat(q,','))")
-    results, _, live = out.strip().partition("|")
-    ok = [r.split("=")[0] for r in results.split() if r.endswith("=true")]
-    return ok, live.split(",") if live else []
+        if n in chosen or n == demote or not plan.ready(n, chosen):
+            continue
+        need = plan.military_cost(n)
+        if need:
+            if blocked or need > left:
+                blocked = True
+                continue
+            left -= need
+        chosen.append(n)
+    # the military techs go first, each behind its own prerequisites that are not researched yet
+    head = []
+    for n in chosen:
+        if plan.military_cost(n):
+            pre = plan._closure([n])
+            head += [a for a in chosen if a in pre and a not in head]
+    rest = [n for n in chosen if n not in head]
+    if cur in rest:
+        rest.remove(cur)
+        rest.insert(0, cur)
+    elif cur and cur not in head and cur != demote and cur not in plan.techs:
+        rest.insert(0, cur)
+    queue = head + rest
+    if demote:
+        queue.insert(min(1, len(queue)), demote)
+    queue += [n for n in live if n not in queue and n not in plan.order]
+    queue = queue[:size]
+    return queue, [n for n in queue if n not in live]
 
 
-def status_line(tree):
+def fill_queue(tree, stock=None):
+    """Make the live research queue the one plan_queue wants (one small RCON write, only when it
+    differs). Returns (added, live queue)."""
     plan = Plan(tree)
+    if stock is None:
+        stock = fetch_stock()
+    live = list(tree["queue"])
+    queue, added = plan_queue(plan, live, stock, tree.get("progress") or 0.0)
+    if queue == live:
+        return [], live
+    names = ",".join(json.dumps(n) for n in queue)
+    out = rcon.lua(
+        "local f=game.forces.player "
+        f"f.research_queue={{{names}}} "
+        "local q={} for _,t in pairs(f.research_queue) do q[#q+1]=t.name end "
+        "rcon.print(table.concat(q,','))")
+    now = [n for n in out.strip().split(",") if n]
+    return [n for n in added if n in now], now
+
+
+def status_line(tree, stock=None):
+    plan = Plan(tree)
+    if stock is None:
+        stock = fetch_stock()
     left = plan.remaining()
     cur = tree["current"]
     head = f"{cur} {tree['progress'] * 100:.0f}%" if cur else "nothing researching"
     rest = [q for q in tree["queue"] if q != cur]
     return (f"{head} | queue: {', '.join(rest) or '-'} | mandatory left: {len(left)}/{len(plan.mandatory)}"
-            f" ({_fmt_packs(plan.packs_left())})")
+            f" ({_fmt_packs(plan.packs_left())}) | military packs in stock {stock}")
 
 
 # ---------------------------------------------------------------- costs and rates
@@ -474,10 +629,59 @@ def print_rates(tree, spm):
     print(f"   remaining mandatory research: {units:,} units -> {units / spm:.0f} min of lab time at {spm:g} units/min")
 
 
+def forecast(history):
+    """(evolution now, hours to each evolution value) from threat.json rows [tick, evo, ...]:
+    d(evo)/dt = k (1 - evo), k measured over the last hour or more."""
+    if len(history) < 2:
+        return None, None
+    tick, evo = history[-1][:2]
+    hour = 216000
+    old = [h for h in history if h[0] <= tick - hour] or history[:1]
+    t0, e0 = old[-1][:2]
+    if tick <= t0 or evo <= e0:
+        return evo, None
+    k = math.log((1 - e0) / (1 - evo)) / ((tick - t0) / hour)
+    return evo, (lambda at: 0.0 if at <= evo else math.log((1 - evo) / (1 - at)) / k)
+
+
+def military_needs(plan, evo, hours_to):
+    """[(tech, military units, due evolution, hours left, cumulative units, packs/min needed)]
+    for the survival techs not yet researched, in the order they will be researched."""
+    rows, cum, need = [], 0.0, 0.0
+    for n in [n for n in plan.order if plan.military_cost(n)]:
+        cost = plan.military_cost(n)
+        cum += cost
+        due = DUE.get(n)
+        h = hours_to(due) if (due and hours_to) else None
+        if h is not None:
+            need = max(need, cum / max(h * 60, 1))
+        rows.append((n, cost, due, h, cum, need))
+    return rows
+
+
+def print_military(tree):
+    from .paths import RUNTIME
+    plan = Plan(tree)
+    stock = fetch_stock()
+    try:
+        history = json.loads((RUNTIME / "threat.json").read_text())
+    except (OSError, ValueError):
+        history = []
+    evo, hours_to = forecast(history)
+    print(f"military packs in stock (made - used): {stock}; evolution {evo if evo is None else round(evo, 3)}"
+          + (f", forecast from the last hour of bin/threat" if hours_to else ", no forecast (bin/threat has no history)"))
+    print(f"{'tech':30s} {'military':>8s} {'due evo':>7s} {'hours':>6s} {'cumul':>7s} {'packs/min':>9s}")
+    for n, cost, due, h, cum, need in military_needs(plan, evo, hours_to):
+        print(f"{n:30s} {cost:8.0f} {due if due else '':>7} {'' if h is None else f'{h:6.1f}':>6s} {cum:7.0f} "
+              f"{need:9.1f}")
+    print("packs/min = what meets every deadline above if production started now; "
+          "a tech is queued when the stock covers its military cost")
+
+
 def main():
     args = sys.argv[1:]
     cmd = args[0] if args else ""
-    if cmd not in ("plan", "queue", "status", "cost", "rates"):
+    if cmd not in ("plan", "queue", "status", "cost", "rates", "military"):
         sys.exit(__doc__)
     tree = fetch_tree()
     if cmd == "plan":
@@ -489,5 +693,7 @@ def main():
         print(status_line(tree))
     elif cmd == "cost":
         print_cost(tree)
+    elif cmd == "military":
+        print_military(tree)
     elif cmd == "rates":
         print_rates(tree, float(args[1]) if len(args) > 1 else 60)

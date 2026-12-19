@@ -24,6 +24,13 @@ The order, top down (the foreman builds the first unfinished plan it can pay for
 Plans whose research is missing are left out (the foreman stops at a plan it cannot place);
 a plan goes after the plans it needs; power stages go in before the plan that would overload
 the plant; a plan the builders keep failing on goes last.
+
+Parallel building (docs/schedule.md "重み"): `assess` is the core. Its gate holds a plan whose
+burners or furnaces have no fuel or ore source that stands or is wanted, or whose machines
+stand outside turret coverage with no defence plan for them; it pulls the defence plans of
+exposed plans in with them. Every plan that passes the gate is buildable at once; `weights`
+rank them only for splitting scarce materials, and `allocate` splits the depots in proportion
+to weight (bin/schedule weights). The ordered queue is still written for the present foreman.
 """
 import json
 import math
@@ -43,13 +50,39 @@ DB = RUNTIME / "world.db"
 BUDGET = RUNTIME / "budget.json"
 LOG = RUNTIME / "logs" / "director.log"
 
-BUILT = 0.9          # a plan stands from this share on (the same line as bin/build repair)
-ROUND = 150          # entities one team of builders places in a minute (director.log: 454 in 2.7 min)
-WORTH = 10           # the foreman waits until a round places this many (director.foreman)
-RAMP = 2             # minutes from the last entity to the first plates
-STARVED = 5          # minutes the foreman waits at a plan it cannot pay before it passes it (director.STARVED)
-SOON = 600           # research units: a plan this close to its technology already orders its steel and bricks
-NEAR, ALARM = 25, 10 # enemies this close to a protected plan, this many in an hour: defend now
+PERIMETER = RUNTIME / "perimeter.json"
+HELD = RUNTIME / "schedule-held.json"
+ALLOCATION = RUNTIME / "allocation.json"
+
+BUILT = 0.9          # share: a plan stands from this share on (the same line as bin/build repair)
+ROUND = 150          # physics: entities one team of builders places in a minute (director.log: 454 in 2.7 min)
+TEAMS = 4            # physics: plans the director builds at once (CLAUDE.md, director.py)
+WORTH = 10           # physics: the foreman waits until a round places this many (director.foreman)
+RAMP = 2             # physics: minutes from the last entity to the first plates
+STARVED = 5          # physics: minutes the foreman waits at a plan it cannot pay (director.STARVED)
+HOUR = 60            # physics: minutes the scheduler looks ahead (the simulation's horizon)
+SOON = 0.05          # share: a plan whose research is within this share of the research left to the goal orders its steel and bricks
+RANGE = 18           # physics: gun-turret range
+COVER = RANGE + 6    # physics: a machine is defended by a turret this close (range plus a biter group's spread)
+NEAR = COVER         # physics: enemies this close to a protected plan count as on its ground
+ALARM = 0.05         # share: a defence plan whose ground saw this share of the hour's sightings is defended now
+ATTACKED = HOUR / 3  # physics: minutes after a loss that a plan counts as under attack
+HOLD = 0.1           # share: a new plan is held when more of its machines than this have no turret standing or planned
+CELL = 4             # physics: the perimeter's grid (agent/perimeter.py CELL)
+POLLUTERS = {"electric-mining-drill", "burner-mining-drill", "stone-furnace", "steel-furnace", "electric-furnace",
+             "boiler", "assembling-machine-1", "assembling-machine-2", "assembling-machine-3", "oil-refinery",
+             "chemical-plant", "pumpjack", "rocket-silo", "centrifuge", "lab"}   # what biters come for (defense.POLLUTERS)
+TURRETS = {"gun-turret", "laser-turret", "flamethrower-turret"}
+BURNERS = {"stone-furnace", "steel-furnace", "boiler", "burner-mining-drill"}
+FURNACES = {"stone-furnace", "steel-furnace", "electric-furnace"}
+DRILLS = {"electric-mining-drill", "burner-mining-drill"}
+FUELS = {"coal", "wood", "solid-fuel"}
+ORES = {"iron-ore", "copper-ore", "stone", "coal"}
+# Priority weights of the tiers (share: what a plan of the tier draws of a scarce material
+# against an urgent one). Inside a tier a plan gets between half and all of its tier's weight.
+TIER = {"urgent": 1.0, "repair": 0.5, "defend": 0.5, "supply": 0.35, "power": 0.3, "income": 0.25,
+        "supplies": 0.25, "robots": 0.15, "path": 0.15, "rest": 0.05, "last": 0.01}
+BUILDER_SUPPLY = ("x-east-link", "mall-1")  # plans that feed the builders' depots besides those with depot chests (graph budget.builder_supply adds more)
 CLASS_RANK = {"defence": 0, "power": 1, "supply": 2, "science": 3, "expansion": 4}
 # A higher tier standing where the plan wants the lower one counts as standing (build.STANDING).
 HIGHER = {"transport-belt": ("fast-transport-belt", "express-transport-belt"),
@@ -115,6 +148,15 @@ class World:
             elif key(x, y) in chests:
                 self.depot[item] += count
         self.turrets = [k for k, n in self.ent.items() if n == "gun-turret"]
+        self.turret_xy = [(k[0] / 2, k[1] / 2) for k, n in self.ent.items() if n in TURRETS]
+        self.registered = chests
+        self.chests = {}
+        for x, y, holder, item, count in db.execute("select x, y, holder, item, count from stock where holder like '%chest%'"):
+            self.chests.setdefault(key(x, y), Counter())[item] += count
+
+    def ore_under(self, x, y):
+        row = self.db.execute("select name from resource where x = ? and y = ?", (math.floor(x), math.floor(y))).fetchone()
+        return row[0] if row else None
 
     def rate(self, name, seconds=300):
         """Average of a sample key over the last `seconds` (per minute for made:/used:)."""
@@ -189,6 +231,22 @@ class Plan:
         self.kw_missing = sum(KW.get(e["item"], 0) for e in self.missing)
         xs, ys = [e["x"] for e in self.ents] or [0], [e["y"] for e in self.ents] or [0]
         self.box = (min(xs), min(ys), max(xs), max(ys))
+        # What the gate reads: the generator's notes, fuel, depots, machines and turrets.
+        self.meta = field(data, "x") if isinstance(field(data, "x"), dict) else {}
+        self.feeders = [f for f in field(data, "feeders") or [] if isinstance(f, dict)]
+        self.depots = [d for d in field(data, "depots") or [] if isinstance(d, dict)]
+        fuel = g.get("fuel")
+        self.fuel = [fuel] if isinstance(fuel, str) else list(fuel or [])
+        self.feeds_from = list(dict.fromkeys(self.needs + [n for n in self.meta.get("needs") or [] if isinstance(n, str)]))
+        self.polluters = [(e["x"], e["y"]) for e in self.ents if e["item"] in POLLUTERS]
+        self.turret_pts = [(e["x"], e["y"]) for e in self.missing if e["item"] in TURRETS]
+        own = [e for e in self.ents if not e.get("replace")]   # an upgrade in place keeps the old machine's feed
+        self.burners = Counter(e["item"] for e in own if e["item"] in BURNERS)
+        self.furnaces = sum(1 for e in own if e["item"] in FURNACES)
+        drills = [e for e in self.ents if e["item"] in DRILLS]
+        self.drills = len(drills)
+        under = getattr(world, "ore_under", None)
+        self.ores = Counter(under(e["x"], e["y"]) for e in drills) if under else Counter()
 
     @property
     def built(self):
@@ -200,6 +258,17 @@ class Plan:
 
 
 FAMILIES = {}
+
+
+def field(data, name):
+    """A plan file field that generators write either as JSON or as a JSON string."""
+    v = data.get(name)
+    if isinstance(v, str):
+        try:
+            return json.loads(v)
+        except ValueError:
+            return None
+    return v
 
 
 def guess_class(name):

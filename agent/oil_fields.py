@@ -295,3 +295,36 @@ def main(args):
     if args[0] == "fields":
         return main_fields(args[1:])
     raise SystemExit(__doc__)
+
+
+# --- power from the grid ------------------------------------------------------------------------
+
+def standing_poles(world, near, ring=None):
+    """Poles that stand (world.db, any kind): [((x, y), wire reach)], nearest `near` first."""
+    from .oil import PROTOS
+    out = []
+    for name, x, y in world.db.execute("select name, x, y from entity where type = 'electric-pole' and force = 'player'"):
+        proto = PROTOS.entity(name)
+        out.append(((x, y), proto["wire"] if proto else 7.5, math.dist((x, y), near)))
+    return [(c, w) for c, w, _ in sorted(out, key=lambda t: t[2])]
+
+
+def grid_link(p, to, item="small-electric-pole"):
+    """Small poles from the nearest standing pole of the grid to tile `to` (a pole of the plan).
+    The first new pole stands within wire reach of the standing one (any kind of pole)."""
+    from .oil import PROTOS
+    reach = PROTOS.entity(item)["wire"]
+    for centre, wire in standing_poles(p.world, to)[:5]:
+        r = int(min(reach, wire))
+        spots = [(math.floor(centre[0]) + dx, math.floor(centre[1]) + dy) for dx in range(-r, r + 1) for dy in range(-r, r + 1)]
+        spots = [t for t in spots if math.dist((t[0] + 0.5, t[1] + 0.5), centre) <= min(reach, wire) - 0.5 and p._can(*t)]
+        if not spots:
+            continue
+        start = min(spots, key=lambda t: abs(t[0] - to[0]) + abs(t[1] - to[1]))
+        before = len(p.problems)
+        p.wire(start, to)
+        if len(p.problems) == before:
+            return centre
+        del p.problems[before:]
+    p.problems.append(f"no pole line from the grid to {to}")
+    return None

@@ -774,6 +774,7 @@ def finish(p, g, info, dry=False, quiet=False, extra=None):
     """Bill, cost, save. `info` goes into the plan file under "x"."""
     c = cost(g, p)
     info = {**info, **c}
+    p.problems += fuel_problems(p.entities, info)
     if p.problems:
         if not quiet:
             print(f"{p.name}: cannot lay this out:\n  " + "\n  ".join(p.problems[:12]))
@@ -881,6 +882,7 @@ def chain(name, g, cfg, patch, cx, hub, column=0, lane=0, tier=None, dry=False, 
             p.problems.append("no free ground for the solar field")
     dist_, nest_ = nest_dist(patch["cx"], patch["cy"], nests()) if own else (patch["nest_dist"] or 9999, None)
     info = {"kind": "cell" if own else "chain", "fuel_chest": fuel, "solar": field,
+            "fuel_source": "belt" if burn and not own and coal.get("from") else ("electric" if not burn else "chest"),
             "fuel": (f"{s['furnaces'] * burn:.0f} coal/min (or twice as much wood) carried by workers into the fuel chest"
                      if fuel else None), "item": product, "patch": patch["id"], "strip": cx, "hub": hub["name"], "column": column,
             "lane": lane, "gives": {product: round(rate)}, "limit": why,
@@ -1804,6 +1806,7 @@ def plant(name, g, cfg, patch, dry=False, quiet=False, over=None):
             "ore_per_min": round(sum(b["ore"] for b in bands)), "furnace": furnace, "furnaces": sum(counts), "gives": {product: plates},
             "lanes": a["lanes"], "at": [x0, y0], "flow": flow, "heads": heads, "coal_in": coal_in, "coal_per_min": round(sum(counts) * g.coal(furnace), 1),
             "coal": "belt from %s" % (over["coal_from"]["from"],) if over.get("coal_from") else "OPEN: no coal belt reaches this patch",
+            "fuel_source": "belt" if over.get("coal_from") or furnace == "electric-furnace" else None,
             "power": f"grid, wired to the standing pole at {home}" if grid else "OPEN: no standing pole near; the trunk's pole line",
             "mw": round((drills * g.watts("electric-mining-drill") + 0.35 * ins) / 1e6, 2), "mw_peak": round((drills * g.watts("electric-mining-drill") + ins) / 1e6, 2),
             "limit": "drills", "needs": list(over.get("needs", [])), "tech": [t for t in (BELT_TECH["fast-transport-belt"], TIER_TECH.get(furnace)) if t],
@@ -1816,6 +1819,115 @@ def plant(name, g, cfg, patch, dry=False, quiet=False, over=None):
                      f"{len(heads)} fast belt(s) north from {[h['at'] for h in heads]} ({', '.join(str(h['per_min']) for h in heads)}/min). "
                      f"Power {info['mw']} MW ({info['power']}). agent/expand.py")
     return p, finish(p, g, info, dry, quiet)
+
+
+# ---------------------------------------------------------------- fuel: coal by belt, never by hand
+
+BURNERS = {"stone-furnace", "steel-furnace", "boiler", "burner-mining-drill", "burner-inserter"}
+
+
+def coal_end(plan_name):
+    """The tile after the end of a unit's coal belt (its coal_in head followed to the end):
+    (tile, direction of the last piece), or None. Reads plans/PLAN.json."""
+    q = layout.PLANS / f"{plan_name}.json"
+    if not q.exists():
+        return None
+    d = json.loads(q.read_text(encoding="utf-8"))
+    head = ((d.get("x") or {}).get("smelt") or {}).get("coal_in")
+    if not head:
+        return None
+    belts = {(math.floor(e["x"]), math.floor(e["y"])): e for e in d["entities"] if "belt" in e["item"]}
+    t, seen, e = tuple(head), set(), None
+    while t in belts and t not in seen:
+        seen.add(t)
+        e = belts[t]
+        dx, dy = STEP[e.get("dir", "north")]
+        if e["item"].endswith("underground-belt") and e.get("ug") == "input":
+            for j in range(1, 10):
+                u = (t[0] + dx * j, t[1] + dy * j)
+                if u in belts and belts[u]["item"].endswith("underground-belt"):
+                    t = u
+                    seen.add(t)
+                    break
+        t = (t[0] + dx, t[1] + dy)
+    return (t, e.get("dir", "north")) if e else None
+
+
+def fuel_unit(name, g, units, source, takers=(), dry=False, quiet=False):
+    """plans/NAME.json: coal by belt to burner units that have none. The coal goes from tail to
+    head: `source` is a unit whose coal belt is fed already (or a tile), its coal belt's end
+    is continued to the coal head of the first unit in `units`, that one's end to the next...
+    Each delivery belt ends on the tile north of the unit's coal head facing south: the head
+    piece, with nothing behind it (the fuel chest's inserter), turns into a curve and carries
+    both lanes. `takers`: inserters at the coal source (x, y, drop) raised to fast inserters
+    in place (the builder upgrades the lower tier) so that the line carries the extra coal."""
+    p = Plan(name, "")
+    legs, need = [], 0.0
+    start = coal_end(source) if isinstance(source, str) else (tuple(source), None)
+    if not start:
+        p.problems.append(f"fuel: {source} has no coal belt to continue")
+        return p, None
+    for u in units:
+        q = json.loads((layout.PLANS / f"{u}.json").read_text(encoding="utf-8"))
+        x = q.get("x") or {}
+        head = (x.get("smelt") or {}).get("coal_in")
+        if not head:
+            p.problems.append(f"fuel: {u} has no coal head (x.smelt.coal_in)")
+            return p, None
+        at = (head[0], head[1] - 1)
+        n0 = len(p.entities)
+        # around woods: a builder stands beside each piece, and a tree there leaves no spot to walk to
+        p.route(start[0], at, last="south", avoid=p.world.wild - {start[0], at})
+        if p.problems:
+            p.problems = []
+            p.route(start[0], at, last="south")
+        legs.append({"to": u, "from": list(start[0]), "into": list(at), "tiles": len(p.entities) - n0})
+        need += x.get("coal_per_min") or 0
+        nxt = coal_end(u)
+        if not nxt:
+            p.problems.append(f"fuel: {u}'s coal belt has no end to go on from")
+            return p, None
+        start = nxt
+    for tx, ty, drop in takers:
+        p.add("fast-inserter", tx, ty, drop=drop, replace=True)
+    # a pole line is not needed: belts take no power
+    info = {"kind": "fuel", "units": list(units), "source": source, "legs": legs, "coal_per_min": round(need, 1),
+            "takers": [list(t) for t in takers], "needs": [source] if isinstance(source, str) else [], "gives": {},
+            "fuel_source": "belt"}
+    p.description = (f"Coal by belt to {', '.join(units)} ({need:.0f} coal/min at full work), from the end of "
+                     f"{source}'s coal belt, each unit's coal belt end going on to the next unit's coal head "
+                     f"({'; '.join(str(l['to']) + ': ' + str(l['tiles']) + ' pieces' for l in legs)})."
+                     + (" The coal takers at " + ", ".join(f"({t[0]},{t[1]})" for t in takers) + " become fast inserters." if takers else "")
+                     + " Nobody carries fuel by hand. agent/expand.py")
+    return p, finish(p, g, info, dry, quiet)
+
+
+def fuel_of(plan_name, x=None):
+    """How a plan's burners get fuel: its own x.fuel_source, else "belt" when a fuel plan
+    (kind fuel) delivers to it, else what its x says (a chain with a coal hub is a belt)."""
+    x = x if x is not None else (json.loads((layout.PLANS / f"{plan_name}.json").read_text(encoding="utf-8")).get("x") or {})
+    if x.get("fuel_source"):
+        return x["fuel_source"]
+    for q in layout.PLANS.glob("x-*.json"):
+        f = json.loads(q.read_text(encoding="utf-8")).get("x") or {}
+        if f.get("kind") == "fuel" and plan_name in f.get("units", []):
+            return "belt"
+    if x.get("kind") == "chain" and not x.get("fuel_chest"):
+        return "belt"
+    return None
+
+
+def fuel_problems(entities, info):
+    """A plan with burner machines must say where their fuel comes from by belt (or pipe):
+    info["fuel_source"] in ("belt", "electric") or a coal belt into the plan. Returns the problems."""
+    burners = sorted({e["item"] for e in entities if e["item"] in BURNERS})
+    if not burners:
+        return []
+    src = info.get("fuel_source")
+    if src in ("belt", "electric"):
+        return []
+    return [f"burner machines ({', '.join(burners)}) and no fuel belt: fuel_source is {src or 'unset'} "
+            f"(a fuel chest filled by hand is not a fuel source; bin/expand fuel)"]
 
 
 # ---------------------------------------------------------------- command line
@@ -1962,7 +2074,7 @@ def upgrade(args):
     smelt(p, g, s["x"], s["y"], s["n"], s["rows"], tier, s["entry"], cfg["belt"], replace=True)
     item = x.get("item", "iron-plate")
     rate, why, _ = smelt_rate(g, dict(s, tier=tier), item, ore_in=(x.get("mine") or {}).get("ore_per_min"), belt=cfg["belt"])
-    info = finish(p, g, {"kind": "upgrade", "of": src, "smelt": dict(s, tier=tier), "needs": [src],
+    info = finish(p, g, {"kind": "upgrade", "of": src, "smelt": dict(s, tier=tier), "needs": [src], "fuel_source": fuel_of(src, x),
                          "gives": {item: round(rate - sum(x.get("gives", {}).values()))}, "limit": why}, "--dry" in args)
     if info:
         print(report(name, info))

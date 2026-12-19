@@ -20,9 +20,11 @@ import sys
 import time
 import unicodedata
 
+from . import narrator_digest as digest
 from . import narrator_words as words
 from . import rcon
-from .narrator_events import PACKS, STATUS, URGENT, Event, _lost, building, detect, parse_log, waiting
+from . import extent
+from .narrator_events import MILESTONE, MINOR, PACKS, STATUS, URGENT, Event, _lost, building, detect, parse_log, waiting
 from .paths import LUA, OVERLAY, ROOT, RUNTIME
 
 QUEUE = ROOT / "config" / "build-queue.json"
@@ -46,6 +48,13 @@ COOLDOWN = {"build_round": 240, "waiting": 180, "plan_progress": 120, "spm_recor
 LAST_PIECES_AGAIN = 600  # "going to place the last pieces" of one plan at most this often
 YIELD = 30            # stay quiet this long after someone else used bin/say
 DOWN_AFTER = 60       # seconds without an answer before saying so
+COOLDOWN["digest"] = digest.DIGEST_EVERY
+# Thresholds are shares, not counts, so they hold while the factory grows.
+OUTAGE_SHARE = 0.25   # "black-out" on the HUD: this share of machines has no power...
+OUTAGE_DRAW = 0.01    # ...and the network draws less than this share of its capacity
+FLOW_SHARE = 0.001    # items made at less than this share of all items per minute are left out of the facts
+SPOKEN_KEEP = 400     # spoken keys remembered (the oldest go first); pruned at 1.5 x this
+ROBOPORT = "@roboport:"  # pseudo-plans: one per planned roboport, counted until the first one stands
 
 # The HUD: a narrow column left of the thought panel (which starts at x=286).
 HUD_PANEL, HUD_TEXT = "HUD panel", "HUD text"
@@ -120,7 +129,8 @@ class Collector:
         db = streamfacts._db_facts()
         return {k: db.get(k) for k in ("turrets", "radars", "radars_working", "evolution")}
 
-    def observe(self, heavy=True, now=None):
+    def observe(self, heavy=True, now=None, roboports=False):
+        """roboports: also look at each planned roboport's spot (a point lookup each)."""
         now = now or time.time()
         queue = self._queue()
         check = {}
@@ -130,6 +140,9 @@ class Collector:
                 stands = known and known["done"] >= known["total"]
                 if entities and (not known or not stands or now - known["at"] > 600):
                     check[name] = entities
+            if roboports:
+                spots = digest.roboport_spots({n: self._plan(n) for n in queue})
+                check.update({f"{ROBOPORT}{x},{y}": {"roboport": [x, y]} for x, y in spots})
         arg = json.dumps({"heavy": heavy, "plans": check}, separators=(",", ":"))
         code = f"local ARG = helpers.json_to_table([==[{arg}]==])\n" + (LUA / "observe" / "narrator.lua").read_text()
         try:
@@ -138,7 +151,12 @@ class Collector:
             return None
         if not isinstance(raw, dict):
             return None
+        standing = []  # planned roboports that stand
         for name, result in _dict(raw.get("plans")).items():
+            if name.startswith(ROBOPORT):
+                if result["done"]:
+                    standing.append(tuple(float(v) for v in name[len(ROBOPORT):].split(",")))
+                continue
             self.progress[name] = {"done": result["done"], "total": result["total"], "at": now}
         if heavy:
             self.carried = {"status": _dict(raw.get("status")), "cap": raw.get("cap") or 0}
@@ -161,6 +179,7 @@ class Collector:
             "status": self.carried.get("status") or {},
             "plans": [dict(self.progress[n], name=n) for n in queue if n in self.progress],
             "round_age": now - self.last_round, "active": self.active,
+            "roboports": standing,
         }
 
 
@@ -209,7 +228,7 @@ def hud_lines(snapshot, fresh=True, now=None, attack_at=None, camera=None):
     power = snapshot.get("power") or {}
     used, cap = power.get("used", 0) / 1000, power.get("cap", 0) / 1000
     line4 = f"電力 {used:.1f} / {cap:.0f} MW"
-    if cap and used < 0.05 and (snapshot.get("status") and sum(c.get("no_power", 0) for c in snapshot["status"].values()) >= 10):
+    if cap and used < OUTAGE_DRAW * cap and outage(snapshot.get("status")):
         line4 = f"電力 停電中! / {cap:.0f} MW"
     plan = building(snapshot)
     if plan:
@@ -228,6 +247,13 @@ def hud_lines(snapshot, fresh=True, now=None, attack_at=None, camera=None):
     line9 = "いま映しているもの:"
     line10 = "▶ " + (camera or "工場の見回り")
     return [fit(line) for line in (line1, line2, line3, line4, line5, line6, line7, line8, line9, line10)]
+
+
+def outage(status):
+    """Whether so many machines have no power that the factory is dark (a share, not a count)."""
+    machines = sum(n for c in (status or {}).values() for n in c.values())
+    dark = sum(c.get("no_power", 0) for c in (status or {}).values())
+    return bool(machines) and dark >= OUTAGE_SHARE * machines
 
 
 def write_hud(lines):
@@ -328,8 +354,8 @@ class Narrator:
         self.last_save = now
         if self.dry or not self.active:
             return
-        if len(self.spoken) > 600:
-            newest = sorted(self.spoken.items(), key=lambda kv: kv[1][0])[-400:]
+        if len(self.spoken) > SPOKEN_KEEP * 3 // 2:
+            newest = sorted(self.spoken.items(), key=lambda kv: kv[1][0])[-SPOKEN_KEEP:]
             self.spoken = dict(newest)
         try:
             tmp = STATE.with_suffix(".tmp")
@@ -367,7 +393,7 @@ class Narrator:
 
     def _pass(self, now):
         heavy = now - self.last_heavy >= HEAVY_EVERY
-        snapshot = self.collector.observe(heavy, now)
+        snapshot = self.collector.observe(heavy, now, roboports=not self.mem.get("roboport_at"))
         if snapshot is None:
             self.silent_since = self.silent_since or now
             if self.prev:
@@ -401,12 +427,52 @@ class Narrator:
                 news[e.data["plan"]] = [e.kind, now]  # the camera flies over it (agent/cameraman.py)
         self.mem["news"] = news
         self.prev = snapshot
+        events += self._roboport(snapshot, now)
         self.offer(events, now)
+        self._clears(now)
+        self._digest(snapshot, now)
         self._show(self._hud(snapshot, now), now)
         self._facts(snapshot, now)
         self.speak_one(now)
         if now - self.last_save > 60:
             self._save(now)
+
+    def _roboport(self, snapshot, now):
+        """The first roboport that stands: a milestone line, the camera goes there when it is said."""
+        if self.mem.get("roboport_at") or not snapshot.get("roboports"):
+            return []
+        x, y = snapshot["roboports"][0]
+        self.mem["roboport_at"] = now
+        return [Event("roboport", "roboport:first", MILESTONE, {
+            "x": x, "y": y, "label": f"最初のロボポート: {digest.where(x, y)}",
+            "text": "最初のロボポートが立ったのだ！これからは建設ロボットが空を飛んで建ててくれるのだ。"}, ttl=600)]
+
+    def _clears(self, now):
+        """A nest the assault team just destroyed: the camera looks at the place (the team says it)."""
+        if self.dry:
+            return
+        assault = digest._read(digest.ASSAULT, now)
+        if assault is None:
+            return
+        memory = self.mem.setdefault("camera", {})
+        for x, y in digest.new_clears(assault, memory)[-1:]:
+            if digest.hint(x, y, f"巣をつぶした: {digest.where(x, y)}", now, memory=memory):
+                self._log(f"camera: cleared nest at {x:.0f},{y:.0f}")
+
+    def _digest(self, snapshot, now):
+        """Every DIGEST_EVERY seconds one progress fact; more important lines go first (speak_one)."""
+        if any(e.kind == "digest" for e, _ in self.pending.values()):
+            return
+        memory = self.mem.setdefault("digest", {})
+        if now - memory.get("at", 0) < digest.DIGEST_EVERY or now - memory.get("tried", 0) < digest.RETRY:
+            return
+        memory["tried"] = now
+        found = digest.pick(digest.facts(now, snapshot), memory)
+        if found:
+            topic, value, text = found
+            self.pending[f"digest:{topic}:{now:.0f}"] = (Event(
+                "digest", f"digest:{topic}:{now:.0f}", MINOR, {"topic": topic, "value": value, "text": text},
+                ttl=digest.DIGEST_EVERY / 3), now)
 
     def offer(self, events, now):
         """Queue what is new; drop status facts that are no longer true."""
@@ -448,10 +514,11 @@ class Narrator:
         states = self.mem.get("plans") or {}
         facts = {
             "time": now, "played": snapshot.get("played"), "research": snapshot.get("research"),
-            "flow": {k: v for k, v in (snapshot.get("flow") or {}).items() if v >= 0.5},
+            "flow": _notable_flow(snapshot.get("flow") or {}),
             "power": snapshot.get("power"),
             "no_power": sum(c.get("no_power", 0) for c in (snapshot.get("status") or {}).values()),
-            "building": dict(name=plan["name"], done=plan["done"], total=plan["total"], at=at or (0, -60)) if plan else None,
+            "building": dict(name=plan["name"], done=plan["done"], total=plan["total"],
+                             at=at or tuple(extent.extent()["centre"])) if plan else None,
             "next": [p["name"] for p in snapshot.get("plans") or [] if p["done"] < p["total"]][1:4],
             "finished": [n for n, st in states.items() if st.get("settled")][-5:],
             "fight_at": self.mem.get("attack_at"), "rockets": snapshot.get("rockets"),
@@ -485,7 +552,7 @@ class Narrator:
                 continue
             if event.kind == "build_round":
                 event.data["first"] = event.data["plan"] not in self.explained
-            text = words.line(event, self.variant)
+            text = event.data["text"] if event.kind not in words.TEMPLATES else words.line(event, self.variant)
             del self.pending[key]
             self.spoken[key] = [now, _plain(event.sig)]
             self.kind_at[event.kind] = now
@@ -496,6 +563,13 @@ class Narrator:
             if event.kind == "plan_done":  # older news about a finished plan is stale
                 for other in [k for k, (e, _) in self.pending.items() if e.data.get("plan") == event.data["plan"]]:
                     del self.pending[other]
+            if event.kind == "digest":
+                memory = self.mem.setdefault("digest", {})
+                digest.mark(memory, event.data["topic"], event.data["value"], text, now)
+                memory["at"] = now
+            if "x" in event.data and "label" in event.data and not self.dry:
+                digest.hint(event.data["x"], event.data["y"], event.data["label"], now,
+                            memory=self.mem.setdefault("camera", {}))
             self._say(text, event.kind, now, urgent=event.prio == URGENT)
             self._save(now)
             return
@@ -546,6 +620,12 @@ class Narrator:
                 self.hud_ready = True
             except Exception:
                 self.hud_ready = False
+
+
+def _notable_flow(flow):
+    """The items made at a rate worth mentioning: at least FLOW_SHARE of everything made per minute."""
+    total = sum(v for v in flow.values() if isinstance(v, (int, float)))
+    return {k: v for k, v in flow.items() if isinstance(v, (int, float)) and v > 0 and v >= FLOW_SHARE * total}
 
 
 def _assault_busy(now):

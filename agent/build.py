@@ -53,7 +53,6 @@ from .paths import ROOT
 DEPOTS_FILE = ROOT / "config" / "depots.json"
 DEPOTS = json.loads(DEPOTS_FILE.read_text())
 _depots_stamp = DEPOTS_FILE.stat().st_mtime
-DEPOT_REACH = 300   # tiles a builder walks for materials; farther chests serve the plans out there
 _DEPOTS_LIST = DEPOTS   # the list refresh_depots keeps current (not a stand-in a test put there)
 
 
@@ -267,13 +266,15 @@ class Stock:
         self.recipes = info["recipes"]
         self.order = list(range(len(self.chests)))
 
-    def near(self, point, reach=DEPOT_REACH):
-        """Builders of a plan at POINT shop at the nearest chests first and never at one
-        farther than REACH: a chest across the map costs a walk longer than the build (and
-        may have no path at all). Chests are DEPOTS[i]; an unknown index keeps its place."""
+    def near(self, point):
+        """Builders of a plan at POINT shop at the nearest chests first, farther ones only for
+        what the near ones lack. No fixed distance: the factory keeps growing. Chests are
+        DEPOTS[i]; an unknown index keeps its place."""
         def far(i):
             return math.dist(point, DEPOTS[i]["chest"]) if i < len(DEPOTS) else 0.0
-        self.order = sorted((i for i in range(len(self.chests)) if far(i) <= reach), key=far)
+        # nearest first; farther chests only when the near ones lack the item (an outpost whose
+        # own depot is still empty must not deadlock waiting for itself)
+        self.order = sorted(range(len(self.chests)), key=far)
         return self
 
     def copy(self):

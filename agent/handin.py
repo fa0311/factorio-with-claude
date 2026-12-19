@@ -35,16 +35,18 @@ HOME = (5, -16)          # build.SPAWN
 PARK = (14, 2)           # open ground where workers wait that cannot hand in: off every standing spot and site
 NEAR = 2.5               # how close to a standing spot is close enough
 STACK = 50               # items a stack is taken to hold when the room for mixed items is estimated
-LOW = 48                 # free stacks in the mixed chests below which more are built
-BLOCKS = 12              # blocks of return chests at most (16 wooden chests, 16 stacks each)
-SITES = [(20 + 10 * i, y) for y in (-7, -3, 2, 6) for i in range(3)]
+LOW_SHARE = 0.25         # of the mixed chests' stacks kept free: below that more are built
+FIRST_SITES = [(20 + 10 * i, y) for y in (-7, -3, 2, 6) for i in range(3)]   # the blocks laid out so far
+SITE_SHARE = 0.05        # return blocks go no farther from home than this share of the factory's span
 ORES = {"iron-ore": "iron-plate", "copper-ore": "copper-plate", "stone": "stone-brick"}
 FUEL = "coal"
+AMMO = {"firearm-magazine", "piercing-rounds-magazine", "uranium-rounds-magazine"}   # into the gun turrets
+LOAD = 20                # magazines one turret takes from a worker (beyond what it holds, it waits for a hauler)
 CELL = 24                # furnaces are fed by groups this many tiles wide (a feed searches that radius)
 FILL = 40                # ore one furnace takes from a worker (its source slot holds 50)
 BURN = 20                # coal one furnace takes into its fuel slot
 FED = 150                # seconds a fed furnace group counts as full (a stone furnace smelts 40 ore in 128 s)
-FAR = 600                # furnace groups farther than this from the worker are not walked to
+FAR_SHARE = 1 / 3        # furnace groups farther than this share of the factory's span are not walked to
 _cache = {}
 _fed = {}                # furnace group key -> [(until, items)] given to it a moment ago
 
@@ -100,6 +102,7 @@ def ovens(now=None):
         try:
             rows = db.execute("select name, x, y, recipe from machine where type = 'furnace' "
                               "and recipe is not null and coalesce(status, '') != 'full_output'").fetchall()
+            rows += db.execute("select name, x, y, 'ammo' from machine where type = 'ammo-turret'").fetchall()
         finally:
             db.close()
         groups = group_ovens(rows)
@@ -135,6 +138,7 @@ def route(pos, items, depots, room_, bad=(), ovens_=(), now=None):
     `ovens_` (see ovens). `bad`: standing spots (x, y) to avoid (a walk there failed)."""
     bad = [tuple(b) for b in bad]
     visits, left = [], {}
+    far = span() * FAR_SHARE
 
     def ok(spot):   # a failed walk names its goal rounded to whole tiles
         return not any(abs(spot[0] - b[0]) <= 1 and abs(spot[1] - b[1]) <= 1 for b in bad)
@@ -142,7 +146,7 @@ def route(pos, items, depots, room_, bad=(), ovens_=(), now=None):
     def to_ovens(item, n, want, fill):
         """Spread n of item over the furnace groups `want` picks, nearest first. Returns what is left."""
         groups = [g for g in ovens_ if want(g) and ok((g["x"], g["y"]))
-                  and math.dist(pos, (g["x"], g["y"])) <= FAR and g["n"] * fill - g["used"] > 0]
+                  and math.dist(pos, (g["x"], g["y"])) <= far and g["n"] * fill - g["used"] > 0]
         groups.sort(key=lambda g: math.dist(pos, (g["x"], g["y"])))
         for g in groups:
             if n <= 0:
@@ -162,6 +166,8 @@ def route(pos, items, depots, room_, bad=(), ovens_=(), now=None):
             continue
         if item == FUEL:
             n = to_ovens(item, n, lambda g: g["name"] == "stone-furnace" or g["name"] == "steel-furnace", BURN)
+        if item in AMMO:
+            n = to_ovens(item, n, lambda g: g["product"] == "ammo", LOAD)
         own = [i for i, d in enumerate(depots) if d.get("item") == item and not generic(d)
                and room_[i]["fit"] > 0 and ok(d["stand"])]
         # the chests at home first (that is where builders pay), a far detour counts a quarter
@@ -200,7 +206,10 @@ def route(pos, items, depots, room_, bad=(), ovens_=(), now=None):
         if kind == "oven":
             at, stand = spot((kind, ref)), None
             cmds.append({"type": "walk", "x": ref["x"], "y": ref["y"], "radius": CELL / 2})
-            if item == FUEL:
+            if item in AMMO:
+                cmds.append({"type": "feed", "x": ref["x"], "y": ref["y"], "radius": CELL, "entity": ref["name"],
+                             "item": item, "max": LOAD, "give": LOAD})
+            elif item == FUEL:
                 cmds.append({"type": "refuel", "x": ref["x"], "y": ref["y"], "radius": CELL, "item": FUEL,
                              "min": BURN, "give": BURN})
             else:
@@ -253,7 +262,7 @@ def adopt(log=print, force=None):
         for e in json.loads(path.read_text(encoding="utf-8")).get("entities", []):
             planned.add((e["x"], e["y"]))
     made = []
-    for x, y in SITES:
+    for x, y in sites():
         tiles, entries = block_entries(x, y)
         mine = {tuple(e["chest"]) for e in entries}
         if not any(tuple(d["chest"]) in mine for d in depots) or any((tx + 0.5, ty + 0.5) in planned for tx, ty in tiles):
@@ -279,17 +288,15 @@ def more_room(log=print, force=None, need=0):
     """Plan blocks of return chests for `need` more stacks (one block at least) on the first
     free sites, put them first in the build queue and register their chests as depots (a
     chest that is not built yet is skipped by `store` and holds no stock). Returns the plan
-    names (none when no site is free or BLOCKS is reached)."""
+    names (none when no site is free)."""
     from .layout import Plan
     made = []
     for _ in range(max(1, math.ceil(need / 256))):
         have = {p.stem for p in PLANS.glob("returns-*.json")}
-        if len(have) >= BLOCKS:
-            break
         depots = load()
         chests = {tuple(d["chest"]) for d in depots}
-        number = next(n for n in range(1, BLOCKS + 2) if f"returns-{n}" not in have)
-        for x, y in SITES:
+        number = next(n for n in range(1, len(have) + 2) if f"returns-{n}" not in have)
+        for x, y in sites():
             tiles, entries = block_entries(x, y, f"returns-{number}")
             if any(tuple(e["chest"]) in chests for e in entries):
                 continue
@@ -304,7 +311,7 @@ def more_room(log=print, force=None, need=0):
             log(f"handin: the return chests are nearly full; {plan.name} (16 wooden chests at {x},{y}) is queued first")
             break
         else:
-            log("handin: the return chests are nearly full and no site for more is free (agent/handin.py SITES)")
+            log("handin: the return chests are nearly full and no site for more is free (agent/handin.py sites)")
             break
     return made
 
@@ -324,7 +331,33 @@ def want(carried, depots, room_):
             continue
         fit = sum(r["fit"] for d, r in zip(depots, room_) if d.get("item") == item and not generic(d))
         need += math.ceil(max(0, n - fit) / STACK)
-    return need + LOW - low(depots, room_) - coming(depots, room_)
+    return need + reserve(depots) - low(depots, room_) - coming(depots, room_)
+
+
+def reserve(depots):
+    """Free stacks the mixed chests should keep: LOW_SHARE of all they hold (built or coming)."""
+    return math.ceil(LOW_SHARE * 16 * sum(1 for d in depots if generic(d)))
+
+
+def span():
+    """The factory's span in tiles (agent/extent.py); a fallback when there are no plans."""
+    try:
+        from . import extent
+        return extent.extent()["span"]
+    except (Exception, SystemExit):
+        return 1000.0
+
+
+def sites():
+    """Top-left tiles of return blocks: the ones laid out first, then rows further out on the
+    same grid (blocks 10 tiles apart, rows 4 apart), nearest home first, as far as
+    SITE_SHARE of the factory's span. A site something stands on is skipped by more_room."""
+    reach = span() * SITE_SHARE
+    out = list(FIRST_SITES)
+    grid = [(20 + 10 * i, 10 + 4 * j) for i in range(int(reach // 10) + 1) for j in range(int(reach // 4) + 1)]
+    grid += [(20 + 10 * i, y) for i in range(3, int(reach // 10) + 1) for y in (-7, -3, 2, 6)]
+    grid = [g for g in grid if g not in out and math.dist(g, HOME) <= reach]
+    return out + sorted(grid, key=lambda g: math.dist(g, HOME))
 
 
 def low(depots, room_):

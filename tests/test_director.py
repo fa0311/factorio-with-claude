@@ -40,6 +40,8 @@ class QueueTest(unittest.TestCase):
             mock.patch.dict(director.cache, {"power2_warned": True}),
             mock.patch.object(director, "health", lambda *a, **k: 60.0),
             mock.patch.object(director, "FOREMAN", self.box.root / "runtime" / "foreman.json"),
+            mock.patch.object(director, "depot_floor", lambda: {"iron-plate": 300}),
+            mock.patch.object(director, "guards_max", lambda: 60),
         ] + sandbox_autopilot(self.box.root)
         for p in self.patches:
             p.start()
@@ -274,10 +276,19 @@ class Foreman(QueueTest):
         self.assertEqual(data["spent"], {"walk": 50, "place": 10})
         self.assertIn("depot stock", self.state["build_limit"] or "")
 
+    def test_builders_are_shared_by_work_and_distance(self):
+        with mock.patch.object(director, "plan_centre", lambda n: {"near": (5, -16), "far": (1005, -16)}.get(n)), \
+                mock.patch("agent.extent.extent", lambda: {"radius": 1000.0}):
+            got = director.builder_shares(["near", "far", "small"], {"near": 300, "far": 300, "small": 30}, 100, 100)
+        self.assertEqual(got, {"near": 33, "far": 65, "small": 4})   # 300, 600 and 30 of 930, rounded up
+        self.assertEqual(director.builder_shares([], {}, 100, 100), {})
+
     def test_crew_size_follows_the_server(self):
+        n = director.crew_max()
         self.assertEqual(director.crew_size(50.0, 100), 80)
-        self.assertEqual(director.crew_size(60.0, 100), 108)
-        self.assertEqual(director.crew_size(60.0, director.CREW), director.CREW)
+        self.assertEqual(director.crew_size(60.0, 100), min(n, 100 + -(-n // 10)))
+        self.assertEqual(director.crew_size(60.0, n), n)
+        self.assertEqual(director.crew_size(10.0, 1), -(-n // 30))   # never below a share of the names
         self.assertEqual(director.crew_size(None, 100), 100)
 
     def test_builder_names_are_many_and_nobody_elses(self):
@@ -285,7 +296,7 @@ class Foreman(QueueTest):
         mine = build.NAMES[24:] + build.HELPERS   # the first 24 are older than the other pools, which avoid them
         self.assertEqual(len(set(build.NAMES)), len(build.NAMES))
         self.assertEqual(len(set(mine)), len(mine))
-        self.assertGreaterEqual(len(build.NAMES), director.CREW)
+        self.assertGreaterEqual(len(build.NAMES), 200)
         others = set(gang.A[i] + b for i in range(len(gang.A)) for b in gang.B) | set(explore.pool()) \
             | {a + b for a in garrison.A for b in garrison.B} | set(assault.NAMES) | set(assault.WAVE_NAMES) \
             | set(quartermaster.HAULERS) | set(sentinel.RESCUE)
@@ -358,6 +369,14 @@ class HandIn(unittest.TestCase):
               {"item": "iron-plate", "chest": [300.5, 0.5], "stand": [300.5, 1.5]},
               {"chest": [8.5, -19.5], "stand": [7.5, -17.5]}]
 
+    def setUp(self):
+        from agent import handin
+        self.span = mock.patch.object(handin, "span", lambda: 1800.0)   # agent/extent.py would read plans/
+        self.span.start()
+
+    def tearDown(self):
+        self.span.stop()
+
     def room(self, *pairs):
         return [{"free": f, "fit": t, "there": True} for f, t in pairs]
 
@@ -398,6 +417,13 @@ class HandIn(unittest.TestCase):
         self.assertEqual([c["x"] for c in second if c["type"] == "feed"], [400.0])
         self.assertEqual(left, {"iron-ore": 100})   # kept, not put into a chest
 
+    def test_magazines_go_into_the_turrets(self):
+        from agent import handin
+        turrets = [{"key": "t", "name": "gun-turret", "product": "ammo", "n": 20, "x": -300.0, "y": -340.0, "used": 0}]
+        cmds, left = handin.route((-317, -347), {"firearm-magazine": 274}, self.DEPOTS, self.room((0, 0), (0, 0), (0, 0), (0, 0)), (), turrets)
+        self.assertEqual(left, {})
+        self.assertEqual([(c["type"], c["entity"], c["item"]) for c in cmds if c["type"] == "feed"], [("feed", "gun-turret", "firearm-magazine")])
+
     def test_no_room_is_said_and_nothing_is_sent_to_a_full_chest(self):
         from agent import handin
         cmds, left = handin.route((0, 0), {"wood": 500}, self.DEPOTS, self.room((0, 0), (8, 800), (8, 800), (0, 0)))
@@ -408,12 +434,27 @@ class HandIn(unittest.TestCase):
         cmds, left = handin.route((0, 0), {"wood": 50}, self.DEPOTS, self.room((9, 0), (0, 0), (0, 0), (9, 0)), bad=[(8, -18)])
         self.assertEqual([c["x"] for c in cmds if c["type"] == "store"], [4.5])
 
+    def test_return_sites_reach_further_as_the_factory_grows(self):
+        from agent import handin
+        with mock.patch.object(handin, "span", lambda: 400.0):
+            small = handin.sites()
+        with mock.patch.object(handin, "span", lambda: 4000.0):
+            big = handin.sites()
+        self.assertEqual(small[:12], handin.FIRST_SITES)
+        self.assertGreater(len(big), len(small))
+
+    def test_floor_is_minutes_of_income(self):
+        with mock.patch("agent.extent.income", lambda: {"iron-plate": 1200, "copper-plate": 0}):
+            self.assertEqual(director.depot_floor(), {"iron-plate": 300})
+
     def test_more_chests_are_wanted_for_what_waits_but_not_for_ore(self):
         from agent import handin
         room = self.room((0, 0), (8, 800), (8, 800), (0, 0))
-        self.assertEqual(handin.want({"iron-plate": 1600}, self.DEPOTS, room), handin.LOW)
-        self.assertEqual(handin.want({"iron-ore": 18000, "coal": 500}, self.DEPOTS, room), handin.LOW)
-        self.assertEqual(handin.want({"firearm-magazine": 5000}, self.DEPOTS, room), 100 + handin.LOW)
+        low = handin.reserve(self.DEPOTS)
+        self.assertEqual(low, 8)   # a quarter of two chests of 16 stacks
+        self.assertEqual(handin.want({"iron-plate": 1600}, self.DEPOTS, room), low)
+        self.assertEqual(handin.want({"iron-ore": 18000, "coal": 500}, self.DEPOTS, room), low)
+        self.assertEqual(handin.want({"firearm-magazine": 5000}, self.DEPOTS, room), 100 + low)
 
     def test_way_home_logs_the_reason_once_and_waits_off_the_spots(self):
         from agent import handin

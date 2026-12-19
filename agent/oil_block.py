@@ -1,0 +1,326 @@
+"""The refinery unit that tiles: one unit makes the plastic and sulfur of one blue science cell
+of agent/scale.py (100 blue packs a minute) and stands south-east of the cell's gates, its two
+product belts ending on the cell's plastic and sulfur gate tiles (docs/oil2.md, "The refinery unit").
+
+  bin/oil2 block                     the unit's numbers, the cells it serves and the interface lines
+  bin/oil2 block N [N2 ...] [--save] [-q]
+                                     generate unit N (plans/oil-block-N.json) for CELLS[N]; print, check
+
+The cell is a saved plan of agent/scale.py with x.gates (north-facing belt tiles on its gate row
+gy): plate lanes x0, x0+3, ... and the plastic gate (px, gy), the sulfur gate (sx, gy), sx = px+3.
+The unit keeps off the cell's box and the plate lane columns south of the gates (the plates come
+up from the south there); its west column is U = sx+2, its rows gy+3..gy+27. It lays:
+
+  plastic: up column U, west along row gy+2, north into the plastic gate (px, gy)
+  sulfur:  up column U+1, west along row gy+1, north into the sulfur gate (sx, gy)
+  coal:    the coal gate (U+1, gy+24) north-facing: 2.5/s for the plastic plants (the miners' handover)
+  crude:   a header on row gy+24; units of one row (same gy, within LINK tiles) share it (a pipe links
+           unit N to the unit west of it); the field trunks of agent/oil_fields.py end on it
+  water:   the first unit of a row has an offshore pump on the nearest shore; the others link to it
+
+Sizing (recipes from the game, advanced processing, all heavy and light oil cracked):
+100 blue/min = plastic 5/s (3 plants of 2/s) + sulfur 0.83/s (1 plant) = gas 62.5/s
+= 3.2 refineries (4) = crude 64.1/s; heavy cracking 1, light cracking 4 (3.4 needed at 4 refineries).
+"""
+import json
+import math
+import sys
+
+from .layout import PLANS, STEP, OPPOSITE
+
+# The cells (agent/scale.py plans) unit N serves: wave 1 = 300 blue/min.
+CELLS = ["v2-cell-1a", "v2-cell-1b", "v2-cell-1c"]
+LINK = 260                  # units of one row this close share their crude header and water
+SPM = 100                   # blue packs a minute a unit feeds
+CORRIDOR_ROWS = 40          # the plate lane columns are kept free this far south of the gates
+
+# Unit geometry, relative to its west column U = sulfur gate x + 2 and its chem row top C = gy + 5.
+PLASTIC_COL, SULFUR_COL = 0, 1          # product belts go north on these columns
+SULFUR_PLANT = 3
+PLASTIC_PLANTS = [3, 7, 11]             # refinery row, facing north, gas from the header above
+REFINERIES = [15, 21, 27, 33]
+LIGHT_CRACKERS = 4
+CHEM_PITCH = 7
+ROWS = {"T": 3, "C": 5, "R": 18}        # unit top, chem row, refinery row, below the gate row
+
+
+def cell(n):
+    """The cell unit n serves: {name, gy, plastic, sulfur, lanes (plate gate columns), box}."""
+    if n >= len(CELLS):
+        raise SystemExit(f"unit {n}: no cell; add one to CELLS in agent/oil_block.py")
+    x = cell_meta(CELLS[n])
+    gs = x.get("gates") or {}
+    find = lambda item: next((tuple(v["at"]) for v in gs.values() if v.get("item", "") == item), None) \
+        or (tuple(gs[item]["at"]) if item in gs else None)
+    pl, su = find("plastic-bar"), find("sulfur")
+    if not (pl and su) or pl[1] != su[1] or su[0] != pl[0] + 3:
+        raise SystemExit(f"{CELLS[n]}: expected plastic and sulfur gates 3 apart on one row, got {pl} {su}")
+    lanes = sorted(v["at"][0] for v in gs.values() if tuple(v["at"]) not in (pl, su))
+    return {"name": CELLS[n], "gy": pl[1], "plastic": pl, "sulfur": su, "lanes": lanes, "box": x.get("box")}
+
+
+def cell_meta(name):
+    """The x of a cell plan; while the plan is being regenerated, the last one seen (runtime cache)."""
+    from .paths import RUNTIME
+    cache = RUNTIME / "oil-cells.json"
+    seen = json.loads(cache.read_text(encoding="utf-8")) if cache.exists() else {}
+    path = PLANS / f"{name}.json"
+    if path.exists():
+        x = json.loads(path.read_text(encoding="utf-8")).get("x") or {}
+        if x.get("gates") and seen.get(name) != {"gates": x["gates"], "box": x.get("box")}:
+            seen[name] = {"gates": x["gates"], "box": x.get("box")}
+            cache.write_text(json.dumps(seen, indent=1), encoding="utf-8")
+        return x
+    if name in seen:
+        print(f"note: {name} is not in plans/; using its gates as last seen ({cache})", file=sys.stderr)
+        return seen[name]
+    raise SystemExit(f"{path} does not exist (agent/scale.py makes it)")
+
+
+def gates(n):
+    c = cell(n)
+    return {"gate_y": c["gy"], "plastic-bar": c["plastic"], "sulfur": c["sulfur"], "U": c["sulfur"][0] + 2}
+
+
+def linked(n):
+    """The unit n shares its crude and water with (the nearest earlier unit of its row), or None."""
+    g = gates(n)
+    best = None
+    for k in range(n):
+        h = gates(k)
+        d = abs(h["U"] - g["U"])
+        if h["gate_y"] == g["gate_y"] and d <= LINK and (best is None or d < best[0]):
+            best = (d, k)
+    return best and best[1]
+
+
+def crude_row(n):
+    return gates(n)["gate_y"] + ROWS["R"] + 6
+
+
+def district_home(n=0):
+    """A point on the crude header of unit n (for route lengths)."""
+    g = gates(n)
+    return (g["U"] + 25, crude_row(n))
+
+
+def sizing():
+    """The unit's machine counts from the recipes: {name: (needed, placed)} and rates."""
+    from .oil_fields import recipes, _amounts
+    R = recipes()
+    plastic = SPM / 60 * 3          # 1.5 advanced circuits a pack x 2 plastic
+    sulfur = SPM / 60 * 0.5
+    pl, su = R["plastic-bar"], R["sulfur"]
+    pl_gas = _amounts(pl, "ingredients")["petroleum-gas"] / _amounts(pl, "products")["plastic-bar"]
+    su_gas = _amounts(su, "ingredients")["petroleum-gas"] / _amounts(su, "products")["sulfur"]
+    gas = plastic * pl_gas + sulfur * su_gas
+    a = R["advanced-oil-processing"]
+    ai, ao = _amounts(a, "ingredients"), _amounts(a, "products")
+    t = a["energy"]
+    h, l = R["heavy-oil-cracking"], R["light-oil-cracking"]
+    hi, ho, li, lo = _amounts(h, "ingredients"), _amounts(h, "products"), _amounts(l, "ingredients"), _amounts(l, "products")
+    # gas a refinery makes with its oils cracked, per second
+    heavy_s, light_s = ao["heavy-oil"] / t, ao["light-oil"] / t
+    light_tot = light_s + heavy_s * ho["light-oil"] / hi["heavy-oil"]
+    gas_ref = ao["petroleum-gas"] / t + light_tot * lo["petroleum-gas"] / li["light-oil"]
+    refs = gas / gas_ref
+    n_ref = len(REFINERIES)
+    heavy_need = n_ref * heavy_s / (hi["heavy-oil"] / h["energy"])
+    light_need = n_ref * light_tot / (li["light-oil"] / l["energy"])
+    plants_pl = plastic / (_amounts(pl, "products")["plastic-bar"] / pl["energy"])
+    plants_su = sulfur / (_amounts(su, "products")["sulfur"] / su["energy"])
+    water = refs * ai["water"] / t + refs * heavy_s / hi["heavy-oil"] * hi["water"] \
+        + refs * light_tot / li["light-oil"] * li["water"] + sulfur * _amounts(su, "ingredients")["water"] / _amounts(su, "products")["sulfur"]
+    return {"plastic/s": plastic, "sulfur/s": sulfur, "gas/s": gas, "crude/s": refs * ai["crude-oil"] / t,
+            "water/s": water, "coal/s": plastic * _amounts(pl, "ingredients")["coal"] / _amounts(pl, "products")["plastic-bar"],
+            "refineries": (refs, n_ref), "heavy cracking": (heavy_need, 1), "light cracking": (light_need, LIGHT_CRACKERS),
+            "plastic plants": (plants_pl, len(PLASTIC_PLANTS)), "sulfur plants": (plants_su, 1)}
+
+
+def chem_columns():
+    """Columns of the chemical plants (sulfur, heavy cracking, light cracking x4) such that no gas or
+    oil dive of a plant runs on a column where a refinery dives (its heavy and light outlets)."""
+    forbidden = {r + d for r in REFINERIES for d in (0, 2)}
+    cols, x = [SULFUR_PLANT], SULFUR_PLANT
+    for kind in ["heavy"] + ["light"] * LIGHT_CRACKERS:
+        x += CHEM_PITCH
+        while (kind == "light" and x in forbidden) or (kind == "heavy" and x + 4 in forbidden):
+            x += 1
+        cols.append(x)
+    return cols
+
+
+def unit(n, quiet=True):
+    """Refinery unit n as a FluidPlan (not saved)."""
+    from . import oil
+    from .oil import FluidPlan, _dive
+    g, ce = gates(n), cell(n)
+    gy = g["gate_y"]
+    px, sx = g["plastic-bar"][0], g["sulfur"][0]
+    U, T = g["U"], gy + ROWS["T"]
+    C, R = gy + ROWS["C"], gy + ROWS["R"]
+    G, H, L = R - 2, R - 4, R - 6
+    CR, WR = R + 6, R + 8
+    name = f"oil-block-{n}"
+    sz = sizing()
+    p = FluidPlan(name, "")
+    # Keep the plate lanes south of the gates and the cell's ground free (other units' cells too).
+    corridor = {(x, y) for k in range(len(CELLS))
+                for x in cell(k)["lanes"] for y in range(cell(k)["gy"] + 1, cell(k)["gy"] + CORRIDOR_ROWS)}
+    p.held |= corridor
+    cols = chem_columns()
+    sul, heavy, lights = cols[0], cols[1], cols[2:]
+    a = lambda c: U + c                     # unit column -> x
+    p.phase = 0
+    # Machines.
+    refs = [p.machine("oil-refinery", a(c), R, recipe="advanced-oil-processing") for c in REFINERIES]
+    plastic = [p.machine("chemical-plant", a(c), R, recipe="plastic-bar") for c in PLASTIC_PLANTS]
+    chem = {sul: p.machine("chemical-plant", a(sul), C, recipe="sulfur"),
+            heavy: p.machine("chemical-plant", a(heavy), C, recipe="heavy-oil-cracking")}
+    for c in lights:
+        chem[c] = p.machine("chemical-plant", a(c), C, recipe="light-oil-cracking")
+    if any(v is None for v in refs + plastic + list(chem.values())):
+        return p
+    p.phase = 1
+    # Headers.
+    p.line((a(PLASTIC_PLANTS[0]), G), (a(max(lights) ), G), "petroleum-gas")
+    p.line((a(heavy + 4), H), (a(REFINERIES[-1]), H), "heavy-oil")
+    p.line((a(heavy), L), (a(max(lights) + 4), L), "light-oil")
+    p.line((a(REFINERIES[0] + 3), CR), (a(max(lights) + 6), CR), "crude-oil")
+    p.line((a(REFINERIES[0] + 1), WR), (a(REFINERIES[-1] + 1), WR), "water")
+    for nref in refs:
+        (t, _, _), = p.ports(nref, "heavy-oil")
+        _dive(p, t[0], t[1], H + 1, "heavy-oil")
+        (t, _, _), = p.ports(nref, "light-oil")
+        _dive(p, t[0], t[1], L + 1, "light-oil")
+        (t, _, _), = p.ports(nref, "petroleum-gas")
+        p.lay_pipe(t, "petroleum-gas")
+        (t, _, _), = p.ports(nref, "crude-oil")
+        p.lay_pipe(t, "crude-oil")
+        (t, _, _), = p.ports(nref, "water")
+        _dive(p, t[0], t[1], WR - 1, "water")
+    for npl in plastic:
+        (t, _, _), = p.ports(npl, "petroleum-gas")
+        p.lay_pipe(t, "petroleum-gas")
+    # Chemical plants: water from a chain on top, oil or gas down a riser on the right into its header.
+    for c in cols:
+        x = a(c)
+        oil_in = {sul: "petroleum-gas", heavy: "heavy-oil"}.get(c, "light-oil")
+        p.lay_pipe((x, C - 1), "water")
+        p.lay_pipe((x, C - 2), "water")
+        for t in [(x + 2, C - 1), (x + 3, C - 1)] + [(x + 4, yy) for yy in range(C - 1, L - 1)]:
+            p.lay_pipe(t, oil_in)
+        if oil_in == "light-oil":
+            p.lay_pipe((x + 4, L - 1), oil_in)
+        else:
+            _dive(p, x + 4, L - 1, (H if oil_in == "heavy-oil" else G) - 1, oil_in)
+        if c == heavy:                                         # light oil out, down into its header
+            for yy in range(C + 3, L):
+                p.lay_pipe((x, yy), "light-oil")
+        elif c in lights:                                      # gas out, under light and heavy
+            _dive(p, x, C + 3, G - 1, "petroleum-gas")
+    for u, v in zip(cols, cols[1:]):
+        p.lay_pipe((a(u) + 1, C - 2), "water", "pipe-to-ground", "west")
+        p.lay_pipe((a(v) - 1, C - 2), "water", "pipe-to-ground", "east")
+        for xx in range(a(u) + 2, a(v) - 1):
+            p.dive[(xx, C - 2)].add("x")
+    # The chain joins the water header east of everything.
+    p.connect(((a(max(cols)) + 1, C - 2), "west"), p.network_goals("water", box=(a(REFINERIES[0]), WR, a(REFINERIES[-1] + 1), WR)),
+              "water", margin=12)
+    # Poles (after the pipes: the wire search keeps off them).
+    p.phase = 0
+    chem_poles = [(a(SULFUR_PLANT - 1), C + 2)] + [(a(c + 3), C + 1) for c in cols]
+    row_poles = [(a(2), R + 3)] + [(a(c + 3), R + 3) for c in PLASTIC_PLANTS] + [(a(c + 5), R + 2) for c in REFINERIES[:-1]]
+    for t in chem_poles + row_poles:
+        p.add("small-electric-pole", *t)
+    for u, v in list(zip(chem_poles, chem_poles[1:])) + list(zip(row_poles, row_poles[1:])):
+        if math.dist(u, v) > 7.5:
+            p.wire(u, v)
+    p.wire((a(SULFUR_PLANT + 3), C + 1), (a(2), R + 3))
+    p.phase = 2
+    # Items: sulfur out on the west, plastic out and coal in under the plastic plants.
+    p.add("fast-inserter", a(SULFUR_PLANT - 1), C + 1, drop="west")
+    for c in PLASTIC_PLANTS:
+        p.add("fast-inserter", a(c), R + 3, drop="south")           # plastic onto the near belt
+        p.add("long-handed-inserter", a(c + 1), R + 3, drop="north")  # coal from the far belt
+    p.belt([(a(PLASTIC_PLANTS[-1] + 2), R + 4), (a(PLASTIC_COL), R + 4), (a(PLASTIC_COL), gy + 2),
+            (px, gy + 2), (px, gy + 1)], last="north")
+    p.belt([(a(SULFUR_COL), C + 1), (a(SULFUR_COL), gy + 1), (sx, gy + 1)], last="north")
+    coal_gate = (a(SULFUR_COL), R + 6)
+    p.belt([coal_gate, (a(SULFUR_COL), R + 5), (a(PLASTIC_PLANTS[-1] + 2), R + 5)], last="east")
+    p.phase = 3
+    # Crude and water: unit 0 has the offshore pump, the others link to the unit west of them.
+    link = linked(n)
+    if link is None:
+        spots = oil.offshore_spots(p, (a(REFINERIES[-1] + 1), WR))
+        spots = [s for s in spots if abs(s[2][0] - a(REFINERIES[-1])) + abs(s[2][1] - WR) < 160]
+        if not spots:
+            p.problems.append("no shore for an offshore pump within 160 tiles of the water header")
+        else:
+            land, d, back = spots[0]
+            p.machine("offshore-pump", *land, dir=d)
+            p.connect((back, d), p.network_goals("water", box=(a(REFINERIES[0]), WR, a(REFINERIES[-1] + 1), WR)),
+                      "water", margin=40, avoid=p.held)
+            near = min(((t[0] + dx, t[1] + dy) for t in p.tiles if p.entities[p.tiles[t]]["item"] == "small-electric-pole"
+                        for dx, dy in ((0, 0),)), key=lambda t: math.dist(t, land))
+            spot = next(((land[0] + dx, land[1] + dy) for dx, dy in ((1, 0), (-1, 0), (0, -1), (1, -1), (-1, -1)) if p._can(land[0] + dx, land[1] + dy)), None)
+            if spot:
+                p.wire(near, spot)
+    else:
+        pu = gates(link)["U"]
+        for fluid, row, box in (("crude-oil", CR, (pu, CR, pu + 60, CR)), ("water", WR, (pu, WR - 1, pu + 60, WR + 30))):
+            goals = p.network_goals(fluid, foreign="only", box=box)
+            west = (a(REFINERIES[0] + (3 if fluid == "crude-oil" else 1)) - 1, row)
+            p.connect((west, "east"), goals, fluid, margin=20, avoid=p.held)
+        near = min((t for t in p.reserved if p.reserved[t] == (f"oil-block-{link}", "small-electric-pole")),
+                   key=lambda t: math.dist(t, (a(2), R + 3)), default=None)
+        if near is None:
+            p.problems.append(f"unit {link} must be saved first (its poles carry this unit's power)")
+        else:
+            p.wire(near, (a(2), R + 3))
+    if link is None:
+        from .oil_fields import grid_link
+        grid_link(p, (a(2), R + 3))
+    p.description = (f"Refinery unit {n} (agent/oil_block.py, docs/oil2.md): {len(REFINERIES)} refineries on advanced "
+                     f"processing, 1 heavy and {LIGHT_CRACKERS} light crackers, {len(PLASTIC_PLANTS)} plastic plants, 1 sulfur plant: "
+                     f"plastic {sz['plastic/s']:.1f}/s and sulfur {sz['sulfur/s']:.2f}/s for the blue rows "
+                     f"({SPM} packs/min) of {ce['name']} at its gates ({px},{gy}) and ({sx},{gy}); crude {sz['crude/s']:.1f}/s from the "
+                     f"district header (row {CR}), coal {sz['coal/s'] * 60:.0f}/min at the coal gate {coal_gate} (north-facing), water "
+                     + ("from its offshore pump." if link is None else f"from unit {link}."))
+    p.meta = {"x": {"kind": "oil-block", "unit": n, "cell": ce["name"], "gate_y": gy, "crude_row": CR, "water_row": WR,
+                    "gates": {"plastic-bar": [px, gy], "sulfur": [sx, gy]}, "coal_gate": list(coal_gate),
+                    "crude_header": [a(REFINERIES[0] + 3), CR, a(max(lights) + 6), CR]}}
+    return p
+
+
+def main(args):
+    if not args:
+        sz = sizing()
+        print(__doc__)
+        print("sizing per unit:", json.dumps({k: (round(v[0], 2), v[1]) if isinstance(v, tuple) else round(v, 2) for k, v in sz.items()}))
+        for k in range(len(CELLS)):
+            print(f"unit {k}: {CELLS[k]} gates {gates(k)} linked to {linked(k)}")
+        return
+    nums = [int(a) for a in args if a.lstrip("-").isdigit()]
+    for n in nums:
+        p = unit(n)
+        if p.problems:
+            if "-q" not in args:
+                print(p.draw())
+            raise SystemExit(f"{p.name}: cannot lay this out:\n  " + "\n  ".join(p.problems))
+        if "-q" not in args:
+            print(p.draw())
+        print(p.name, len(p.entities), "entities:", p.bill())
+        if "--save" in args:
+            path = p.save(**p.meta)
+            print(path)
+            from . import oil2
+            probs = oil2.check_files([p.name], verbose=False)
+            print("check:", "; ".join(probs) if probs else "ok")
+        else:
+            import re
+            def mine(q):
+                m = re.search(r"at \((-?\d+), (-?\d+)\)", q)
+                return not (("dives into" in q or "no partner" in q) and m and (int(m.group(1)), int(m.group(2))) not in p.tiles)
+            probs = [q for q in p.check() if mine(q)]
+            print("check:", "; ".join(probs) if probs else "ok")

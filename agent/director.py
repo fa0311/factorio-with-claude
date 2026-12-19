@@ -33,9 +33,12 @@ from .paths import ROOT, RUNTIME, write_atomic
 
 ROSTER = ROOT / "config" / "roster.json"
 QUEUE = ROOT / "config" / "build-queue.json"  # plan names, built in this order
-BUILDERS = 16     # most builders on one plan in one round
-TEAMS = 24        # plans built at the same time
-CREW = 240        # builders out at once at most (build.NAMES holds 256 names)
+# Sizes are proportions, not fixed counts (the user's rule of 2026-12-19): the crew is as
+# large as the builder names allow and the server keeps up with (crew_size); a plan gets a
+# share of it; as many plans are built at once as the depots pay for.
+TEAM_SHARE = 1 / 15   # of the crew limit for a plan not surveyed yet
+ENTITIES_PER_BUILDER = 8   # build.arrange gives a builder at least this many entities a round
+HOME = (5, -16)           # build.SPAWN: where the depots are
 HOLD = 90         # seconds a team's depot takes stay reserved (until it has fetched them)
 PINS = ROOT / "config" / "queue-pins.json"   # "builder": "robots" hands plans to agent/robots.py
 LOG = RUNTIME / "logs" / "director.log"
@@ -264,7 +267,6 @@ def step(roster, missing_since, known):
 
 SKIP = 600      # seconds a plan sits out after failing the same way twice
 STANDS = 300    # seconds a plan found complete is not asked about again (a loss ends that at once)
-STARVED = 60  # seconds a plan short of materials holds up the plans behind it (was 300: three such plans idled everyone for 15 minutes)
 
 
 def failure(plan, error, state, now, round_=None):
@@ -328,13 +330,13 @@ def team_start(plan, jobs):
     return build.start(jobs)
 
 
-FLOOR = {"iron-plate": 300, "copper-plate": 100, "repair-pack": 20}   # stays in the depots for repairs and ammunition
+FLOOR = {"iron-plate": 0.25, "copper-plate": 0.25, "repair-pack": 2.0}   # minutes of income that stay in the depots (repairs, ammunition)
 EXEMPT = ("defense-", "returns-")   # plans that may pay from the floor
 PASS = 3          # seconds between two looks at the queue
 SURVEYS = 2.5     # seconds of plan surveys in one pass; the queue is taken up again where it stopped
 RETRY = 45        # seconds before a plan the depots could not pay for is surveyed again
 UPS_MIN = 57.0    # below this no new team is sent (the server is the limit)
-TEAMS_MIN = 8     # builders the server limit never goes below
+LEAST_SHARE = 1 / 30   # of the builder names: the server limit never goes below this
 FOREMAN = RUNTIME / "foreman.json"   # what bin/status shows on its BUILD line
 WORKING = {"place", "put", "take", "fell", "unbuild", "rotate", "pickup", "repair", "store"}
 
@@ -355,13 +357,84 @@ def health(state, now, tick=None):
 
 
 def crew_size(ups, last):
-    """How many builders may be out: CREW while the server keeps up; when it falls below
-    UPS_MIN the limit drops to four fifths of what is out, and comes back by 8 a look."""
+    """How many builders may be out: every builder name (crew_max()) while the server keeps up;
+    when it falls below UPS_MIN the limit drops to four fifths, and comes back by a tenth a
+    look. It never drops below LEAST_SHARE of the names."""
     if ups is None:
         return last
     if ups < UPS_MIN:
-        return max(TEAMS_MIN, int(last * 0.8))
-    return min(CREW, last + 8)
+        return max(math.ceil(crew_max() * LEAST_SHARE), int(last * 0.8))
+    return min(crew_max(), last + math.ceil(crew_max() / 10))
+
+
+def crew_max():
+    """Builders out at once at most: as many as there are builder names (build.NAMES)."""
+    from . import build
+    return len(build.NAMES)
+
+
+def team_size(cap):
+    """Builders for a plan nothing is known about yet: a share of the present crew limit."""
+    return max(1, math.ceil(cap * TEAM_SHARE))
+
+
+def stands_now(stands, now):
+    return {n for n, (_, at) in stands.items() if now - at < STANDS}
+
+
+def plan_centre(name):
+    """Mean position of a plan's entities (cached by file time), or None."""
+    path = ROOT / "plans" / f"{name}.json"
+    try:
+        stamp = path.stat().st_mtime
+    except OSError:
+        return None
+    got = cache.get(("centre", name))
+    if got and got[0] == stamp:
+        return got[1]
+    try:
+        es = [e for e in json.loads(path.read_text(encoding="utf-8")).get("entities") or [] if "x" in e]
+    except (OSError, ValueError):
+        es = []
+    centre = (sum(e["x"] for e in es) / len(es), sum(e["y"] for e in es) / len(es)) if es else None
+    cache[("centre", name)] = (stamp, centre)
+    return centre
+
+
+def builder_shares(names, afford, room, cap):
+    """{plan: builders} for this pass: the free builders split over the plans in proportion to
+    the work each has: the entities the depots paid for when it was last surveyed (a plan not
+    yet surveyed, or starved last time, counts as one team's worth), longer the farther it lies from home (walking
+    takes the builders' time: 1 + its distance over the factory's radius). A plan the depots
+    cannot pay for gets no team (foreman) and blocks nobody."""
+    from . import extent
+    if not names or room <= 0:
+        return {}
+    try:
+        radius = extent.extent()["radius"]
+    except (Exception, SystemExit):
+        radius = 1000.0
+    weights = {}
+    for n in names:
+        work = afford.get(n) or team_size(cap) * ENTITIES_PER_BUILDER   # 0: it was starved and is looked at again
+        c = plan_centre(n)
+        far = 1 + (math.dist(c, HOME) / radius if c else 0)
+        weights[n] = work * far
+    total = sum(weights.values()) or 1
+    return {n: max(1, math.ceil(room * w / total)) for n, w in weights.items()}
+
+
+def depot_floor():
+    """{item: n} that stays in the depots: FLOOR minutes of what the factory makes of it."""
+    from . import extent
+    made = extent.income()
+    return {item: math.ceil(minutes * (made.get(item) or 0)) for item, minutes in FLOOR.items() if made.get(item)}
+
+
+def guards_max():
+    """Automatic guard pairs at most: one per GUARD_SPACING tiles of the factory's outline."""
+    from . import extent
+    return max(1, math.ceil(2 * math.pi * extent.extent()["radius"] / GUARD_SPACING))
 
 
 def account(state, status, out, now, limit, sent=0):
@@ -393,7 +466,7 @@ def account(state, status, out, now, limit, sent=0):
     data = {"time": now, "working": working, "walking": walking, "waiting": waiting,
             "homebound": sum(1 for n, o in out.items() if o["failed"] and n in status),
             "plans": len({o["plan"] for n, o in out.items() if not o["failed"] and n in status}),
-            "limit": limit, "ups": state.get("ups"), "crew": state.get("crew_cap", CREW),
+            "limit": limit, "ups": state.get("ups"), "crew": state.get("crew_cap", crew_max()),
             "spent": spent, "since": state.setdefault("spent_since", now)}
     try:
         write_atomic(FOREMAN, json.dumps(data, ensure_ascii=False) + "\n")
@@ -403,11 +476,11 @@ def account(state, status, out, now, limit, sent=0):
 
 def foreman(status, state):
     """Work through config/build-queue.json in order, as many plans at a time as the depots
-    can pay for: every plan with something affordable to place gets a team (at most BUILDERS
-    on one plan, TEAMS plans and CREW builders in all). Several teams are sent in one pass;
+    can pay for: every plan with something affordable to place gets a team (team_size
+    builders at most, crew_size in all). Several teams are sent in one pass;
     a pass spends at most SURVEYS seconds asking the game and the next one goes on where it
     stopped. A team's takes stay reserved for HOLD seconds, so a plan further down never takes
-    what a plan before it was promised; FLOOR stays in the depots for repairs and defence.
+    what a plan before it was promised; FLOOR minutes of income stay in the depots for repairs and defence.
     A plan the depots cannot pay a worthwhile round for is looked at again after RETRY
     seconds and holds nobody up. A plan that fails twice the same way sits out for ten
     minutes. No new team is sent while the game runs below UPS_MIN."""
@@ -433,7 +506,7 @@ def foreman(status, state):
         ups = health(state, now)
     except (OSError, ValueError):
         ups = None
-    cap = state.get("crew_cap", CREW)
+    cap = state.get("crew_cap", crew_max())
     if state.get("ups_mark") and state["ups_mark"][0] != state.get("ups_used"):
         state["ups_used"] = state["ups_mark"][0]   # one step per measurement
         cap = state["crew_cap"] = crew_size(ups, cap)
@@ -443,8 +516,6 @@ def foreman(status, state):
         return account(state, status, out, now, f"server health ({ups:g} UPS)")
     if room <= 0:
         return account(state, status, out, now, f"builders ({len(busy)} of {cap} out)")
-    if len(active) >= TEAMS:
-        return account(state, status, out, now, f"teams ({TEAMS} plans at once)")
     queue = json.loads(QUEUE.read_text(encoding="utf-8"))
     held = state.setdefault("held", [])   # [(until, takes)] of the teams sent a moment ago
     held[:] = [h for h in held if h[0] > now]
@@ -454,8 +525,10 @@ def foreman(status, state):
     stands, skip, starved = state.setdefault("stands", {}), state.setdefault("skip", {}), state.setdefault("starved", {})
     started, sent, short, deadline = 0, 0, 0, time.time() + SURVEYS
     order = [n for n in queue if n not in active and skip.get(n, 0) <= now]
+    shares = builder_shares([n for n in order if starved.get(n, 0) <= now and n not in stands_now(stands, now)],
+                            state.setdefault("afford", {}), room, cap)
     for name in order:
-        if room <= 0 or len(active) >= TEAMS:
+        if room <= 0:
             break
         if starved.get(name, 0) > now:
             short += 1
@@ -468,13 +541,14 @@ def foreman(status, state):
                 continue
             if time.time() > deadline:
                 break   # the next pass goes on: what was looked at is remembered (stands, starved, active)
-            floor = None if name.startswith(EXEMPT) else FLOOR
-            plan, info, jobs, left = team_prepare(path, min(BUILDERS, room), taken, floor)
+            floor = None if name.startswith(EXEMPT) else depot_floor()
+            plan, info, jobs, left = team_prepare(path, min(shares.get(name, 1), room), taken, floor)
         except (SystemExit, OSError, ValueError, KeyError, RuntimeError) as problem:
             if failure(name, problem, state, now):
                 log(f"build {name}: {' '.join(str(problem).split())[:300]}")
             continue  # the plans behind it are not held up
         placing = sum(len(part) for part, _, _ in jobs)
+        state["afford"][name] = placing
         if not placing and not left and isinstance(plan, dict) and plan.get("_pending"):
             continue  # robots are building it
         if not placing and not left:
@@ -714,7 +788,7 @@ def ammo(state):
         log(f"error in ammo: {error!r}")
 
 
-GUARDS = 60  # most automatic turret pairs standing at once
+GUARD_SPACING = 128   # tiles of the factory's outline (a circle of extent radius) per automatic guard pair at most
 
 
 def guard_spot(x, y, why, state, least=4):
@@ -744,7 +818,7 @@ def guard_spot(x, y, why, state, least=4):
         return None  # covered already, or only workers out in the wild (an assault)
     number = max([int(p.stem.rsplit("-", 1)[1]) for p in (ROOT / "plans").glob("defense-auto-*.json")
                   if p.stem.rsplit("-", 1)[1].isdigit()] + [0]) + 1
-    if number > GUARDS:
+    if number > guards_max():
         return None
     try:  # unbuilt posts of the perimeter ring near the spot go first (they are where turrets belong)
         from . import perimeter

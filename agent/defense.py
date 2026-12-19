@@ -191,7 +191,11 @@ def nearest_pole(p, near, exclude=()):
 
 def power(p, pole):
     """Wire a pole of this plan to the base's network."""
-    other = nearest_pole(p, pole, exclude={pole} | {t for t, i in p.tiles.items() if p.entities[i]["item"] == POLE})
+    try:
+        other = nearest_pole(p, pole, exclude={pole} | {t for t, i in p.tiles.items() if p.entities[i]["item"] == POLE})
+    except ValueError:
+        p.problems.append(f"no pole to wire {pole} to")
+        return
     p.wire(pole, other)
 
 
@@ -688,7 +692,7 @@ class Snapshot:
 def magazine_source(p, chests, near):
     """A magazine assembler beside the iron chest nearest to `near` (a point): inserter from
     the chest, the assembler, an output inserter, and the tile where the ammo belt starts.
-    Returns (start tile, heading, chest) or None."""
+    Returns (start tile, heading, chest, pole) or None."""
     for c, stands in sorted(chests, key=lambda cs: math.dist(cs[0], near)):
         if math.dist(c, near) > SOURCE_REACH:
             break
@@ -710,7 +714,7 @@ def magazine_source(p, chests, near):
                 if not s.failed():
                     power(p, a)
                 if not s.failed():
-                    return start, d, c
+                    return start, d, c, b
             s.undo()
             p.held = held
     return None
@@ -756,7 +760,7 @@ def site_plan(name, d, k, sites=(), chests=None):
     if not src:
         p.problems.append(f"no iron depot chest within {SOURCE_REACH} tiles of the outline with room for a magazine assembler")
         return p, {}, notes
-    start, _, chest = src
+    start, _, chest, src_pole = src
     line = Line(p, start)
     # Visit the spots around the ring starting with the one nearest the source.
     first = min(range(len(spots)), key=lambda i: math.dist(spots[i][:2], start))
@@ -764,7 +768,7 @@ def site_plan(name, d, k, sites=(), chests=None):
     # Go round the way whose second spot is nearer (the shorter first leg).
     if len(order) > 2 and math.dist(order[-1][:2], start) < math.dist(order[1][:2], start):
         order = [order[0]] + order[1:][::-1]
-    placed, prev_pole, skipped, held = 0, None, [], 0
+    placed, prev_pole, skipped, held = 0, src_pole, [], 0
     standing = d["standing"]
     for i, (x, y, n, hot) in enumerate(order):
         if sum(1 for t in standing if math.dist(t, (x, y)) <= 16) >= (3 if hot else 2):
@@ -807,6 +811,11 @@ def site_plan(name, d, k, sites=(), chests=None):
         notes.append(f"{held} stretches of the outline are held by standing turrets already")
     if skipped:
         notes.append(f"no room for a cluster near {', '.join(f'({a},{b})' for a, b in skipped)} (the ring posts cover those)")
+    end = line.head
+    if any(b in ("transport-belt", "underground-belt", "splitter") for b in
+           (p.world.solid.get(end), p.reserved.get(end, ("", ""))[1],
+            p.entities[p.tiles[end]]["item"] if end in p.tiles else "")):
+        p.problems.append(f"the ammo belt would run on into the belt at {end}: magazines on another line")
     if placed < SITE_MIN_CLUSTERS:
         p.problems.append(f"only {placed} clusters fit ({held} stretches held already): not worth an ammo belt; "
                           "the ring posts hold this outpost")

@@ -718,6 +718,9 @@ def main():
         return
     if args[0] == "budget":
         return budget()
+    if args[0] == "block":
+        from . import oil_block
+        return oil_block.main(args[1:])
     if args[0] == "fields":
         if "--live" in args:
             global NOW_H

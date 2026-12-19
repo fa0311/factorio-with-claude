@@ -141,11 +141,6 @@
     "copper-plate": 75
    }
   },
-  "red-science": {
-   "class": "science",
-   "gives": {},
-   "note": "the first two labs by the lake, hand-fed"
-  },
   "power-link": {
    "class": "power",
    "gives": {
@@ -1121,6 +1116,18 @@
     ]
    },
    "note": "defence v2 (bin/defense site)"
+  },
+  "x-coal-01": {
+   "class": "supply",
+   "needs": [
+    "x-chain-01"
+   ],
+   "gives": {
+    "copper-plate": 900,
+    "iron-plate": 330
+   },
+   "by": "stone-furnace",
+   "note": "bin/expand fuel: coal by belt from x-chain-01's coal tail to x-copper-01 and x-iron-01 (89 coal/min); coal takers at (56,-29),(56,-28) to fast inserters; 359 entities, 595 iron"
   }
  }
 }

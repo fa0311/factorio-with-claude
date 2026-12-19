@@ -1,0 +1,47 @@
+[
+ {
+  "rule": "consumer",
+  "match": "mall-1 3 machines (3 copper-cable) get no copper-plate",
+  "why": "OPEN: the mall's own bus starts at the gate (153,-37) copper; no plan brings plates there until a trunk link from the outposts exists. Remove when the link plan exists."
+ },
+ {
+  "rule": "consumer",
+  "match": "mall-1 16 machines (4 iron-gear-wheel, 3 electronic-circuit, 3 transport-belt, 2 inserter, 1 assembling-machine-1) get no iron-plate",
+  "why": "OPEN: the mall's own bus starts at the gate (150,-37) iron; no plan brings plates there until a trunk link from the outposts exists. Remove when the link plan exists."
+ },
+ {
+  "rule": "consumer",
+  "match": "v2-red ",
+  "why": "OPEN: v2 slot A's bus starts at its gates (iron x=222, copper x=225, y=-37); no link plan feeds them yet. Remove when the link exists."
+ },
+ {
+  "rule": "consumer",
+  "match": "v2-green ",
+  "why": "OPEN: same bus and gates as v2-red; no link plan feeds them yet. Remove when the link exists."
+ },
+ {
+  "rule": "pole-island",
+  "match": "rocket-feed 19 poles reach the powered network through no standing or queued pole (first at (191.5,-8.5))",
+  "why": "links.tie(): the 19 poles join rocket-smelt's pole groups to each other (every chain ends at a rocket-smelt pole); they get power when rocket-smelt is queued (then power-order W)"
+ },
+ {
+  "rule": "tidy-walk",
+  "match": "power-5 1 entities have no standing spot a builder can walk to (first small-electric-pole at (45.5,-3.5))",
+  "why": "the builder's own test (build.stands, CLEARANCE 1.0) stands at (50.0,-3.5) between the engine and boiler rows; tidy's model asks 1.25 clear (bin/build check plans/power-5.json --partial places 79 of 80)"
+ },
+ {
+  "rule": "tidy-walk",
+  "match": "east-iron-2 14 entities have no standing spot",
+  "why": "band B lies between band A (east-iron-1) and band D (rocket-feed) with 2.2-tile corridors (drill boxes 1.4): the middle of the corridor at y=9.0 is 1.1 from both, enough for build.stands (1.0) but not for tidy's 1.25"
+ },
+ {
+  "rule": "integrate-links",
+  "match": "handover steel-lane: nothing of steel-1 flows into (41, -143) (fed by ['factory'])",
+  "why": "factory's single belt at (41.5,-141.5) joins steel-1's last belt (41.5,-140.5) to blue-engine's first; the flow model carries steel-plate on (41,-143). check_links looks one tile upstream only"
+ },
+ {
+  "rule": "integrate-fluids",
+  "match": "rocket-water offshore-pump at (31.5, 54.5): water output goes nowhere",
+  "why": "the pipe ends at (156.5,70.5) beside rocket-oil's water pipe (156.5,69.5); rocket-oil needs rocket-water and is queued after it"
+ }
+]

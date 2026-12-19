@@ -3,13 +3,17 @@
  "manual": false,
  "builder": "walk",
  "first": [
+  "x-iron-01",
+  "x-coal-01",
+  "x-chain-01",
+  "defense-site-x-iron-01",
   "x-east-link",
   "defense-ring-out-p14-p18",
   "defense-ring-out-p15-p20",
   "defense-ring-out-p13-p9",
   "power-tie-248-160",
   "power-tie-m430-m372",
-  "defense-site-x-iron-01",
+  "defense-ring-e",
   "blue-labs",
   "blue-circuit",
   "blue-pack",
@@ -18,12 +22,10 @@
   "coal-nw-1",
   "factory",
   "defense-5-piercing",
-  "x-iron-01",
   "x-copper-01",
   "x-radar-01",
   "x-radar-02",
   "x-radar-03",
-  "x-chain-01",
   "oil-refinery",
   "oil-chemistry",
   "mall-1",
@@ -45,6 +47,7 @@
   ]
  },
  "hold": [
-  "builder-iron"
+  "builder-iron",
+  "red-science"
  ]
 }

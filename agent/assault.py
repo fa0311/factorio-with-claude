@@ -60,7 +60,9 @@ WAVE_NAMES = ["だいき", "しょうた", "けんた", "ゆうま", "そうた"
 # pools that avoid assault.WAVE_NAMES (garrison, build) avoid them too.
 HORDE_A = ["いわ", "くま", "とら", "たつ", "うし", "いの", "しか", "さる", "すぎ", "ふじ", "もり", "はや", "かね", "いし",
            "くろ", "こま", "よね", "たね", "まめ", "なみ", "うみ", "やま", "かわ", "たに", "はし", "みね", "さか", "かぜ",
-           "くも", "ほし", "つき", "そら", "いね", "あわ", "むぎ", "くり"]
+           "くも", "ほし", "つき", "そら", "いね", "あわ", "むぎ", "くり", "はと", "とび", "わし", "つる", "かめ", "さめ",
+           "こい", "ふな", "うめ", "かき", "なし", "はぎ", "あし", "かや", "おの", "さと", "むら", "のぎ", "やな", "たき",
+           "いけ", "ぬま", "しま", "おか", "はら", "きし"]
 HORDE_B = ["きち", "ぞう", "すけ", "へい", "ろう", "じ", "た", "お", "まる", "さく", "べえ", "ごろう", "はち", "のじょう",
            "えもん", "じろう", "たろう", "さぶろう", "へえ", "ぞうまる"]
 HORDE_NAMES = [a + b for b in HORDE_B for a in HORDE_A]
@@ -1274,35 +1276,31 @@ def run(nest, origin, workers):
 STATE = RUNTIME / "assault.json"
 SAY = ROOT / "bin" / "say"
 REGIONS = {"E": -30, "N": -90, "NW": -150, "SW": 150, "S": 90, "SE": 30}   # sector centres, degrees (y south)
-WAVE_MIN, WAVE_MAX = 100, 400   # workers in one wave (the user's order: 100 and more)
-GUNS_PER_TARGET = 8             # guns a wave brings per spawner or worm
-DEATH_MARGIN = 3                # ... and this many workers per death the measured rate expects
-PRIOR = (10.0, 1.0)             # structures killed per death before anything was measured
-MAGS_MIN = 20                   # magazines a recruit is kitted with at least
-MAGS_MAX = 300                  # three stacks (stack size 100, read from the game)
-OVERKILL = 3.0                  # bullets fired per bullet needed (many guns on one target, misses)
-LOW = 8                         # a fighter below this goes to rearm
-REARM = 30                      # magazines crafted on a rearm trip
-GO_SHARE = 0.9                  # a wave attacks when this share of its size stands at the rally point
-FALL_BACK = 0.35                # ... and falls back when the fighters in the nest drop under this share
-SHARE = 0.4                     # of the depots' plate income (and of their stock at the start) is the assault's
-TOKEN_CAP = 30000
+# The user's rules (2026-12-19): no fixed distances, counts or budgets; each is a share of the
+# factory (agent/extent.py), read from the game, or measured. What stays fixed is the user's own
+# order, game physics, ratios and the timing of this loop.
+WAVE_MIN = 100                  # the user's order: waves of 100 and more
+UPS_MIN = 57.0                  # the user's server-health rule
+FIRE_REACH = 16                 # crew.lua: an armed worker fires at the nearest enemy this close (physics of the tool)
+OVERKILL = 3.0                  # ratio: bullets fired per bullet needed (many guns on one target)
+GO_SHARE = 0.9                  # ratio: a wave attacks when this share of its size stands at the rally point
+FALL_BACK = 0.35                # ratio: ... and falls back when the fighters in the nest drop under this share
+LOW_SHARE = 0.25                # ratio: a fighter under this share of its kit goes to rearm
+SHARE = 0.4                     # ratio: the assault's own share of the plate income and of the stock in the chests
+LEG_SHARE = 0.05                # ratio: a walk order on a long march covers this share of the factory's span
+SITE_GAP_SHARE = 0.035          # ratio: an ore patch this share of the span from every chunk of ours is an expansion site
 CHEST_FLOOR = 0                 # the tokens are the share: a chest floor on top starved the assault for ever
-UPS_MIN = 57.0                  # below this nobody new is recruited
-BATCH = 16                      # recruits per pass at most
-KITTING_MAX = 80                # recruits shopping and crafting at once
-PASS = 3.0
-LEG = 96                        # tiles per walk order on long marches
-HOLDS = 6
-RALLY_GAP = 50                  # tiles between a nest's centre and its rally point
-SLOT_GAP = 8                    # a fighter's spot this far from its target (inside the 16 tiles it fires at)
-ATTACK_STALL = 480              # seconds without a kill before the wave falls back
-RECHECK = 1800                  # seconds before cleared ground is looked at again
-SKIP_AFTER = 3                  # attempts on one nest before it waits an hour
-NEST_JOIN = 40                  # spawners closer than this are one nest
-TARGETS_EVERY = 300             # seconds between two rebuilds of the target list
-SMG = {"iron-plate": 30, "copper-plate": 5}   # submachine gun with its gears (read from the game)
-MAG_IRON = 4
+PASS = 3.0                      # seconds between two passes (timing)
+HOLDS = 6                       # 20-minute waits queued after every order (the director sends idle strangers home)
+TARGETS_EVERY = 300             # seconds between two rebuilds of the target list (timing)
+# Read from the game by facts() on start and every 10 minutes; these values are only used until then.
+G = {"join": 32.0,              # one chunk (map geometry): spawners closer than this are one nest
+     "recheck": 600.0,          # the enemy's min_expansion_cooldown: cleared ground is looked at again after it
+     "stack": 100,              # magazine stack size: a kit holds at most three stacks
+     "rate": 13.0,              # submachine-gun bullets a second with the shooting-speed research
+     "run": 8.9,                # character running speed, tiles a second
+     "smg": {"iron-plate": 30, "copper-plate": 5}, "mag_iron": 4,
+     "kit_s": 15.0}             # hand-crafting seconds of a gun (gears included)
 COLOR = (0.95, 0.55, 0.1)
 
 
@@ -1311,8 +1309,9 @@ def region_of(point, centre):
     return min(REGIONS, key=lambda r: abs((a - REGIONS[r] + 180) % 360 - 180))
 
 
-def cluster(points, join=NEST_JOIN):
+def cluster(points, join=None):
     """Spawner positions -> nests [{x, y, spawners}] (single linkage within `join`)."""
+    join = join or G["join"]
     nests = []
     for p in points:
         near = [n for n in nests if any(d(p, q) < join for q in n["pts"])]
@@ -1328,13 +1327,26 @@ def cluster(points, join=NEST_JOIN):
     return out
 
 
-def wave_size(spawners, worms, units, measured=(0, 0)):
-    """Workers for a nest: guns per structure plus the deaths the measured kill rate expects."""
+def guns_per_structure(sv, f):
+    """Guns that kill the toughest structure in the time a fighter is under a worm's fire before
+    it is in its own firing reach (worm range - FIRE_REACH, at running speed; at least one second)."""
+    worst = max([s["hp"] / per_bullet(f["damage"], f["bonus"], f["spawner_phys"]) for s in sv["spawners"]]
+                + [w["hp"] / per_bullet(f["damage"], f["bonus"], f["phys"].get(w["name"])) for w in sv["worms"]] + [1])
+    reach = max([w["range"] for w in sv["worms"]] + [FIRE_REACH])
+    exposure = max(1.0, (reach - FIRE_REACH) / G["run"])
+    return max(1, math.ceil(worst / (G["rate"] * exposure)))
+
+
+def wave_size(spawners, worms, units, measured=(0, 0), guns=8):
+    """Workers for a nest: `guns` per structure, the deaths the measured kill rate expects (one per
+    worm before anything was measured), half a gun per biter standing there."""
     structures = spawners + worms
-    kpd = (measured[0] + PRIOR[0]) / (measured[1] + PRIOR[1])
-    deaths = structures / max(kpd, 0.5)
-    n = GUNS_PER_TARGET * structures + math.ceil(DEATH_MARGIN * deaths) + units // 2
-    return max(WAVE_MIN, min(WAVE_MAX, n))
+    if measured[0] > 0:
+        deaths = structures * measured[1] / measured[0]
+    else:
+        deaths = worms
+    n = guns * structures + math.ceil(deaths) + units // 2
+    return max(WAVE_MIN, n)
 
 
 def per_bullet(damage, bonus, resist):
@@ -1352,29 +1364,48 @@ def magazines_for(sv, n, facts):
     bullets += units * 75 / per_bullet(dmg, bonus, facts["phys"].get("medium-biter")) * facts["medium_share"] \
         + units * 15 / per_bullet(dmg, bonus, None) * (1 - facts["medium_share"])
     need = math.ceil(bullets * OVERKILL / 10 / n)
-    return max(MAGS_MIN, min(MAGS_MAX, need))
+    # at least what one gun spends on one spawner, at most three stacks
+    one = math.ceil(max([s["hp"] for s in sv["spawners"]] + [0]) / spawner * OVERKILL / 10)
+    return max(one, min(3 * G["stack"], need))
 
 
 def kit_cost(mags):
-    return {"iron-plate": SMG["iron-plate"] + MAG_IRON * mags, "copper-plate": SMG["copper-plate"]}
+    return {"iron-plate": G["smg"]["iron-plate"] + G["mag_iron"] * mags, "copper-plate": G["smg"]["copper-plate"]}
+
+
+def low_mark(mags):
+    return max(1, math.ceil(LOW_SHARE * mags))
 
 
 def tokens_step(tokens, income, dt):
     """The assault's own share: SHARE of the plate income accrues, whatever the scheduler says."""
     out = dict(tokens)
     for item, per_min in income.items():
-        out[item] = min(TOKEN_CAP, out.get(item, 0.0) + SHARE * per_min * dt / 60.0)
+        out[item] = min(SHARE * per_min * 60, out.get(item, 0.0) + SHARE * per_min * dt / 60.0)   # at most an hour's share
     return out
 
 
-def legs(start, goal, leg=LEG):
-    """Walk orders cut into legs: one path request across the factory is slow and often fails."""
-    dist = d(start, goal)
+def leg_length():
+    try:
+        from . import extent
+        return max(4 * FIRE_REACH, extent.frac(LEG_SHARE))
+    except Exception:
+        return 6 * FIRE_REACH
+
+
+def legs(start, goal, leg=None, swerve=0):
+    """Walk orders cut into legs: one path request across the factory is slow and often fails.
+    `swerve` bends the line sideways (k quarter legs, alternating side) after a leg had no path."""
+    leg = leg or leg_length()
+    dist = d(start, goal) or 1.0
+    u = unit(goal[0] - start[0], goal[1] - start[1])
+    off = leg / 4 * swerve * (1 if swerve % 2 else -1)
     cmds = []
     for i in range(1, math.ceil(dist / leg)):
         t = i * leg / dist
-        cmds.append({"type": "walk", "x": round(start[0] + (goal[0] - start[0]) * t, 1),
-                     "y": round(start[1] + (goal[1] - start[1]) * t, 1), "radius": leg / 8})
+        bend = off * math.sin(math.pi * t)
+        cmds.append({"type": "walk", "x": round(start[0] + (goal[0] - start[0]) * t - u[1] * bend, 1),
+                     "y": round(start[1] + (goal[1] - start[1]) * t + u[0] * bend, 1), "radius": leg / 8})
     return cmds + [{"type": "walk", "x": round(goal[0], 1), "y": round(goal[1], 1), "radius": 3}]
 
 
@@ -1383,12 +1414,17 @@ def spread(centre, i, r=1.6):
     return round(centre[0] + rr * math.cos(a), 1), round(centre[1] + rr * math.sin(a), 1)
 
 
-def rally_for(nest, toward, gap=RALLY_GAP):
+def rally_gap(sv):
+    """Twice the longest worm range (the rally point is out of every worm's reach with room)."""
+    return 2 * max([w["range"] for w in sv["worms"]] + [FIRE_REACH])
+
+
+def rally_for(nest, toward, gap):
     u = unit(toward[0] - nest[0], toward[1] - nest[1])
     return round(nest[0] + u[0] * gap, 1), round(nest[1] + u[1] * gap, 1)
 
 
-def slots(structures, fighters, rally, gap=SLOT_GAP):
+def slots(structures, fighters, rally, gap=FIRE_REACH / 2):
     """{fighter: (x, y)}: worms first, then spawners nearest the rally point; at least 15 guns on
     each structure taken at once; every spot on the rally side of its target."""
     order = sorted(structures, key=lambda s: (0 if s.get("worm") else 1, d(xy(s), rally)))
@@ -1407,20 +1443,23 @@ def hold_cmds():
 
 
 def fetch(taken, item):
-    """Walk to each chest of `taken` [(chest, count)] and take that many; the last take checks the total."""
-    cmds, total = [], 0
-    for i, (c, n) in enumerate(taken):
-        total += n
+    """Walk to each chest of `taken` [(chest, count)] and take that many. A take counts per chest,
+    and `need` compares the whole carried amount, so only a single take can check it; a short
+    multi-chest fetch shows up as a failed craft instead."""
+    cmds = []
+    for c, n in taken:
         cmds += [{"type": "walk", "x": c["stand"][0], "y": c["stand"][1], "radius": 2},
-                 {"type": "take", "x": c["chest"][0], "y": c["chest"][1], "item": item, "count": total if i == len(taken) - 1 else n,
-                  "need": i == len(taken) - 1}]
+                 {"type": "take", "x": c["chest"][0], "y": c["chest"][1], "item": item, "count": n, "need": len(taken) == 1}]
     return cmds
 
 
 def kit_cmds(site, mags, rally, start):
-    cmds = fetch(site["copper"], "copper-plate") + fetch(site["iron"], "iron-plate")
-    cmds += [{"type": "craft", "recipe": "iron-gear-wheel", "count": 10},
-             {"type": "craft", "recipe": "submachine-gun", "count": 1},
+    """Shopping, hand-crafting and the march. With gears from a gear chest (site["gears"]) the
+    gun takes 10 plates instead of 30."""
+    cmds = fetch(site["copper"], "copper-plate") + fetch(site.get("gears") or [], "iron-gear-wheel") + fetch(site["iron"], "iron-plate")
+    if not site.get("gears"):
+        cmds.append({"type": "craft", "recipe": "iron-gear-wheel", "count": 10})
+    cmds += [{"type": "craft", "recipe": "submachine-gun", "count": 1},
              {"type": "craft", "recipe": "firearm-magazine", "count": mags},
              {"type": "arm"}, {"type": "brave"}]
     return cmds + legs(site["iron"][-1][0]["stand"], rally) + hold_cmds()
@@ -1545,7 +1584,14 @@ for _, r in pairs(prototypes.entity["biter-spawner"].result_units) do
   for _, s in pairs(r.spawn_points) do pts[#pts + 1] = {s.evolution_factor, s.weight} end
   share[r.unit] = pts
 end
+local x = game.map_settings.enemy_expansion
+local function ing(n) local t = {} for _, i in pairs(f.recipes[n].ingredients) do t[i.name] = i.amount end
+  return {ing = t, energy = f.recipes[n].energy} end
+local gun = prototypes.item["submachine-gun"].attack_parameters
 rcon.print(helpers.table_to_json({damage = dmg, bonus = f.get_ammo_damage_modifier("bullet"),
+  speed = f.get_gun_speed_modifier("bullet"), cooldown = gun.cooldown,
+  cooldown_min = x.min_expansion_cooldown, run = prototypes.entity["character"].running_speed * 60,
+  recipes = {smg = ing("submachine-gun"), gear = ing("iron-gear-wheel"), mag = ing("firearm-magazine")},
   spawner_phys = res("biter-spawner"), phys = {["medium-worm-turret"] = res("medium-worm-turret"),
   ["big-worm-turret"] = res("big-worm-turret"), ["medium-biter"] = res("medium-biter")},
   spawn = share, evo = game.forces.enemy.get_evolution_factor(game.surfaces[1]),
@@ -1579,6 +1625,13 @@ def facts():
     f = hjson(H_FACTS)
     f["medium_share"] = medium_share(f.get("spawn") or {}, f["evo"])
     f["phys"] = {k: v for k, v in (f.get("phys") or {}).items() if isinstance(v, list)}
+    r = f["recipes"]
+    gear_iron = r["gear"]["ing"].get("iron-plate", 2)
+    G.update(recheck=f["cooldown_min"] / 60, stack=f["stack"],
+             rate=60 / f["cooldown"] * (1 + f["speed"]), run=f["run"], mag_iron=r["mag"]["ing"].get("iron-plate", 4),
+             smg={"iron-plate": r["smg"]["ing"].get("iron-plate", 0) + gear_iron * r["smg"]["ing"].get("iron-gear-wheel", 0),
+                  "copper-plate": r["smg"]["ing"].get("copper-plate", 0)},
+             kit_s=r["smg"]["energy"] + r["smg"]["ing"].get("iron-gear-wheel", 0) * r["gear"]["energy"])
     return f
 
 
@@ -1587,10 +1640,10 @@ def plate_sources():
     refresh_depots()
     out = []
     for dp in DEPOTS:
-        if dp.get("item") in ("iron-plate", "copper-plate"):
+        if dp.get("item") in ("iron-plate", "copper-plate", "iron-gear-wheel"):
             out.append({"item": dp["item"], "chest": dp["chest"], "stand": dp["stand"]})
         elif "item" not in dp or dp.get("returns"):
-            out += [{"item": i, "chest": dp["chest"], "stand": dp["stand"]} for i in ("iron-plate", "copper-plate")]
+            out += [{"item": i, "chest": dp["chest"], "stand": dp["stand"]} for i in ("iron-plate", "copper-plate", "iron-gear-wheel")]
     seen = {tuple(c["chest"]) for c in out}
     try:   # the settlers' plate chests (runtime/gang.json), as the garrison pays from them
         gangs = json.loads((RUNTIME / "gang.json").read_text(encoding="utf-8")).get("gangs", [])
@@ -1653,11 +1706,20 @@ def asset_points():
         rows = World().db.execute("select name, cx, cy, amount from patch where name in "
                                   "('iron-ore', 'copper-ore', 'coal', 'stone', 'uranium-ore', 'crude-oil') "
                                   "order by dist").fetchall()
+        # the next expansion sites: the richer half of the ore patches (oil always), nearest first,
+        # one per region, away from everything of ours by a share of the factory's span
+        ores = sorted(a_ for n_, _, _, a_ in rows if n_ != "crude-oil" and a_)
+        rich = ores[len(ores) // 2] if ores else 0
+        try:
+            from . import extent
+            gap = extent.frac(SITE_GAP_SHARE)
+        except Exception:
+            gap = 4 * FIRE_REACH
         for name, cx, cy, amount in rows:
-            if (amount or 0) >= 1_000_000 or name == "crude-oil":
-                if chunks and min(d((cx, cy), c) for c in chunks) > 64:
+            if (amount or 0) >= rich or name == "crude-oil":
+                if chunks and min(d((cx, cy), c) for c in chunks) > gap:
                     sites.append((cx, cy))
-            if len(sites) >= 8:
+            if len(sites) >= len(REGIONS):
                 break
     except Exception:
         pass
@@ -1676,10 +1738,10 @@ def known_nests():
         except (OSError, ValueError):
             continue
         for n in (data.get(key) if key else data) or []:
-            if (n.get("spawners") or 0) > 0 and all(d((n["x"], n["y"]), xy(m)) > NEST_JOIN for m in nests):
+            if (n.get("spawners") or 0) > 0 and all(d((n["x"], n["y"]), xy(m)) > G["join"] for m in nests):
                 nests.append({"x": float(n["x"]), "y": float(n["y"]), "spawners": n["spawners"]})
             for m in nests:
-                if key is None and d((n["x"], n["y"]), xy(m)) <= NEST_JOIN and n.get("cloud_gap") == 0:
+                if key is None and d((n["x"], n["y"]), xy(m)) <= G["join"] and n.get("cloud_gap") == 0:
                     m["cloud"] = True
     return nests
 
@@ -1695,7 +1757,7 @@ def rank_targets(nests, chunks, sites):
     for n in nests:
         dist = min(d(xy(n), a) for a in assets) - 16
         near = min(assets, key=lambda a: d(xy(n), a))
-        out.append({**n, "dist": round(max(0, dist)), "key": max(0, dist) - (50 if n.get("cloud") else 0),
+        out.append({**n, "dist": round(max(0, dist)), "key": max(0, dist) / (2 if n.get("cloud") else 1),
                     "region": region_of(xy(n), (cx, cy)), "toward": [round(near[0]), round(near[1])]})
     out.sort(key=lambda n: n["key"])
     return out
@@ -1775,12 +1837,12 @@ class Horde:
             rec = self.s["nests"].get(nest_key(t), {})
             if nest_key(t) in taken:
                 return False
-            if rec.get("state") in ("cleared", "gone") and now - rec.get("at", 0) < RECHECK:
+            if rec.get("state") in ("cleared", "gone") and now - rec.get("at", 0) < G["recheck"]:
                 return False
             if rec.get("state") == "skip" and now - rec.get("at", 0) < 3600:
                 return False
             return True
-        first = [t for t in self.targets if usable(t) and any(d(xy(t), f) < NEST_JOIN for f in self.s.get("first", []))]
+        first = [t for t in self.targets if usable(t) and any(d(xy(t), f) < G["join"] for f in self.s.get("first", []))]
         if first:
             return next((t for t in first if t["region"] == region), first[0])
         mine = [t for t in self.targets if t["region"] == region and usable(t)]
@@ -1797,11 +1859,22 @@ class Horde:
         if now - self.chests_at > 20:
             self.chests = chest_counts(plate_sources())
             self.chests_at = now
+            # the share is also a share of what lies in the chests now (an outpost's full chest counts)
+            tok = self.s.get("tokens")
+            if tok is not None:
+                for item in ("iron-plate", "copper-plate"):
+                    stock = sum(c["n"] for c in self.chests if c["item"] == item)
+                    tok[item] = max(tok.get(item, 0.0), SHARE * stock)
         return self.chests
 
     def pick(self, item, n, toward, most=3):
         """Up to `most` chests that hold n of `item` together, nearest `toward` first: [(chest, count)]."""
         have = sorted((c for c in self.chests if c["item"] == item and c["n"] > CHEST_FLOOR), key=lambda c: d(c["chest"], toward))
+        one = next((c for c in have if c["n"] - CHEST_FLOOR >= n), None)
+        if one:
+            have = [one]
+        else:   # no chest holds it all: the fullest few
+            have = sorted(have, key=lambda c: -c["n"])
         out, left = [], n
         for c in have[:most]:
             k = min(left, c["n"] - CHEST_FLOOR)
@@ -1867,16 +1940,17 @@ class Horde:
             if not t:
                 w["phase"] = "idle"
                 return
-            sv = survey(t["x"], t["y"], 60)
+            sv = survey(t["x"], t["y"], 1.5 * G["join"])
             if not sv["spawners"] and not sv["worms"]:
                 self.s["nests"][nest_key(t)] = {"x": t["x"], "y": t["y"], "state": "gone", "at": now}
                 return
             c = centre_of(sv["spawners"] or sv["worms"])
             units = sum(sv["units"].values())
-            n = wave_size(len(sv["spawners"]), len(sv["worms"]), units, self.s["measured"])
+            n = wave_size(len(sv["spawners"]), len(sv["worms"]), units, self.s["measured"], guns_per_structure(sv, self.facts))
             mags = magazines_for(sv, n, self.facts)
-            rally = rally_for(c, t["toward"])
-            w.update(target=[round(c[0], 1), round(c[1], 1)], target_key=nest_key(t), size=n, mags=mags, rally=list(rally),
+            gap = rally_gap(sv)
+            rally = rally_for(c, t["toward"], gap)
+            w.update(target=[round(c[0], 1), round(c[1], 1)], target_key=nest_key(t), size=n, mags=mags, rally=list(rally), gap=gap,
                      phase="muster", since=now, structures=len(sv["spawners"]) + len(sv["worms"]), last_kill=now,
                      fight_deaths=0, tries=self.s["nests"].get(nest_key(t), {}).get("tries", 0))
             log(f"[{region}] target ({c[0]:.0f},{c[1]:.0f}) {t['dist']} tiles from our assets: {len(sv['spawners'])} spawners, "
@@ -1892,7 +1966,8 @@ class Horde:
         self.rearm(region, rows, w)
         if w["phase"] == "muster":
             ready = [m for m in self.members(region, rows, "rally")
-                     if d((rows[m]["x"], rows[m]["y"]), w["rally"]) < 20 and rows[m]["gun"] and rows[m]["mags"] >= LOW]
+                     if d((rows[m]["x"], rows[m]["y"]), w["rally"]) < (w.get("gap") or d(w["rally"], w["target"])) / 2 and rows[m]["gun"]
+                     and rows[m]["mags"] >= low_mark(w["mags"])]
             w["ready"] = len(ready)
             if len(ready) >= GO_SHARE * w["size"]:
                 self.attack(region, rows, w, ready, now)
@@ -1912,8 +1987,8 @@ class Horde:
                     rec["role"] = "home"   # could not pay its kit: hands in what it took
                 elif r["gun"] and w.get("rally"):
                     rec["role"] = "rally"
-                    fix[m] = legs((r["x"], r["y"]), spread(w["rally"], len(fix))) + hold_cmds()
-                if rec.get("errors", 0) >= 4:
+                    fix[m] = legs((r["x"], r["y"]), spread(w["rally"], len(fix)), swerve=rec.get("errors", 0)) + hold_cmds()
+                if rec.get("errors", 0) >= 8:   # swerved a whole leg to both sides (quarter legs): give up
                     rec["role"] = "home"
         self.send(fix)
 
@@ -1923,7 +1998,10 @@ class Horde:
         have = len(self.members(region, rows))
         want = w["size"] - have
         kitting = sum(1 for rec in self.s["workers"].values() if rec["role"] == "kit")
-        if want <= 0 or kitting >= KITTING_MAX or (self.ups is not None and self.ups < UPS_MIN):
+        # as many kitting at once as the largest wave; per pass, what the crafting time lets one wave take in
+        biggest = max([x.get("size", 0) for x in self.s["waves"].values()] + [WAVE_MIN])
+        batch = math.ceil(w["size"] * PASS / (G["kit_s"] + w["mags"] * 1.0))
+        if want <= 0 or kitting >= biggest or (self.ups is not None and self.ups < UPS_MIN):
             return
         cost = kit_cost(w["mags"])
         tok = self.s["tokens"]
@@ -1935,21 +2013,25 @@ class Horde:
             busy = set()
         pool = [n for n in HORDE_NAMES if n not in used and n not in busy]
         out = []
-        for _ in range(min(want, BATCH, KITTING_MAX - kitting)):
+        for _ in range(min(want, batch, biggest - kitting)):
             if tok["iron-plate"] < cost["iron-plate"] or tok["copper-plate"] < cost["copper-plate"] or not pool:
                 break
-            iron = self.pick("iron-plate", cost["iron-plate"], w["rally"])
+            gears = self.pick("iron-gear-wheel", 10, w["rally"], most=1)
+            need_iron = cost["iron-plate"] - (20 if gears else 0)
+            iron = self.pick("iron-plate", need_iron, w["rally"])
             if not iron:
+                self.unpick(gears)
                 break
             copper = self.pick("copper-plate", cost["copper-plate"], iron[0][0]["chest"], most=1)
             if not copper:
                 self.unpick(iron)
+                self.unpick(gears)
                 break
             name = pool.pop(0)
             for k in cost:
                 tok[k] -= cost[k]
                 self.s["spent"][k] = self.s["spent"].get(k, 0) + cost[k]
-            site = {"iron": iron, "copper": copper}
+            site = {"iron": iron, "copper": copper, "gears": gears}
             spot = spread(copper[0][0]["stand"], len(out), 1.0)
             out.append({"name": name, "x": spot[0], "y": spot[1], "wave": region,
                         "cmds": kit_cmds(site, w["mags"], spread(w["rally"], have + len(out)), spot)})
@@ -1974,24 +2056,26 @@ class Horde:
             rec, r = self.s["workers"][m], rows[m]
             if rec["role"] == "kit" and r["gun"] and r["doing"] == "wait":
                 rec["role"] = "rally"
-            if rec["role"] == "rearm" and r["doing"] == "wait" and r["mags"] >= LOW:
+            low, rearm = low_mark(w.get("mags") or G["stack"]), w.get("mags") or G["stack"]
+            cost = G["mag_iron"] * rearm
+            if rec["role"] == "rearm" and r["doing"] == "wait" and r["mags"] >= low:
                 rec["role"] = "rally"
-            if rec["role"] in ("rally", "fight") and r["gun"] and r["mags"] < LOW and r["doing"] in ("wait", ""):
-                if tok["iron-plate"] < MAG_IRON * REARM:
+            if rec["role"] in ("rally", "fight") and r["gun"] and r["mags"] < low and r["doing"] in ("wait", ""):
+                if tok["iron-plate"] < cost:
                     continue
-                chest = self.pick("iron-plate", MAG_IRON * REARM, (r["x"], r["y"]))
+                chest = self.pick("iron-plate", cost, (r["x"], r["y"]))
                 if not chest:
                     continue
-                tok["iron-plate"] -= MAG_IRON * REARM
-                self.s["spent"]["iron-plate"] = self.s["spent"].get("iron-plate", 0) + MAG_IRON * REARM
+                tok["iron-plate"] -= cost
+                self.s["spent"]["iron-plate"] = self.s["spent"].get("iron-plate", 0) + cost
                 rec["role"] = "rearm"
-                out[m] = rearm_cmds(chest, REARM, spread(w.get("rally") or chest[0][0]["stand"], len(out)), (r["x"], r["y"]))
+                out[m] = rearm_cmds(chest, rearm, spread(w.get("rally") or chest[0][0]["stand"], len(out)), (r["x"], r["y"]))
         if out:
-            log(f"[{region}] {len(out)} go to rearm ({REARM} magazines each)")
+            log(f"[{region}] {len(out)} go to rearm")
         self.send(out)
 
     def attack(self, region, rows, w, ready, now):
-        sv = survey(*w["target"], 60)
+        sv = survey(*w["target"], 1.5 * G["join"])
         structs = [{**x, "worm": True} for x in sv["worms"]] + list(sv["spawners"])
         if not structs:
             self.fallen(region, rows, w, now, sv)
@@ -2009,7 +2093,7 @@ class Horde:
         say(f"{len(ready)}人の部隊が巣に突撃するのだ")
 
     def fight(self, region, rows, w, now):
-        sv = survey(*w["target"], 60)
+        sv = survey(*w["target"], 1.5 * G["join"])
         structs = [{**x, "worm": True} for x in sv["worms"]] + list(sv["spawners"])
         if len(structs) < w.get("left", 0):
             self.s["measured"][0] += w["left"] - len(structs)
@@ -2020,8 +2104,10 @@ class Horde:
             self.fallen(region, rows, w, now, sv)
             return
         fighters = self.members(region, rows, "fight")
-        if len(fighters) < FALL_BACK * w.get("fighters", w["size"]) or now - w["last_kill"] > ATTACK_STALL:
-            why = f"{len(fighters)} fighters left" if len(fighters) < FALL_BACK * w.get("fighters", w["size"]) else "no kill for 8 min"
+        # a stall: no kill in the time a reinforcement needs to come from the depots and back
+        stall = 2 * d(w["rally"], (0, 0)) / G["run"] + 60
+        if len(fighters) < FALL_BACK * w.get("fighters", w["size"]) or now - w["last_kill"] > stall:
+            why = f"{len(fighters)} fighters left" if len(fighters) < FALL_BACK * w.get("fighters", w["size"]) else f"no kill for {stall:.0f} s"
             self.s["measured"][1] += w.get("fight_deaths", 0)
             rec = self.s["nests"].setdefault(w["target_key"], {"x": w["target"][0], "y": w["target"][1]})
             rec["tries"] = rec.get("tries", 0) + 1
@@ -2030,23 +2116,20 @@ class Horde:
             self.send({m: legs((rows[m]["x"], rows[m]["y"]), spread(w["rally"], i)) + hold_cmds() for i, m in enumerate(fighters)})
             for m in fighters:
                 self.s["workers"][m]["role"] = "rally"
-            if rec["tries"] >= SKIP_AFTER:
-                rec.update(state="skip", at=now)
-                w["target"] = None
-                w["phase"] = "idle"
-            else:
-                w["phase"] = "muster"
-                w["size"] = min(WAVE_MAX, int(w["size"] * 1.5))
+            # the next try brings what was lost on top, in the share of the nest still standing
+            w["phase"] = "muster"
+            lost = w.get("fighters", w["size"]) - len(fighters)
+            w["size"] = (w["size"] + lost + math.ceil(w["size"] * len(structs) / max(1, w["structures"])))
             return
         # those who arrived and have nothing in range move on to the nearest structure left
         idle = [m for m in fighters if rows[m]["doing"] == "wait"
-                and min(d((rows[m]["x"], rows[m]["y"]), xy(s)) for s in structs) > 14]
+                and min(d((rows[m]["x"], rows[m]["y"]), xy(s)) for s in structs) > FIRE_REACH]
         if idle:
             self.send({m: [{"type": "walk", "x": p[0], "y": p[1], "radius": 2}] + hold_cmds()
                        for m, p in slots(structs, idle, (rows[idle[0]]["x"], rows[idle[0]]["y"])).items()})
         # reinforcements at the rally point join
         joined = [m for m in self.members(region, rows, "rally") if rows[m]["doing"] == "wait" and rows[m]["gun"]
-                  and rows[m]["mags"] >= LOW and d((rows[m]["x"], rows[m]["y"]), w["rally"]) < 20]
+                  and rows[m]["mags"] >= low_mark(w["mags"]) and d((rows[m]["x"], rows[m]["y"]), w["rally"]) < (w.get("gap") or d(w["rally"], w["target"])) / 2]
         if joined:
             for m in joined:
                 self.s["workers"][m]["role"] = "fight"
@@ -2067,7 +2150,7 @@ class Horde:
             self.s["first_kill"] = now
         say(f"巣をひとつ潰したのだ。これで{n}個目なのだ")
         # pick up what lies there (fallen comrades' kits, anything dropped), then the next nest
-        litter = hjson(H_LITTER % (t[0], t[1], 60))
+        litter = hjson(H_LITTER % (t[0], t[1], 1.5 * G["join"]))
         litter = litter if isinstance(litter, list) else []
         fighters = self.members(region, rows, "fight") + self.members(region, rows, "rally")
         jobs = {m: [] for m in fighters}
@@ -2136,7 +2219,7 @@ def run_horde(first=None):
     if first:
         h.s["first"] = [list(f) for f in first]
         log("first: " + " ".join(f"({f[0]:.0f},{f[1]:.0f})" for f in first))
-    log(f"horde: standing campaign against every charted nest; regions {', '.join(REGIONS)}; waves {WAVE_MIN}-{WAVE_MAX}; "
+    log(f"horde: standing campaign against every charted nest; regions {', '.join(REGIONS)}; waves of {WAVE_MIN} and more; "
         f"own share {SHARE:.0%} of the plate income; recruiting only while the server keeps {UPS_MIN:.0f} UPS")
     h.refresh_targets(force=True)
     errors = 0

@@ -117,7 +117,11 @@ INS, BELT, RED, GREEN = "inserter", "transport-belt", "automation-science-pack",
 # above that feeds the builders' depots, which take what the rows leave (depot="end").
 FACTORY_ROWS = [
     (GEAR, 6, {"N1": FE}, 4, {}),
-    (CABLE, 8, {"N1": CU}, 1, {"double": ("S1",)}),   # one output inserter held the row at 403/min (measured 398-422); the circuit row takes 720
+    # Cable: two inserters on S1 (double) both dropped on S1's far side, so the lane carried
+    # one side = 450 cable/min (measured: 4 a tile, 3 of 8 machines full_output, copper backed
+    # up to the smelters). both_sides puts the product on both sides of the lane (900/min) and
+    # double N1 feeds each machine 2 x 50 copper/min (a machine makes 120 cable/min).
+    (CABLE, 8, {"N1": CU}, 1, {"double": ("N1",), "both_sides": True}),
     (CHIP, 10, {"N1": FE, "N2": CABLE}, 4, {}),
     (INS, 1, {"N1": FE, "N2": GEAR, "S2": CHIP}, 2, {}),
     (BELT, 2, {"N1": FE, "N2": GEAR}, 8, {}),
@@ -172,6 +176,7 @@ def factory():
     for item, chests in PLATE_DEPOTS.items():
         bus.depot_late(item, inserters=chests)
     bus.finish(phase=0)             # the depots are cheap and are what un-starves the rows: build them first
+    swap_inserters(p)
     bus.lane("plastic-bar", -139)   # x = 35; the oil-chemistry plan lays the belt into it
     bus.lane("sulfur", -140)        # x = 38
     bus.lane("steel-plate", -142)   # x = 41; plans/steel-1.json brings the steel to (41, -141)
@@ -191,6 +196,20 @@ def factory():
     if not p.problems:   # a layout that failed leaves the depot list as it is
         write_depots(returns + bus.depots + smelting_depots() + mine_depots + old)
     return p
+
+
+INSERTER_KINDS = {"inserter", "long-handed-inserter"}   # neither upgrades to the other
+
+
+def swap_inserters(p):
+    """A row whose options changed (cable: double S1 -> both_sides) wants a long-handed
+    inserter where a plain one stands, or the other way round. The builder only upgrades
+    tiers in place, so these are marked `replace`: the worker mines the old one first."""
+    for e in p.entities:
+        if e["item"] in INSERTER_KINDS:
+            standing = p.world.solid.get((int(e["x"] - 0.5), int(e["y"] - 0.5)))
+            if standing in INSERTER_KINDS and standing != e["item"]:
+                e["replace"] = True
 
 
 def iron_2():

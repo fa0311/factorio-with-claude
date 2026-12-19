@@ -338,7 +338,8 @@ class Foreman(unittest.TestCase):
             mock.patch.object(director, "PINS", self.box.root / "config" / "queue-pins.json"),
             mock.patch.object(director, "print", lambda *a, **k: None, create=True),
             mock.patch.object(director, "health", lambda *a, **k: 60.0),
-            mock.patch.object(director, "FOREMAN", self.box.root / "runtime" / "foreman.json")]
+            mock.patch.object(director, "FOREMAN", self.box.root / "runtime" / "foreman.json"),
+            mock.patch.object(director, "depot_floor", lambda: {"iron-plate": 300})]
         for p in self.patches:
             p.start()
         director.cache.pop("pipeline_at", None)
@@ -377,15 +378,16 @@ class Foreman(unittest.TestCase):
         self.assertEqual([c[0] for c in self.calls], ["a", "b", "c", "d", "e"])
         self.assertEqual({v["plan"] for v in state["out"].values()}, {"a", "b", "c", "d", "e"})
 
-    def test_never_more_plans_than_teams(self):
+    def test_the_free_builders_are_shared_between_the_plans(self):
         state, status = {}, {}
-        with mock.patch.object(director, "TEAMS", 3):
-            self.rounds(4, state, status)
-        self.assertEqual(len({v["plan"] for v in state["out"].values()}), 3)
+        self.rounds(1, state, status)
+        self.assertEqual(self.calls[0][1], -(-director.crew_max() // 5))   # five plans nothing is known about: equal shares
+        self.assertEqual(director.team_size(30), 2)
+        self.assertEqual(director.team_size(1), 1)
 
     def test_never_more_builders_than_the_crew(self):
         state, status = {}, {}
-        with mock.patch.object(director, "CREW", 3):
+        with mock.patch.object(director, "crew_max", lambda: 3):
             self.rounds(4, state, status)
         self.assertLessEqual(len(state["out"]), 3)
 
@@ -420,7 +422,7 @@ class Foreman(unittest.TestCase):
         self.queue.write_text(json.dumps(["a", "defense-x"]))
         with mock.patch.object(build, "prepare", prepare):
             director.foreman({}, {})
-        self.assertEqual(floors, {"a": director.FLOOR, "defense-x": None})
+        self.assertEqual(floors, {"a": {"iron-plate": 300}, "defense-x": None})
 
     def test_taken_stock_is_not_planned_twice(self):
         stock = build.Stock({"stock": [{"iron-plate": 100}], "recipes": {}})

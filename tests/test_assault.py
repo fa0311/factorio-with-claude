@@ -36,29 +36,41 @@ class Arithmetic(unittest.TestCase):
         big = a.wave_size(15, 10, 100)
         self.assertGreater(big, a.WAVE_MIN)
         self.assertGreater(a.wave_size(15, 10, 100, measured=(10, 10)), big)   # one death per structure: more guns
-        self.assertLessEqual(a.wave_size(200, 200, 1000), a.WAVE_MAX)
+        self.assertGreater(a.wave_size(15, 10, 100, guns=20), big)           # tougher structures: more guns
 
     def test_magazines_follow_armour_and_bonus(self):
         f = {"damage": 5, "bonus": 0.2, "spawner_phys": [2, 0.15], "phys": {"medium-biter": [4, 0.1]}, "medium_share": 0.0}
         sv = {"spawners": [{"hp": 350}] * 20, "worms": [{"name": "small-worm-turret", "hp": 200}] * 10, "units": {"small-biter": 100}}
         m = a.magazines_for(sv, 100, f)
-        self.assertGreaterEqual(m, a.MAGS_MIN)
+        self.assertGreaterEqual(m, math.ceil(350 / 3.4 * a.OVERKILL / 10))   # one gun's share of a spawner
         f2 = dict(f, medium_share=1.0)
         self.assertGreater(a.magazines_for(sv, 100, f2), m)
-        self.assertLessEqual(a.magazines_for(sv, 1, f2), a.MAGS_MAX)
+        self.assertLessEqual(a.magazines_for(sv, 1, f2), 3 * a.G["stack"])
         self.assertAlmostEqual(a.per_bullet(5, 0.2, [2, 0.15]), 3.4, places=3)
 
     def test_own_share_accrues_from_income(self):
         t = a.tokens_step({"iron-plate": 0.0}, {"iron-plate": 1000.0, "copper-plate": 100.0}, 60)
         self.assertAlmostEqual(t["iron-plate"], a.SHARE * 1000)
         self.assertAlmostEqual(t["copper-plate"], a.SHARE * 100)
-        self.assertEqual(a.tokens_step({"iron-plate": a.TOKEN_CAP}, {"iron-plate": 1000.0}, 60)["iron-plate"], a.TOKEN_CAP)
+        cap = a.SHARE * 1000 * 60   # an hour's share
+        self.assertEqual(a.tokens_step({"iron-plate": cap}, {"iron-plate": 1000.0}, 60)["iron-plate"], cap)
 
     def test_long_walks_are_cut_into_legs(self):
-        cmds = a.legs((0, 0), (500, 0))
-        self.assertEqual(len(cmds), math.ceil(500 / a.LEG))
+        cmds = a.legs((0, 0), (500, 0), leg=96)
+        self.assertEqual(len(cmds), math.ceil(500 / 96))
         self.assertEqual((cmds[-1]["x"], cmds[-1]["y"]), (500, 0))
-        self.assertTrue(all(c2["x"] - c1["x"] <= a.LEG + 0.1 for c1, c2 in zip(cmds, cmds[1:])))
+        self.assertTrue(all(c2["x"] - c1["x"] <= 96.1 for c1, c2 in zip(cmds, cmds[1:])))
+        bent = a.legs((0, 0), (500, 0), leg=96, swerve=1)
+        self.assertGreater(max(abs(c["y"]) for c in bent), 10)   # after a "no path" the line bends
+        self.assertEqual((bent[-1]["x"], bent[-1]["y"]), (500, 0))
+
+    def test_guns_per_structure_from_the_game_numbers(self):
+        f = {"damage": 5, "bonus": 0.2, "spawner_phys": [2, 0.15], "phys": {}}
+        small = {"spawners": [{"hp": 350}], "worms": [{"name": "small-worm-turret", "hp": 200, "range": 25}]}
+        g = a.guns_per_structure(small, f)
+        self.assertEqual(g, math.ceil((350 / 3.4) / (a.G["rate"] * max(1.0, 9 / a.G["run"]))))
+        tough = {"spawners": [{"hp": 700}], "worms": small["worms"]}
+        self.assertGreater(a.guns_per_structure(tough, f), g)
 
     def test_slots_put_worms_first_and_stay_in_firing_range(self):
         structs = [{"x": 0, "y": 0}, {"x": 10, "y": 0, "worm": True}]
@@ -70,20 +82,29 @@ class Arithmetic(unittest.TestCase):
         self.assertLess(math.dist(one, (10, 0)), math.dist(one, (0, 0)))   # a lone fighter goes for the worm
 
     def test_rally_point_faces_the_assets(self):
-        r = a.rally_for((100, 0), (0, 0))
-        self.assertAlmostEqual(r[0], 100 - a.RALLY_GAP)
+        sv = {"worms": [{"range": 25}], "spawners": []}
+        self.assertEqual(a.rally_gap(sv), 50)
+        r = a.rally_for((100, 0), (0, 0), a.rally_gap(sv))
+        self.assertAlmostEqual(r[0], 50)
 
     def test_kit_orders_pay_craft_arm_and_hold(self):
         iron = [({"chest": [1.5, 1.5], "stand": [1.5, 3.5]}, 60), ({"chest": [9.5, 1.5], "stand": [9.5, 3.5]}, 50)]
         site = {"iron": iron, "copper": [({"chest": [5.5, 1.5], "stand": [5.5, 3.5]}, 5)]}
         cmds = a.kit_cmds(site, 20, (300, 0), (5.5, 3.5))
         takes = [(c["item"], c["count"], c["need"]) for c in cmds if c["type"] == "take"]
-        # the last take of an item checks the whole amount is carried
-        self.assertEqual(takes, [("copper-plate", 5, True), ("iron-plate", 60, False), ("iron-plate", 110, True)])
+        # a take counts per chest; `need` (the carried total) is only checked by a single take
+        self.assertEqual(takes, [("copper-plate", 5, True), ("iron-plate", 60, False), ("iron-plate", 50, False)])
         kinds = [c["type"] for c in cmds]
         self.assertLess(kinds.index("arm"), kinds.index("walk", kinds.index("arm")))
         self.assertIn("brave", kinds)
         self.assertTrue(cmds[-1].get("hold"))
+
+    def test_gears_from_a_chest_save_the_gear_craft(self):
+        site = {"iron": [({"chest": [1.5, 1.5], "stand": [1.5, 3.5]}, 90)], "copper": [({"chest": [5.5, 1.5], "stand": [5.5, 3.5]}, 5)],
+                "gears": [({"chest": [7.5, 1.5], "stand": [7.5, 3.5]}, 10)]}
+        cmds = a.kit_cmds(site, 20, (300, 0), (5.5, 3.5))
+        self.assertNotIn("iron-gear-wheel", [c.get("recipe") for c in cmds if c["type"] == "craft"])
+        self.assertIn(("iron-gear-wheel", 10), [(c["item"], c["count"]) for c in cmds if c["type"] == "take"])
 
     def test_medium_share_from_spawn_points(self):
         spawn = {"small-biter": [[0.0, 0.3], [0.6, 0.0]], "medium-biter": [[0.2, 0.0], [0.6, 0.3]]}

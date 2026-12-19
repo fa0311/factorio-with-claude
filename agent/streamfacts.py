@@ -27,19 +27,26 @@ ASSAULT_LOG = RUNTIME / "logs" / "assault.log"
 NARRATION = RUNTIME / "logs" / "narration.log"
 DB = RUNTIME / "world.db"
 QUEUE = ROOT / "config" / "build-queue.json"
-BASE = (0.0, -60.0)  # roughly the middle of the base (bus start and furnaces)
+MIDDLE = 0.1   # within this share of the factory's radius of its centre: "the middle of the base"
+FAR = 0.4      # beyond this share of the radius: "far"
+MINOR = 0.001  # items made at less than this share of all items per minute are not mentioned
 
 
-def where(x, y):
-    """A place in words: direction and rough distance from the middle of the base."""
-    dx, dy = x - BASE[0], y - BASE[1]
+def where(x, y, centre=None, radius=None):
+    """A place in words: direction and rough distance from the middle of the factory, measured
+    against its size (agent/extent.py) so the words stay right as it grows."""
+    if centre is None or radius is None:
+        from . import extent
+        e = extent.extent()
+        centre, radius = centre or e["centre"], radius or e["radius"]
+    dx, dy = x - centre[0], y - centre[1]
     dist = (dx * dx + dy * dy) ** 0.5
-    if dist < 50:
+    if dist < MIDDLE * radius:
         return "拠点の真ん中"
     ns = "北" if dy < -0.4 * abs(dx) else "南" if dy > 0.4 * abs(dx) else ""
     ew = "東" if dx > 0.4 * abs(dy) else "西" if dx < -0.4 * abs(dy) else ""
     side = ns + ew if ns and ew else ns or ew
-    return f"拠点の{side}" + ("の遠く" if dist > 200 else "")
+    return f"拠点の{side}" + ("の遠く" if dist > FAR * radius else "")
 
 
 def _ago(seconds):
@@ -144,7 +151,8 @@ def facts():
         out["研究"] = f"「{words.tech_name(db['research'])}」を研究中({int((db.get('research_progress') or 0) * 100)}%)"
     flow = (snap or {}).get("flow") if fresh else db.get("flow") or {}
     flow = flow or {}
-    packs = [(words.item_name(p), flow.get(p, 0)) for p in words.PACK_COLOURS if flow.get(p, 0) >= 0.5]
+    least = MINOR * sum(v for v in flow.values() if isinstance(v, (int, float)))
+    packs = [(words.item_name(p), flow.get(p, 0)) for p in words.PACK_COLOURS if flow.get(p, 0) > max(0, least)]
     out["サイエンスパック"] = ("、".join(f"{n}が毎分{v:.0f}個" for n, v in packs) or "いまは作られていない")
     out["板"] = f"鉄板が毎分{flow.get('iron-plate', 0):.0f}枚、銅板が毎分{flow.get('copper-plate', 0):.0f}枚"
 
