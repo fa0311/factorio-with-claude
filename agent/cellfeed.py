@@ -494,6 +494,28 @@ def feed_iron_1(cell=CELL):
 
 CHAIN_HANDOVER = (240, 296)   # x-chain-01's ore belt ends at (240,297) facing north (expand.py patch, 2026-12-20)
 CHAIN_ORE = 840               # its 28 drills (bin/expand: x-chain-01 'mine')
+IRON_2_DEPOT = 16             # builders' chests on v2-feed-iron-2's plate route (8 stacks each: 12,800 plates)
+
+
+def straight_run(entities, skip=2):
+    """The longest straight east/west stretch of belt among `entities` (a route just laid):
+    (first tile after `skip` tiles, direction, length) or None."""
+    runs = {}
+    for e in entities:
+        if e["item"].endswith("transport-belt") and e.get("dir") in ("east", "west"):
+            runs.setdefault((e["dir"], math.floor(e["y"])), set()).add(math.floor(e["x"]))
+    best = None
+    for (d, y), xs in runs.items():
+        step = 1 if d == "east" else -1
+        for x in xs:
+            if x - step in xs:
+                continue                                  # not the head of a stretch
+            n = 0
+            while x + n * step in xs:
+                n += 1
+            if best is None or n > best[2]:
+                best = ((x + skip * step, y), d, n)
+    return best
 
 
 def feed_iron_2(cell=CELL):
@@ -521,14 +543,32 @@ def feed_iron_2(cell=CELL):
     p.add(SPLITTER, sx, sy, dir="west", priority="left")   # facing west, left = the south output
     branch = (sx - 1, sy + 1)
     p.add(BELT, *branch, dir="west")                        # stub: v2-feed-steel-1 goes on from its west
+    n0 = len(p.entities)
     route(p, (sx - 1, sy), inlet, last="north", ns=ns)
+    # Builders' depot chests on the plate route's long straight (as on x-iron-01, they fill
+    # first): until v2-cell-1a stands its gates are a dead end and 840 plates/min stood still
+    # behind them (2026-12-20); now they are the builders' iron for the cell next door. After
+    # the splitter: the steel branch keeps its priority, and once it backs up all goes here.
+    run = straight_run(p.entities[n0:])
+    p.depots = []
+    if run is None or run[2] < 3 * IRON_2_DEPOT // 4 + 4:
+        p.problems.append(f"no straight stretch on the plate route for {IRON_2_DEPOT} depot chests")
+    else:
+        from .expand import tap
+        dep = tap(p, g, run[0], run[1], IRON_2_DEPOT, "iron-plate", bar=8)
+        p.depots = dep["depots"]
+        if len(p.depots) < IRON_2_DEPOT // 2:
+            p.problems.append(f"only {len(p.depots)} depot chests fit beside the plate route")
+        if dep["pole"]:
+            power(p, dep["pole"])
     route(p, CHAIN_HANDOVER, blk["ore_in"], last=blk["ore_dir"], ns=ns)
     power(p, blk["pole"])
     tiered(p, lane=max(n * FURNACE_RATE, CHAIN_ORE / 2), swing=FURNACE_RATE)
     rate = min(CHAIN_ORE, 2 * n * FURNACE_RATE)
     info = {"kind": "feed", "cell": cell, "item": "iron-plate", "gates": ["iron-plate@a", "iron-plate@b"],
             "from": "x-chain-01", "ore_in": list(CHAIN_HANDOVER), "furnaces": 2 * n, "per_lane": n,
-            "gives": {"iron-plate": round(rate)}, "steel_branch": [branch[0] - 1, branch[1]], "block": list(blk["box"])}
+            "gives": {"iron-plate": round(rate)}, "steel_branch": [branch[0] - 1, branch[1]], "block": list(blk["box"]),
+            "depot_chests": len(p.depots)}
     p.description = (f"Iron for {cell}: x-chain-01's ore ({CHAIN_ORE}/min) from {CHAIN_HANDOVER} into {2 * n} electric furnaces "
                      f"in two rows of {n} (one row per lane) at {site}; {round(rate)} iron-plate/min to a fast splitter whose "
                      f"south output has priority (v2-feed-steel-1 takes up to 525/min there), the rest into the east input of "
@@ -752,7 +792,7 @@ def generate(names=None, quiet=False):
         info["tiering"] = getattr(p, "tiering", None)
         if not quiet:
             print(p.draw())
-        p.save(x=info)
+        p.save(x=info, **({"depots": p.depots} if getattr(p, "depots", None) else {}))
         print(f"{name}: {len(p.entities)} entities, {info.get('gives')}, iron {info['iron']}, kW {info['kw']}")
         out.append(name)
     return out

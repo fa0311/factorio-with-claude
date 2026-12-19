@@ -47,7 +47,7 @@
   {"item": "gun-turret", "x": 345.0, "y": 151.0, "put": {"firearm-magazine": 20}},
   {"item": "gun-turret", "x": 417.0, "y": 374.0, "put": {"firearm-magazine": 20}},
   {"item": "gun-turret", "x": 422.0, "y": 369.0, "put": {"firearm-magazine": 20}},
-  {"item": "gun-turret", "x": -319.0, "y": -530.0, "put": {"firearm-magazine": 20}},
-  {"item": "gun-turret", "x": -298.0, "y": -531.0, "put": {"firearm-magazine": 20}}
+  {"item": "gun-turret", "x": -319.0, "y": -527.0, "put": {"firearm-magazine": 20}},
+  {"item": "gun-turret", "x": -299.0, "y": -534.0, "put": {"firearm-magazine": 20}}
  ]
 }

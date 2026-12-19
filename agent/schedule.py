@@ -109,6 +109,11 @@ PACK_LEVEL = ["automation-science-pack", "logistic-science-pack", "chemical-scie
               "production-science-pack", "utility-science-pack"]
 
 
+DIR16 = {"north": 0, "east": 4, "south": 8, "west": 12}   # world.db entity.dir (defines.direction)
+TURNABLE = {"transport-belt", "fast-transport-belt", "express-transport-belt",
+            "splitter", "fast-splitter", "express-splitter"}   # what agent/build.py rotates
+
+
 def key(x, y):
     return round(x * 2), round(y * 2)
 
@@ -119,7 +124,10 @@ class World:
     def __init__(self):
         db = sqlite3.connect(f"file:{DB}?mode=ro", uri=True, timeout=10)
         self.db = db
-        self.ent = {key(x, y): n for n, x, y in db.execute("select name, x, y from entity where force = 'player'")}
+        self.ent, self.dir = {}, {}
+        for n, x, y, d in db.execute("select name, x, y, dir from entity where force = 'player'"):
+            self.ent[key(x, y)] = n
+            self.dir[key(x, y)] = d
         self.status = {key(x, y): (n, s) for n, x, y, s in db.execute("select name, x, y, status from machine")}
         self.recipes = {}
         for name, cat, seconds, enabled in db.execute("select name, category, seconds, enabled from recipe"):
@@ -168,8 +176,17 @@ class World:
         return row[0] or 0.0
 
     def stands(self, ent):
-        name = self.ent.get(key(ent["x"], ent["y"]))
-        return name == ent["item"] or name in HIGHER.get(ent["item"], ())
+        """A belt or splitter that faces another way than its plan says does not stand: the
+        plan must be surveyed so the builder turns it (x-chain-01's corner at (240.5,297.5)
+        faced east after its old trunk was cut, 2026-12-20; the plan counted complete, the
+        director never looked at it again and 28 drills stood blocked behind it)."""
+        k = key(ent["x"], ent["y"])
+        name = self.ent.get(k)
+        if not (name == ent["item"] or name in HIGHER.get(ent["item"], ())):
+            return False
+        if ent.get("dir") in DIR16 and name in TURNABLE and self.dir.get(k) is not None:
+            return self.dir[k] == DIR16[ent["dir"]]
+        return True
 
     def handmade(self, item):
         r = self.recipes.get(item)
