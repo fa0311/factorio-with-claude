@@ -354,11 +354,11 @@ def world_poles(world):
     return out
 
 
-def check(names, verbose=True):
+def check(names, verbose=True, exclude=()):
     """Check the named plans together with every other plan file (they are context:
     sources, consumers and powered poles). Returns the list of problems."""
     from .world import World
-    others = [p.stem for p in sorted(PLANS.glob("*.json")) if p.stem not in names]
+    others = [p.stem for p in sorted(PLANS.glob("*.json")) if p.stem not in names and p.stem not in exclude]
     ents_mine = load(names)
     ents_other = load(others)
     ents = [e for _, e in ents_mine] + [e for _, e in ents_other]
@@ -377,7 +377,7 @@ def check(names, verbose=True):
                 seen[t] = n
     world = World()
     pole_anchors = world_poles(world)
-    for n, e in enumerate(ents_other):
+    for _, e in ents_other:
         p = PROTOS.entity(e["item"])
         if p and p["type"] == "electric-pole":
             pole_anchors.append((e["x"], e["y"], p["wire"]))
@@ -516,8 +516,8 @@ class FluidPlan(Plan):
 
         start: (tile, into) - the first pipe goes on `tile`; `into` is the direction from
                it to what it connects to (a port, a pipe), or None for a free end.
-        goals: {tile: into} - the last pipe goes on one of these tiles and must connect
-               toward `into` (None: a plain pipe there connects by itself).
+        goals: {tile: into} - the last pipe goes on one of these tiles: a plain pipe (it
+               connects all round), or the exit of an underground pair heading `into`.
         Plain pipes cost 1, a pipe-to-ground `ug_cost`: long runs go underground, which
         also leaves them walkable and crossable by belts. Adjacent pipes of another fluid,
         ports wanting another fluid and other underground pipes on the same line are
@@ -559,7 +559,7 @@ class FluidPlan(Plan):
             t, kind, head = state
             if t in goals and kind in ("p", "x"):
                 into = goals[t]
-                if kind == "p" or into is None or into == head:
+                if kind == "p" or into == head:
                     goal = state
                     break
             moves = []
@@ -621,18 +621,21 @@ class FluidPlan(Plan):
                     t = (t[0] + dx, t[1] + dy)
         return laid
 
-    def network_goals(self, fluid, near=None, limit=None):
-        """Tiles where a new plain pipe joins this plan's `fluid` pipes."""
+    def network_goals(self, fluid, near=None, limit=None, foreign=False, box=None):
+        """Tiles where a new plain pipe joins this plan's `fluid` pipes (with `foreign`, also
+        those of other plans; `box` = (x1, y1, x2, y2) limits which pipes count)."""
         goals = {}
         for t, (f, item, d) in self.pipe.items():
-            if f != fluid or t not in self.tiles:
+            if f != fluid or (t not in self.tiles and not foreign):
+                continue
+            if box and not (box[0] <= t[0] <= box[2] and box[1] <= t[1] <= box[3]):
                 continue
             sides = DIRS if item == "pipe" else [d]
             for side in sides:
                 dx, dy = STEP[side]
                 nb = (t[0] + dx, t[1] + dy)
                 if self.can_pipe(nb, fluid):
-                    goals[nb] = None
+                    goals[nb] = OPPOSITE[side]
         if near and limit:
             goals = dict(sorted(goals.items(), key=lambda g: abs(g[0][0] - near[0]) + abs(g[0][1] - near[1]))[:limit])
         return goals
@@ -671,39 +674,242 @@ class FluidPlan(Plan):
         tmp = RUNTIME / f"{self.name}.check.json"
         tmp.write_text(json.dumps({"name": self.name, "entities": self.entities}), encoding="utf-8")
         try:
-            return check([str(tmp)], verbose=False)
+            return check([str(tmp)], verbose=False, exclude=[self.name])
         finally:
             tmp.unlink()
 
     def draw(self, margin=2):
-        extra = {"pipe-to-ground": "=", "pumpjack": "J", "oil-refinery": "R", "chemical-plant": "C",
-                 "offshore-pump": "P", "storage-tank": "T", "pump": "p"}
+        """Plan.draw with fluids: pipes show their fluid's letter (w water, o crude, g gas, h heavy,
+        l light, b lubricant, a acid), pipe-to-ground | or - by axis, J pumpjack, R refinery,
+        C chemical plant, P offshore pump; % ground of other plans."""
+        letter = {"water": "w", "crude-oil": "o", "petroleum-gas": "g", "heavy-oil": "h",
+                  "light-oil": "l", "lubricant": "b", "sulfuric-acid": "a"}
+        glyph = {"transport-belt": {"north": "^", "south": "v", "east": ">", "west": "<"},
+                 "underground-belt": "u", "splitter": "S", "electric-mining-drill": "D", "inserter": "i",
+                 "long-handed-inserter": "l", "small-electric-pole": "+", "medium-electric-pole": "+",
+                 "pumpjack": "J", "oil-refinery": "R", "chemical-plant": "C", "offshore-pump": "P",
+                 "storage-tank": "T", "pump": "p", "iron-chest": "c", "wooden-chest": "c"}
         marks = {}
         for cell, i in self.tiles.items():
             e = self.entities[i]
             if e["item"] == "pipe":
-                marks[cell] = {"water": "w", "crude-oil": "o", "petroleum-gas": "g", "heavy-oil": "h",
-                               "light-oil": "l", "lubricant": "b", "sulfuric-acid": "a"}.get(e.get("fluid"), "=")
+                marks[cell] = letter.get(e.get("fluid"), "=")
             elif e["item"] == "pipe-to-ground":
-                marks[cell] = {"north": "^", "south": "v", "east": ">", "west": "<"}[e["dir"]]
-                marks[cell] = {"north": "↑", "south": "↓", "east": "→", "west": "←"}[e["dir"]]
-            elif e["item"] in extra:
-                marks[cell] = extra[e["item"]]
-        saved = self.tiles
-        rest = {c: i for c, i in saved.items() if c not in marks}
-        base = Plan.draw.__get__(self)
-        # Let Plan.draw render the rest, then overlay ours.
-        self.tiles = rest
-        try:
-            xs = [c[0] for c in saved]
-            ys = [c[1] for c in saved]
-            glyph = {"transport-belt": {"north": "^", "south": "v", "east": ">", "west": "<"},
-                     "underground-belt": "u", "splitter": "S", "electric-mining-drill": "D", "inserter": "i",
-                     "long-handed-inserter": "l", "small-electric-pole": "+", "medium-electric-pole": "+"}
-            for cell, i in rest.items():
-                e = self.entities[i]
+                marks[cell] = "|" if e["dir"] in ("north", "south") else "-"
+            else:
                 g = glyph.get(e["item"], "?")
                 marks[cell] = g[e.get("dir", "north")] if isinstance(g, dict) else g
-            return self.world.draw(min(xs) - margin, min(ys) - margin, max(xs) + margin + 1, max(ys) + margin + 1, marks)
-        finally:
-            self.tiles = saved
+        xs, ys = [c[0] for c in marks], [c[1] for c in marks]
+        for cell in self.reserved:
+            marks.setdefault(cell, "%")
+        return self.world.draw(min(xs) - margin, min(ys) - margin, max(xs) + margin + 1, max(ys) + margin + 1, marks)
+
+
+# --- generators ---------------------------------------------------------------------------
+
+def wells(world, box):
+    """Crude-oil tiles inside box (x1, y1, x2, y2): [(tile, yield in %)]."""
+    normal = 300000  # crude-oil normal_resource_amount (prototype): 100 % = 10 crude/s per pumpjack
+    return sorted(((t, round(a / normal * 100)) for t, (name, a) in world.ore.items()
+                   if name == "crude-oil" and box[0] <= t[0] <= box[2] and box[1] <= t[1] <= box[3]))
+
+
+def pumpjack_field(p, box, goals, phase_power=0, phase_pipes=1):
+    """Pumpjacks on every crude-oil tile in box, each piped into one network that reaches
+    one of `goals` ({tile: into}, see FluidPlan.connect), and powered from the nearest pole.
+    The pumpjack nearest the goals is connected first (that pipe is the trunk); the others
+    join whatever crude pipe is closest. Returns the number of pumpjacks and the total yield."""
+    found = wells(p.world, box)
+    target = min(goals, key=lambda g: sum(abs(g[0] - t[0]) + abs(g[1] - t[1]) for t, _ in found))
+    found.sort(key=lambda w: abs(w[0][0] - target[0]) + abs(w[0][1] - target[1]))
+    jacks = []
+    p.phase = phase_power
+    for (x, y), _ in found:
+        jacks.append(((x, y), p.machine("pumpjack", x - 1, y - 1, dir="north")))  # direction fixed below
+    p.phase = phase_pipes
+    for k, ((x, y), n) in enumerate(jacks):
+        if n is None:
+            continue
+        aim = goals if k == 0 else p.network_goals("crude-oil", near=(x, y), limit=60)
+        # Turn the pumpjack so its outlet faces the aim (its connection is in front of one corner).
+        e = p.entities[n]
+        best = None
+        for d in DIRS:
+            e["dir"] = d
+            (tile, into, _), = p.ports(n)
+            if not p.can_pipe(tile, "crude-oil") and not p.can_ptg(tile, "crude-oil", into):
+                continue
+            dist = min(abs(tile[0] - g[0]) + abs(tile[1] - g[1]) for g in aim)
+            if best is None or dist < best[0]:
+                best = (dist, d)
+        if best is None:
+            p.problems.append(f"pumpjack at {x},{y}: no free outlet")
+            continue
+        e["dir"] = best[1]
+        # Forget the ports recorded for the north-facing placeholder; record the real one.
+        for d in DIRS:
+            e2 = dict(e, dir=d)
+            for box_, tile, dd, kind, _ in connections(e2):
+                dx, dy = STEP[dd]
+                p.port.pop((tile[0] + dx, tile[1] + dy), None)
+        (tile, into, _), = p.ports(n)
+        p.port[tile] = ("crude-oil", into)
+        p.connect((tile, into), aim, "crude-oil", margin=40)
+    # Power: a pole beside each pumpjack, chained from the nearest pole of the base.
+    p.phase = phase_power
+    last = None
+    for (x, y), n in sorted(jacks, key=lambda j: -abs(j[0][0] - target[0]) - abs(j[0][1] - target[1])):
+        if n is None:
+            continue
+        spots = [(x + dx, y + dy) for dx in (-2, -1, 0, 1, 2) for dy in (-2, -1, 0, 1, 2)
+                 if max(abs(dx), abs(dy)) == 2]
+        spots = [s for s in spots if p._can(*s)]
+        if not spots:
+            p.problems.append(f"no room for a pole beside the pumpjack at {x},{y}")
+            continue
+        here = min(spots, key=lambda s: abs(s[0] - target[0]) + abs(s[1] - target[1]) if last is None
+                   else abs(s[0] - last[0]) + abs(s[1] - last[1]))
+        p.add("small-electric-pole", *here)
+        if last is not None:
+            p.wire(last, here)
+        last = here
+    anchor = p.nearest_pole(*last)
+    p.wire(anchor, last)
+    return len([n for _, n in jacks if n is not None]), sum(y for _, y in found)
+
+
+def offshore_spots(p, near):
+    """Shore tiles for an offshore pump, nearest `near` first: [(pump tile, facing, outlet tile)].
+    The pump stands on land with water on the 3x2 tiles in front of it (its prototype's
+    tile rule) and its outlet on the land tile behind it."""
+    out = []
+    for (wx, wy) in p.world.water:
+        for d in DIRS:
+            fx, fy = STEP[d]
+            land = (wx - fx, wy - fy)
+            back = (land[0] - fx, land[1] - fy)
+            if land in p.world.water or not p._can(*land) or not p._can(*back):
+                continue
+            rx, ry = -fy, fx
+            front = [(land[0] + a * fx + b * rx, land[1] + a * fy + b * ry) for a in (1, 2) for b in (-1, 0, 1)]
+            if all(t in p.world.water for t in front):
+                out.append((land, d, back))
+    out = sorted(set(out), key=lambda s: abs(s[2][0] - near[0]) + abs(s[2][1] - near[1]))
+    return out
+
+
+# --- the stages ---------------------------------------------------------------------------
+
+# Refinery block: refineries in a row facing north, chemical plants west of them.
+REF_Y = -128                  # top row of the refineries and chemical plants
+REFINERIES = [74, 80]         # basic oil processing now
+REFINERIES_LATER = [86, 92]   # room for two more (advanced processing, west field)
+PLASTIC = [70, 66]            # chemical plants on plastic-bar
+SULFUR = 62                   # chemical plant on sulfur (westmost: the gas header ends at it)
+CRUDE_ROW = REF_Y + 6         # crude header below the refineries
+GAS_ROW = REF_Y - 2           # petroleum gas header above refineries and plants
+WATER_ROW = REF_Y + 8         # later: water header for advanced processing and cracking
+HEAVY_ROW, LIGHT_ROW = REF_Y - 4, REF_Y - 6   # later: heavy and light oil headers
+BUS_PLASTIC = (35, -139)      # where the plastic lane of the bus starts (next free lane)
+BUS_SULFUR = (38, -140)       # and the sulfur lane
+EAST_FIELD = (160, -30, 190, -10)
+
+
+def stage(name, fn):
+    return FluidPlan(name, fn.__doc__)
+
+
+def oil_refinery():
+    """Refinery block: 2 refineries (basic oil processing), 2 chemical plants on plastic, 1 on sulfur, coal drills, belts to the bus."""
+    p = stage("oil-refinery", oil_refinery)
+    y = REF_Y
+    p.phase = 0
+    refs = [p.machine("oil-refinery", x, y, recipe="basic-oil-processing") for x in REFINERIES]
+    plastic = [p.machine("chemical-plant", x, y, recipe="plastic-bar") for x in PLASTIC]
+    sulfur = p.machine("chemical-plant", SULFUR, y, recipe="sulfur")
+    # Poles: one in each gap of the inserter row, one between the refineries.
+    for x in [SULFUR - 1] + [px - 1 for px in reversed(PLASTIC)] + [PLASTIC[0] + 3]:
+        p.add("small-electric-pole", x, y + 3)
+    for x in REFINERIES[1:]:
+        p.add("small-electric-pole", x - 1, y + 2)
+    p.wire(p.nearest_pole(SULFUR - 1, y + 3), (SULFUR - 1, y + 3))
+    p.phase = 1
+    # Crude header under the refineries (long enough for the two later ones), stubs up.
+    last = max(REFINERIES + REFINERIES_LATER) + 3
+    p.line((REFINERIES[0] + 3, CRUDE_ROW), (last, CRUDE_ROW), "crude-oil")
+    for n in refs:
+        (tile, _, _), = p.ports(n, "crude-oil")
+        p.lay_pipe(tile, "crude-oil")
+    # Gas header over everything, from the last refinery's outlet to the sulfur plant's gas inlet.
+    (s_gas, _, _), = p.ports(sulfur, "petroleum-gas")
+    p.line((REFINERIES[-1] + 4, GAS_ROW), (s_gas[0], GAS_ROW), "petroleum-gas")
+    for n in refs + plastic + [sulfur]:
+        for tile, _, f in p.ports(n, "petroleum-gas"):
+            p.lay_pipe(tile, "petroleum-gas")
+    # Items: coal in and plastic out on the south side, sulfur out.
+    p.phase = 2
+    for x in PLASTIC:
+        p.add("inserter", x + 1, y + 3, drop="north")              # coal from the near belt
+        p.add("long-handed-inserter", x, y + 3, drop="south")      # plastic to the far belt
+    p.add("inserter", SULFUR + 1, y + 3, drop="south")            # sulfur to the near belt
+    coal_turn = (PLASTIC[0] + 3, y + 4)
+    p.belt([(coal_turn[0] - 1, y + 4), (PLASTIC[-1], y + 4)])       # coal runs west along the plants
+    p.belt([(PLASTIC[0] + 2, y + 5), (SULFUR, y + 5)])              # plastic runs west
+    p.belt([(SULFUR + 1, y + 4), (SULFUR, y + 4)])                  # sulfur starts under its plant
+    # Products to the bus: plastic first (it ends further south and west), then sulfur.
+    p.phase = 3
+    p.route((SULFUR - 1, y + 5), (BUS_PLASTIC[0] + 1, BUS_PLASTIC[1]), last="west")
+    p.add("transport-belt", *BUS_PLASTIC, dir="north")
+    p.route((SULFUR - 1, y + 4), (BUS_SULFUR[0] + 1, BUS_SULFUR[1]), last="west")
+    p.add("transport-belt", *BUS_SULFUR, dir="north")
+    # Coal: four drills on the north end of the coal patch, a belt up to the plants.
+    p.phase = 4
+    drills, end = p.mine_band("coal", -47, 36, 43, flow="east")
+    p.route((end[0] + 1, end[1]), coal_turn, last="west")
+    p.wire(p.nearest_pole(end[0] + 1, end[1] - 1), (end[0] + 1, end[1] - 1))
+    return p
+
+
+def oil_east():
+    """East oil field: pumpjacks on the 4 wells at (167..180, -24..-16), power, crude pipe to the refinery block."""
+    p = stage("oil-east", oil_east)
+    goals = p.network_goals("crude-oil", foreign=True,
+                            box=(REFINERIES[0], CRUDE_ROW, max(REFINERIES + REFINERIES_LATER) + 3, CRUDE_ROW))
+    n, total = pumpjack_field(p, EAST_FIELD, goals)
+    p.description += f" ({n} pumpjacks, {total}% = {total / 10:.1f} crude/s now)"
+    return p
+
+
+def oil_water():
+    """Water: an offshore pump on the lake shore and a pipe to the refinery block (sulfur now, advanced processing later)."""
+    p = stage("oil-water", oil_water)
+    target = (SULFUR, REF_Y - 1)  # the sulfur plant's water inlet
+    for land, d, back in offshore_spots(p, target)[:1]:
+        p.machine("offshore-pump", *land, dir=d)
+        p.connect((back, d), {target: "south"}, "water", margin=30)
+    return p
+
+
+STAGES = {"oil-refinery": oil_refinery, "oil-east": oil_east, "oil-water": oil_water}
+
+
+def main():
+    args = sys.argv[1:]
+    if not args:
+        for name, fn in STAGES.items():
+            print(f"{name:14} {fn.__doc__}")
+        return
+    if args[0] == "protos":
+        CACHE.unlink(missing_ok=True)
+        register_sizes(OIL_ITEMS)
+        print(CACHE)
+        return
+    if args[0] == "check":
+        sys.exit(1 if check(args[1:]) else 0)
+    for name in (STAGES if args[0] == "all" else [args[0]]):
+        plan = STAGES[name]()
+        if plan.problems or "-q" not in args:
+            print(plan.draw())
+        path = plan.save()
+        print(path, len(plan.entities), "entities:", plan.bill())
+        check([name])

@@ -8,6 +8,7 @@ Runs as a long-lived process (a tmux window started by bin/up). Every second it:
   - builds the plans named in config/build-queue.json, round after round, as fast as the
     depots can pay for them (see build.py);
   - keeps the research queue full (see techplan.py);
+  - keeps the local database of the game fresh (see world.py);
   - points the streamed player's remote view at whoever is building (lua/modules/camera.lua);
   - logs deaths and enemy sightings to runtime/logs/director.log.
 
@@ -193,6 +194,26 @@ def camera(status, state):
     crew.call("look", STREAMER, round(x, 1), round(y, 1), zoom, glide, module="camera")
 
 
+def database(state):
+    """Keep runtime/world.db fresh: live tables every 15 s, the map every 2 minutes,
+    recipes and technologies whenever the research changes."""
+    from . import world
+    now = time.time()
+    if now < state.get("db", 0):
+        return
+    state["db"] = now + 15
+    db = world.connect()
+    world.sync_live(db)
+    current = db.execute("select value from meta where key = 'research'").fetchone()
+    if current and current[0] != state.get("db_research"):
+        state["db_research"] = current[0]
+        world.sync_static(db)
+    if now >= state.get("db_map", 0):
+        state["db_map"] = now + 120
+        world.scan()
+    db.close()
+
+
 def research(state):
     """Keep the research queue full, following the plan in techplan.py."""
     from . import techplan
@@ -220,6 +241,7 @@ def main():
             foreman(status, building)
             research(building)
             camera(status, building)
+            database(building)
         except Exception as error:  # the server may be restarting; keep going
             log(f"error: {error}")
         if once:

@@ -333,7 +333,7 @@ def choose_slots(g, recipe, machine, output=True):
 
 
 def rows(targets, machine="assembling-machine-2", furnace="stone", oil="auto", inserters="basic",
-         belt="transport-belt", supply=None, blob=None, offline=False):
+         belt="transport-belt", supply=None, blob=None, offline=False, simulated=True):
     """Bus rows for the targets. Plain data:
       rows:    [{"recipe", "n", "inputs" {slot: item}, "output", "machine", "exact", "speed_only",
                  "limit", "fits", "why", "fluids"}]  in bus order (labs last, recipe None)
@@ -437,8 +437,31 @@ def rows(targets, machine="assembling-machine-2", furnace="stone", oil="auto", i
             warnings.append(f"lane {item}: {per_s:.1f}/s is {per_s / g.belt:.2f} belts (a lane is one belt, "
                             f"{g.belt:g}/s): needs {math.ceil(per_s / g.belt)} lanes, faster belts, or (for an "
                             f"intermediate) making it beside its consumer instead of putting it on the bus")
-    sim = simulate(g, out_rows, supply if supply is not None else dict(sources), sinks=sinks, labs_as_sinks=True)
-    warnings += [w for w in sim["warnings"] if not w.startswith("lane ")]
+    # start-up: rows that can take a whole lane while their own output belts fill
+    flow = {**sources, **(supply or {})}
+    flow.update({r["output"]: r["rate"] for r in out_rows if r["output"]})
+    for item, total in flow.items():
+        taken, first = 0.0, []
+        for k, row in enumerate(out_rows):
+            if row["recipe"] is None or item not in row["inputs"].values():
+                continue
+            if taken >= min(total, g.belt) * 0.999:
+                later = [r["recipe"] for r in out_rows[k:] if r["recipe"] and item in r["inputs"].values()]
+                warnings.append(f"start-up on lane {item}: {', '.join(first)} can take all {total * 60:.0f}/min "
+                                f"while they fill their output; {', '.join(later)} get nothing until those back up")
+                break
+            cap = per_machine(g, row["recipe"], row["machine"], row["inputs"])[0] * row["n"]
+            taken += cap * dict(g.solids(row["recipe"]))[item]
+            first.append(row["recipe"])
+    sim = None
+    if simulated:
+        sim = simulate(g, out_rows, {**sources, **(supply or {})}, sinks=sinks, labs_as_sinks=True)
+        for k, row in enumerate(out_rows):   # a row short of what the targets need, not just under capacity
+            item = sim["short"].get(k)
+            if row["recipe"] and item and item != "output" and sim["rate"][k] < crafts[row["recipe"]] * 0.98:
+                warnings.append(f"row {k + 1} ({row['recipe']}) waits for {item}: makes "
+                                f"{sim['rate'][k] / crafts[row['recipe']] * 100:.0f}% of what the targets need")
+        warnings += [w for w in sim["warnings"] if "reach the end of its lane" in w]
     return {"rows": out_rows, "sources": sources, "special": special, "warnings": warnings,
             "sim": sim, "need": sol, "labs": labs, "game": g}
 
@@ -446,7 +469,7 @@ def rows(targets, machine="assembling-machine-2", furnace="stone", oil="auto", i
 def bus_rows(targets, strict=True, **kw):
     """[(recipe, n, inputs, output, machine)] ready for `bus.row(r, n, ins, out, machine=m)`.
     strict: leave out rows that do not fit the current row shape (fluid inputs)."""
-    res = rows(targets, **kw)
+    res = rows(targets, simulated=False, **kw)
     return [(r["recipe"], r["n"], r["inputs"], r["output"], r["machine"])
             for r in res["rows"] if r["fits"] or not strict]
 
@@ -490,13 +513,18 @@ def _special(g, r, n, sol):
 
 # ---------------------------------------------------------------- simulation
 
-def simulate(g, rows_, supply, sinks=None, labs_as_sinks=False, lab_unit=None):
-    """Steady state of rows served in series along their lanes.
+def simulate(g, rows_, supply, sinks=None, labs_as_sinks=False, lab_unit=None, seconds=3000, dt=0.1):
+    """Run the rows on their lanes for `seconds` of game time and measure the last third.
 
-    supply {item: items/s} on the source lanes (capped at one belt). A splitter gives its branch
-    what the row takes if both sides fit; otherwise the branch gets max(half, what the rest of the
-    lane does not take). Rows only make what is taken downstream (sinks: final demand; items with
-    no consumer and no sink are taken without limit). Returns per-row rates, lane flows, warnings.
+    Each lane is a chain of belt segments, one splitter per tap. A splitter passes at most one
+    belt's worth and splits it 50/50 between the row's branch and the rest of the lane; a side that
+    is full (backed up) leaves its share to the other. A row crafts at its capacity (crafting speed
+    and the inserters, see per_machine) while its input buffers hold enough and its output has
+    room; its product goes onto its own lane. supply {item: items/s} feeds the source lanes;
+    sinks {item: items/s} drain the end of a lane (an item with no consumer and no sink drains
+    freely, as into a chest; otherwise the lane end is a dead end that backs up).
+    Returns per-row capacity and measured rate (crafts/s; labs: units/s), lane flows, and why
+    each row is held back.
     """
     sinks = dict(sinks or {})
     n_rows = len(rows_)
@@ -524,88 +552,122 @@ def simulate(g, rows_, supply, sinks=None, labs_as_sinks=False, lab_unit=None):
     for k in range(n_rows):
         for i in cons[k]:
             consumers.setdefault(i, []).append(k)
-    # wants: what downstream takes, back to front
-    want = [0.0] * n_rows
-    for k in reversed(range(n_rows)):
-        if not prod[k]:
-            want[k] = caps[k]
-            continue
-        item, per = next(iter(prod[k].items()))
-        if item in consumers:
-            demand = sum(want[c] * cons[c][item] for c in consumers[item] if c > k) + sinks.get(item, 0)
-        else:
-            demand = sinks.get(item, 1e9)
-        want[k] = min(caps[k], demand / per)
-    rate = list(want)
-    # demand[k][i]: what row k would take of i if i were plentiful (its other inputs still limit it)
-    demand = [{i: want[k] * a for i, a in cons[k].items()} for k in range(n_rows)]
-    flows, short, lane = {}, {}, {}
-    for it in range(400):
-        if it:
-            for k in reversed(range(n_rows)):
-                if not prod[k]:
+    items = list(dict.fromkeys(list(supply) + [i for p in prod for i in p] + list(consumers)))
+    # Belt stretches hold far fewer items than the real 8 per tile so the run settles quickly;
+    # the steady rates do not depend on it. Past the last tap a lane has no belt (Bus stops it
+    # at the splitter) unless a sink takes it there, or nothing takes it at all (a chest).
+    SEG = 16
+    seg = {i: [0.0] * (len(consumers.get(i, [])) + 1) for i in items}
+    endcap = {i: (0.0 if consumers.get(i) and i not in sinks else SEG) for i in items}
+    inbuf = [{i: 0.0 for i in cons[k]} for k in range(n_rows)]
+    incap = [{i: max(2 * a, 4) * max(rows_[k]["n"], 1) for i, a in cons[k].items()} for k in range(n_rows)]
+    outbuf = [0.0] * n_rows
+    outcap = [max(rows_[k]["n"], 1) * 2 * max(list(prod[k].values()) + [1]) for k in range(n_rows)]
+    step_belt = g.belt * dt
+    steps = int(seconds / dt)
+    window = steps // 3
+    made = [0.0] * n_rows
+    passed = {i: [0.0] * len(seg[i]) for i in items}   # items entering each tap's splitter (and the end)
+    held = [dict() for _ in range(n_rows)]               # steps a row waited on an input / its output
+    for step in range(steps):
+        meas = step >= steps - window
+        # lanes: from the end backwards, so an item moves one segment per step
+        for i in items:
+            chain = seg[i]
+            taps = consumers.get(i, [])
+            last = len(chain) - 1
+            drain = sinks.get(i, 0) * dt if (i in sinks or taps) else step_belt
+            if i in sinks or not taps:
+                out = min(chain[last], drain)
+                chain[last] -= out
+                if meas:
+                    passed[i][last] += out
+            for j in range(last - 1, -1, -1):
+                k = taps[j]
+                x = min(chain[j], step_belt)
+                if x <= 0:
                     continue
-                item, per = next(iter(prod[k].items()))
-                if item in consumers:
-                    d = sum(demand[c].get(item, 0) for c in consumers[item] if c > k) + sinks.get(item, 0)
-                else:
-                    d = sinks.get(item, 1e9)
-                want[k] = min(caps[k], d / per)
-        lane = {i: min(v, g.belt) for i, v in supply.items()}
-        flows = {}
-        new_rate, new_demand = [0.0] * n_rows, [dict() for _ in range(n_rows)]
-        short = {}
+                room_b = incap[k][i] - inbuf[k][i]
+                room_t = (endcap[i] if j + 1 == last else SEG) - chain[j + 1]
+                hb = ht = x / 2
+                if hb > room_b:
+                    ht += hb - room_b
+                    hb = room_b
+                if ht > room_t:
+                    extra = ht - room_t
+                    ht = room_t
+                    hb = min(room_b, hb + extra)
+                inbuf[k][i] += hb
+                chain[j + 1] += ht
+                chain[j] -= hb + ht
+                if meas:
+                    passed[i][j] += hb + ht
+        # sources
+        for i, v in supply.items():
+            seg[i][0] += max(0.0, min(min(v, g.belt) * dt, SEG - seg[i][0]))
+        # rows
         for k in range(n_rows):
-            limit = want[k]
-            got, pot = {}, {}
+            lim, why = caps[k] * dt, None
             for i, a in cons[k].items():
-                s = lane.get(i, 0.0)
-                flows.setdefault(i, []).append((k, s))
-                t = sum(demand[c].get(i, 0) for c in consumers[i] if c > k) + sinks.get(i, 0)
-
-                def split(b):
-                    return b if b + t <= s + 1e-12 else min(b, max(s / 2, s - t))
-                got[i] = split(demand[k].get(i, want[k] * a))
-                pot[i] = split(want[k] * a)     # what it could get if it took all it wants
-                limit = min(limit, got[i] / a)
-            new_rate[k] = limit
+                if inbuf[k][i] / a < lim:
+                    lim, why = inbuf[k][i] / a, i
+            if prod[k]:
+                item, per = next(iter(prod[k].items()))
+                room = (outcap[k] - outbuf[k]) / per
+                if room < lim:
+                    lim, why = room, "output"
             for i, a in cons[k].items():
-                others = min([pot[j] / cons[k][j] for j in cons[k] if j != i] + [want[k]])
-                new_demand[k][i] = others * a
-                if got[i] < others * a * 0.98 and (k not in short or got[i] / a < got[short[k]] / cons[k][short[k]]):
-                    short[k] = i     # short of i even with its other inputs as they are
-                lane[i] = lane.get(i, 0.0) - limit * a
-            for i, p in prod[k].items():
-                lane[i] = min(lane.get(i, 0.0) + limit * p, g.belt)
-                flows.setdefault(i, []).append((k, -1))   # lane starts after row k
-        diff = max([abs(a - b) for a, b in zip(rate, new_rate)] or [0])
-        rate = new_rate
-        demand = [{i: 0.5 * d0.get(i, 0) + 0.5 * v for i, v in d1.items()} for d0, d1 in zip(demand, new_demand)]
-        if diff < 1e-10 and it > 5:
-            break
-    rate = new_rate
-    end = {i: v for i, v in lane.items()}
+                inbuf[k][i] -= lim * a
+            if prod[k]:
+                outbuf[k] += lim * per
+                put = min(outbuf[k], step_belt, SEG - seg[item][0])
+                outbuf[k] -= put
+                seg[item][0] += put
+            if meas:
+                made[k] += lim
+                if why and lim < caps[k] * dt * 0.999:
+                    held[k][why] = held[k].get(why, 0) + 1
+    span = window * dt
+    rate = [m / span for m in made]
+    short = {}
+    for k in range(n_rows):
+        if held[k] and rate[k] < caps[k] * 0.98:
+            short[k] = max(held[k], key=held[k].get)
+    flows = {}
+    for i in items:
+        taps = consumers.get(i, [])
+        maker = next((k for k in range(n_rows) if i in prod[k]), None)
+        if maker is not None:
+            flows.setdefault(i, []).append((maker, -1))
+        for j, k in enumerate(taps):
+            flows.setdefault(i, []).append((k, passed[i][j] / span))
+    end = {i: passed[i][-1] / span if (i in sinks or not consumers.get(i)) else
+           (0.0 if all(short.get(k) != i for k in consumers.get(i, [])) else 0.0) for i in items}
+    backed = {i: seg[i][-1] >= SEG * 0.9 for i in items}
     warnings, bottlenecks = [], []
     for k in range(n_rows):
         out = next(iter(prod[k]), None)
-        if caps[k] and rate[k] >= caps[k] * 0.98 and (out is None or end.get(out, 0) < 1e-3):
+        users_short = out is None or any(short.get(c) == out for c in consumers.get(out, [])) or (
+            out in sinks and passed[out][-1] / span < sinks[out] * 0.98)
+        if caps[k] and rate[k] >= caps[k] * 0.98 and users_short:
             bottlenecks.append(f"row {k + 1} {rows_[k]['recipe'] or 'labs'}: at full capacity"
-                               + (f", every {out} it makes is used" if out else "")
+                               + (f" and rows using {out} wait for it" if out else "")
                                + (f" ({rows_[k].get('limit')})" if rows_[k].get("limit") else ""))
     for i, v in supply.items():
-        if end.get(i, 0) < 1e-3 and any(i in cons[k] and rate[k] < caps[k] * 0.98 for k in range(n_rows)):
-            bottlenecks.append(f"source lane {i}: all {min(v, g.belt) * 60:.0f}/min is used up")
-    for i, v in supply.items():
+        if any(short.get(k) == i for k in consumers.get(i, [])) and not backed[i]:
+            bottlenecks.append(f"source lane {i}: {min(v, g.belt) * 60:.0f}/min is not enough")
         if v > g.belt + 1e-9:
             warnings.append(f"lane {i}: {v:.2f}/s offered but one belt carries {g.belt:g}/s")
     for k, i in short.items():
-        row = rows_[k]
-        if rate[k] < want[k] * 0.98:
-            warnings.append(f"row {k + 1} ({row['recipe'] or 'labs'}) starved of {i}: runs at "
-                            f"{rate[k] / max(want[k], 1e-12) * 100:.0f}% of what it would do")
-    return {"caps": caps, "want": want, "rate": rate, "cons": cons, "prod": prod, "flows": flows,
-            "end": end, "short": short, "warnings": warnings,
-            "bottlenecks": bottlenecks}
+        if i != "output":
+            warnings.append(f"row {k + 1} ({rows_[k]['recipe'] or 'labs'}) waits for {i}: runs at "
+                            f"{rate[k] / max(caps[k], 1e-12) * 100:.0f}% of its capacity")
+    for i, v in sinks.items():
+        if i in passed and passed[i][-1] / span < v * 0.98:
+            warnings.append(f"{i}: only {passed[i][-1] / span * 60:.1f}/min of the {v * 60:.1f}/min wanted reach the end of its lane")
+    return {"caps": caps, "want": list(caps), "rate": rate, "push": rate, "cons": cons, "prod": prod,
+            "flows": flows, "end": end, "short": short, "warnings": warnings, "bottlenecks": bottlenecks,
+            "backed": backed}
 
 
 # ---------------------------------------------------------------- reading a plan
@@ -768,7 +830,7 @@ def print_rows(res):
         print(f"  {_row_line(row)}{flag}")
         if row["machine"] != "lab":
             print(f"      exact {row['exact']:.2f} (crafting speed alone {row['speed_only']:.2f}); "
-                  f"limit: {row["limit"]}; simulated {_m(sim['rate'][k] * g.product(row['recipe'], row['output']))}/min")
+                  f"limit: {row['limit']}; simulated {_m(sim['rate'][k] * g.product(row['recipe'], row['output']))}/min")
         if row.get("proposal"):
             print(f"      proposal: {row['proposal']}")
     if res["special"]:
@@ -833,10 +895,12 @@ def print_check(g, path, supply, targets=None):
                 why = f"cap set by {why}; crafting speed alone {speed:.0f}/min"
         if real >= cap * 0.98:
             state = "FULL, " + why
+        elif sim["short"].get(k) == "output":
+            state = "output backs up (used downstream only this fast); " + why
         elif k in sim["short"]:
-            state = f"short of {sim['short'][k]}; " + why
+            state = f"WAITS for {sim['short'][k]}; " + why
         else:
-            state = "waits on downstream/other inputs; " + why
+            state = why
         ins = ", ".join(f"{s}={i}" for s, i in row["inputs"].items())
         print(f"{k + 1:2d} {name[:26]:26s} {row['machine']:21s} {row['n']:3d} {cap:8.1f} {real:8.1f} "
               f"{real / cap * 100 if cap else 0:4.0f}%  {state}  [{ins}]")
@@ -853,12 +917,14 @@ def print_check(g, path, supply, targets=None):
         print("bottlenecks:")
         for b in sim["bottlenecks"]:
             print("  - " + b)
+    if sim["warnings"]:
+        print("held back:")
     for w in sim["warnings"]:
         print("  - " + w)
     if targets:
         machine = next((r["machine"] for r in rows_ if r["machine"] != "lab"), g.machine)
         res = rows(targets, machine=machine, furnace=g.furnace, oil=g.oil, inserters=g.inserters,
-                   belt=g.belt_name, blob=g.blob)
+                   belt=g.belt_name, blob=g.blob, simulated=False)
         want = {r["recipe"]: r for r in res["rows"]}
         have = {}
         for r in rows_:

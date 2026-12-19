@@ -122,12 +122,13 @@ class Plan:
                 x, y = x + dx, y + dy
         self.add(item, *points[-1], dir=last or direction)
 
-    def route(self, a, b, last=None, avoid=(), reach=4, straight=False):
+    def route(self, a, b, last=None, avoid=(), reach=4, straight=False, dive_first=False):
         """A belt from tile a to tile b found by search: around everything that stands or
         is planned, preferring straight runs, diving under obstacles with underground
         belts where that is shorter (at most `reach` tiles covered). `avoid` is a set of
         tiles to keep off as well. The belt on b points to `last` (default: straight on).
-        With `straight` the belt stays on the line from a to b and can only dive.
+        With `straight` the belt stays on the line from a to b and can only dive; the first
+        tile is a plain belt (it may be fed from the side) unless `dive_first`.
         """
         import heapq
         a, b = tuple(a), tuple(b)
@@ -139,7 +140,8 @@ class Plan:
         lo = (min(a[0], b[0]) - 40, min(a[1], b[1]) - 40)
         hi = (max(a[0], b[0]) + 40, max(a[1], b[1]) + 40)
         only = heading(a, b) if straight and a != b else None
-        start = (a, only, False)  # tile, heading we arrived with, is an underground exit
+        # State: tile, heading we arrived with, may not dive from here (an exit, or the start).
+        start = (a, only, not dive_first)
         best, prev, heap, goal, n = {start: 0}, {}, [(0, 0, start)], None, 0
         while heap:
             _, cost, node = heapq.heappop(heap)
@@ -183,7 +185,7 @@ class Plan:
             if under:
                 self.add("underground-belt", *tile, dir=d, ug="input")
                 self.add("underground-belt", *node[0], dir=d, ug="output")
-            elif not parent[2]:
+            elif not parent[2] or parent == start:
                 self.add("transport-belt", *tile, dir=d)
         if not goal[2]:
             self.add("transport-belt", *b, dir=last or goal[1])
@@ -440,7 +442,7 @@ class Bus:
         if to > head:
             return
         self.p.held.difference_update((x, y) for y in range(to, head + 1))
-        self.p.route((x, head), (x, to), straight=True)
+        self.p.route((x, head), (x, to), straight=True, dive_first=True)
         self.lanes[item][1] = to - 1
 
     def depot(self, item, y):

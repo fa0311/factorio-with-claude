@@ -105,6 +105,13 @@ for i, ent in ipairs(p.entities) do
       -- replace: our own buildings in the way are mined first (the worker keeps the items).
       local people = s.count_entities_filtered{area = area, type = {"character", "item-entity"}}
       if #wild > 0 then r.clear = wild end -- trees and rocks are cut down first
+      -- A belt piece of ours where another kind of belt piece belongs is simply replaced.
+      local belts = {["transport-belt"] = true, ["underground-belt"] = true, ["splitter"] = true}
+      local swap = belts[result.type] and #what > 0 and #ours == #what
+      for _, o in pairs(s.find_entities_filtered{area = area, force = f}) do
+        if o.type ~= "character" and not belts[o.type] then swap = false end
+      end
+      if swap then ent.replace = true end
       if ent.replace and #what > 0 and #ours == #what then
         r.replace = ours
       elseif #what == 0 and #wild > 0 then

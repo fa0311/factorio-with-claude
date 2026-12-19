@@ -19,7 +19,7 @@ the nearest pole of the base.
 
 Upgrades: piercing rounds need copper and steel, so the source then becomes a bus row
 (see docs/defense.md); the lines and clusters stay. Laser turrets need no line, only poles
-(and 1.2 MW per firing turret): `cluster(..., kind="laser-turret")` lays them along a pole line.
+(and up to 1.2 MW per firing turret): `laser_row` lays them along a pole line.
 """
 import math
 import sys
@@ -129,6 +129,23 @@ class Line:
         return placed, poles[0]
 
 
+def laser_row(p, x, y, n, heading="east"):
+    """Laser turrets (once researched): n turrets in a row from tile x,y with a pole between
+    each pair, no belt. Wire the first pole to the base with power(). 2.1: 1000 hp, range 24,
+    20 damage per shot every 40 ticks, 24 kW idle and up to 1.2 MW while firing."""
+    poles = []
+    for i in range(n):
+        tx, ty = move((x, y), heading, 3 * i)
+        p.add("laser-turret", tx, ty)
+        if i % 2 == 0:
+            at = move((tx, ty), heading, 2)
+            p.add(POLE, *at)
+            poles.append(at)
+    for a, b in zip(poles, poles[1:]):
+        p.wire(a, b)
+    return poles
+
+
 def wall_ring(p, turrets, margin=3):
     """Stone walls on the ring `margin` tiles outside the turrets' box; tiles that are taken
     (the belt, poles) stay open."""
@@ -202,16 +219,17 @@ def defense_1_ne():
 
 
 def defense_2_factory():
-    """The ammo line on toward the NE nest's side of the factory: 4 turrets east of the
-    middle rows and 4 off the north-east corner, on the diagonal the biters come down.
-    Kept east of x=48 so the bus can still grow lanes eastward."""
+    """The ammo line on north: 4 turrets east of the factory's middle rows and 4 at the
+    north-east corner of the planned refinery block, the side facing the NE nest (the
+    refinery would stand 25 tiles from it: kill that nest first, see defense-nest-ne).
+    Kept east of x=60 so the bus can still grow lanes eastward."""
     p = Plan("defense-2-factory", defense_2_factory.__doc__)
     line = Line(p, NE_JUNCTION)
     line.go((78, -72), last="north")
     line.go((66, -104), last="north", clear=4)
     _, pole1 = line.cluster("north", pairs=2)
     power(p, pole1)
-    line.go((54, -134), last="north", clear=4)
+    line.go((90, -125), last="north", clear=4)
     _, pole2 = line.cluster("north", pairs=2)
     power(p, pole2)
     p.line_length = line.length
@@ -230,10 +248,10 @@ def defense_3_west():
     line.go((-73, -32), last="south")
     line.go((-73, -22), last="south", clear=4)
     _, pole1 = line.cluster("south", pairs=2)
-    power(p, pole1)
     line.go((-73, -2), last="south", clear=4)
     _, pole2 = line.cluster("south", pairs=2)
     power(p, pole2)
+    p.wire(pole1, pole2)  # along the line, not across the ore
     radar(p, (-80, -40), pole1)
     assert line.head == W_JUNCTION, line.head
     p.line_length = line.length
@@ -241,19 +259,83 @@ def defense_3_west():
 
 
 def defense_4_south():
-    """The west line on to the power plants by the lake: 4 turrets west of the old plant,
-    against the SW and S nests."""
+    """The west line on to the power plants by the lake (losing the boilers stops
+    everything): 4 turrets west of the old plant against the SW nest, 4 south-east of the
+    new plant over the coal belt against the S nest."""
     p = Plan("defense-4-south", defense_4_south.__doc__)
     line = Line(p, W_JUNCTION)
     line.go((-24, 30), last="south", clear=4)
-    _, pole = line.cluster("south", pairs=2)
-    power(p, pole)
+    _, pole1 = line.cluster("south", pairs=2)
+    power(p, pole1)
+    line.go((34, 43), last="east", clear=4)
+    _, pole2 = line.cluster("east", pairs=2)
+    power(p, pole2)
     p.line_length = line.length
     return p
 
 
+def nest_creep(name, nest, toward, turrets=6, standoff=13, fill=20):
+    """Turret creep: a block of gun turrets `standoff` tiles from a nest's centre on the
+    side facing `toward` (our base), each placed with `fill` magazines and no line. At
+    evolution < 0.2 (small biters, small worms) the block kills the spawners and the
+    defenders; then the turrets are taken back (bin/build scrap). Turrets kill the nest
+    in game; nothing is removed by script."""
+    p = Plan(name, f"Turret creep on the nest at {nest}: {turrets} gun turrets, {fill} magazines each.")
+    dx, dy = toward[0] - nest[0], toward[1] - nest[1]
+    k = standoff / math.hypot(dx, dy)
+    cx, cy = round(nest[0] + dx * k), round(nest[1] + dy * k)
+    cols = (turrets + 1) // 2
+    w, h = cols * 2, 4
+    for r in range(0, 8):
+        for ox in range(-r, r + 1):
+            for oy in range(-r, r + 1):
+                if max(abs(ox), abs(oy)) != r:
+                    continue
+                x0, y0 = cx - w // 2 + ox, cy - h // 2 + oy
+                if all(p._can(x0 + i, y0 + j) for i in range(-1, w + 1) for j in range(-1, h + 1)):
+                    for n in range(turrets):
+                        p.add("gun-turret", x0 + (n % cols) * 2, y0 + (n // cols) * 2, put={AMMO: fill})
+                    spawners = [(x, y) for x, y in p.world.db.execute(
+                        "select x, y from entity where type = 'unit-spawner' and abs(x - ?) < 30 and abs(y - ?) < 30",
+                        nest)]
+                    reach = [math.dist((x0 + w / 2, y0 + h / 2), s) for s in spawners]
+                    p.description += f" Block centre to spawners: {', '.join(f'{d:.0f}' for d in sorted(reach))} tiles (turret range 18)."
+                    return p
+    p.problems.append(f"no room for {turrets} turrets near {(cx, cy)}")
+    return p
+
+
+def defense_nest_ne():
+    """OPTIONAL: kill the NE nest (3 spawners, 1 small worm at (108,-148)) with 6 turrets
+    instead of holding it off; the only nest the cloud already touches."""
+    return nest_creep("defense-nest-ne", (108, -147), (40, -120))
+
+
 PLANS = {"defense-1-ne": defense_1_ne, "defense-2-factory": defense_2_factory,
-         "defense-3-west": defense_3_west, "defense-4-south": defense_4_south}
+         "defense-3-west": defense_3_west, "defense-4-south": defense_4_south,
+         "defense-nest-ne": defense_nest_ne}
+
+# Raw cost per entity in (iron, copper, wood, stone), from the 2.1 recipes read from the game
+# (gun turret 20 iron + 10 copper + 10 gears; inserter 1 circuit + 1 gear + 1 iron; ...).
+RAW = {"gun-turret": (40, 10, 0, 0), "inserter": (4, 1.5, 0, 0), "transport-belt": (1.5, 0, 0, 0),
+       "underground-belt": (8.75, 0, 0, 0), POLE: (0, 0.5, 0.5, 0), "assembling-machine-1": (22, 4.5, 0, 0),
+       "radar": (25, 7.5, 0, 0), "stone-wall": (0, 0, 0, 10), AMMO: (4, 0, 0, 0)}
+LANE = 4  # magazines per belt tile on the one lane the inserter fills
+
+
+def cost(p):
+    """(iron, copper, wood, stone) to build the plan including the magazines put into the
+    turrets, and the magazines the full line holds once it has backed up."""
+    total = [0.0] * 4
+    for e in p.entities:
+        for k, v in enumerate(RAW.get(e["item"], (0, 0, 0, 0))):
+            total[k] += v
+        for item, n in (e.get("put") or {}).items():
+            for k, v in enumerate(RAW.get(item, (0, 0, 0, 0))):
+                total[k] += v * n
+    held = getattr(p, "line_length", 0) * LANE
+    return total, held
+
 
 GLYPH = {"gun-turret": "G", "laser-turret": "L", "radar": "R", "stone-wall": "W"}
 
@@ -282,5 +364,7 @@ def main():
         if plan.problems or ("-q" not in args and args[0] != "all"):
             print(draw(plan))
         path = plan.save()
-        extra = f", ammo line {plan.line_length} belts" if hasattr(plan, "line_length") else ""
-        print(path, len(plan.entities), "entities:", plan.bill(), extra)
+        (fe, cu, wood, stone), held = cost(plan)
+        print(path, len(plan.entities), "entities:", plan.bill())
+        print(f"  raw: {fe:.0f} iron, {cu:.0f} copper, {wood:.0f} wood" + (f", {stone:.0f} stone" if stone else "")
+              + (f"; the line holds {held} magazines ({held * 4} iron) once full" if held else ""))
