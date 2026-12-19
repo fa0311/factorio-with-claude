@@ -12,7 +12,7 @@
 ## ディレクトリ構成
 
 ```
-bin/        実行するコマンド(server / client / display / obs / voice / rcon / say / body / bake-scenario)
+bin/        実行するコマンド(server / client / display / obs / voice / crew / rcon / say / body / bake-scenario)
 agent/      Claude 側の Python パッケージ(標準ライブラリのみ)
 lua/        RCON で送る Lua スクリプト。observe/ は読み取り専用の調査
 scenario/   セーブに組み込むスクリプト(実行中に差し替えできるモジュールの土台)
@@ -52,6 +52,10 @@ bin/rcon -l 'rcon.print(game.tick)' # Lua を実行
 bin/rcon -f lua/observe/resources.lua
 bin/voice start                     # 音声合成エンジン(VOICEVOX)を起動
 bin/say 鉄鉱石の採掘ラインを作るのだ  # 字幕・ずんだもんの声・ゲーム内チャットに出す
+bin/crew load                       # 作業者モジュールをゲームに読み込む
+bin/crew spawn こはる 0 0            # 作業者を追加
+bin/crew order こはる '[{"type":"walk","x":10,"y":5}]'
+bin/crew status                     # 作業者の位置・持ち物・作業中の命令
 bin/obs setup                       # OBS のシーンと配信設定を作る(OBS 起動後に 1 回)
 bin/obs start                       # YouTube Live に配信開始
 bin/obs status                      # 配信の状態

@@ -209,7 +209,8 @@ handlers.refuel = function(w, cmd)
   for _, machine in pairs(machines) do
     local fuel = machine.burner and machine.get_fuel_inventory()
     if fuel and not cmd.skip[machine.unit_number] and fuel.get_item_count() < (cmd.min or 5) then
-      local d = dist(machine.position, e.position)
+      -- Emptiest machine first, so a short supply is spread instead of filling the nearest.
+      local d = fuel.get_item_count() * 1000 + dist(machine.position, e.position)
       if not best or d < best_distance then best, best_distance = machine, d end
     end
   end
