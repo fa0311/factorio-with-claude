@@ -545,7 +545,7 @@ def fuel_run(boilers, sources=None, depots=None, desperate=True, _one=False):
         break
     if not item and desperate:
         belts = belt_coal(cx, cy)
-        if belts:
+        if sum(n for _, _, n in belts) >= max(20, want // 3):   # a few scraps start nothing
             item, left = "coal", want
             for x, y, n in belts:
                 if left <= 0:

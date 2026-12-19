@@ -24,7 +24,7 @@
     "x": -3.5,
     "y": 14.5,
     "item": "firearm-magazine",
-    "count": 497
+    "count": 491
    },
    {
     "type": "walk",
@@ -424,7 +424,7 @@
     "entity": "gun-turret",
     "item": "firearm-magazine",
     "give": 10,
-    "max": 82
+    "max": 81
    },
    {
     "type": "walk",
@@ -456,7 +456,7 @@
     "entity": "gun-turret",
     "item": "firearm-magazine",
     "give": 10,
-    "max": 104
+    "max": 103
    },
    {
     "type": "walk",
@@ -1099,7 +1099,7 @@
     "x": -3.5,
     "y": 14.5,
     "item": "firearm-magazine",
-    "count": 479
+    "count": 475
    },
    {
     "type": "walk",
@@ -1451,7 +1451,7 @@
     "entity": "gun-turret",
     "item": "firearm-magazine",
     "give": 10,
-    "max": 105
+    "max": 104
    },
    {
     "type": "walk",
@@ -1723,7 +1723,7 @@
     "entity": "gun-turret",
     "item": "firearm-magazine",
     "give": 10,
-    "max": 41
+    "max": 40
    },
    {
     "type": "walk",
@@ -2174,7 +2174,7 @@
     "x": -3.5,
     "y": 14.5,
     "item": "firearm-magazine",
-    "count": 566
+    "count": 549
    },
    {
     "type": "walk",
@@ -2446,7 +2446,7 @@
     "entity": "gun-turret",
     "item": "firearm-magazine",
     "give": 10,
-    "max": 91
+    "max": 89
    },
    {
     "type": "walk",
@@ -2494,7 +2494,7 @@
     "entity": "gun-turret",
     "item": "firearm-magazine",
     "give": 10,
-    "max": 51
+    "max": 50
    },
    {
     "type": "walk",
@@ -2558,7 +2558,7 @@
     "entity": "gun-turret",
     "item": "firearm-magazine",
     "give": 10,
-    "max": 51
+    "max": 50
    },
    {
     "type": "walk",
@@ -2718,7 +2718,7 @@
     "entity": "gun-turret",
     "item": "firearm-magazine",
     "give": 10,
-    "max": 71
+    "max": 70
    },
    {
     "type": "walk",
@@ -3297,7 +3297,7 @@
     "entity": "gun-turret",
     "item": "firearm-magazine",
     "give": 10,
-    "max": 55
+    "max": 54
    },
    {
     "type": "walk",
@@ -3313,7 +3313,7 @@
     "entity": "gun-turret",
     "item": "firearm-magazine",
     "give": 10,
-    "max": 81
+    "max": 80
    },
    {
     "type": "walk",
@@ -3409,7 +3409,7 @@
     "entity": "gun-turret",
     "item": "firearm-magazine",
     "give": 10,
-    "max": 45
+    "max": 44
    },
    {
     "type": "walk",
@@ -3489,7 +3489,7 @@
     "entity": "gun-turret",
     "item": "firearm-magazine",
     "give": 10,
-    "max": 38
+    "max": 37
    },
    {
     "type": "walk",
@@ -3672,7 +3672,7 @@
     "entity": "gun-turret",
     "item": "firearm-magazine",
     "give": 10,
-    "max": 38
+    "max": 37
    },
    {
     "type": "walk",
@@ -3947,7 +3947,7 @@
     "x": -3.5,
     "y": 14.5,
     "item": "firearm-magazine",
-    "count": 509
+    "count": 508
    },
    {
     "type": "walk",
@@ -4107,7 +4107,7 @@
     "entity": "gun-turret",
     "item": "firearm-magazine",
     "give": 10,
-    "max": 48
+    "max": 47
    },
    {
     "type": "walk",
@@ -4597,7 +4597,7 @@
     "x": -3.5,
     "y": 14.5,
     "item": "firearm-magazine",
-    "count": 130
+    "count": 129
    },
    {
     "type": "walk",
@@ -5029,7 +5029,7 @@
     "entity": "gun-turret",
     "item": "firearm-magazine",
     "give": 10,
-    "max": 24
+    "max": 23
    },
    {
     "type": "walk",
