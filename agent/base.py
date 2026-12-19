@@ -53,10 +53,11 @@ def coal_1():
     ex = end[0]
     # East out of the patch, south, and a splitter: left to the furnaces, right to the plant.
     p.belt([(ex + 1, -37), (54, -37), (54, -33)])
-    # Output priority to the furnaces (the west output; facing south that is "right"): the
-    # home coal is down to a few drills and the boilers and x-coal-01's takers on the east
-    # branch left mine-iron-3's 24 furnaces at the lane's tail without fuel (2026-12-20).
-    p.add("splitter", 54, -32, dir="south", priority="right")
+    # Output priority to the east branch (facing south that is "left"): the home boilers are on
+    # it, and power comes before plates. With the furnaces first the home plant stayed dry
+    # through the blackout of 2026-12-20 while the NW coal (coal-nw-export) went into furnaces
+    # that had no power to run anyway.
+    p.add("splitter", 54, -32, dir="south", priority="left")
     p.belt([(54, -31), (54, ROW_Y), (BUS_IRON, ROW_Y)])       # joins the iron row's coal belt
     p.phase = 1
     # Poles along the free row north of the coal belt; the furnace rows have their own.
