@@ -331,7 +331,7 @@ class Plan:
     # --- production -----------------------------------------------------------------------
 
     def machine_row(self, x, y, n, machine="assembling-machine-1", recipe=None, lanes=None,
-                    near="inserter", far="long-handed-inserter", double=(), refit=False):
+                    near="inserter", far="long-handed-inserter", double=()):
         """n machines side by side with up to four belts along them. Nine rows deep:
 
             y      N2  far north belt    (reached by long-handed inserters)
@@ -349,12 +349,11 @@ class Plan:
         Options (all off by default; a single inserter moves about 50 items a minute, which is
         what limits most rows, see bin/ratio factory):
           near, far   the inserter items for the near belts (N1, S1) and the far ones (N2, S2):
-                      near="fast-inserter" once it is researched
+                      near="fast-inserter" once it is researched (where plain inserters
+                      stand already, the builder upgrades them in place)
           double      near belts that get a second inserter per machine, e.g. ("N1", "S1"). It
                       stands where the far belt's inserter would, so that side's far belt
                       must be unused
-          refit       the row stands already with other inserters: mark the inserters
-                      `replace`, so the builder takes the old one out first
         """
         lanes = lanes or {}
         width = n * 3
@@ -365,7 +364,6 @@ class Plan:
             if lane not in ("N1", "S1") or lane not in lanes or lane[0] + "2" in lanes:
                 self.problems.append(f"machine row at {x},{y}: cannot double {lane} "
                                      f"(it must be a used near belt whose far belt is unused)")
-        swap = {"replace": True} if refit else {}
         for i in range(n):
             mx = x + i * 3
             extra = {"recipe": recipe} if recipe and machine.startswith("assembling") else {}
@@ -375,10 +373,10 @@ class Plan:
                 for k, (lane, item) in enumerate(((side + "1", near), (side + "2", far))):
                     if lane in lanes:
                         drop = toward if lanes[lane][0] == "in" else OPPOSITE[toward]
-                        self.add(item, mx + k, slot_y, drop=drop, **swap)
+                        self.add(item, mx + k, slot_y, drop=drop)
                         used = True
                         if lane in double:
-                            self.add(near, mx + 1, slot_y, drop=drop, **swap)
+                            self.add(near, mx + 1, slot_y, drop=drop)
                 if used or side == "N":
                     self.add("small-electric-pole", mx + 2, slot_y)
         for lane in lanes:
@@ -445,9 +443,13 @@ class Bus:
 
     Where the chest stands decides who is served first. By default (`depot="start"`) it is
     next to where the lane starts, upstream of every row: the chest fills before the rows get
-    anything. With `depot="end"` it stands just past the lane's last tap, so the rows come
-    first; those depots are placed by `finish()`, which must be called after the last row.
+    anything. With `depot="tail"` it stands at the west end of the belt of the last row that
+    taps the lane, behind that row's machines: every row on the lane is served first and the
+    chest gets what they leave. With `depot="end"` it stands beside the lane just past the
+    last tap; that serves the rows first only if the tap's splitter has output priority
+    (see finish). Both are placed by `finish()`, which must be called after the last row.
     """
+    TAIL = 2  # machines a row can still grow west before a tail depot is in its way
     PITCH, BAND, FAR = 3, 12, 400
     STOCK = 8  # stacks a depot chest takes before its inserter stops
 
@@ -457,7 +459,7 @@ class Bus:
         self.bands = 0
         self.depots = []  # (item, chest tile)
         self.taps = {}    # item -> [(row of the branch, top of its band)], south to north
-        self.late = []    # depots that go past the last tap: (item, stacks, inserters, fallback row)
+        self.late = []    # depots placed by finish(): (item, stacks, inserters, fallback row, "tail" or "end")
 
     def lane(self, item, start):
         """Register a lane whose first belt is at (x, start); returns x."""
@@ -487,12 +489,13 @@ class Bus:
         # Builders stand in the gap between this band and the one south of it.
         self.depots.append({"item": item, "chest": [x - 1.5, y + 0.5], "stand": [x - 1.5, y + 5.5]})
 
-    def depot_end(self, item, stock=None, inserters=1, fallback=None):
-        """A depot for `item` past the last row that taps its lane (placed by finish()):
-        the rows are served first, the chest gets what they leave. `inserters` (1 or 2) is
-        how many chests with an inserter each; `fallback` is the row for a plain depot() in
+    def depot_late(self, item, stock=None, inserters=1, fallback=None, where="tail"):
+        """A depot for `item` that the rows on its lane are served before (placed by
+        finish()): `where` is "tail" (behind the machines of the last row that taps the lane)
+        or "end" (beside the lane past the last tap). `inserters` is how many chests with an
+        inserter each (at most 2 for "end"); `fallback` is the row for a plain depot() in
         case no row taps the lane at all."""
-        self.late.append((item, stock, inserters, fallback))
+        self.late.append((item, stock, inserters, fallback, where))
 
     def tap(self, item, line_y, row, band=None):
         """Split `item` off its lane and run it west along row line_y through `row`.
@@ -507,22 +510,21 @@ class Bus:
         p.route((x - 1, line_y), (row.x, line_y), last="west", straight=True)
         if band is None:
             band = self.top - self.BAND * ((self.top + self.BAND - 1 - line_y) // self.BAND)
-        if not hasattr(self, "taps"):
-            self.taps = {}
-        self.taps.setdefault(item, []).append((line_y, band))
+        self.taps.setdefault(item, []).append((line_y, band, row))
 
     def row(self, recipe, n, inputs, output=None, machine="assembling-machine-1", stock=None, *,
-            depot="start", near="inserter", far="long-handed-inserter", double=(), refit=False,
+            depot="start", near="inserter", far="long-handed-inserter", double=(),
             both_sides=False, feeder=None):
         """One band: n machines making `recipe` from `inputs` ({"N1": item, ...}), their
         product (if `output` is true) going onto a new lane. `stock` is how many stacks the
         lane's depot chest holds for the builders (0: no depot). Returns the band's top row.
 
         Options, all off by default (bin/ratio factory shows what each is worth):
-          depot="end"   the product's depot goes past the lane's last tap instead of beside
-                        its start, so the rows are served before the chest (needs finish())
-          near, far, double, refit   see Plan.machine_row: other inserters, a second inserter
-                        on a near belt, replacing the inserters of a row that stands
+          depot="tail"  the product's depot goes behind the last row that taps its lane
+          depot="end"   ...or beside the lane past its last tap, instead of beside its start:
+                        the rows are served before the chest (see the class; needs finish())
+          near, far, double   see Plan.machine_row: other inserters, a second inserter on a
+                        near belt
           both_sides    the product leaves on S1 and S2 (an inserter each per machine); S1
                         joins S2 from the side at the row's east end, so the lane carries
                         items on both sides of the belt. The inputs must be on N1/N2
@@ -533,7 +535,7 @@ class Bus:
                         two bands tall, and the row's own belts must be S1/S2
         """
         if feeder:
-            return self._fed_row(recipe, n, inputs, output, machine, stock, depot, near, far, double, refit, feeder)
+            return self._fed_row(recipe, n, inputs, output, machine, stock, depot, near, far, double, feeder)
         p = self.p
         y = self.top - self.BAND * self.bands
         self.bands += 1
@@ -549,7 +551,7 @@ class Bus:
             else:
                 lanes["S2"] = ("out", output)
         row = p.machine_row(self.row_east - 3 * n + 1, y, n, machine, recipe, lanes,
-                            near=near, far=far, double=double, refit=refit)
+                            near=near, far=far, double=double)
         for lane, item in inputs.items():
             self.tap(item, row.lanes[lane][0], row, band=y)
         if output:
@@ -567,13 +569,18 @@ class Bus:
             # S2's north side; the long-handed inserters fill the south side.
             s1 = row.lanes[out_lane][0]
             p.held.difference_update((row.x + i, s1) for i in range(row.width))
-            p.belt([(row.x, s1), (row.x + row.width, s1)], last="south")
-        p.held.difference_update((row.x + i, line) for i in range(row.width))
-        p.route((row.x, line), (x - 1, line), straight=True)
+            east = row.x + row.width
+            p.belt([(row.x, s1), (east, s1)], last="south")
+            p.held.difference_update((row.x + i, line) for i in range(row.width))
+            p.belt([(row.x, line), (east - 1, line)])
+            p.route((east, line), (x - 1, line), straight=True)   # a plain belt where S1 joins
+        else:
+            p.held.difference_update((row.x + i, line) for i in range(row.width))
+            p.route((row.x, line), (x - 1, line), straight=True)
         self.lane(output, line)
         if stock != 0:
-            if depot == "end":
-                self.depot_end(output, stock, fallback=y + 5)
+            if depot in ("tail", "end"):
+                self.depot_late(output, stock, fallback=y + 5, where=depot)
             else:
                 self.depot(output, y + 5, stock)
 
@@ -584,7 +591,7 @@ class Bus:
             self.p.add("small-electric-pole", lx - 1, y + 4)
         self.p.add("small-electric-pole", first - 1, y - 2)
 
-    def _fed_row(self, recipe, n, inputs, output, machine, stock, depot, near, far, double, refit, feeder):
+    def _fed_row(self, recipe, n, inputs, output, machine, stock, depot, near, far, double, feeder):
         """Two lines of machines, the northern one feeding the southern one directly:
 
             y      N2 } belts of the feeder machines
@@ -608,7 +615,7 @@ class Bus:
         x = self.row_east - 3 * n + 1
         upper = p.machine_row(x, y, n, feeder.get("machine", machine), feeder["recipe"],
                               {lane: ("in", item) for lane, item in f_inputs.items()},
-                              near=near, far=far, double=feeder.get("double", ()), refit=refit)
+                              near=near, far=far, double=feeder.get("double", ()))
         lanes = {lane: ("in", item) for lane, item in inputs.items()}
         out_lane = next((l for l in ("S1", "S2") if l not in lanes), None) if output else None
         if output and not out_lane:
@@ -616,10 +623,10 @@ class Bus:
             return y
         if output:
             lanes[out_lane] = ("out", output)
-        lower = p.machine_row(x, y + 4, n, machine, recipe, lanes, near=near, far=far, double=double, refit=refit)
+        lower = p.machine_row(x, y + 4, n, machine, recipe, lanes, near=near, far=far, double=double)
         for i in range(n):
             for k in range(feeder.get("inserters", 2)):
-                p.add(near, x + 3 * i + k, y + 6, drop="south", **({"replace": True} if refit else {}))
+                p.add(near, x + 3 * i + k, y + 6, drop="south")
         for lane, item in f_inputs.items():
             self.tap(item, upper.lanes[lane][0], upper, band=y)
         for lane, item in inputs.items():
@@ -633,26 +640,52 @@ class Bus:
         return y
 
     def finish(self, priority=True, phase=None):
-        """Place the depots asked for with depot="end" / depot_end(): each lane is laid a few
-        tiles past its last tap and the chest takes from that stretch, so every row on the
-        lane is upstream of it. With `priority` the last tap's splitter is marked
-        `"priority": "left"` (output priority to the row's branch), which makes "rows first"
-        exact; without it the chest gets at most half of what reaches the last tap.
+        """Place the depots asked for with depot="tail" / "end" / depot_late(). Call it once,
+        after the last row. `phase` is the build phase of what it adds (default: the phase
+        of the last row).
 
+        "tail": the belt of the last row that taps the lane goes on west for TAIL machine
+        widths (the row can still grow that far) and ends at an inserter and a chest; more
+        chests stand along the outer side of that stretch. Every machine on the lane picks
+        before the chest does, with plain splitters.
+
+        "end": the lane is laid a few tiles past its last tap and the chest takes from that
+        stretch. With `priority` the last tap's splitter is marked `"priority": "left"`
+        (output priority to the row's branch; the builder must set it), which makes "rows
+        first" exact; without it the chest gets up to half of what reaches the last tap.
         The chest stands in the free rows north of the band for a tap on N1/N2, beside the
-        band's machines for a tap on S1/S2. Call it once, after the last row. `phase` is the
-        build phase of what it adds (default: the phase of the last row)."""
+        band's machines for a tap on S1/S2."""
         p = self.p
         if phase is not None:
             p.phase = phase
-        for item, stock, inserters, fallback in self.late:
+        for item, stock, inserters, fallback, where in self.late:
             x = self.lanes[item][0]
             taps = self.taps.get(item)
             if not taps:
                 if fallback is not None:
                     self.depot(item, fallback, stock)
                 continue
-            line, top = min(taps)   # the northernmost tap
+            line, top, row = min(taps, key=lambda t: t[0])   # the northernmost tap
+            bar = stock or self.STOCK
+            if where == "tail":
+                north = line <= top + 1
+                out = -1 if north else 1                 # the side away from the machines
+                slot = top + 2 if north else top + 6     # the row's inserter-and-pole row on that side
+                end = row.x - 3 * self.TAIL
+                p.belt([(row.x - 1, line), (end, line)])
+                p.add("small-electric-pole", row.x - 4, slot)   # where the next machines' poles go
+                p.add("small-electric-pole", end - 1, slot)
+                p.add("inserter", end - 1, line, drop="west")
+                p.add("iron-chest", end - 2, line, bar=bar)
+                self.depots.append({"item": item, "chest": [end - 1.5, line + 0.5], "stand": [end - 1.5, line + 2 * out + 0.5]})
+                for j in range(inserters - 1):          # along the outer side, from the west end
+                    if j == 0:
+                        p.add("small-electric-pole", end - 1, line + out)
+                    p.add("inserter", end + j, line + out, drop="north" if north else "south")
+                    p.add("iron-chest", end + j, line + 2 * out, bar=bar)
+                    self.depots.append({"item": item, "chest": [end + j + 0.5, line + 2 * out + 0.5],
+                                        "stand": [end + j + 0.5, line + 3 * out + 0.5]})
+                continue
             if line != self.lanes[item][1]:
                 p.problems.append(f"depot for {item}: its lane was laid on past the last tap")
                 continue
@@ -665,7 +698,7 @@ class Bus:
             p.add("small-electric-pole", x - 1, pole)
             for r in rows_:
                 p.add("inserter", x - 1, r, drop="west")
-                p.add("iron-chest", x - 2, r, bar=stock or self.STOCK)
+                p.add("iron-chest", x - 2, r, bar=bar)
                 self.depots.append({"item": item, "chest": [x - 1.5, r + 0.5], "stand": [x - 1.5, stand]})
             if priority:
                 at = p.tiles.get((x - 1, line + 1))

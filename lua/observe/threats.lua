@@ -29,7 +29,8 @@ local skip = {character = true, ["character-corpse"] = true, corpse = true, ["it
   ["entity-ghost"] = true, ["tile-ghost"] = true, ["item-request-proxy"] = true}
 local cells, ncells = {}, 0
 local bx1, by1, bx2, by2 = 1e9, 1e9, -1e9, -1e9
-for _, e in pairs(s.find_entities_filtered{force = us}) do
+local AREA = {{-RANGE, -RANGE}, {RANGE, RANGE}}  -- every search is bounded (rule for live RCON)
+for _, e in pairs(s.find_entities_filtered{force = us, area = AREA}) do
   if not skip[e.type] then
     local p = e.position
     local k = math.floor(p.x / CELL) .. ":" .. math.floor(p.y / CELL)
@@ -154,7 +155,7 @@ out.killed = counts(ek, "output", "one_hour") -- enemy losses
 
 -- Our turrets and their ammunition; enemy units near our buildings.
 local turrets = {}
-for _, t in pairs(s.find_entities_filtered{force = us, type = {"ammo-turret", "electric-turret"}}) do
+for _, t in pairs(s.find_entities_filtered{force = us, type = {"ammo-turret", "electric-turret"}, area = AREA}) do
   local ammo = 0
   local inv = t.get_inventory(defines.inventory.turret_ammo)
   if inv then ammo = inv.get_item_count() end

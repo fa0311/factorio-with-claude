@@ -1,7 +1,10 @@
 """Clear an enemy nest with gun turrets carried by temporary crew workers (turret creep).
 
   bin/assault plan NEST               dry: survey, rings, stages, materials, ammunition, evolution cost
-  bin/assault run NEST [--workers N]  do it (2 to 4 workers, default 2) and follow it to the end
+  bin/assault run NEST [--workers N]  do it and follow it to the end
+      --mode creep   gun turrets carried by 2 to 4 workers (default 2)
+      --mode wave    2 to 20 workers with submachine guns (default 8)
+      --mode auto    (default) whichever the numbers favour for this nest
   bin/assault abort                   everyone retreats, turrets are picked up, workers go home
   bin/assault status                  the registered assault as the game sees it
   bin/assault next                    which nest to take next, by threat
@@ -36,16 +39,20 @@ from .paths import ROOT, RUNTIME
 
 HOME = (5.0, -30.0)             # the depot: the default side to come from
 SPAWN = (5, -13)
-NAMES = ["たける", "はやと", "りく", "げん"]  # the assault squad (not builders, not on the roster)
+NAMES = ["たける", "はやと", "りく", "げん"]  # the turret squad (not builders, not on the roster)
+WAVE_NAMES = [f"隊員{i}" for i in range(1, 21)]  # the wave
+WAVE_MAGAZINES = 40             # per wave worker
+GUN_RANGE, GUN_DPS = 18, 50     # submachine gun: 10 bullets a second (read from the game)
+WORM_DPS = 27                   # a small worm on one target, measured on a turret in the first run
 MAX_TURRETS, MAX_MAGAZINES = 12, 400       # what one assault may take from the depot
-LOAD, RESERVE, OWN = 12, 25, 20            # magazines per turret, spare per worker, for the worker's gun
+LOAD, RESERVE, OWN = 20, 30, 20            # magazines per turret (a firing turret empties one a second), spare per worker, for the worker's gun
 HOLD = {"type": "wait", "ticks": 72000, "hold": True}
 SURVEY_RADIUS = 50              # tiles around the nest that are looked at (bounded)
 WATCH_RADIUS = 75               # the area the module watches during a run (covers the rally point)
 RALLY = 62                      # tiles from the nest centre where the squad gathers and retreats to
 BULLET = 5                      # firearm magazine: 10 bullets of 5 physical (read from the game)
 REACH_USED = 9.8                # of the build reach (10)
-RANGE_USED = 0.5                # a turret must be this much inside its range of the target
+RANGE_USED = 0.3                # a turret must be this much inside its range of the target
 WORM_MARGIN = 0.8               # a worker stands this far outside a worm's range
 PID = RUNTIME / "assault.pid"
 LOG = RUNTIME / "logs" / "assault.log"
@@ -315,7 +322,7 @@ def ammo_estimate(sv):
 
 def evolution_cost(sv):
     evo = sv["evolution"]
-    return len(sv["spawners"]) * sv["destroy_factor"] * (1 - evo) ** 2
+    return len(sv["spawners"]) * sv["destroy_factor"]  # measured: 3 spawners = +0.0060 exactly
 
 
 def draft(nest, origin, workers):
@@ -423,7 +430,7 @@ def describe(plan, kits, info, problem):
     print(f"time: ~{seconds / max(1, len(kits)) + 2 * walk + 150:.0f} s (crafting, {walk:.0f} s walk each way, fighting)")
     cost = evolution_cost(sv)
     print(f"cost: evolution {sv['evolution']:.4f} -> +{cost:.4f} for {len(sv['spawners'])} spawners "
-          f"(destroy_factor {sv['destroy_factor']} x (1 - evo)^2 each); units and worms cost nothing; "
+          f"(destroy_factor {sv['destroy_factor']} each); units and worms cost nothing; "
           f"returned afterwards: all turrets and unused magazines")
     bad = list(plan["problems"])
     if problem:
@@ -544,11 +551,11 @@ class Run:
             w = st["workers"].get(name)
             if not (w and w.get("hold") and not w["queued"]):
                 continue
-            have = w["items"].get("firearm-magazine", 0)
+            have = w["mags"] - OWN  # magazines sit in the gun's slot too; the worker keeps OWN
             cmds = []
-            for t in st["turrets"]:
-                if t["stands"] and t["ammo"] < 5 and have >= 5 and d((w["x"], w["y"]), xy(t)) <= REACH_USED:
-                    give = min(8, have)
+            for t in sorted(st["turrets"], key=lambda t: t.get("ammo", 99)):
+                if t["stands"] and t["ammo"] < 8 and have >= 5 and d((w["x"], w["y"]), xy(t)) <= 10:
+                    give = min(15, have)
                     cmds.append({"type": "put", "x": t["x"], "y": t["y"], "item": "firearm-magazine", "count": give})
                     have -= give
             if cmds:
@@ -819,6 +826,7 @@ def go_home():
     for n in alive:
         for item, count in st["workers"][n]["items"].items():
             carried[item] += count
+        carried["firearm-magazine"] = carried.get("firearm-magazine", 0)
     for n in alive:
         cmds, at = [], first
         for dp in returns:
@@ -871,6 +879,297 @@ def wrap_up(reason=None, taken=None, afield=True):
     return not reason and not standing
 
 
+# --- the wave ------------------------------------------------------------------------------
+
+def wave_estimate(sv, n):
+    """What a wave of n submachine guns should cost, from the numbers read from the game:
+    seconds every worm can fire, the damage that does, the workers that could cost."""
+    worms = sv["worms"]
+    hard = [w["name"] for w in worms if not w["name"].startswith("small-")]
+    approach = 1.5  # from the worm's range to gun range at running speed, shooting
+    kill = sum(w["hp"] for w in worms) / (n * GUN_DPS)
+    # every living worm fires all the time; they die one after the other
+    damage = WORM_DPS * 0.8 * (len(worms) * approach + sum((len(worms) - i) * w["hp"] / (n * GUN_DPS) for i, w in enumerate(worms)))
+    spawner_time = sum(s["hp"] / ((BULLET - 2) * 0.85) / 10 for s in sv["spawners"]) / n
+    return {"hard": hard, "worm_seconds": approach + kill, "damage": damage, "deaths": damage / sv["character"]["hp"],
+            "seconds": approach + kill + spawner_time + 4 * len(sv["spawners"])}
+
+
+def choose(sv, workers_wave=8):
+    """Turret creep or wave for this nest. Returns (mode, reason)."""
+    est = wave_estimate(sv, workers_wave)
+    tr = sv["turret"]["range"]
+    creep_ok = all(w["range"] + WORM_MARGIN - REACH_USED <= tr - RANGE_USED for w in sv["worms"])
+    if est["hard"] or sv["evolution"] >= 0.2:
+        why = "worms or biters with armour: a submachine gun does almost nothing to them"
+        return ("creep", why) if creep_ok else ("none", why + "; and the worms out-range turret + reach")
+    if est["deaths"] < 0.5:
+        return "wave", f"worm fire on the squad ~{est['damage']:.0f} damage in all (a worker has {sv['character']['hp']})"
+    if creep_ok:
+        return "creep", f"worm fire on a wave ~{est['damage']:.0f} damage (~{est['deaths']:.1f} workers): turrets take it instead"
+    return "wave", "turret creep is not possible here"
+
+
+def wave_kits(workers):
+    info = depot_stock()
+    info["stock"] = _list(info["stock"])
+    stock = Stock(info)
+    kits = []
+    for _ in range(workers):
+        kit = Kit(stock)
+        for ent in ({"item": "submachine-gun", "put": {"firearm-magazine": WAVE_MAGAZINES}}, {"item": "light-armor"}):
+            problem = kit.add(ent)
+            if problem:
+                return kits, info, problem
+        kits.append(kit)
+    return kits, info, None
+
+
+def describe_wave(sv, c, rally, workers, kits, info, problem):
+    est = wave_estimate(sv, workers)
+    units = sum(sv["units"].values())
+    print(f"WAVE on nest centre ({c[0]:.1f},{c[1]:.1f}): {len(sv['spawners'])} spawners, {len(sv['worms'])} worms, {units} units")
+    for w in sv["worms"]:
+        print(f"  {w['name']:20} ({w['x']:6.1f},{w['y']:6.1f}) hp {w['hp']} range {w['range']} (gun range {GUN_RANGE}: "
+              f"the squad is under its fire for the last {w['range'] - GUN_RANGE + 3:.0f} tiles)")
+    print(f"squad: {workers} workers, submachine gun ({GUN_DPS} damage/s each, {workers * GUN_DPS} together), light armour, "
+          f"{WAVE_MAGAZINES} magazines each; rally {rally}")
+    print("order: worms first (the only thing that out-ranges a gun; each dies in "
+          f"{max((w['hp'] for w in sv['worms']), default=0) / (workers * GUN_DPS):.1f} s of focus fire), then spawners nearest first; "
+          "biters at arm's length are shot before either")
+    print(f"expected: worms can fire for ~{est['worm_seconds']:.1f} s = ~{est['damage']:.0f} damage on the squad "
+          f"(~{est['deaths']:.1f} workers if it all lands on one); fight ~{est['seconds']:.0f} s")
+    mags, parts = ammo_estimate(sv)
+    takes, crafts, seconds = Counter(), Counter(), 0.0
+    for kit in kits:
+        for (_, item), count in kit.takes.items():
+            takes[item] += count
+        for recipe, runs in kit.crafts.items():
+            crafts[recipe] += runs
+            seconds += runs * info["recipes"][recipe].get("energy", 1)
+    print(f"ammunition: expect ~{mags} magazines ({mags * 4} iron); carried {workers * WAVE_MAGAZINES}")
+    print("from the depot: " + (", ".join(f"{n} {item}" for item, n in takes.items()) or "nothing"))
+    print("hand-crafted: " + (", ".join(f"{n} {item}" for item, n in crafts.items()) or "nothing")
+          + f" (~{seconds / max(1, len(kits)):.0f} s per worker)")
+    print(f"cost: evolution +{evolution_cost(sv):.4f}; a dead worker costs nothing but its kit, which is looted back")
+    bad = []
+    if problem:
+        bad.append("depot: " + problem)
+    if workers * WAVE_MAGAZINES > MAX_MAGAZINES:
+        bad.append(f"over the depot allowance of {MAX_MAGAZINES} magazines")
+    if est["hard"]:
+        bad.append(f"armoured worms {est['hard']}: not for submachine guns")
+    for b in bad:
+        print("PROBLEM: " + b)
+    if not bad:
+        print("ok: ready to run")
+    return not bad
+
+
+class Wave:
+    def __init__(self, sv, c, u, rally, names):
+        self.sv, self.c, self.u, self.rally, self.names = sv, c, u, rally, names
+        self.active = list(names)   # alive
+        self.resting = set()        # pulled back hurt, healing at the rally point
+        self.seen = {}
+        self.deaths = 0
+        self.limit = max(2, len(names) // 4)
+        self.afield = False
+        self.slots = {}
+
+    def give(self, name, cmds):
+        call("order", name, cmds + [HOLD])
+
+    def poll(self):
+        st = state()
+        if st.get("abort"):
+            raise Withdraw("abort requested")
+        gone = [n for n in self.active if n not in st["workers"]]
+        for n in gone:
+            self.active.remove(n)
+            self.resting.discard(n)
+            self.deaths += 1
+            log(f"  {n} is down ({self.deaths} lost)")
+        if self.deaths > self.limit or not self.active:
+            raise Withdraw(f"{self.deaths} workers lost (limit {self.limit})")
+        for n, r in st["retreats"].items():
+            if self.seen.get(n) != r["tick"] and n in self.active:
+                self.seen[n] = r["tick"]
+                self.resting.add(n)
+                log(f"  {n} falls back to the rally point ({r['why']}, hp {st['workers'][n]['hp']})")
+        for n in self.active:
+            w = st["workers"][n]
+            if w.get("error"):   # a blocked walk: send it again
+                slot = self.slots.get(n)
+                if slot and n not in self.resting:
+                    self.give(n, [{"type": "walk", "x": slot[0], "y": slot[1], "radius": 1.5}])
+        return st
+
+    def settle(self, timeout, what):
+        deadline = time.time() + timeout
+        while True:
+            st = self.poll()
+            ws = [st["workers"][n] for n in self.active if n not in self.resting]
+            if all(w.get("hold") and not w["queued"] for w in ws):
+                return st
+            if time.time() > deadline:
+                raise Withdraw(f"{what}: not finished after {timeout} s")
+            time.sleep(0.7)
+
+    def prepare(self, kits):
+        for k, (name, kit) in enumerate(zip(self.names, kits)):
+            cmds = kit_orders(kit) + [HOLD]
+            out = rcon.lua(
+                f'local ok = remote.call("claude", "call", "crew", "spawn", "{name}", {SPAWN[0] + k % 5}, {SPAWN[1] + k // 5}) '
+                f'rcon.print(ok .. " " .. remote.call("claude", "call", "assault", "order", "{name}", '
+                f'{crew._lua_value(cmds)}))').strip()
+            if out != "ok ok":
+                raise Withdraw(f"could not start {name}: {out}")
+        log(f"shopping and crafting: {len(self.names)} workers")
+        self.settle(600, "crafting")
+        for name in self.names:
+            call("equip", name)
+        st = self.poll()
+        for name in self.names:
+            w = st["workers"][name]
+            if not w["gun"] or not w["ammo"]:
+                raise Withdraw(f"{name} is not armed: {w}")
+        log("armed: " + ", ".join(f"{n} {st['workers'][n]['mags']}" for n in self.names))
+
+    def line(self, centre, bearing, radius, names, gap=2.2):
+        """Slots on an arc of `radius` around `centre`, centred on `bearing` (radians)."""
+        out = {}
+        for i, n in enumerate(names):
+            a = bearing + (i - (len(names) - 1) / 2) * gap / radius
+            out[n] = (round(centre[0] + radius * math.cos(a), 1), round(centre[1] + radius * math.sin(a), 1))
+        return out
+
+    def march(self):
+        self.afield = True
+        self.slots = self.line(self.c, math.atan2(self.u[1], self.u[0]), RALLY, self.active)
+        for n, p in self.slots.items():
+            self.give(n, [{"type": "walk", "x": p[0], "y": p[1], "radius": 1.5}])
+        log(f"walking to the rally line at {self.rally}")
+        self.settle(400, "march")
+        # the start line: just outside every worm's range, one line facing the nest
+        worms = self.sv["worms"]
+        radius = max([d(self.c, xy(w)) + w["range"] + 1.5 for w in worms] + [GUN_RANGE + 12.0])
+        self.slots = self.line(self.c, math.atan2(self.u[1], self.u[0]), radius, self.active)
+        for n, p in self.slots.items():
+            self.give(n, [{"type": "walk", "x": p[0], "y": p[1], "radius": 1}])
+        self.settle(120, "forming the line")
+        log(f"line formed {radius:.0f} tiles from the nest centre")
+
+    def squad_centre(self, st):
+        ws = [st["workers"][n] for n in self.active if n not in self.resting] or [st["workers"][n] for n in self.active]
+        return (sum(w["x"] for w in ws) / len(ws), sum(w["y"] for w in ws) / len(ws))
+
+    def attack(self):
+        rounds = 0
+        while True:
+            st = self.poll()
+            targets = st["worms"] or st["spawners"]
+            if not targets:
+                return
+            rounds += 1
+            if rounds > 30:
+                raise Withdraw("targets remain after 30 rounds")
+            kind = "worm" if st["worms"] else "spawner"
+            at = self.squad_centre(st)
+            target = min(targets, key=lambda t: d(xy(t), at))
+            key = xy(target)
+            call("focus", key[0], key[1])
+            fighters = [n for n in self.active if n not in self.resting]
+            radius = 14.0 if kind == "worm" else 12.0
+            self.slots.update(self.line(key, math.atan2(at[1] - key[1], at[0] - key[0]), radius, fighters))
+            for n in fighters:
+                p = self.slots[n]
+                self.give(n, [{"type": "walk", "x": p[0], "y": p[1], "radius": 1}])
+            log(f"target: {kind} at ({key[0]:.0f},{key[1]:.0f}) hp {target['hp']}, {len(fighters)} guns")
+            deadline = time.time() + 90
+            shown = None
+            while True:
+                st = self.poll()
+                alive = [t for t in st["worms"] + st["spawners"] if d(xy(t), key) < 0.5]
+                if not alive:
+                    log(f"  {kind} dead")
+                    break
+                # the rested come back in; the dry go home for magazines
+                for n in list(self.resting):
+                    w = st["workers"][n]
+                    if w.get("hold") and not w["queued"] and w["hp"] >= 0.9 * self.sv["character"]["hp"] and w["mags"] >= 8:
+                        self.resting.discard(n)
+                        p = self.line(key, math.atan2(at[1] - key[1], at[0] - key[0]), radius + 1.5, [n])[n]
+                        self.slots[n] = p
+                        self.give(n, [{"type": "walk", "x": p[0], "y": p[1], "radius": 1}])
+                        log(f"  {n} is back in the line")
+                for n in self.active:
+                    w = st["workers"][n]
+                    if n not in self.resting and w["mags"] < 8:
+                        self.rearm(n)
+                line = f"{kind} hp {alive[0]['hp']}, {st['units']} units, squad hp " + " ".join(
+                    f"{st['workers'][n]['hp']:.0f}" for n in self.active)
+                if line != shown:
+                    log("  " + line)
+                    shown = line
+                if time.time() > deadline:
+                    raise Withdraw(f"{kind} at {key} not dead after 90 s")
+                time.sleep(0.7)
+
+    def rearm(self, name):
+        """Out of magazines: home, 80 plates, 20 magazines, back to the rally point."""
+        depot = next(dp for dp in DEPOTS if dp.get("item") == "iron-plate")
+        self.resting.add(name)
+        log(f"  {name} goes home for magazines")
+        self.give(name, [
+            {"type": "walk", "x": depot["stand"][0], "y": depot["stand"][1], "radius": 1},
+            {"type": "take", "x": depot["chest"][0], "y": depot["chest"][1], "item": "iron-plate", "count": 80},
+            {"type": "craft", "recipe": "firearm-magazine", "count": 20},
+            {"type": "walk", "x": self.rally[0], "y": self.rally[1], "radius": 2}])
+
+
+def run_wave(nest, origin, workers):
+    if not 2 <= workers <= 20:
+        raise SystemExit("2 to 20 workers")
+    ensure_module()
+    if state().get("active"):
+        raise SystemExit("an assault is already registered: bin/assault status / abort")
+    busy = crew.status()
+    names = [n for n in WAVE_NAMES if n not in busy][:workers]
+    sv = survey(*nest)
+    if not sv["spawners"] and not sv["worms"]:
+        raise SystemExit(f"no spawner or worm within {SURVEY_RADIUS} tiles of {nest}")
+    c = centre_of(sv["spawners"] or sv["worms"])
+    u = unit(origin[0] - c[0], origin[1] - c[1])
+    rally = (round(c[0] + u[0] * RALLY, 1), round(c[1] + u[1] * RALLY, 1))
+    kits, info, problem = wave_kits(workers)
+    if not describe_wave(sv, c, rally, workers, kits, info, problem):
+        raise SystemExit("not started")
+    taken = {"firearm-magazine": workers * WAVE_MAGAZINES, "gun-turret": 0}
+    PID.write_text(str(os.getpid()))
+    call("begin", {"nest": {"x": round(c[0], 1), "y": round(c[1], 1), "r": WATCH_RADIUS}, "workers": names,
+                   "rally": {"x": rally[0], "y": rally[1]}, "own_ammo": WAVE_MAGAZINES, "wave": True})
+    w = Wave(sv, c, u, rally, names)
+    reason = None
+    try:
+        w.prepare(kits)
+        w.march()
+        w.attack()
+        log("all spawners and worms are dead")
+        time.sleep(5)
+    except Withdraw as e:
+        reason = str(e)
+    except KeyboardInterrupt:
+        reason = "interrupted"
+    except Exception as e:
+        reason = f"error: {e!r}"
+    try:
+        call("focus")
+        return wrap_up(reason, taken, w.afield)
+    finally:
+        PID.unlink(missing_ok=True)
+
+
 def run(nest, origin, workers):
     if not 2 <= workers <= 4:
         raise SystemExit("2 to 4 workers")
@@ -891,7 +1190,8 @@ def run(nest, origin, workers):
     c = plan["centre"]
     PID.write_text(str(os.getpid()))
     call("begin", {"nest": {"x": round(c[0], 1), "y": round(c[1], 1), "r": WATCH_RADIUS}, "workers": names,
-                   "rally": {"x": plan["rally"][0], "y": plan["rally"][1]}, "own_ammo": OWN})
+                   "rally": {"x": plan["rally"][0], "y": plan["rally"][1]}, "own_ammo": OWN,
+                   "priority": sorted({w["name"] for w in plan["survey"]["worms"]})})
     r = Run(plan, names)
     reason = None
     try:
@@ -937,26 +1237,44 @@ def main():
     rest = []
     it = iter(args)
     for a in it:
-        if a in ("--workers", "--from"):
+        if a in ("--workers", "--from", "--mode"):
             opts[a] = next(it)
         elif a.startswith("--") and "=" in a:
             k, v = a.split("=", 1)
             opts[k] = v
         else:
             rest.append(a)
-    workers = int(opts.get("--workers", 2))
+    mode = opts.get("--mode", "auto")
+    workers = int(opts["--workers"]) if "--workers" in opts else None
     origin = tuple(float(v) for v in opts["--from"].split(",")) if "--from" in opts else HOME
     cmd = rest[0] if rest else ""
     if cmd == "load":
         load_module()
         print("loaded")
-    elif cmd == "plan" and len(rest) == 2:
+    elif cmd in ("plan", "run") and len(rest) == 2:
         ensure_module()
-        plan = draft(resolve(rest[1]), origin, workers)
+        nest = resolve(rest[1])
+        if mode == "auto":
+            mode, why = choose(survey(*nest))
+            print(f"mode: {mode} ({why})")
+            if mode == "none":
+                sys.exit(1)
+        if mode == "wave":
+            workers = workers or 8
+            if cmd == "run":
+                sys.exit(0 if run_wave(nest, origin, workers) else 1)
+            sv = survey(*nest)
+            c = centre_of(sv["spawners"] or sv["worms"])
+            u = unit(origin[0] - c[0], origin[1] - c[1])
+            kits, info, problem = wave_kits(workers)
+            sys.exit(0 if describe_wave(sv, c, (round(c[0] + u[0] * RALLY, 1), round(c[1] + u[1] * RALLY, 1)),
+                                        workers, kits, info, problem) else 1)
+        workers = workers or 2
+        if cmd == "run":
+            sys.exit(0 if run(nest, origin, workers) else 1)
+        plan = draft(nest, origin, workers)
         kits, info, problem = kit_for(workers)
         sys.exit(0 if describe(plan, kits, info, problem) else 1)
-    elif cmd == "run" and len(rest) == 2:
-        sys.exit(0 if run(resolve(rest[1]), origin, workers) else 1)
     elif cmd == "abort":
         abort()
     elif cmd == "status":

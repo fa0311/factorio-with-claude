@@ -119,14 +119,14 @@ FACTORY_ROWS = [
     (GEAR, 6, {"N1": FE}, 4, {}),
     (CABLE, 8, {"N1": CU}, 1, {}),
     (CHIP, 10, {"N1": FE, "N2": CABLE}, 4, {}),
-    (INS, 2, {"N1": FE, "N2": GEAR, "S2": CHIP}, 2, {}),
+    (INS, 1, {"N1": FE, "N2": GEAR, "S2": CHIP}, 2, {}),
     (BELT, 2, {"N1": FE, "N2": GEAR}, 8, {}),
     (RED, 5, {"N1": CU, "N2": GEAR}, 0, {}),
     (GREEN, 6, {"N1": INS, "N2": BELT}, 0, {}),
     (None, 8, {"N1": RED, "N2": GREEN}, 0, {"machine": "lab"}),   # 16 labs: 32 units/min at 30 s a unit
     (None, 8, {"N1": RED, "N2": GREEN}, 0, {"machine": "lab"}),
 ]
-PLATE_DEPOTS = {FE: 2, CU: 1}   # chests (an inserter each) past the last tap of the plate lanes
+PLATE_DEPOTS = {FE: 2, CU: 1}   # chests (an inserter each) behind the last row on the plate lanes
 # The first depots stood beside the lane starts, upstream of every row, and took items before
 # the rows got any. They stay listed (the builders use up what is in them) for as long as they
 # stand; scrap their inserters, then the chests: see docs/base.md.
@@ -134,19 +134,37 @@ OLD_DEPOTS = [(GEAR, 12, -36), (FE, 6, -36), (FE, 6, -38), (FE, 6, -35), (CU, 9,
               (CHIP, 18, -60), (INS, 21, -72), (BELT, 24, -84)]
 
 
+BUS_TOP, ROW_EAST = ROW_Y - 11, 4   # the first band's top row; the rows' east edge
+
+
+def factory_rows(world=None):
+    """FACTORY_ROWS with the machines that stand: players add machines by hand at the west
+    end of a row, and a row is never planned shorter than it is."""
+    from .layout import Bus
+    from .world import World
+    solid = (world or World()).solid
+    out = []
+    for k, (recipe, n, inputs, stock, options) in enumerate(FACTORY_ROWS):
+        y, machine = BUS_TOP - Bus.BAND * k, options.get("machine", "assembling-machine-1")
+        while solid.get((ROW_EAST - 3 * n - 1, y + 4)) == machine:
+            n += 1
+        out.append((recipe, n, inputs, stock, options))
+    return out
+
+
 def factory():
     """The main bus north of the furnaces: gears, circuits, inserters, belts, science, labs."""
     from .layout import Bus
     p = stage("factory", factory, adopt=[(-60, -150, 8, ROW_Y - 8)])   # the rows west of the bus
-    bus = Bus(p, BUS_IRON, top=ROW_Y - 11, row_east=4)
+    bus = Bus(p, BUS_IRON, top=BUS_TOP, row_east=ROW_EAST)
     bus.lane(FE, ROW_Y + 6)      # the iron plate belt turns north here
     bus.lane(CU, ROW_Y + 6)
-    for k, (recipe, n, inputs, stock, options) in enumerate(FACTORY_ROWS):
-        y = bus.row(recipe, n, inputs, recipe, stock=stock, depot="end", **options)
+    for k, (recipe, n, inputs, stock, options) in enumerate(factory_rows(p.world)):
+        y = bus.row(recipe, n, inputs, recipe, stock=stock, depot="tail", **options)
         if k == 0:
             p.wire((6, ROW_Y + 2), (BUS_IRON - 1, y + 4))
     for item, chests in PLATE_DEPOTS.items():
-        bus.depot_end(item, inserters=chests)
+        bus.depot_late(item, inserters=chests)
     bus.finish(phase=0)             # the depots are cheap and are what un-starves the rows: build them first
     bus.lane("plastic-bar", -139)   # x = 35; the oil-chemistry plan lays the belt into it
     bus.lane("sulfur", -140)        # x = 38

@@ -1,18 +1,18 @@
 {
  "name": "defense-g-mine-stone-1",
- "description": "Guard for mine-stone-1: Faces the nests at (-244,91). side toward (-250,-55) covered by the turret at (-105, 23).",
- "defense": {"kind": "guard", "facing": [[-243.5, 91.2]], "notes": ["side toward (-250,-55) covered by the turret at (-105, 23)"], "site": ["mine-stone-1"], "order": 20},
+ "description": "Guard for mine-stone-1: Faces the nests at (-244,91).",
+ "defense": {"kind": "guard", "facing": [[-243.5, 91.2]], "notes": [], "site": ["mine-stone-1"], "order": 20},
  "entities": [
   {"item": "gun-turret", "x": -104.0, "y": 21.0, "put": {"firearm-magazine": 10}},
   {"item": "gun-turret", "x": -102.0, "y": 24.0, "put": {"firearm-magazine": 10}},
   {"item": "gun-turret", "x": -105.0, "y": 26.0, "put": {"firearm-magazine": 10}},
   {"item": "gun-turret", "x": -107.0, "y": 23.0, "put": {"firearm-magazine": 10}},
-  {"item": "iron-chest", "x": -104.5, "y": 23.5, "put": {"firearm-magazine": 200}},
   {"item": "inserter", "x": -104.5, "y": 22.5, "drop": "north"},
   {"item": "inserter", "x": -103.5, "y": 23.5, "drop": "east"},
   {"item": "inserter", "x": -104.5, "y": 24.5, "drop": "south"},
   {"item": "inserter", "x": -105.5, "y": 23.5, "drop": "west"},
   {"item": "small-electric-pole", "x": -103.5, "y": 22.5},
-  {"item": "small-electric-pole", "x": -103.5, "y": 15.5}
+  {"item": "small-electric-pole", "x": -103.5, "y": 15.5},
+  {"item": "iron-chest", "x": -104.5, "y": 23.5, "put": {"firearm-magazine": 100}}
  ]
 }

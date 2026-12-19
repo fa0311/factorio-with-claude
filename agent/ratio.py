@@ -772,6 +772,18 @@ def read_plan(g, path, supply=None):
         recipes = {e.get("recipe") for e in ms}
         rows_.append({"recipe": ms[0].get("recipe"), "n": len(ms), "machine": ms[0]["item"], "top": top,
                       "inputs": {}, "output": None, "mixed": len(recipes) > 1})
+    # row options: a second near inserter where the far belt's would stand, other inserter items
+    ins = {(round(e["x"] - 0.5), round(e["y"] - 0.5)): e["item"] for e in ents if e["item"].endswith("inserter")}
+    for row in rows_:
+        x0 = min(round(e["x"] - 1.5) for e in bands[row["top"]])
+        slots = {"N1": ins.get((x0, row["top"] + 2)), "N2": ins.get((x0 + 1, row["top"] + 2)),
+                 "S1": ins.get((x0, row["top"] + 6)), "S2": ins.get((x0 + 1, row["top"] + 6))}
+        double = [s[0] + "1" for s in ("N2", "S2") if slots[s] and slots[s] != "long-handed-inserter"]
+        near = next((slots[s] for s in ("N1", "S1") if slots[s] and slots[s] != "inserter"), None)
+        if double:
+            row["double"] = double
+        if near:
+            row["near"] = near
     # lanes: the first two are sources, then one per row with a product, in bus order
     lane_x = sorted({round(e["x"]) for e in ents if e["item"] == "splitter"})
     taps = []
@@ -1032,10 +1044,11 @@ def print_check(g, path, supply, targets=None):
 # ---------------------------------------------------------------- base.factory()
 
 def factory_rows():
-    """The rows of base.factory() as row dicts (see FACTORY_ROWS there), with the depot stacks."""
+    """The rows of base.factory() as row dicts (FACTORY_ROWS there, with the machines players
+    added by hand), with the depot stacks, and the chests on the plate lanes."""
     from . import base
     out = []
-    for recipe, n, inputs, stock, options in base.FACTORY_ROWS:
+    for recipe, n, inputs, stock, options in base.factory_rows():
         row = {"recipe": recipe, "n": n, "inputs": dict(inputs), "output": recipe, "stock": stock,
                "machine": options.get("machine", "assembling-machine-1")}
         row.update({k: v for k, v in options.items() if k in ("double", "both_sides", "near", "far", "feeder")})
@@ -1053,7 +1066,7 @@ def _best_option(g, row, near=None):
 def print_factory(g, targets, supply=None):
     """The sizing table of base.factory(): what each row delivers with its inserters, what the
     targets need, and the research rate with the builders' depots full, emptied at the lane
-    start (the first design), past the last tap, and with a priority splitter."""
+    start (the first design), past the last tap, and behind the last row (as planned)."""
     rows_, plate_depots = factory_rows()
     sol = solve(g, targets)
     crafts = sol["crafts"]
@@ -1067,17 +1080,12 @@ def print_factory(g, targets, supply=None):
     depot_rate = g.ins_rate["N1"]
     depots = {r["output"]: depot_rate for r in rows_ if r["recipe"] and r.get("stock")}
     depots.update({i: depot_rate * k for i, k in plate_depots.items()})
-    # demand per product, north to south: the targets alone, and with every depot being emptied
-    need, worst = dict(targets), dict(targets)
+    # demand per product: the targets alone (whatever makes them, also rows of other stages),
+    # and with every depot being emptied as well
+    extra = dict(targets)
     for i, v in depots.items():
-        worst[i] = worst.get(i, 0) + v
-    for row in reversed(rows_):
-        if not row["recipe"]:
-            continue
-        per = g.product(row["recipe"], row["output"])
-        for d in (need, worst):
-            for i, a in row_inputs(g, row).items():
-                d[i] = d.get(i, 0) + d.get(row["output"], 0) / per * a
+        extra[i] = extra.get(i, 0) + v
+    need, worst = sol["produced"], solve(g, extra)["produced"]
     print(f"\n{'row':24s} {'n':>3s} {'1 machine':>10s} {'row max':>8s} {'science':>8s} {'n':>3s} {'+depots':>8s} {'n':>3s} "
           f"{'n, 2 ins':>8s} {'n, fast':>8s}  limited by")
     for row in rows_:
@@ -1118,8 +1126,8 @@ def print_factory(g, targets, supply=None):
     scenarios = [
         ("depots full (nobody builds)", {}, ()),
         ("depots emptied, at the lane start (first design)", {i: {"start": v} for i, v in depots.items()}, ()),
-        ("depots emptied, past the last tap (depot=\"end\")", {i: {"end": v} for i, v in depots.items()}, ()),
-        ("the same with priority splitters (Bus.finish)", {i: {"end": v} for i, v in depots.items()}, tuple(depots)),
+        ("depots emptied, beside the lane past the last tap", {i: {"end": v} for i, v in depots.items()}, ()),
+        ("depots emptied, behind the last row (as planned)", {i: {"end": v} for i, v in depots.items()}, tuple(depots)),
     ]
     labs = [k for k, r in enumerate(rows_) if r["machine"] == "lab"]
     print(f"\nresearch (units/min, labs at {slow:g} s a unit), packs and what the depots get per minute:")
@@ -1129,9 +1137,11 @@ def print_factory(g, targets, supply=None):
         got = ", ".join(f"{SHORT.get(i, i).replace('electronic-circuit', 'circuit')} {v * 60:.0f}" for i, v in sim["depots"].items())
         print(f"  {name:52s} {sum(sim['rate'][k] for k in labs) * 60:5.1f}   "
               + ", ".join(f"{SHORT.get(p, p)} {made.get(p, 0):.1f}" for p in packs) + (f"   depots: {got}" if got else ""))
-        short = [f"{rows_[k]['recipe'] or 'labs'} waits for {i}" for k, i in sim["short"].items() if i != "output"]
+        short = [f"{rows_[k]['recipe']} waits for {i}" for k, i in sim["short"].items() if i != "output" and rows_[k]["recipe"]]
         if short:
             print(f"  {'':52s} " + "; ".join(short))
+    print("(emptied: the builders take from every chest as fast as its inserter fills it, the worst case. Behind\n"
+          " the last row = depot=\"tail\", or depot=\"end\" with a priority splitter: the rows pick first.)")
 
 
 def _opts(args):

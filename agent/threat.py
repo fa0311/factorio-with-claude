@@ -202,8 +202,10 @@ def _db():
 
 def built_fraction(name, world):
     """How much of a plan stands, from the local map (refreshed every 2 minutes)."""
-    from . import defense  # noqa: F401  (registers turret and chest sizes)
+    from . import defense
     from .layout import PLANS, SIZE
+    if "oil-refinery" not in SIZE:
+        defense.register_sizes()
     path = PLANS / f"{name}.json"
     if not path.exists():
         return 0.0
@@ -228,18 +230,11 @@ def active(n):
     return n is not None and (n["pollution"] > 0 or n["cloud_gap"] == 0 or (n.get("distance") or 1e9) < 100)
 
 
-def armed_builders():
-    """Whether bin/build arms the builders of plans marked "armed" (the patch in docs/defense.md)."""
-    try:
-        return '"armed"' in (ROOT / "agent" / "build.py").read_text(encoding="utf-8")
-    except OSError:
-        return False
-
-
 def escalate(obs=None, a=None):
     """The next defence step from the live threat: {"plan": name or None, "why": str,
     "research": [tech names, most urgent first], "drop": [plans to take out of the build
-    queue], "notes": [...]}. Read-only: the caller queues (see docs/defense.md)."""
+    queue], "assault": "x,y" of a nest to kill with bin/assault or None, "notes": [...]}.
+    Read-only: the caller queues (see docs/defense.md)."""
     from . import defense
     obs = obs or observe()
     a = a or analyse(obs)
@@ -254,7 +249,7 @@ def escalate(obs=None, a=None):
         stock[item] = n
     evo, steps = a["evo"], {s["at"]: s["hours"] for s in a["steps"]}
     hours = lambda at: 0 if evo >= at else (steps.get(at) if steps.get(at) is not None else 1e9)
-    out = {"plan": None, "why": "", "research": [], "drop": [], "notes": []}
+    out = {"plan": None, "why": "", "research": [], "drop": [], "notes": [], "assault": None}
     built = {}
 
     def stands(name):
@@ -264,7 +259,6 @@ def escalate(obs=None, a=None):
 
     names = sorted({p.stem for p in defense.PLAN_DIR.glob("defense-*.json")} | set(defense.META),
                    key=lambda n: (defense.meta_of(n).get("order", 50), n))
-    ne = _match(defense.NE_NEST, obs["nests"])
     for name in names:
         meta = defense.meta_of(name)
         if not (defense.PLAN_DIR / f"{name}.json").exists() or stands(name):
@@ -274,21 +268,7 @@ def escalate(obs=None, a=None):
         site = meta.get("site") or []
         site_live = [s for s in site if s in queue or built_fraction(s, world) > 0.3]
         kind = meta.get("kind")
-        if kind == "creep":
-            if name in queue and (not ne or not armed_builders()):
-                out["drop"].append(name)
-            if not ne:
-                continue
-            if not armed_builders():
-                out["notes"].append(f"{name}: the NE nest should die before the refinery, but builders are unarmed "
-                                    "(they drop the job within 18 tiles of an enemy): apply the bin/build patch "
-                                    "in docs/defense.md, or kill it by hand")
-                continue
-            if evo >= 0.18:
-                out["notes"].append(f"{name}: evolution {evo:.2f}; with medium biters near, creep only with piercing rounds")
-                continue
-            why = "the NE nest is 20 tiles from the refinery block; killing it now costs +0.006 evolution"
-        elif kind == "piercing":
+        if kind == "piercing":
             short = {k: v for k, v in (meta.get("needs") or {}).items() if stock.get(k, 0) < v}
             if hours(0.2) > 3 and evo < 0.1:
                 continue
@@ -316,6 +296,17 @@ def escalate(obs=None, a=None):
             continue
         out["plan"], out["why"] = name, why
         break
+    # Defence plans in the queue whose file is gone (a nest died, a guard was regenerated away).
+    out["drop"] = [q for q in queue if q.startswith("defense-") and not (defense.PLAN_DIR / f"{q}.json").exists()]
+    # A nest close to our buildings while turrets still win: kill it (bin/assault, armed workers).
+    # Builders cannot work within ~30 tiles of a nest: unarmed workers drop the job when an
+    # enemy is within 18 tiles (crew.lua), and the foreman waits for them.
+    close = sorted((n for n in obs["nests"] if (n.get("distance") or 1e9) < 80), key=lambda n: n["distance"])
+    if close and evo < 0.18:
+        n = close[0]
+        out["assault"] = f"{n['x']:.0f},{n['y']:.0f}"
+        out["notes"].append(f"nest at ({n['x']:.0f},{n['y']:.0f}) is {n['distance']:.0f} tiles from our buildings: "
+                            f"bin/assault plan {out['assault']} (evolution {evo:.2f}, +0.002 per spawner)")
     # Nests that came near (expansion) and no plan faces: say so; bin/defense guards plans for them.
     faced_all = [f for n in names for f in defense.meta_of(n).get("facing", [])]
     for n in obs["nests"]:
@@ -385,6 +376,8 @@ def describe(step):
     out = [f"next plan: {step['plan']} ({step['why']})" if step["plan"] else "next plan: none"]
     if step["research"]:
         out.append("research: " + ", ".join(step["research"]))
+    if step.get("assault"):
+        out.append(f"kill the nest at {step['assault']}: bin/assault plan {step['assault']}, then run")
     if step["drop"]:
         out.append("take out of the build queue: " + ", ".join(step["drop"]))
     out += ["note: " + n for n in step["notes"]]

@@ -250,6 +250,48 @@ def power(state):
             log(f"power: queued {w['queue']}" + (" first" if w["urgent"] else "") + f" ({w['why']})")
 
 
+GUARDS = 60  # most automatic turret pairs standing at once
+
+
+def guard(threats, state):
+    """Nobody watches the base: every enemy group that reaches our buildings where no turret
+    covers it gets two loaded gun turrets on the spot, as a plan at the head of the queue.
+    The queue itself rebuilds what was lost: every built plan stays in it."""
+    from . import rcon
+    from .layout import Plan
+    now = time.time()
+    if not threats or now < state.get("guard", 0):
+        return
+    state["guard"] = now + 20
+    spots = state.setdefault("guarded", [])
+    for t in sorted(threats, key=lambda t: -t["count"]):
+        x, y = round(t["x"]), round(t["y"])
+        if any(abs(x - gx) + abs(y - gy) < 16 for gx, gy in spots):
+            continue
+        covered = rcon.lua('rcon.print(game.surfaces[1].count_entities_filtered{name="gun-turret", '
+                           f'force="player", position={{{x}, {y}}}, radius=12}})').strip()
+        spots.append((x, y))
+        if covered not in ("0", "1"):
+            continue
+        number = len(list((ROOT / "plans").glob("defense-auto-*.json"))) + 1
+        if number > GUARDS:
+            return
+        plan = Plan(f"defense-auto-{number:02d}", f"Automatic guard: enemies reached our buildings at ({x},{y}).")
+        placed = 0
+        for r in range(2, 9):
+            for dx, dy in ((r, 0), (-r, 0), (0, r), (0, -r), (r, r), (-r, -r), (r, -r), (-r, r)):
+                if placed < 2 and plan.add("gun-turret", x + dx, y + dy, optional=True, put={"firearm-magazine": 20}):
+                    placed += 1
+        if not placed:
+            continue
+        plan.save()
+        queue = json.loads(QUEUE.read_text(encoding="utf-8")) if QUEUE.exists() else []
+        queue.insert(0, plan.name)
+        QUEUE.write_text(json.dumps(queue) + "\n", encoding="utf-8")
+        log(f"guard: {placed} turrets ordered at {x},{y} ({t['count']} enemies, no turret in reach)")
+        return
+
+
 def main():
     once = sys.argv[1:] == ["once"]
     building = {}
@@ -261,7 +303,8 @@ def main():
             if mtime != stamp:
                 roster, stamp = load_roster(), mtime
                 log(f"roster loaded: {len(roster)} workers")
-            status, _ = step(roster, missing_since, known)
+            status, threats = step(roster, missing_since, known)
+            guard(threats, building)
             foreman(status, building)
             research(building)
             power(building)

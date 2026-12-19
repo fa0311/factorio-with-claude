@@ -1,5 +1,5 @@
 """Defence plans: turret clusters on a belt of magazines, chest-fed turret clusters for any
-site, turret creep on nests, piercing rounds.
+site, piercing rounds. Killing nests is bin/assault's job (armed workers, agent/assault.py).
 
   bin/defense                  list the plans
   bin/defense NAME [-q]        generate plans/NAME.json, print a picture and the bill
@@ -23,8 +23,9 @@ line fills up and stops, and refills whatever the turrets use. Turrets are place
 magazines each so they work before the line arrives. Only the inserters need power.
 
 Sites away from the lines (outposts, the oil field, the rocket block, the north bands) get a
-"pinwheel": four turrets around one iron chest of 200 magazines, an inserter from the chest
-into each turret, one pole. The chest lasts for about 8,000 bullets; nobody has to come by.
+"pinwheel": four turrets around one iron chest of 100 magazines, an inserter from the chest
+into each turret, one pole. The chest holds 1,000 bullets (330 small biters); `bin/defense
+refill-job` lists a hauler loop that tops the chests up.
 Where no pole is within 50 tiles the group is four turrets placed with 50 magazines each.
 
 Piercing rounds: an assembler on each ammo line takes magazines off the line, adds copper and
@@ -49,7 +50,7 @@ AMMO = "firearm-magazine"
 PIERCING = "piercing-rounds-magazine"
 FILL = 10            # magazines put into each turret when it is built
 CHEST = "iron-chest"
-CHEST_AMMO = 200     # magazines in a pinwheel's chest (2 of its 32 slots)
+CHEST_AMMO = 100     # magazines in a pinwheel's chest (1 of its 32 slots; 400 iron)
 FAR_FILL = 50        # magazines per turret where there is no power for inserters
 POLE = "small-electric-pole"
 WALLS = "--walls" in sys.argv
@@ -236,10 +237,10 @@ def defense_1_ne():
 
 
 def defense_2_factory():
-    """The ammo line on north: 4 turrets east of the factory's middle rows and 4 at the
-    north-east corner of the planned refinery block, the side facing the NE nest (the
-    refinery would stand 25 tiles from it: kill that nest first, see defense-nest-ne).
-    Kept east of x=60 so the bus can still grow lanes eastward."""
+    """The ammo line on north: 4 turrets east of the factory's middle rows and 4 south-east
+    of the refinery block facing the NE nest, 27+ tiles from its spawners so that builders
+    stay clear of the biters guarding it (that nest was killed at 2.1 h; this faces whatever
+    expansion puts there). Kept east of x=60 so the bus can grow eastward."""
     p = Plan("defense-2-factory", defense_2_factory.__doc__)
     line = Line(p, NE_JUNCTION)
     line.go((78, -72), last="north")
@@ -364,14 +365,6 @@ def nests():
         return list(KNOWN_NESTS)
 
 
-def nest_parts(world, centre, radius=30):
-    """Spawners and worms of one nest from the local map: ([(x, y)], [(x, y)])."""
-    q = "select x, y from entity where force = 'enemy' and type = ? and abs(x - ?) < ? and abs(y - ?) < ?"
-    spawners = list(world.db.execute(q, ("unit-spawner", centre[0], radius, centre[1], radius)))
-    worms = list(world.db.execute(q, ("turret", centre[0], radius, centre[1], radius)))
-    return spawners, worms
-
-
 # --- turret groups for any site ----------------------------------------------------------
 
 # Machines that pollute (biters go for these; pipes, belts and poles are only hit in passing).
@@ -383,7 +376,7 @@ FOOT = {"oil-refinery": 5, "rocket-silo": 9, "stone-furnace": 2, "steel-furnace"
 BANDS = (-26, -300, 57, -137)
 THREAT_R = 300    # a nest further than this from a site does not attack it this run
 SLACK = 15        # ...nor one that has polluters of ours this much nearer than the site
-CREEP_R = 50      # a nest this close to a site is killed (turret creep), not held off
+CREEP_R = 50      # a nest this close to a site is killed (bin/assault), not held off
 STANDOFF = 9      # group centre this far out from the site's edge, toward the nest
 COVER = 22        # a site side with a turret this close to the group's spot is covered
 POWER_REACH = 50  # farther from any pole than this, the group is turrets with 50 magazines
@@ -470,16 +463,18 @@ def find_spot(p, centre, w, h, maxr=12, margin=1):
     return None
 
 
-def pinwheel(p, cx, cy, ammo=CHEST_AMMO):
+def pinwheel(p, cx, cy, ammo=CHEST_AMMO, chest=True):
     """Four turrets around a chest at (cx, cy), an inserter from the chest into each, one pole
     for the four inserters. 7 x 7 tiles. Turrets first, with ammunition: they shoot as soon as
     they stand. Returns the pole."""
     for x, y in ((cx, cy - 3), (cx + 2, cy), (cx - 1, cy + 2), (cx - 3, cy - 1)):
         p.add("gun-turret", x, y, put={AMMO: FILL})
-    p.add(CHEST, cx, cy, put={AMMO: ammo})
     for x, y, d in ((cx, cy - 1, "north"), (cx + 1, cy, "east"), (cx, cy + 1, "south"), (cx - 1, cy, "west")):
         p.add("inserter", x, y, drop=d)
     p.add(POLE, cx + 1, cy - 1)
+    # Last: its magazines are the dearest part, and a partial build stops at what it cannot pay.
+    if chest:
+        p.add(CHEST, cx, cy, put={AMMO: ammo})
     return (cx + 1, cy - 1)
 
 
@@ -506,7 +501,8 @@ def guard_group(p, spot_centre, notes):
         return None
     cx, cy = tl[0] + 3, tl[1] + 3
     if pole_distance(p, (cx + 1, cy - 1)) <= POWER_REACH:
-        power(p, pinwheel(p, cx, cy))
+        power(p, pinwheel(p, cx, cy, chest=False))
+        p.add(CHEST, cx, cy, put={AMMO: CHEST_AMMO})  # after the wiring: see pinwheel
     else:
         block(p, cx - 2, cy - 2)
         notes.append(f"group at ({cx},{cy}) has no pole within {POWER_REACH}: 4 turrets x {FAR_FILL} magazines")
@@ -527,7 +523,7 @@ def guard(name, boxes, all_polluters, known_turrets, reserve=None, taken=(), des
         sides = []
         for n, d in threats(box, all_polluters):
             if d < CREEP_R:
-                notes.append(f"nest at ({n[0]:.0f},{n[1]:.0f}) is {d:.0f} tiles from the site: kill it (nest_creep)")
+                notes.append(f"nest at ({n[0]:.0f},{n[1]:.0f}) is {d:.0f} tiles from the site: kill it (bin/assault)")
                 continue
             b = bearing(centre, n)
             if any(abs((b - s + 180) % 360 - 180) < 40 for s, _ in sides):
@@ -594,6 +590,7 @@ def guard_sites(names):
     if bands:
         # The bands as far as they are planned; regenerate as they grow north.
         box = merge(band_boxes, link=1e9)[0] if band_boxes else BANDS
+        box = (min(box[0], BANDS[0]), box[1], max(box[2], BANDS[2]), box[3])  # rows may widen to the box's sides
         out["bands"] = ([box], sorted(bands))
     for key, (boxes, plans) in merged.items():
         out[key] = (boxes, sorted(plans))
@@ -620,131 +617,12 @@ def guard_plans(names):
     return out
 
 
-# --- turret creep ------------------------------------------------------------------------
-
-TURRET_RANGE = 18
-WORM_RANGE = 25    # small worm (medium 30): a group inside this is shot at without reply
-FLEE = 18          # an unarmed worker drops its job when an enemy is this close (crew.lua)
-
-
-def creep_anchor(name, nest, toward, fill=25):
-    """First step of a creep: 4 turrets with `fill` magazines on the side toward the base, out
-    of worm range and with room for the builder to stand further back. The turrets shoot the
-    biters that guard the nest when they wander within 18 tiles; those that charge die there.
-    The group stays afterwards as the guard on that side."""
-    from .world import World
-    p = Plan(name, "")
-    spawners, worms = nest_parts(World(), nest)
-    enemies = spawners + worms
-    ux, uy = toward[0] - nest[0], toward[1] - nest[1]
-    k = math.hypot(ux, uy)
-    ux, uy = ux / k, uy / k
-    best = None
-    base = math.atan2(uy, ux)
-    for turn in (0, 10, -10, 20, -20, 30, -30, 40, -40, 50, -50, 60, -60):
-        a = base + math.radians(turn)
-        for dist in range(20, 46):
-            c = (nest[0] + math.cos(a) * dist, nest[1] + math.sin(a) * dist)
-            if min(math.dist(c, w) for w in worms or [(1e9, 1e9)]) < WORM_RANGE + 2:
-                continue
-            if min(math.dist(c, s) for s in spawners) < 22:
-                continue
-            tl = find_spot(p, c, 4, 4, maxr=2, margin=2)
-            if tl:
-                best = tl
-                ux, uy = math.cos(a), math.sin(a)
-                break
-        if best:
-            break
-    if not best:
-        p.problems.append(f"no ground for the anchor group toward {toward}")
-        return p, {}
-    x, y = best
-    centre = (x + 2, y + 2)
-    stand = (round(centre[0] + ux * 7, 1), round(centre[1] + uy * 7, 1))
-    block(p, x, y, fill=fill)
-    for e in p.entities:
-        e["stand"] = list(stand)
-    near = min(math.dist(centre, e) for e in enemies)
-    p.description = (f"Creep step 1 on the nest at ({nest[0]:.0f},{nest[1]:.0f}): 4 turrets x {fill} magazines "
-                     f"{near:.0f} tiles from the nearest spawner or worm, builder stands at {stand}. "
-                     f"Kills the guards that come within {TURRET_RANGE}; stays as the guard on this side.")
-    return p, {"kind": "creep-anchor", "nest": [nest[0], nest[1]], "centre": list(centre), "stand": list(stand)}
-
-
-def creep_kill(name, nest, toward, turrets=6, fill=20):
-    """Second step: a block of `turrets` (3 x 2) placed where every spawner and worm of the
-    nest is within 17 tiles of at least two turrets, as far from the nest as that allows.
-    Each turret carries the spot the builder should stand on (on the base side) as "stand"."""
-    from .world import World
-    p = Plan(name, "")
-    spawners, worms = nest_parts(World(), nest)
-    targets = spawners + worms
-    ux, uy = toward[0] - nest[0], toward[1] - nest[1]
-    k = math.hypot(ux, uy)
-    ux, uy = ux / k, uy / k
-    cx0 = sum(t[0] for t in targets) / len(targets)
-    cy0 = sum(t[1] for t in targets) / len(targets)
-    cols = (turrets + 1) // 2
-    best, best_key = None, None
-    for dx in range(-24, 25):
-        for dy in range(-24, 25):
-            x0, y0 = round(cx0) + dx, round(cy0) + dy
-            mid = (x0 + cols, y0 + 2)
-            if (mid[0] - cx0) * ux + (mid[1] - cy0) * uy < 0:
-                continue  # the base side only
-            centres = [(x0 + (n % cols) * 2 + 1, y0 + (n // cols) * 2 + 1) for n in range(turrets)]
-            if min(math.dist(c, t) for c in centres for t in targets) < 5:
-                continue
-            reach = [sum(1 for c in centres if math.dist(c, t) <= TURRET_RANGE - 1) for t in targets]
-            if min(reach) < 2:
-                continue
-            ang = math.degrees(math.acos(max(-1, min(1, ((mid[0] - cx0) * ux + (mid[1] - cy0) * uy)
-                                                     / (math.dist(mid, (cx0, cy0)) or 1)))))
-            if ang > 50:
-                continue  # stay in front of the nest, as seen from the base
-            stand = (mid[0] + ux * 7, mid[1] + uy * 7)
-            key = min(math.dist(stand, t) for t in targets)
-            if best_key is None or key > best_key:
-                if fits(p, x0, y0, cols * 2, 4, margin=1):
-                    best, best_key = (x0, y0, centres), key
-    if not best:
-        p.problems.append(f"no spot reaches every spawner and worm of the nest at {nest}")
-        return p, {}
-    x0, y0, centres = best
-    mid = (x0 + cols, y0 + 2)
-    stand = (round(mid[0] + ux * 7, 1), round(mid[1] + uy * 7, 1))
-    # The turrets nearest the worm first: it outranges them, so it must be under fire first.
-    order = sorted(range(turrets), key=lambda n: min(math.dist(centres[n], w) for w in worms or targets))
-    for n in order:
-        p.add("gun-turret", x0 + (n % cols) * 2, y0 + (n // cols) * 2, put={AMMO: fill}, stand=list(stand))
-    far = max(math.dist(stand, t) for t in centres)
-    near = min(math.dist(stand, t) for t in targets)
-    p.description = (f"Turret creep on the nest at ({nest[0]:.0f},{nest[1]:.0f}): {turrets} turrets x {fill} magazines; "
-                     f"every spawner and worm within {TURRET_RANGE - 1} of 2+ turrets; builder stand {stand} is {near:.0f} from the nearest spawner or worm "
-                     f"and {far:.1f} from the farthest turret. The builder must be armed: an unarmed "
-                     f"one drops its job within {FLEE} tiles of any enemy (docs/defense.md).")
-    return p, {"kind": "creep", "nest": [nest[0], nest[1]], "centre": list(mid), "stand": list(stand)}
-
-
-NE_NEST, NE_TOWARD = (108.5, -147.5), (60, -128)
-
-
-def defense_nest_ne():
-    """Turret creep on the NE nest (3 spawners, 1 small worm at (108,-148)): 6 turrets that
-    reach all three spawners and the worm. Needs an armed builder (plan key "armed")."""
-    p, meta = creep_kill("defense-nest-ne", NE_NEST, NE_TOWARD)
-    p.meta = meta
-    return p
-
-
 # What each fixed plan is for, in the order to build them (agent/threat.py `escalate`):
 # faces = nests whose pollution or nearness calls for it; after = plans that must stand first;
 # needs = stock in the depots before it can be built.
 NE, NW, N, W, SW, S = [108.5, -147.5], [-104.2, -271.8], [-82.8, -442.6], [-249.8, -55.3], [-243.5, 91.2], [75, 239.5]
 META = {
     "defense-1-ne": {"order": 1, "kind": "line", "facing": [NE], "after": []},
-    "defense-nest-ne": {"order": 3, "kind": "creep", "facing": [NE], "after": ["defense-1-ne"], "armed": True},
     "defense-5-piercing": {"order": 4, "kind": "piercing", "facing": [], "after": ["defense-1-ne"],
                            "needs": {"steel-plate": 200, "copper-plate": 400}},
     "defense-2-factory": {"order": 5, "kind": "line", "facing": [NE], "after": ["defense-1-ne"],
@@ -754,7 +632,7 @@ META = {
     "defense-4-south": {"order": 8, "kind": "line", "facing": [S, SW], "after": ["defense-3-west"]},
 }
 
-FIXED = {"defense-1-ne": defense_1_ne, "defense-nest-ne": defense_nest_ne, "defense-5-piercing": defense_5_piercing,
+FIXED = {"defense-1-ne": defense_1_ne, "defense-5-piercing": defense_5_piercing,
          "defense-2-factory": defense_2_factory, "defense-3-west": defense_3_west,
          "defense-4-south": defense_4_south}
 BEING_BUILT = {"defense-1-ne"}  # never regenerated by `all`
@@ -764,8 +642,7 @@ def save(p, meta):
     """Save the plan with its "defense" record after the description."""
     path = p.save()
     text = path.read_text(encoding="utf-8")
-    extra = ' "armed": true,\n' if meta.get("armed") else ""
-    text = text.replace('\n "entities": [', '\n "defense": %s,\n%s "entities": [' % (json.dumps(meta, ensure_ascii=False), extra), 1)
+    text = text.replace('\n "entities": [', '\n "defense": %s,\n "entities": [' % json.dumps(meta, ensure_ascii=False), 1)
     path.write_text(text, encoding="utf-8")
     return path
 
@@ -848,6 +725,16 @@ def draw(p, margin=2):
     return p.world.draw(min(xs) - margin, min(ys) - margin, max(xs) + margin + 1, max(ys) + margin + 1, marks)
 
 
+def register_sizes():
+    """Footprints of everything in the plan files (a refinery is 5x5, not 1x1), from the
+    prototype cache that agent/oil.py keeps, so other plans' ground is reserved right."""
+    from .oil import register_sizes as register
+    items = set()
+    for path in PLAN_DIR.glob("*.json"):
+        items |= {e["item"] for e in json.loads(path.read_text(encoding="utf-8"))["entities"]}
+    register(items)
+
+
 def show(p, meta, quiet=False):
     if p.problems or not quiet:
         print(draw(p) if p.tiles else "(empty)")
@@ -867,6 +754,7 @@ def show(p, meta, quiet=False):
 
 
 def main():
+    register_sizes()
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     quiet = "-q" in args
     args = [a for a in args if a != "-q"]

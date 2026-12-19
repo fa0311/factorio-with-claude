@@ -11,6 +11,7 @@
 --   equip(name)           gun, ammunition and armour from the inventory into the slots
 --   disarm(name)          ... and back, so that nothing is lost when the worker goes home
 --   state()               everything the planner polls, one JSON
+--   focus(x, y)           wave mode: the worm or spawner everybody shoots at
 --   finish()              stop watching (the kill counts stay readable through state())
 -- While an assault is registered it also, every tick,
 --   * keeps its workers from ever looking idle (the director sends idle strangers home),
@@ -94,6 +95,8 @@ M.begin = function(json)
   s.kills, s.lost, s.errors, s.retreats, s.claims = {}, {}, {}, {}, {}
   s.active, s.started, s.ended, s.abort = true, game.tick, nil, nil
   s.own_ammo = p.own_ammo or 20
+  s.priority = p.priority or {}
+  s.wave, s.focus, s.atk = p.wave or false, nil, {}
   s.evolution0 = e.get_evolution_factor(game.surfaces[1])
   return "ok"
 end
@@ -219,6 +222,7 @@ M.state = function()
       out.workers[name] = {x = round(e.position.x), y = round(e.position.y), hp = round(e.health),
         ammo = e.get_inventory(defines.inventory.character_ammo).get_item_count(),
         gun = e.get_inventory(defines.inventory.character_guns).get_item_count(),
+        mags = e.get_item_count("firearm-magazine"),
         doing = w.cmd and w.cmd.type or nil, hold = w.cmd and w.cmd.hold or nil, queued = #w.queue,
         error = s.errors[name], items = items}
       watch(e.position)
@@ -230,6 +234,12 @@ M.state = function()
   end
   out.litter = surface.count_entities_filtered{type = "item-entity", area = box(n.x, n.y, n.r)}
   return helpers.table_to_json(out)
+end
+
+-- Wave mode: the structure every worker in range shoots at (worm or spawner at x, y).
+M.focus = function(x, y)
+  state().focus = x and {x = x, y = y} or nil
+  return "ok"
 end
 
 M.abort = function()
@@ -262,6 +272,28 @@ M.on_tick = function()
         w.error = nil
       end
       if not w.cmd and #w.queue == 0 then hold(w) end
+      if s.wave then
+        -- Focus fire with the worker's own gun: a biter at arm's length first, then the
+        -- squad's target when it is in gun range, else whatever is nearest.
+        local e = w.entity
+        local t = s.atk[name]
+        if game.tick % 10 == 0 or not (t and t.valid) then
+          t = e.surface.find_nearest_enemy{position = e.position, max_distance = 7, force = e.force}
+          if not (t and t.type == "unit") then
+            t = nil
+            if s.focus then
+              local f = e.surface.find_entities_filtered{position = s.focus, radius = 1.5, force = "enemy",
+                type = {"turret", "unit-spawner"}}[1]
+              if f and dist(f.position, e.position) <= 18 then t = f end
+            end
+            t = t or e.surface.find_nearest_enemy{position = e.position, max_distance = 18, force = e.force}
+          end
+          s.atk[name] = t
+        end
+        if t and t.valid then
+          e.shooting_state = {state = defines.shooting.shooting_enemies, position = t.position}
+        end
+      end
       if game.tick % 15 == 0 and not (s.retreats[name] and game.tick - s.retreats[name].tick < 600) then
         local e = w.entity
         local surface = e.surface
@@ -285,7 +317,18 @@ M.on_tick = function()
   end
 end
 
+-- A turret set on a claimed spot shoots worms first (the target priority a player sets in the
+-- turret's window): a worm out-ranges and out-lasts the turret, a spawner does neither.
+local function built(event)
+  local s = storage.claude and storage.claude.assault
+  local e = event.entity
+  if not (s and s.active and e and e.valid and e.name == "gun-turret") then return end
+  if not s.claims[e.position.x .. "," .. e.position.y] then return end
+  for i, name in ipairs(s.priority or {}) do e.set_priority_target(i, name) end
+end
+
 M.events = {
+  [defines.events.script_raised_built] = built,
   [defines.events.on_entity_died] = function(event)
     local s = storage.claude and storage.claude.assault
     if not (s and s.active and s.nest) then return end

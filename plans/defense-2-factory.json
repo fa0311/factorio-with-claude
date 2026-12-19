@@ -1,6 +1,6 @@
 {
  "name": "defense-2-factory",
- "description": "The ammo line on north: 4 turrets east of the factory's middle rows and 4 at the\nnorth-east corner of the planned refinery block, the side facing the NE nest (the\nrefinery would stand 25 tiles from it: kill that nest first, see defense-nest-ne).\nKept east of x=60 so the bus can still grow lanes eastward.",
+ "description": "The ammo line on north: 4 turrets east of the factory's middle rows and 4 south-east\nof the refinery block facing the NE nest, 27+ tiles from its spawners so that builders\nstay clear of the biters guarding it (that nest was killed at 2.1 h; this faces whatever\nexpansion puts there). Kept east of x=60 so the bus can grow eastward.",
  "defense": {"order": 5, "kind": "line", "facing": [[108.5, -147.5]], "after": ["defense-1-ne"], "site": ["oil-refinery", "oil-advanced"]},
  "entities": [
   {"item": "transport-belt", "x": 78.5, "y": -66.5, "dir": "north"},
