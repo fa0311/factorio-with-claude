@@ -1,7 +1,7 @@
 """Show what Claude is thinking: on the stream overlay and in the in-game chat.
 
   bin/say 鉄鉱石の採掘ラインを作ります   show a message
-  bin/say --clear                       blank the panel
+  bin/say --clear                       hide the panel
 """
 import os
 import re
@@ -13,7 +13,7 @@ from .paths import OVERLAY, SECRETS
 
 PREFIX = "Claude ▶ "
 MAX_WIDTH = 76  # in half-width columns; a full-width character counts as 2
-MAX_LINES = 3  # bin/stream draws one text box per line file
+MAX_LINES = 3
 NO_LINE_START = "。、」）!?！？…"
 
 
@@ -41,13 +41,18 @@ def wrap(text):
 
 
 def write_overlay(lines):
-    """Write one file per line; ffmpeg re-reads them every frame, so replace atomically."""
+    """Update the text file OBS shows, then fit (or hide) the panel behind it."""
     OVERLAY.mkdir(parents=True, exist_ok=True)
-    for i in range(MAX_LINES):
-        target = OVERLAY / f"line{i + 1}.txt"
-        tmp = target.with_suffix(".tmp")
-        tmp.write_text(lines[i] if i < len(lines) else "", encoding="utf-8")
-        os.replace(tmp, target)
+    target = OVERLAY / "thought.txt"
+    tmp = target.with_suffix(".tmp")
+    tmp.write_text("\n".join(lines), encoding="utf-8")
+    os.replace(tmp, target)
+    try:
+        from . import obs
+
+        obs.show_thought(lines)
+    except Exception:
+        pass  # OBS is not running; the text file is still up to date
 
 
 def redact(message):
@@ -74,6 +79,6 @@ def main():
     if not args:
         sys.exit(__doc__)
     if args == ["--clear"]:
-        write_overlay([PREFIX + "…"])
+        write_overlay([])
     else:
         say(" ".join(args).strip())

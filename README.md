@@ -7,14 +7,15 @@
 - **ヘッドレスサーバー**: 公式のヘッドレスサーバーを立て、人間は自分の Factorio から参加します。
 - **RCON**: Claude は RCON 経由の Lua でマップを調べ、建設します。
 - **画面**: サーバーと同じマシンでクライアントをプレイヤー `Claude` として起動します。これが配信画面です。
-- **配信**: ffmpeg で画面を 1080p60 にして YouTube Live へ送ります。Claude の考えを字幕パネルで重ねます。
+- **配信**: OBS で画面を 1080p60 にして YouTube Live へ送ります。Claude の考えを字幕パネルで重ねます。
 
 ## ディレクトリ構成
 
 ```
-bin/        実行するコマンド(server / client / display / stream / rcon / say)
+bin/        実行するコマンド(server / client / display / obs / rcon / say / body / bake-scenario)
 agent/      Claude 側の Python パッケージ(標準ライブラリのみ)
 lua/        RCON で送る Lua スクリプト。observe/ は読み取り専用の調査
+scenario/   セーブに組み込むスクリプト(実行中に差し替えできるモジュールの土台)
 config/     サーバー設定・MOD 一覧・管理者一覧(秘密は含めない)
 docs/       設計とネットワークのメモ
 assets/     画像
@@ -50,8 +51,10 @@ bin/rcon '/players online'          # コンソールコマンド
 bin/rcon -l 'rcon.print(game.tick)' # Lua を実行
 bin/rcon -f lua/observe/resources.lua
 bin/say 鉄鉱石の採掘ラインを作ります  # 字幕パネルとゲーム内チャットに表示
-bin/stream test.mp4                 # 配信せずに 10 秒だけ録画して確認
-bin/stream                          # YouTube Live に配信
+bin/obs setup                       # OBS のシーンと配信設定を作る(OBS 起動後に 1 回)
+bin/obs start                       # YouTube Live に配信開始
+bin/obs status                      # 配信の状態
+bin/obs stop                        # 配信停止
 ```
 
 Lua コマンドはセーブごとに初回だけ「実績が無効になります」という警告で止まるので、もう一度送ります。

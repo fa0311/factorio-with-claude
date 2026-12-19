@@ -1,0 +1,29 @@
+#!/usr/bin/env python3
+"""Bake scenario/claude/ into a save's script so every client receives it with the map.
+
+  bin/bake-scenario [SAVE.zip]    (default: runtime/server/saves/coop.zip; server must be stopped)
+"""
+import pathlib
+import shutil
+import sys
+import zipfile
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+save = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "runtime/server/saves/coop.zip"
+HOOK = 'require("event_handler").add_lib(require("claude.boot"))\n'
+
+tmp = save.with_suffix(".tmp")
+with zipfile.ZipFile(save) as src, zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as dst:
+    top = src.namelist()[0].split("/")[0]
+    for info in src.infolist():
+        if info.filename.startswith(f"{top}/claude/"):
+            continue
+        data = src.read(info.filename)
+        if info.filename == f"{top}/control.lua":
+            lines = [l for l in data.decode().splitlines() if "claude.boot" not in l]
+            data = ("\n".join(lines) + "\n" + HOOK).encode()
+        dst.writestr(info, data)
+    for path in sorted((ROOT / "scenario/claude").glob("*.lua")):
+        dst.write(path, f"{top}/claude/{path.name}")
+shutil.move(tmp, save)
+print(f"baked scenario/claude into {save}")

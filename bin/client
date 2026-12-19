@@ -6,5 +6,18 @@ cd "$(dirname "$0")/.."
 bin/display
 export DISPLAY="${STREAM_DISPLAY:-:2}"
 export PULSE_SINK="${STREAM_SINK:-factorio}"
-exec vglrun -d egl runtime/client/bin/x64/factorio \
-  --mp-connect 127.0.0.1:34197 --password "$(cat secrets/game-password)" "$@"
+
+vglrun -d egl runtime/client/bin/x64/factorio \
+  --mp-connect 127.0.0.1:34197 --password "$(cat secrets/game-password)" "$@" &
+game=$!
+
+# The private display has no window manager, so make the window fill it ourselves.
+for _ in $(seq 120); do
+  win="$(xdotool search --onlyvisible --class factorio 2>/dev/null | head -n1 || true)"
+  if [ -n "$win" ]; then
+    xdotool windowmove "$win" 0 0 windowsize "$win" 1920 1080
+    break
+  fi
+  sleep 0.5
+done
+wait "$game"
