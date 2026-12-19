@@ -5,7 +5,7 @@
                           Resumes from runtime/explore.json unless --fresh.
   bin/explore start ...   open the tmux window `explore` running `bin/explore run ...`
   bin/explore status      alive, lost, UPS, chunks charted, chunks/min, frontier, patches per resource
-  bin/explore patches     the iron table (size, place, distance, nearest nest and grave)
+  bin/explore patches [RES]  patch tables per resource (size, place, distance, nearest nest and grave)
   bin/explore danger      kill zones (clusters of graves) and the nests the scouts have seen
   bin/explore stop        end the supervisor and dismiss the scouts where they stand
 
@@ -47,13 +47,13 @@ WINDOW = 20.0              # seconds of one health measurement
 UPS_GOOD, UPS_BAD = 59.0, 57.0
 RT_GOOD, RT_BAD = 0.15, 0.30
 CAP_START, CAP_MIN = 64, 16
-CAP_MAX = 512              # scouts alive at once (--max)
-STANDING = 48              # alive once the goal is met
+CAP_MAX = 2048             # scouts alive at once (--max); the governor is the real limit
+STANDING = 128             # alive once the goal is met
 REACH = 4000               # tiles from the base (grows by half when the frontier inside is used up)
 MUSTER = 620.0             # muster points on a circle this far from the base, beyond the turret ring
 MUSTER_POINTS = 16
 NEST_R = 116.0             # danger radius around a nest chunk (100 + the nest's own size)
-NEST_R_MIN = 56.0          # when every open frontier chunk is used up the radius shrinks by a quarter, down to this
+NEST_R_MIN = NEST_R        # never closer: routes keep 100+ tiles from every nest (user rule); no squeezing
 STALL = 120                # seconds without an open frontier chunk before that happens
 GRAVE_R = 100.0            # danger radius around a first grave; x1.5 for every further grave near it
 GRAVE_R_MAX = 400.0
@@ -61,6 +61,7 @@ GRAVE_NEAR = 150.0
 SPACING = 1                # chunks between two claimed frontier chunks (a scout charts 3x3)
 LEGS = 14                  # walk orders given at once
 ROUND = 300                # seconds between map scans + atlas rebuilds
+SCAN_PACE, SCAN_PACE_MAX = 3.0, 24.0   # map scan: pause after each block = pace x the block's time
 WATER_WALL = 720           # water tiles (of 1024) that make a chunk impassable
 
 # Scouts carry Japanese given names like every worker (never numbers or role labels).
@@ -116,6 +117,12 @@ def centre(c):
     return (c[0] * CH + 16.0, c[1] * CH + 16.0)
 
 
+def octant(c, p):
+    """Which of eight sides of chunk `c` the point `p` (tiles) lies on: 0..7."""
+    x, y = centre(c)
+    return int(((math.atan2(p[1] - y, p[0] - x) + math.pi) / (math.pi / 4) + 0.5)) % 8
+
+
 N4 = ((1, 0), (-1, 0), (0, 1), (0, -1))
 N8 = N4 + ((1, 1), (1, -1), (-1, 1), (-1, -1))
 
@@ -130,9 +137,21 @@ class Field:
         self.walls = set()        # chunks no walk gets into (lake, cliffs): learned from "no path" and from water
         self.dead = set()         # frontier chunks given up (unreachable from every side tried)
         self.fails = {}           # frontier chunk -> failed tries
+        self.sides = {}           # frontier chunk -> octants it could not be reached from ("no path")
         self.dangers = {}         # key -> (x, y, radius, kind)
         self.blocked = set()      # chunks inside a danger zone
         self.nest_r = NEST_R
+
+    def fail_side(self, goal, here):
+        """A walk to `goal` from `here` (tiles) answered "no path": the goal is unreachable from that
+        side (a lake, cliffs). Given up when three sides failed."""
+        sides = self.sides.setdefault(goal, set())
+        sides.add(octant(goal, here))
+        if len(sides) >= 3:
+            self.dead.add(goal)
+
+    def walled_from(self, goal, here):
+        return octant(goal, here) in self.sides.get(goal, ())
 
     def inside(self, c):
         return math.dist(centre(c), self.base) <= self.reach
@@ -270,6 +289,18 @@ def grave_radius(point, graves):
     return min(GRAVE_R * 1.5 ** near, GRAVE_R_MAX)
 
 
+def blocking(field, nests, top=20):
+    """The nests whose danger zone covers the most frontier chunks: [{x, y, frontier}] (assault targets
+    that open the map)."""
+    shut = [c for c in field.frontier if c in field.blocked and c not in field.dead]
+    out = []
+    for n in nests.values():
+        k = sum(1 for c in shut if math.dist(centre(c), (n["x"], n["y"])) <= field.nest_r)
+        if k:
+            out.append({"x": n["x"], "y": n["y"], "frontier": k})
+    return sorted(out, key=lambda b: -b["frontier"])[:top]
+
+
 def kill_zones(graves):
     """Graves clustered (150 tiles): [{x, y, radius, deaths}] with the most deadly first."""
     zones = []
@@ -303,7 +334,7 @@ def pick(field, here, taken, floor, tries=4, skip=()):
 
     def ok(c):
         return (c not in field.blocked and c not in field.dead and c not in taken and c not in skip
-                and math.dist(centre(c), field.base) >= floor)
+                and math.dist(centre(c), field.base) >= floor and not field.walled_from(c, here))
 
     found = []
     for ring in (6, 16):
@@ -360,9 +391,11 @@ class Governor:
         self.ups = 60.0
         self.rt = 0.0
         self.state = "start"
+        self.scan_pace = SCAN_PACE
 
-    def sample(self, tick, now, rt, alive, waiting=0):
-        """One pass's measurement. Returns "grow", "throttle" or None when a window has ended."""
+    def sample(self, tick, now, rt, alive, waiting=0, scanning=False):
+        """One pass's measurement. Returns "grow", "throttle", "slow-scan" (the server was slow while
+        our own map scan ran: the scan is slowed first, the scouts stay) or None."""
         self.rts.append(rt)
         if self.tick is None:
             self.tick, self.at = tick, now
@@ -373,11 +406,16 @@ class Governor:
         self.rt = sorted(self.rts)[len(self.rts) // 2]
         self.tick, self.at, self.rts = tick, now, []
         if self.ups < UPS_BAD or self.rt > RT_BAD:
+            if scanning and self.scan_pace < SCAN_PACE_MAX:
+                self.scan_pace = min(SCAN_PACE_MAX, self.scan_pace * 2)
+                self.state = "slow-scan"
+                return "slow-scan"
             self.cap = max(CAP_MIN, min(self.cap, alive) // 2)
             self.state = "throttle"
             return "throttle"
         if self.ups >= UPS_GOOD and self.rt < RT_GOOD and waiting <= max(8, alive // 4):
             self.state = "healthy"
+            self.scan_pace = max(SCAN_PACE, self.scan_pace / 1.5)
             if alive >= self.cap * 0.7 and self.cap < self.top:
                 self.cap = min(self.top, self.cap * 2)
                 return "grow"
@@ -438,6 +476,15 @@ while head <= #list and n < 8000 do
     end
   end
 end
+-- Known nest chunks to re-check (once a minute): those with no spawner or worm left are reported.
+local cl = q.check or {}
+for i = 1, #cl, 2 do
+  local cx, cy = cl[i], cl[i + 1]
+  if s.is_chunk_generated({cx, cy}) and s.count_entities_filtered{area = {{cx * 32, cy * 32}, {cx * 32 + 32, cy * 32 + 32}},
+      force = "enemy", type = {"unit-spawner", "turret"}, limit = 1} == 0 then
+    out[#out + 1] = "x " .. cx .. " " .. cy
+  end
+end
 out[#out + 1] = "g " .. waiting
 rcon.print(table.concat(out, "\n"))
 '''
@@ -475,11 +522,17 @@ def parse_poll(text):
     return tick, workers, cells, nests, waiting
 
 
-def poll(names_, frontier):
+def parse_cleared(text):
+    """Nest chunks the poll found empty: [(cx, cy)]."""
+    return [(int(p[1]), int(p[2])) for p in (line.split(" ") for line in text.split("\n")) if p[0] == "x" and len(p) == 3]
+
+
+def poll(names_, frontier, check=()):
     flat = [v for c in frontier for v in c]
     started = time.time()
-    text = rcon.lua(POLL % json.dumps({"names": list(names_), "frontier": flat}, ensure_ascii=False), timeout=30)
-    return parse_poll(text), time.time() - started
+    text = rcon.lua(POLL % json.dumps({"names": list(names_), "frontier": flat, "check": [v for c in check for v in c]},
+                                      ensure_ascii=False), timeout=30)
+    return parse_poll(text), parse_cleared(text), time.time() - started
 
 
 def send(batch):
@@ -526,7 +579,8 @@ def publish_danger(state):
             "about": "nests seen by scouts (chunk centroids), graves of scouts, kill zones (graves within 150 tiles)",
             "nests": sorted(state["nests"].values(), key=lambda n: math.dist((n["x"], n["y"]), BASE)),
             "kill_zones": kill_zones(graves),
-            "graves": [{"x": g[0], "y": g[1], "radius": g[2], "at": g[3]} for g in graves]}
+            "graves": [{"x": g[0], "y": g[1], "radius": g[2], "at": g[3]} for g in graves],
+            "blocking": state.get("blocking", [])}
     tmp = DANGER.with_name(f".{DANGER.name}.{os.getpid()}.tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
     os.replace(tmp, DANGER)
@@ -548,8 +602,10 @@ def map_round(cells, result):
         todo = [(a, b) for a, b, at in db.execute("select cx, cy, at from charted") if at > full]
         started = time.time()
         for b in world.charted_blocks(todo):
+            t = time.time()
             world.scan_area(db, *b)
-            time.sleep(0.05)
+            # Paced by the governor: after each block the server gets `pace` times the block's own time.
+            time.sleep(max(0.1, result.get("pace", SCAN_PACE) * (time.time() - t)))
         with db:
             db.execute("insert or replace into meta values ('full_scanned', ?)", (str(int(time.time())),))
         db.close()
@@ -565,22 +621,78 @@ def map_round(cells, result):
     result["done"] = True
 
 
+def patch_tables(patches, graves=()):
+    """{resource: rows (amount, centre, distance, bearing, nearest nest and grave), biggest first}."""
+    out = {}
+    for p in patches:
+        grave = min((math.dist((p["cx"], p["cy"]), g[:2]) for g in graves), default=None)
+        out.setdefault(p["name"], []).append({
+            "amount": p["amount"], "x": round(p["cx"]), "y": round(p["cy"]), "dist": round(p["dist"]),
+            "bearing": p["bearing"], "nest": None if p["nest_dist"] is None else round(p["nest_dist"]),
+            "grave": None if grave is None else round(grave), "partial": bool(p.get("partial"))})
+    for rows in out.values():
+        rows.sort(key=lambda r: -r["amount"])
+    return out
+
+
 def patch_summary(patches, graves=(), min_amount=1_000_000):
-    """Counts per resource and the iron table rows."""
+    """Counts per resource, counts of 1M+, and the iron table rows."""
     counts, big = {}, {}
     for p in patches:
         counts[p["name"]] = counts.get(p["name"], 0) + 1
         if p["amount"] >= min_amount:
             big[p["name"]] = big.get(p["name"], 0) + 1
-    iron = []
-    for p in patches:
-        if p["name"] == "iron-ore":
-            grave = min((math.dist((p["cx"], p["cy"]), g[:2]) for g in graves), default=None)
-            iron.append({"amount": p["amount"], "x": round(p["cx"]), "y": round(p["cy"]), "dist": round(p["dist"]),
-                         "bearing": p["bearing"], "nest": None if p["nest_dist"] is None else round(p["nest_dist"]),
-                         "grave": None if grave is None else round(grave), "partial": bool(p.get("partial"))})
-    iron.sort(key=lambda r: -r["amount"])
-    return counts, big, iron
+    return counts, big, patch_tables(patches, graves).get("iron-ore", [])
+
+
+# What is announced on the stream when found: resource -> (smallest amount, spoken name).
+ANNOUNCE = {"iron-ore": (1_000_000, "鉄鉱床"), "copper-ore": (1_000_000, "銅鉱床"), "uranium-ore": (100_000, "ウラン鉱床")}
+BEARING_JA = {"N": "北", "S": "南", "E": "東", "W": "西"}
+
+
+def bearing_ja(b):
+    return "".join(BEARING_JA.get(ch, ch) for ch in b)
+
+
+def new_finds(tables, announced):
+    """Patches worth announcing that are not within about 100 tiles of one announced before.
+    `announced` holds "resource:X:Y" (X, Y in hundreds of tiles; old entries [X, Y] are iron) and is
+    extended in place. Returns [(resource, row)]."""
+    seen = set()
+    for a in announced:
+        if isinstance(a, str):
+            r, x, y = a.split(":")
+            seen.add((r, int(x), int(y)))
+        else:
+            seen.add(("iron-ore", a[0], a[1]))
+    out = []
+    for res, (least, _) in ANNOUNCE.items():
+        for row in tables.get(res, []):
+            spot = (round(row["x"] / 100), round(row["y"] / 100))
+            if row["amount"] < least or any(r == res and abs(spot[0] - x) <= 1 and abs(spot[1] - y) <= 1 for r, x, y in seen):
+                continue
+            seen.add((res, *spot))
+            announced.append(f"{res}:{spot[0]}:{spot[1]}")
+            out.append((res, row))
+    return out
+
+
+def goal_all(tables, want):
+    """The exploring goal: `want` iron and `want` copper patches of 1M+ clear of nests, coal, and at least
+    one uranium patch and one crude oil field clear of nests."""
+    def clear(res, least):
+        return sum(1 for r in tables.get(res, []) if r["amount"] >= least and (r["nest"] is None or r["nest"] >= 100))
+    return (clear("iron-ore", 1_000_000) >= want and clear("copper-ore", 1_000_000) >= want
+            and clear("coal", 1_000_000) >= max(1, want // 2) and clear("uranium-ore", 100_000) >= 1
+            and clear("crude-oil", 0) >= 1)
+
+
+def patch_line(res, rows):
+    """'iron-ore 17 (15 of 1M+, 7 clear of nests, nearest 1M+ 453 tiles)'"""
+    big = [r for r in rows if r["amount"] >= 1_000_000]
+    clear = [r for r in big if r["nest"] is None or r["nest"] >= 100]
+    near = min((r["dist"] for r in big), default=None)
+    return f"{res} {len(rows)} ({len(big)} of 1M+, {len(clear)} clear of nests" + (f", nearest 1M+ {near} tiles)" if near else ")")
 
 
 def goal_met(iron, want, min_amount=1_000_000, clear=100):
@@ -636,7 +748,8 @@ def supervise(fresh=False, top=CAP_MAX, reach=REACH, want=10):
     save_state(state)
 
     field = Field(state["reach"])
-    field.nest_r = state.get("nest_r", NEST_R)
+    field.nest_r = max(NEST_R_MIN, state.get("nest_r", NEST_R))
+    state["nest_r"] = field.nest_r
     stalled = None
     db = atlas.connect()
     field.add_charted(atlas.charted(db) or atlas.fetch_charted(db))
@@ -654,6 +767,7 @@ def supervise(fresh=False, top=CAP_MAX, reach=REACH, want=10):
     db.close()
     field.walls = {tuple(c) for c in state["walls"]} | set(water)
     field.dead = {tuple(c) for c in state["dead"]}
+    field.sides = {tuple(int(v) for v in k.split(":")): set(o) for k, o in state.get("sides", {}).items()}
     for key, n in state["nests"].items():
         field.add_danger("n" + key, n["x"], n["y"], field.nest_r, "nest")
     for i, g in enumerate(state["graves"]):
@@ -667,11 +781,13 @@ def supervise(fresh=False, top=CAP_MAX, reach=REACH, want=10):
         if name in mine and name not in state["scouts"]:
             state["scouts"][name] = {"at": None, "goal": None}
     first = True
+    last_check = 0.0
     standing = False
     round_at = time.time() + (60 if not resumed else 30)
     round_result = None
     minute = 0.0
     counts, big, iron = patch_summary(patches, state["graves"])
+    tables = patch_tables(patches, state["graves"])
     log(f"explore: {'resumed' if resumed else 'started'}: {len(field.charted)} chunks charted, frontier {len(field.frontier)}, "
         f"{len(state['nests'])} nest chunks, {len(state['graves'])} graves, {len(state['scouts'])} scouts on the books, "
         f"iron patches of 1M+: {big.get('iron-ore', 0)}, cap {gov.cap}/{top}")
@@ -684,8 +800,10 @@ def supervise(fresh=False, top=CAP_MAX, reach=REACH, want=10):
                 send([{"name": n, "cmds": [{"type": "leave", "force": True}]} for n in state["scouts"]])
                 log(f"explore: stopped; {len(state['scouts'])} scouts dismissed where they stood")
             return
+        now_check = time.time() - last_check >= 60
         try:
-            (tick, workers, cells, nests, waiting), _ = poll(state["scouts"], sorted(field.frontier))
+            check = [tuple(int(v) for v in k.split(":")) for k in state["nests"]][:2000] if now_check else []
+            (tick, workers, cells, nests, waiting), cleared, _ = poll(state["scouts"], sorted(field.frontier), check)
             # Health probe: a one-line command answers within a tick or two when the server is well
             # (a long command like the poll above is answered about 0.15 s later whatever the load).
             probe = time.time()
@@ -700,6 +818,15 @@ def supervise(fresh=False, top=CAP_MAX, reach=REACH, want=10):
         now = time.time()
         fresh_cells = field.add_charted(cells)
         changed = False
+        last_check = now if now_check else last_check
+        if cleared:
+            # Nests destroyed (bin/assault, turrets): their danger zones go; the graves stay.
+            for c in cleared:
+                state["nests"].pop("%d:%d" % c, None)
+                field.dangers.pop("n%d:%d" % c, None)
+            field.reblock()
+            changed = True
+            log(f"CLEARED: {len(cleared)} nest chunks have no spawner or worm left; their zones are open again")
         for n in nests:
             key = "%d:%d" % n["cell"]
             if key not in state["nests"]:
@@ -720,11 +847,17 @@ def supervise(fresh=False, top=CAP_MAX, reach=REACH, want=10):
             changed = True
         first = False
 
-        event = gov.sample(tick, now, rt, len(workers), waiting)
+        scanning = round_result is not None and not round_result.get("done")
+        event = gov.sample(tick, now, rt, len(workers), waiting, scanning)
+        if round_result is not None:
+            round_result["pace"] = gov.scan_pace
         cap = min(gov.cap, STANDING) if standing else gov.cap
         if event == "throttle":
             state["throttles"].append([int(now), round(gov.ups, 1), round(gov.rt, 3), len(workers), gov.cap])
             log(f"THROTTLE: {gov.ups:.1f} UPS, RCON {gov.rt * 1000:.0f} ms with {len(workers)} scouts: cap {gov.cap}")
+        elif event == "slow-scan":
+            state["throttles"].append([int(now), round(gov.ups, 1), round(gov.rt, 3), len(workers), gov.cap])
+            log(f"THROTTLE (map scan): {gov.ups:.1f} UPS, RCON {gov.rt * 1000:.0f} ms while scanning: scan pace {gov.scan_pace:.0f}x, scouts kept")
         elif event == "grow":
             log(f"healthy ({gov.ups:.1f} UPS, RCON {gov.rt * 1000:.0f} ms, {len(workers)} scouts): cap {gov.cap}")
 
@@ -766,9 +899,12 @@ def supervise(fresh=False, top=CAP_MAX, reach=REACH, want=10):
                 except (ValueError, IndexError):
                     wall = None
                 if goal:
-                    field.fails[goal] = field.fails.get(goal, 0) + (2 if wall == goal else 0.5)
-                    if field.fails[goal] >= 2:
-                        field.dead.add(goal)
+                    if wall == goal:
+                        field.fail_side(goal, here)     # the goal itself: unreachable from this side
+                    else:
+                        field.fails[goal] = field.fails.get(goal, 0) + 0.5
+                        if field.fails[goal] >= 2:
+                            field.dead.add(goal)
             in_danger = cell_of(here) in field.blocked
             stale = (goal is None or goal in field.charted or goal in field.blocked or goal in field.dead
                      or error or (not w["doing"] and not w["queued"]))
@@ -839,16 +975,12 @@ def supervise(fresh=False, top=CAP_MAX, reach=REACH, want=10):
                     field.set_reach(field.reach * 1.5)
                     state["reach"] = field.reach
                     log(f"explore: frontier used up; reach now {field.reach:.0f} tiles")
-                elif field.nest_r > NEST_R_MIN:
-                    # Every way on is closed by nests: pass them closer (their zones shrink by a quarter).
-                    field.nest_r = max(NEST_R_MIN, field.nest_r * 0.75)
-                    field.set_nest_radius(field.nest_r)
-                    state["nest_r"] = field.nest_r
-                    log(f"SQUEEZE: no open frontier left at this clearance; nests are now passed at {field.nest_r:.0f} tiles")
+                # Otherwise every way on passes within 100 tiles of a nest: the scouts wait (never
+                # closer); the minute report names the nests to clear (ENCLOSED, danger file).
 
         # The map round.
         if round_result is None and now >= round_at:
-            round_result = {}
+            round_result = {"pace": gov.scan_pace}
             threading.Thread(target=map_round, args=(sorted(field.charted), round_result), daemon=True).start()
         elif round_result is not None and round_result.get("done"):
             if round_result.get("error"):
@@ -857,22 +989,25 @@ def supervise(fresh=False, top=CAP_MAX, reach=REACH, want=10):
                 patches = round_result["patches"]
                 field.walls |= set(round_result["water"])
                 counts, big, iron = patch_summary(patches, state["graves"])
-                log("atlas: " + round_result["note"] + f"; iron 1M+: {big.get('iron-ore', 0)}, uranium: {counts.get('uranium-ore', 0)}")
-                seen = {tuple(a) for a in state["announced"]}
-                for r in iron:
-                    spot = (round(r["x"] / 100), round(r["y"] / 100))
-                    near = any(abs(spot[0] - a[0]) <= 1 and abs(spot[1] - a[1]) <= 1 for a in seen)
-                    if r["amount"] >= 1_000_000 and not near:
-                        seen.add(spot)
-                        state["announced"].append(list(spot))
-                        log(f"NEW IRON: {r['amount']:,} at ({r['x']},{r['y']}), {r['dist']} tiles {r['bearing']}, nest {r['nest']}")
-                        if state.get("spoke", 0) < now - 120 and state.get("primed"):
-                            state["spoke"] = now
-                            say(f"探検隊が{r['bearing']}に鉄鉱床を見つけたのだ。{r['amount'] / 1e6:.0f}百万あるのだ")
+                tables = patch_tables(patches, state["graves"])
+                log("atlas: " + round_result["note"])
+                log("PATCHES: " + "; ".join(patch_line(k, tables[k]) for k in sorted(tables)))
+                spoken = []
+                for res, r in new_finds(tables, state["announced"]):
+                    log(f"NEW {res.upper()}: {r['amount']:,} at ({r['x']},{r['y']}), {r['dist']} tiles {r['bearing']}, nest {r['nest']}")
+                    spoken.append((res, r))
+                if spoken and state.get("primed") and state.get("spoke", 0) < now - 120:
+                    state["spoke"] = now
+                    res, r = max(spoken, key=lambda f: (f[0] == "uranium-ore", f[1]["amount"]))
+                    text = f"探検隊が{bearing_ja(r['bearing'])}に{ANNOUNCE[res][1]}を見つけたのだ。{max(1, round(r['amount'] / 1e6))}百万あるのだ"
+                    if len(spoken) > 1:
+                        text += f"。ほかにも{len(spoken) - 1}か所見つけたのだ"
+                    say(text)
                 state["primed"] = True
-                met = goal_met(iron, want)
+                met = goal_all(tables, want)
                 if met and not standing:
-                    log(f"GOAL: {want} iron patches of 1M+ clear of nests are known; standing exploration with {STANDING} scouts")
+                    log(f"GOAL: {want} iron and {want} copper patches of 1M+, coal, uranium and oil clear of nests are known; "
+                        f"standing exploration with {STANDING} scouts")
                 standing = met
             round_result = None
             round_at = now + ROUND
@@ -882,6 +1017,14 @@ def supervise(fresh=False, top=CAP_MAX, reach=REACH, want=10):
             state["history"].append([int(now), len(field.charted), len(workers), state["lost"], round(gov.ups, 1),
                                      round(gov.rt, 3), gov.cap, waiting])
             state["history"] = state["history"][-3000:]
+            # The nests that close the most frontier go to the danger file for bin/assault.
+            state["blocking"] = blocking(field, state["nests"])
+            shut = len(field.frontier) - field.open_out(0)
+            if field.frontier and shut >= 0.9 * len(field.frontier) and now - state.get("enclosed_at", 0) > 900:
+                state["enclosed_at"] = now
+                top3 = ", ".join(f"({b['x']},{b['y']}) shuts {b['frontier']}" for b in state["blocking"][:3])
+                log(f"ENCLOSED: {shut} of {len(field.frontier)} frontier chunks lie within {field.nest_r:.0f} tiles of a nest "
+                    f"or {GRAVE_R:.0f} of a grave or cannot be reached; the scouts do not go closer. Clearing these opens the most: {top3}")
             publish_danger(state)
             try:
                 lines = DIRECTOR_LOG.read_text(encoding="utf-8", errors="replace").split("\n")[-400:]
@@ -900,11 +1043,12 @@ def supervise(fresh=False, top=CAP_MAX, reach=REACH, want=10):
                 f"open {field.open_out(state['muster'] - 96)} | nests {len(state['nests'])} zones {len(kill_zones(state['graves']))} | idle {idle}")
         state["walls"] = sorted(field.walls - set(water))[-4000:]
         state["dead"] = sorted(field.dead)
+        state["sides"] = {"%d:%d" % c: sorted(o) for c, o in field.sides.items() if c not in field.dead}
         state["cap"] = gov.cap
         state["now"] = {"at": int(now), "alive": len(workers), "cap": cap, "ups": round(gov.ups, 1), "rt": round(gov.rt, 3),
                         "charted": len(field.charted), "frontier": len(field.frontier), "open": field.open_out(state["muster"] - 96),
                         "waiting": waiting, "standing": standing, "health": gov.state, "nest_r": round(field.nest_r), "new": fresh_cells,
-                        "counts": counts, "big": big, "iron": iron, "reach": field.reach}
+                        "counts": counts, "big": big, "iron": iron, "tables": tables, "reach": field.reach}
         save_state(state)
         time.sleep(max(0.5, PASS - (time.time() - loop_at)))
 
@@ -931,18 +1075,31 @@ def status(state):
     print(f"  danger   {len(state.get('nests', {}))} nest chunks, {len(state.get('graves', []))} graves in "
           f"{len(kill_zones(state.get('graves', [])))} kill zones, muster {state.get('muster'):.0f} tiles out, "
           f"nests passed at {n.get('nest_r', NEST_R)} tiles")
-    big, counts = n.get("big") or {}, n.get("counts") or {}
-    print("  patches  " + ", ".join(f"{k} {counts[k]} ({big.get(k, 0)} of 1M+)" for k in sorted(counts)))
+    tables = n.get("tables")
+    if tables:
+        for k in sorted(tables):
+            print(f"  patches  {patch_line(k, tables[k])}")
+    else:
+        big, counts = n.get("big") or {}, n.get("counts") or {}
+        print("  patches  " + ", ".join(f"{k} {counts[k]} ({big.get(k, 0)} of 1M+)" for k in sorted(counts)))
+    print(f"  goal     {state.get('want', 10)} iron + {state.get('want', 10)} copper of 1M+, coal, uranium, oil, all clear of nests: "
+          f"{'met' if n.get('standing') else 'not yet'}")
     for t, why in state.get("observed", [])[-3:]:
         print(f"  observed {time.strftime('%H:%M', time.localtime(t))} {why}")
 
 
-def print_iron(state):
-    print("     amount  centre          dist dir   nest grave")
-    for r in (state.get("now") or {}).get("iron", []):
-        print(f"{r['amount']:11,}  ({r['x']:6},{r['y']:6}) {r['dist']:5} {r['bearing']:4} "
-              f"{'-' if r['nest'] is None else r['nest']:>5} {'-' if r['grave'] is None else r['grave']:>5}"
-              f"{'  continues into uncharted ground' if r['partial'] else ''}")
+def print_patches(state, only=None):
+    n = state.get("now") or {}
+    tables = n.get("tables") or {"iron-ore": n.get("iron", [])}
+    for res in sorted(tables):
+        if only and not res.startswith(only):
+            continue
+        print(f"{res}: {patch_line(res, tables[res])}")
+        print("     amount  centre          dist dir   nest grave")
+        for r in tables[res]:
+                print(f"{r['amount']:11,}  ({r['x']:6},{r['y']:6}) {r['dist']:5} {r['bearing']:4} "
+                  f"{'-' if r['nest'] is None else r['nest']:>5} {'-' if r['grave'] is None else r['grave']:>5}"
+                  f"{'  continues into uncharted ground' if r['partial'] else ''}")
 
 
 def print_danger(state):
@@ -977,7 +1134,7 @@ def main(argv):
         if not state or state.get("version") != 2:
             print("explore: not running")
         elif cmd == "patches":
-            print_iron(state)
+            print_patches(state, argv[1] if len(argv) > 1 else None)
         elif cmd == "danger":
             print_danger(state)
         else:

@@ -41,6 +41,8 @@ QUEUE = ROOT / "config" / "build-queue.json"
 STATE = RUNTIME / "perimeter.json"
 NESTS = RUNTIME / "threat-nests.json"
 PREFIX = "defense-ring-"
+SITE = "defense-site-"   # defence v2 plans of the outposts (agent/defense.py site_plan)
+SITE_MIN_SHARE = 0.3     # an outpost gets its v2 plan once this much of it stands, or it is queued
 
 CELL = 4            # tiles a side of the coarse grid
 CLOSE = 3           # cells: gaps up to 2 * CLOSE cells between buildings belong to the factory
@@ -348,7 +350,10 @@ def design(site=None):
             if e["item"] == "gun-turret":
                 old[(e["x"], e["y"])] = name
     # Turrets that count: standing ones, and those of queued plans that are not ring files.
-    queued = [c for c, plan in site.owner.items() if plan in site.queue and not plan.startswith(PREFIX)]
+    # Defence v2 (bin/defense site) holds an outpost with belt-fed clusters: its turrets count
+    # whether or not the scheduler has queued the plan yet, so no ring post doubles them.
+    queued = [c for c, plan in site.owner.items()
+              if (plan in site.queue or plan.startswith(SITE)) and not plan.startswith(PREFIX)]
     have = sorted(standing | set(queued))
     link_pts = [{"x": centre(c)[0], "y": centre(c)[1], "need": 1, "ring": -1, "sector": "link", "hot": False}
                 for c in out["links"]]
@@ -681,6 +686,72 @@ def claim_posts(x, y, count=2, reach=EMERGENCY):
     return out
 
 
+# --- defence v2 follows the factory -------------------------------------------------------
+
+def site_plan_names(d):
+    """{ring index: defence v2 plan name} for every outpost ring that has one on disk."""
+    from . import defense
+    out = {}
+    files = set(d["site"].files)
+    for k in range(1, len(d["outline"]["rings"])):
+        name = defense.site_name(defense.ring_sites(d, k), d, k)
+        if name in files:
+            out[k] = name
+    return out
+
+
+def cover_sites(d, notes, state=None):
+    """The standing rule: every outpost ring whose site stands (SITE_MIN_SHARE) or is queued
+    gets its defence v2 plan (agent/defense.py site_plan) the moment it appears. Existing
+    plans are left alone (turrets do not wander); `bin/defense site PLAN --save` redoes one.
+    Returns the names written."""
+    from . import defense
+    have = site_plan_names(d)
+    made, chests = [], None
+    for k in range(1, len(d["outline"]["rings"])):
+        if k in have:
+            continue
+        sites = defense.ring_sites(d, k)
+        failed = (state if state is not None else {}).setdefault("site_failed", {})
+        if sites and time.time() < failed.get(sites[0], 0):
+            continue   # tried within the hour and could not be laid out
+        if not sites:
+            continue
+        sector = sector_name(k, d["outline"]["rings"][k], d["outline"]["rings"][k]["centre"])
+        if not (set(sites) & set(d["site"].queue)) and built_share(d, sector) < SITE_MIN_SHARE:
+            continue
+        chests = chests if chests is not None else defense.iron_chests()
+        name = defense.site_name(sites, d, k)
+        try:
+            p, meta, more = defense.site_plan(name, d, k, sites, chests)
+        except (Exception, SystemExit) as error:   # never stops the tick
+            notes.append(f"{name}: could not be laid out ({error!r})"[:300])
+            continue
+        if p.problems or not p.entities:
+            failed[sites[0]] = time.time() + 3600
+            notes.append(f"{name}: not laid out ({'; '.join(p.problems)[:200]}); the ring posts hold {', '.join(sites)}")
+            continue
+        defense.save(p, meta)
+        made.append(name)
+        notes.append(f"{name}: defence v2 for {', '.join(sites)} written "
+                     f"({sum(1 for e in p.entities if e['item'] == 'gun-turret')} turrets on a {p.line_length}-tile ammo belt)")
+    return made
+
+
+def unbuilt_sites(d):
+    """Defence v2 plans with turrets still to build, the most threatened outpost first."""
+    standing = set(d["standing"])
+    out = []
+    for k, name in site_plan_names(d).items():
+        ents = d["site"].files[name]["entities"]
+        todo = sum(1 for e in ents if e["item"] == "gun-turret" and (e["x"], e["y"]) not in standing)
+        if todo:
+            meta = d["site"].files[name].get("defense") or {}
+            near = min((math.dist(tuple(f), d["outline"]["rings"][k]["centre"]) for f in meta.get("facing") or []), default=1e9)
+            out.append((near, name))
+    return [n for _, n in sorted(out)]
+
+
 # --- the director's tick -------------------------------------------------------------------
 
 def tick(state=None, act=False):
@@ -691,8 +762,11 @@ def tick(state=None, act=False):
     to be picked up], "names": [helpers sent]}. With `act`, ready turrets are picked up."""
     state = state if state is not None else {}
     d = design()
+    made = cover_sites(d, notes := [], state)
+    if made:
+        d = design()   # the ring posts give way to the new clusters (their ground is reserved now)
     n = numbers(d)
-    notes, names = [], []
+    names = []
     unbuilt_old = sum(1 for c in d["kept"] if c not in d["standing"])
     has_ring = bool(ring_files(d["site"]))
     if has_ring and (d["new"] or d["dropped"]):
@@ -718,7 +792,9 @@ def tick(state=None, act=False):
     hot = {s for s, _, h in priorities(d) if h}
     todo = [PREFIX + s for s in order if any(v == s and c not in d["standing"] for c, v in d["posts"].items())
             and built_share(d, s) >= 0.3]
-    return {"notes": notes, "queue": todo if has_ring else [], "hot": [p for p in todo if p[len(PREFIX):] in hot],
+    sites = unbuilt_sites(d)
+    return {"notes": notes, "queue": sites + (todo if has_ring else []),
+            "hot": sites + [p for p in todo if p[len(PREFIX):] in hot], "sites": sites,
             "pickup": [(t["x"], t["y"]) for t in ready], "names": names, "unbuilt": unbuilt_old}
 
 

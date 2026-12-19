@@ -128,6 +128,19 @@ class Posts(unittest.TestCase):
         calm = self.posts()
         self.assertEqual(calm[0]["ring"], 0)   # otherwise the base before the outposts
 
+    def test_the_fresh_attack_comes_first(self):
+        # An hour ago ring 1 lost a lot; ring 0 is losing a little right now.
+        now = 23 * 3600
+        ev = [{"t": now - 3000, "kind": "lost", "x": -400, "y": -360, "n": 10},
+              {"t": now - 30, "kind": "lost", "x": 0, "y": 150, "n": 3}, {"t": now - 20, "kind": "lost", "x": 0, "y": 154, "n": 2}]
+        posts = [dict(p) for p in self.points]
+        out = g.make_posts(posts, self.centres, self.turrets, ev, self.arith, (), 120, 90, now_s=now)
+        self.assertEqual(out[0]["ring"], 0)
+        self.assertTrue(out[0]["strong"])
+        self.assertLess(math.dist((out[0]["x"], out[0]["y"]), (0, 152)), 2 * g.REACH)
+        self.assertAlmostEqual(g.age_weight({"t": now - g.FRESH}, now), 0.5)
+        self.assertAlmostEqual(g.age_weight({"t": 86400 - 300}, 300), 0.5)   # across midnight
+
     def test_turret_covered_stretch_gets_posts_when_attacked(self):
         ev = [{"t": 0, "kind": "lost", "x": 100, "y": 0, "n": 2}]
         line = [p for p in self.posts(ev) if not p.get("reserve")]
@@ -171,6 +184,16 @@ class Filling(unittest.TestCase):
         self.assertAlmostEqual(want.count("r") / (line + want.count("r")), g.RESERVE, delta=0.02)
         self.assertEqual(g.force(self.posts()), 75)
 
+    def test_entrance_under_attack_gets_three_packs_first(self):
+        posts = self.posts()
+        posts.insert(1, {"id": "c", "ring": 0, "x": 40, "y": 0, "size": 30, "res": "r"})
+        posts[0]["strong"] = posts[2]["strong"] = True   # a and b are entrances under attack, c is not
+        want = g.wanted(posts, {})
+        line = [w for w in want if w != "r"]
+        self.assertEqual(line[:12], ["a"] * 6 + ["b"] * 6)    # every entrance to 1x ...
+        self.assertEqual(line[12:36].count("c"), 0)          # ... then to 3x, before the quiet post
+        self.assertEqual(line[36:42], ["c"] * 6)
+
     def test_counts_and_bad_posts(self):
         posts = self.posts()
         posts[0]["bad"] = True
@@ -198,11 +221,35 @@ class Filling(unittest.TestCase):
         self.assertEqual((new[0]["size"], new[0]["lost"], new[1]["size"]), (48, 3, 24))
 
 
+class Focus(unittest.TestCase):
+    def test_focus_post_and_pull(self):
+        posts = [{"id": "3:238,286", "ring": 3, "x": 238, "y": 286, "size": 70, "strong": True},
+                 {"id": "2:-400,-400", "ring": 2, "x": -400, "y": -400, "size": 70, "strong": True},
+                 {"id": "r2:-390,-390", "ring": 2, "x": -390, "y": -390, "reserve": True, "size": 0},
+                 {"id": "r3:220,287", "ring": 3, "x": 220, "y": 287, "reserve": True, "size": 0}]
+        fp = g.focus_post({"x": 245, "y": 310, "size": 50}, posts)
+        self.assertEqual((fp["ring"], fp["res"], fp["strong"]), (3, "r3:220,287", True))
+        fighters = {"a": {"post": "3:238,286", "state": "hold", "at": [238, 286]},      # near: goes
+                    "b": {"post": "2:-400,-400", "state": "hold", "at": [-400, -400]},  # holds an entrance far off: stays
+                    "c": {"post": "r2:-390,-390", "state": "hold", "at": [-390, -390]},  # far reserve: goes
+                    "d": {"post": "2:-400,-400", "state": "march", "at": [0, 0]},        # marching: goes
+                    "e": {"post": "3:238,286", "state": "kit", "at": [0, 0]}}            # still crafting: stays
+        self.assertEqual(g.pull(fighters, fp, 10, posts + [fp]), ["a", "d", "c"])
+        self.assertEqual(g.pull(fighters, fp, 1, posts + [fp]), ["a"])
+
+
 class Budget(unittest.TestCase):
-    def test_share_of_income_capped_by_stock(self):
-        self.assertAlmostEqual(g.budget_step(0, 2500, 10000, 60), 1000)
-        self.assertAlmostEqual(g.budget_step(3900, 2500, 10000, 60), 4000)
-        self.assertAlmostEqual(g.budget_step(-500, 2500, 10000, 30), 0)   # resupply went ahead of the budget
+    def test_share_of_income_capped_by_stock_over_the_floor(self):
+        self.assertAlmostEqual(g.budget_step(0, 2500, 10000, 60, 0.4, 1200), 1000)
+        self.assertAlmostEqual(g.budget_step(8000, 2500, 10000, 60, 0.4, 1200), 8800)
+        self.assertAlmostEqual(g.budget_step(-500, 2500, 10000, 30, 0.4, 1200), 0)   # resupply went ahead of the budget
+        self.assertAlmostEqual(g.budget_step(500, 2500, 1000, 60, 0.4, 1200), 0)    # below the builders' floor: nothing
+
+    def test_share_rises_to_reach_the_goal_in_the_hour(self):
+        self.assertAlmostEqual(g.share_for(1500, 400, 400, 230), g.SHARE)           # reached: the least share
+        self.assertAlmostEqual(g.share_for(1500, 0, 400, 230), g.SHARE_MAX)        # 1533/min wanted: capped
+        self.assertAlmostEqual(g.share_for(10000, 100, 400, 230), 300 * 230 / 60 / 10000 if 300 * 230 / 60 / 10000 > g.SHARE else g.SHARE)
+        self.assertAlmostEqual(g.share_for(2000, 100, 400, 230), 300 * 230 / 60 / 2000)
 
 
 class Orders(unittest.TestCase):

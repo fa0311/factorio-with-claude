@@ -251,11 +251,25 @@ def render(d):
     p = d["power"]
     share = p["used_mw"] / p["capacity_mw"] if p["capacity_mw"] else 0
     out.append(("! " if share > 0.9 else "") + f"POWER     {p['used_mw']} of {p['capacity_mw']} MW ({share:.0%})")
+    try:
+        from . import census
+        c = census.line()
+        if c:
+            out.append(c)
+    except Exception:
+        pass
     if d["starved_rows"]:
         out.append(f"ROWS      without ingredients: {', '.join(d['starved_rows'][:8])}")
     b = d["build"]
     teams = ", ".join(f"{n} on {plan}" for plan, n in b["teams"].items()) or "nobody building"
-    out.append(f"BUILD     {teams} | {d['rate']} entities/min (30 min) | {b['unbuilt_plans']} plans, {b['entities_left']} entities, {b['iron_left']} iron to go")
+    fm = _json(RUNTIME / "foreman.json", {})
+    crew_ = ""
+    if fm and time.time() - fm.get("time", 0) < 120:
+        crew_ = (f" | builders {fm.get('working', 0)} working, {fm.get('walking', 0)} walking, {fm.get('waiting', 0)} waiting"
+                 + (f", {fm['homebound']} going home" if fm.get("homebound") else "")
+                 + f" on {fm.get('plans', 0)} plans | limit: {fm.get('limit') or 'none'}"
+                 + (f" (UPS {fm['ups']:g})" if fm.get("ups") is not None else ""))
+    out.append(f"BUILD     {teams} | {d['rate']} entities/min (30 min) | {b['unbuilt_plans']} plans, {b['entities_left']} entities, {b['iron_left']} iron to go" + crew_)
     out.append(f"QUEUE     {'; '.join(b['head']) or 'everything queued stands'}"
                + (" | MANUAL: the director does not write the queue" if b["manual"] else
                   f" | scheduler ran {_dur(b['schedule_age'])} ago" if b["schedule_age"] is not None else " | ! the scheduler has not run")

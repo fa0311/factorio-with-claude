@@ -218,5 +218,67 @@ class SurveyLuaTest(unittest.TestCase):
         self.assertIn("if not r.exists or r.rotate or r.recipe then", code[grow - 200:grow])
 
 
+class ScrapTest(unittest.TestCase):
+    """An area scrap keeps what a plan wants on its spot (any tier) and takes what is in the way."""
+
+    def setUp(self):
+        import json, tempfile
+        from pathlib import Path
+        self.dir = Path(tempfile.mkdtemp(prefix="factorio-scrap-"))
+        (self.dir / "plans").mkdir()
+        (self.dir / "config").mkdir()
+        (self.dir / "plans" / "a.json").write_text(json.dumps({"entities": [
+            {"item": "inserter", "x": 1.5, "y": 1.5},
+            {"item": "transport-belt", "x": 2.5, "y": 1.5},
+            {"item": "rail", "entity": "straight-rail", "x": 10, "y": 10},
+            {"item": "small-electric-pole", "x": 13.5, "y": -8.5}]}))
+        (self.dir / "plans" / "b.json").write_text(json.dumps({"entities": [
+            {"item": "assembling-machine-1", "x": 2.5, "y": 1.5}]}))
+        (self.dir / "config" / "depots.json").write_text(json.dumps([
+            {"item": "iron-plate", "chest": [1.5, 1.5], "stand": [1.5, 3.5]},
+            {"item": "coal", "chest": [5.5, 5.5], "stand": [5.5, 7.5]}]))
+        (self.dir / "config" / "roster.json").write_text(json.dumps(
+            {"w": {"job": [{"type": "take", "x": 6.5, "y": 6.5}]}}))
+        self.patch = mock.patch.object(build, "ROOT", self.dir)
+        self.patch.start()
+
+    def tearDown(self):
+        self.patch.stop()
+        import shutil
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def test_other_tiers_of_the_planned_entity_stay(self):
+        spots = build.protected()
+        self.assertTrue(build.kept(spots, "fast-transport-belt", 2.5, 1.5))
+        self.assertTrue(build.kept(spots, "assembling-machine-2", 2.5, 1.5))   # plan b
+        self.assertTrue(build.kept(spots, "straight-rail", 10, 10))
+        self.assertTrue(build.kept(spots, "curved-rail-a", 10, 10))
+
+    def test_another_kind_on_a_plan_spot_goes(self):
+        spots = build.protected()
+        self.assertFalse(build.kept(spots, "wooden-chest", 13.5, -8.5))
+        self.assertFalse(build.kept(spots, "stone-furnace", 2.5, 1.5))
+        self.assertFalse(build.kept(spots, "pipe", 10, 10))
+        self.assertFalse(build.kept(spots, "inserter", 30.5, 30.5))     # on no spot at all
+
+    def test_depot_and_roster_chests_keep_anything(self):
+        spots = build.protected()
+        self.assertTrue(build.kept(spots, "wooden-chest", 1.5, 1.5))    # a depot over a plan's inserter spot
+        self.assertTrue(build.kept(spots, "iron-chest", 5.5, 5.5))
+        self.assertTrue(build.kept(spots, "assembling-machine-3", 6.5, 6.5))
+
+    def test_scrap_lists_only_what_is_in_the_way(self):
+        found = [{"name": "fast-inserter", "x": 2.5, "y": 1.5, "by": ""},
+                 {"name": "wooden-chest", "x": 2.5, "y": 1.5, "by": ""},
+                 {"name": "transport-belt", "x": 2.5, "y": 1.5, "by": ""}]
+        out = []
+        with mock.patch.object(build, "lua_json", lambda code: found), \
+                mock.patch("builtins.print", lambda *a, **k: out.append(" ".join(map(str, a)))):
+            self.assertEqual(build.scrap(0, 0, 20, 20, dry=True), [])
+        self.assertTrue(out[0].startswith("scrapping 2 of 3"))
+        self.assertIn("wooden-chest", "".join(out))
+        self.assertNotIn("transport-belt", "".join(out[1:]))
+
+
 if __name__ == "__main__":
     unittest.main()

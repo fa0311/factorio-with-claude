@@ -5,6 +5,8 @@
   bin/garrison run [N]      the supervisor itself (what the tmux window runs)
   bin/garrison status       fighters per ring and post, kills, losses, ammunition, cost, UPS
   bin/garrison stop         stop the supervisor; everyone stores their items and leaves
+  bin/garrison focus X Y N [MIN]   a squad of N at X,Y first, pulled from reserves and marching
+                            fighters (default 60 min); `focus off` ends it
 
 Fighters are ordinary crew workers (lua/modules/crew.lua). Each takes plates from a depot chest,
 crafts its own submachine gun, light armour and magazines, arms itself, walks to its post and
@@ -26,6 +28,7 @@ import time
 from .paths import ROOT, RUNTIME, write_atomic
 
 STATE = RUNTIME / "garrison.json"
+FOCUS = RUNTIME / "garrison-focus.json"   # bin/garrison focus X Y N: one squad where the losses are, now
 LOG = RUNTIME / "logs" / "garrison.log"
 DIRECTOR_LOG = RUNTIME / "logs" / "director.log"
 BUDGET = RUNTIME / "budget.json"
@@ -44,7 +47,12 @@ HOT_SHARE = 0.25      # ...and so will one within this share of the factory's ex
 HOT_STRETCH = 1.15    # the outline within this many times a hot nest's nearest distance faces it
 PACK_MIN = 50         # never size for less than this
 RESERVE = 0.2         # of the force stands at the ring's centre
-SHARE = 0.4           # of the depots' iron income (and of the stock at the start) may be spent
+SHARE = 0.4           # the least share of the iron income new fighters may take ...
+SHARE_MAX = 0.85      # ... and the most: the share rises to what reaches GOAL fighters in GOAL_MINUTES
+GOAL, GOAL_MINUTES = 400, 60   # the user: "hundreds of fighters within the hour"
+FLOOR_DEFAULT = 1200  # iron plates the depots keep for the builders when runtime/budget.json has no reserve
+FRESH = 600           # seconds: an attack's weight halves every FRESH seconds (where it happens now comes first)
+REPLAN_HIT = 180      # seconds: a loss at an unmanned stretch replans at most this often
 UPS_MIN = 57.0
 PASS = 3              # seconds between two looks
 BATCH = 12            # fighters spawned per pass
@@ -270,7 +278,14 @@ def hot_nests(nests, extent):
             or (n.get("distance") or 1e9) <= HOT_SHARE * extent]
 
 
-def make_posts(points, centres, turrets, events, arith, nests=(), near=None, run=90.0):
+def age_weight(e, now_s):
+    """An attack counts less as it gets older: half every FRESH seconds (seconds of the day)."""
+    if now_s is None:
+        return 1.0
+    return 0.5 ** (((now_s - e["t"]) % 86400) / FRESH)
+
+
+def make_posts(points, centres, turrets, events, arith, nests=(), near=None, run=90.0, now_s=None):
     """Posts where no turret stands. A point of the outline (or of a link: ring -1) needs a squad
     when no standing gun turret reaches it, or when the attacks of the last hour came in there.
     Every such point gets OVERLAP posts within REACH. Squads: `squad` everywhere, `strong` at
@@ -279,12 +294,15 @@ def make_posts(points, centres, turrets, events, arith, nests=(), near=None, run
     posts they serve. Returns the posts in the order they are manned.
 
     points: [{x, y, ring}], centres: [(x, y)] per ring, turrets: [(x, y)], events: parse_lines(),
-    nests: hot nests [{x, y}], near: how far out enemies count as an attack on the outline."""
+    nests: hot nests [{x, y}], near: how far out enemies count as an attack on the outline,
+    now_s: the time of day in seconds (attack weights decay with age; None: the newest event)."""
     from . import perimeter
     near = near or 4 * REACH
     extent = extent_of(points)
     hits = []   # (point, weight)
     ring_hits = {}
+    if now_s is None and events:
+        now_s = max(e["t"] for e in events)
     for e in events:
         if e["kind"] not in ("hit", "lost", "near") or not points:
             continue
@@ -293,7 +311,7 @@ def make_posts(points, centres, turrets, events, arith, nests=(), near=None, run
         # What was hit or lost is ours, wherever it stands; a sighting counts within `near`.
         if d > (near if e["kind"] == "near" else max(near, HOT_SHARE * extent)):
             continue
-        w = {"hit": 1.0, "lost": 3.0 * e["n"], "near": 0.05 * e["n"]}[e["kind"]]
+        w = {"hit": 1.0, "lost": 3.0 * e["n"], "near": 0.05 * e["n"]}[e["kind"]] * age_weight(e, now_s)
         hits.append((pt, w, e))
         ring_hits[pt["ring"]] = ring_hits.get(pt["ring"], 0.0) + w
     posts = []
@@ -303,7 +321,7 @@ def make_posts(points, centres, turrets, events, arith, nests=(), near=None, run
         open_ = []
         for p in mine:
             p["turrets"] = sum(1 for t in turrets if math.dist(t, (p["x"], p["y"])) <= TURRET_RANGE)
-            attacked = any(w >= 1.0 and math.dist((q["x"], q["y"]), (p["x"], p["y"])) <= 2 * REACH for q, w, _ in hits if q["ring"] == k)
+            attacked = any(w >= 0.5 and math.dist((q["x"], q["y"]), (p["x"], p["y"])) <= 2 * REACH for q, w, _ in hits if q["ring"] == k)
             if p["turrets"] == 0 or attacked:
                 open_.append(dict(p, need=need))
         chosen, _ = perimeter.choose(open_, [], {(p["x"], p["y"]): p for p in open_}, r=REACH)
@@ -383,9 +401,10 @@ def wanted(posts, counts, limit=None):
     counts = dict(counts)
     out = []
     reserves = {p["id"]: p for p in posts if p.get("reserve")}
-    for tier in TIERS:
+    # Entrances under attack now (strong) first: all of them to 1x, then to 3x; then every post by tiers.
+    for tier, only_strong in [(t_, True) for t_ in TIERS[:2]] + [(t_, False) for t_ in TIERS]:
         for p in posts:
-            if p.get("reserve") or p.get("bad"):
+            if p.get("reserve") or p.get("bad") or (only_strong and not p.get("strong")):
                 continue
             goal = min(p["size"], max(SQUAD_MIN, math.ceil(p["size"] * tier)))
             while counts.get(p["id"], 0) < goal:
@@ -399,6 +418,33 @@ def wanted(posts, counts, limit=None):
                 if limit and len(out) >= limit:
                     return out
     return out
+
+
+def focus_post(focus, posts):
+    """The post an operator's focus asks for, in the ring of the nearest post, strong, first."""
+    near = nearest([p for p in posts if not p.get("reserve")], (focus["x"], focus["y"]))
+    ring = near["ring"] if near else 0
+    res = nearest([p for p in posts if p.get("reserve") and p["ring"] == ring], (focus["x"], focus["y"]))
+    return {"id": f"F:{round(focus['x'])},{round(focus['y'])}", "ring": ring, "x": float(focus["x"]), "y": float(focus["y"]),
+            "size": int(focus["size"]), "weight": 99.0, "strong": True, "focus": True, "turrets": 0, "prio": [-1],
+            "res": res["id"] if res else None, "ring_at": near.get("ring_at") if near else [0, 0]}
+
+
+def pull(fighters, post, n, posts):
+    """Names of up to n fighters to send to `post`: those within 80 tiles first, then the ones
+    marching and the reserves, nearest first; never those holding an entrance under attack elsewhere."""
+    by = {p["id"]: p for p in posts}
+    at = (post["x"], post["y"])
+    out = []
+    for name, f in fighters.items():
+        if f["post"] == post["id"] or f["state"] in ("kit", "resupply") or not f.get("at"):
+            continue
+        mine = by.get(f["post"]) or {}
+        d = math.dist(f["at"], at)
+        free = f["state"] == "march" or mine.get("reserve") or not f["post"] or d <= 80
+        if free and (f["state"] == "march" or not (mine.get("strong") and d > 80)):
+            out.append((0 if d <= 80 else 1, d, name))
+    return [name for _, _, name in sorted(out)[:max(0, n)]]
 
 
 def adopt(old, new):
@@ -421,10 +467,25 @@ def adopt(old, new):
 
 # --- budget ------------------------------------------------------------------------------------------
 
-def budget_step(tokens, income, stock, dt, share=SHARE):
+def budget_step(tokens, income, stock, dt, share=SHARE, floor=FLOOR_DEFAULT):
     """Iron the garrison may still spend on new fighters: grows by share x income, never above
-    share x what the depots hold."""
-    return min(share * stock, tokens + share * income * dt / 60.0)
+    what the depots hold over the builders' floor."""
+    return min(max(0.0, stock - floor), tokens + share * income * dt / 60.0)
+
+
+def share_for(income_, fighters, goal, kit_iron, minutes=GOAL_MINUTES):
+    """The share of the iron income that brings the force to `goal` in `minutes`, between SHARE
+    and SHARE_MAX."""
+    need = max(0, goal - fighters) * kit_iron / minutes
+    return min(SHARE_MAX, max(SHARE, need / max(1.0, income_)))
+
+
+def floor():
+    """Iron the depots keep for the plans at the head of the queue (the scheduler's reserve)."""
+    try:
+        return float(json.loads(BUDGET.read_text())["reserve"]["iron-plate"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return float(FLOOR_DEFAULT)
 
 
 def low_mark(mags):
@@ -567,9 +628,9 @@ local kills = 0
 for name, n in pairs(game.forces.player.get_kill_count_statistics(game.surfaces[1]).input_counts) do
   if name ~= "character" then kills = kills + n end
 end
-local total = 0
-for _ in pairs(W) do total = total + 1 end
-rcon.print(helpers.table_to_json({rows = rows, tick = game.tick, kills = kills, workers = total,
+local total, all = 0, {}
+for n in pairs(W) do total = total + 1 all[#all + 1] = n end
+rcon.print(helpers.table_to_json({rows = rows, tick = game.tick, kills = kills, workers = total, names = all,
   evo = game.forces.enemy.get_evolution_factor(game.surfaces[1])}))
 '''
 
@@ -732,7 +793,8 @@ def survey(events, arith, facts=None):
     run = RESPONSE * (facts["run"] if facts else 9.0)
     near = RESPONSE * arith["speed"]
     nests = hot_nests(site.nests, extent)
-    posts = make_posts(pts, centres, site.standing, events, arith, nests, near, run)
+    lt = time.localtime()
+    posts = make_posts(pts, centres, site.standing, events, arith, nests, near, run, lt.tm_hour * 3600 + lt.tm_min * 60 + lt.tm_sec)
     for p in posts:
         c = centres[p["ring"]] if p["ring"] >= 0 else (0, 0)
         p["ring_at"] = [round(c[0]), round(c[1])]
@@ -802,10 +864,14 @@ def describe(d, n):
     out.append(f"fighters: max(N={n or 0}, needed {d['need']}) = {d['force']} ({RESERVE:.0%} of them in reserve at the ring centres)")
     out.append(f"kit per fighter: submachine gun + light armour + {k['mags']} {k['ammo']} = {k['iron']} iron, {k['copper']} copper"
                + (f", {k['steel']} steel" if k["steel"] else "") + f"; total {d['force'] * k['iron']} iron, {d['force'] * k['copper']} copper")
-    dp, inc = d["depots"], income()
+    dp, inc, fl = d["depots"], income(), floor()
+    sh = share_for(inc, 0, min(GOAL, d["force"]), k["iron"])
+    now_ = max(0, dp["iron_total"] - fl) / k["iron"]
     out.append(f"depots: {dp['iron_total']} iron, {dp['copper_total']} copper, {dp['steel_total']} steel; income {inc:.0f} iron/min. "
-               f"Share {SHARE:.0%}: {int(SHARE * dp['iron_total'] / k['iron'])} fighters now, {SHARE * inc / k['iron']:.1f} more per minute "
-               f"-> {d['force']} in {max(0, d['force'] - SHARE * dp['iron_total'] / k['iron']) / max(0.1, SHARE * inc / k['iron']):.0f} min")
+               f"Floor {fl:.0f} kept for the builders; share {sh:.0%} (to {min(GOAL, d['force'])} in {GOAL_MINUTES} min, {SHARE:.0%}..{SHARE_MAX:.0%}): "
+               f"{int(now_)} fighters now, {sh * inc / k['iron']:.1f} more per minute "
+               f"-> {min(GOAL, d['force'])} in {max(0, min(GOAL, d['force']) - now_) / max(0.1, sh * inc / k['iron']):.0f} min "
+               f"(if the depots' inflow keeps up)")
     out.append(f"names: {len(names(10 ** 6, other_names()))} free given names (the force is capped there and by UPS < {UPS_MIN:.0f})")
     return "\n".join(out)
 
@@ -838,6 +904,8 @@ class Supervisor:
         self.deaths = []    # [time, x, y] from the director's log, to tell the dead from those sent home
         self.bad = {}       # chest -> until: its stand could not be reached
         self.noted = {}
+        self.alive = set()   # every crew worker's name in the game: a new fighter never takes one
+        self.hit_at = 0
 
     # -- planning
     def replan(self, first=False):
@@ -849,6 +917,9 @@ class Supervisor:
         ammo = "piercing-rounds-magazine" if piercing_ok(self.facts, self.depots) else "firearm-magazine"
         arith = arithmetic(self.facts, pack, ammo=ammo)
         posts, info = survey(events, arith, self.facts)
+        fp = self.focus_live()
+        if fp:
+            posts.insert(0, focus_post(fp, posts))
         s["info"] = info
         scale(posts, s["n"])
         heirs = adopt(s["posts"], posts)
@@ -858,11 +929,45 @@ class Supervisor:
             if new != f["post"]:
                 f["post"], f["moved"] = new, True
         s["posts"], s["planned"], s["pack"], s["ammo"] = posts, time.time(), pack, ammo
-        s["retired"] = []
+        s["retired"] = [n for n in s.get("retired", []) if n in self.alive]
         s["kit"] = kit(self.facts, piercing=ammo != "firearm-magazine")
         log(f"plan: {len([p for p in posts if not p.get('reserve')])} posts, force {force(posts)}, pack {pack}, evolution "
             f"{self.facts['evo']:.3f}, squad {arith['squad']} / strong {arith['strong']}, {ammo}, kit {s['kit']['iron']} iron; "
             f"extent {info['extent']}, {info['open']} open points, near {info['near']}, run {info['run']}")
+
+    def focus_live(self):
+        try:
+            fp = json.loads(FOCUS.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        return fp if fp.get("until", 0) > time.time() else None
+
+    def focus(self, now):
+        """An operator's focus (bin/garrison focus): its post goes first and fighters are pulled to it."""
+        s, fp = self.state, self.focus_live()
+        key = (fp or {}).get("at")
+        if key == s.get("focus_at"):
+            if not fp and any(p.get("focus") for p in s["posts"]):
+                s["posts"] = [p for p in s["posts"] if not p.get("focus")]
+                for f in s["fighters"].values():
+                    if f["post"] and f["post"].startswith("F:"):
+                        f["post"] = None
+                log("focus over: its fighters take the first open posts")
+            return
+        s["focus_at"] = key
+        s["posts"] = [p for p in s["posts"] if not p.get("focus")]
+        if not fp:
+            return
+        post = focus_post(fp, s["posts"])
+        s["posts"].insert(0, post)
+        have = sum(1 for f in s["fighters"].values() if f["post"] == post["id"])
+        sent = pull(s["fighters"], post, post["size"] - have, s["posts"])
+        for i, name in enumerate(sent):
+            f = s["fighters"][name]
+            f["post"], f["slot"], f["moved"] = post["id"], have + i, True
+        log(f"FOCUS {post['id']}: squad of {post['size']} in ring {post['ring']}, {len(sent)} fighters pulled there now "
+            f"(marching, reserves, nearby), the rest enlisted first; until {time.strftime('%H:%M', time.localtime(fp['until']))}")
+        say(f"守備隊を{len(sent)}人、襲われている鉱山へ走らせるのだ")
 
     def refresh_depots(self, force_=False):
         if force_ or time.time() - self.depots_at > 30:
@@ -887,6 +992,7 @@ class Supervisor:
             self.replan()
         o = self.game.observe()
         rows = o["rows"]
+        self.alive = set(o.get("names") or [])
         # UPS between two passes at least 15 s apart.
         u = self.ups
         if u["tick"] is None or o["tick"] < u["tick"]:
@@ -903,6 +1009,7 @@ class Supervisor:
             log(f"kills: +{o['kills'] - s['kills0'] - s.get('kills', 0)} (total {o['kills'] - s['kills0']} since the garrison started; turrets included)")
         s["kills"] = o["kills"] - s["kills0"]
         self.muster(rows, now)
+        self.focus(now)
         self.tend(rows, now)
         self.sortie(rows, now)
         self.fallen(now)
@@ -979,6 +1086,12 @@ class Supervisor:
                 key = (name, r["error"])
                 if f["errors"] <= 3 or f["errors"] % 20 == 0:
                     log(f"{name} ({f['state']}): {r['error']} (x{f['errors']})")
+                if f["state"] == "kit" and not r["gun"] and "not enough" in r["error"] and f.get("rekit", 0) < 3:
+                    # The chest was emptied by someone else since the last count: another chest.
+                    self.depots_at = 0
+                    f["rekit"] = f.get("rekit", 0) + 1
+                    if self.equip(name, f, post, rows):
+                        continue
                 if f["state"] == "kit" and not r["gun"]:
                     # A recruit that cannot get its kit goes home (the director takes home whoever
                     # is idle and off the roster); a chest whose stand cannot be reached rests.
@@ -1031,6 +1144,7 @@ class Supervisor:
         s = self.state
         for name in names:
             s["fighters"].pop(name, None)
+            s.setdefault("retired", []).append(name)   # it still walks home under this name
             self.game.rcon.lua(f'local w = storage.claude.crew.workers["{name}"] if w then w.garrison = nil end')
             s["tokens"] = s.get("tokens", 0) + s["kit"]["iron"]
             for item in ("iron", "copper", "steel"):
@@ -1092,9 +1206,16 @@ class Supervisor:
         line = [p for p in s["posts"] if not p.get("reserve") and p.get("res")]
         near = s.get("info", {}).get("near", 4 * REACH)
         targets = {}
+        counts = self.counts()
+        allposts = [p for p in s["posts"] if not p.get("reserve")]
         for e in parse_lines(text.splitlines()):
             if e["kind"] == "died":
                 self.deaths.append([now, e["x"], e["y"]])
+            if e["kind"] == "lost" and allposts and now - self.hit_at > REPLAN_HIT:
+                p = nearest(allposts, (e["x"], e["y"]))
+                if math.dist((p["x"], p["y"]), (e["x"], e["y"])) > 2 * REACH or not counts.get(p["id"]):
+                    self.hit_at, s["planned"] = now, 0
+                    log(f"lost {e['n']} at {e['x']},{e['y']} where no fighter stands: the posts are drawn again now")
             if e["kind"] not in ("hit", "lost", "near") or not line:
                 continue
             post = nearest(line, (e["x"], e["y"]))
@@ -1131,8 +1252,15 @@ class Supervisor:
         s = self.state
         k = s["kit"]
         depots = self.refresh_depots()
-        s["tokens"] = budget_step(s.get("tokens", s["share"] * depots["iron_total"]), income(), depots["iron_total"],
-                                  min(60, now - s.get("budget_at", now)), s["share"])
+        inc, fl = income(), floor()
+        # Above SHARE only for the squads where the losses are (entrances under attack, a focus);
+        # the rest of the outline fills at SHARE so the builders can rebuild the turret rings.
+        have = self.counts()
+        hot = sum(max(0, p["size"] - have.get(p["id"], 0)) for p in s["posts"] if p.get("strong") and not p.get("bad"))
+        s["share"] = share_for(inc, 0, min(GOAL, math.ceil(hot / (1 - RESERVE))), k["iron"])
+        s["floor"] = fl
+        s["tokens"] = budget_step(s.get("tokens", 0.0), inc, depots["iron_total"],
+                                  min(60, now - s.get("budget_at", now)), s["share"], fl)
         s["budget_at"] = now
         counts = self.counts()
         want = wanted(s["posts"], counts, limit=BATCH + 40)
@@ -1152,10 +1280,10 @@ class Supervisor:
         room = min(BATCH, KITTING_MAX - kitting, int(s["tokens"] // k["iron"]))
         if room <= 0:
             if s["tokens"] < k["iron"]:
-                self.note("budget", f"budget: {s['tokens']:.0f} iron left of the {s['share']:.0%} share (income {income():.0f}/min); "
-                                    f"{len(s['fighters'])} fighters out, more as the share refills")
+                self.note("budget", f"budget: {s['tokens']:.0f} iron left of the {s['share']:.0%} share (income {inc:.0f}/min, "
+                                    f"depots {depots['iron_total']} over a floor of {fl:.0f}); {len(s['fighters'])} fighters out, more as the share refills")
             return
-        free = names(room, other_names() | set(s["fighters"]) | set(s.get("retired", [])))
+        free = names(room, other_names() | set(s["fighters"]) | set(s.get("retired", [])) | self.alive)
         if not free:
             return self.note("names", "no free names left: add syllables to garrison.A / garrison.B")
         made = 0
@@ -1279,7 +1407,7 @@ def status(quick=False):
         print(f"ammo      {k['ammo']}: {sum(mags)} magazines on {len(mags)} fighters in place, least {min(mags)}, "
               f"{sum(1 for m in mags if m < low)} under {low} (resupply), {sum(1 for m in mags if m == 0)} empty")
     print(f"cost      {s['spent']['iron']} iron, {s['spent']['copper']} copper, {s['spent']['steel']} steel; "
-          f"budget left {s.get('tokens', 0):.0f} iron ({s['share']:.0%} of income {income():.0f}/min)")
+          f"budget left {s.get('tokens', 0):.0f} iron ({s['share']:.0%} of income {income():.0f}/min; depots keep {s.get('floor', floor()):.0f} for the builders)")
     for ring in sorted({p["ring"] for p in s["posts"]}):
         mine = [p for p in s["posts"] if p["ring"] == ring]
         at = mine[0].get("ring_at", ["?", "?"]) if ring >= 0 else ["links", ""]
@@ -1340,6 +1468,15 @@ def main():
         Supervisor(n).run()
     elif cmd == "status":
         status("--quick" in args)
+    elif cmd == "focus":
+        if len(args) > 1 and args[1] == "off":
+            FOCUS.unlink(missing_ok=True)
+            print("focus off")
+            return
+        x, y, size = float(args[1]), float(args[2]), int(args[3])
+        minutes = float(args[4]) if len(args) > 4 else 60
+        write_atomic(FOCUS, json.dumps({"x": x, "y": y, "size": size, "at": time.time(), "until": time.time() + 60 * minutes}) + "\n")
+        print(f"focus: {size} fighters at {x:.0f},{y:.0f} for {minutes:.0f} min (the supervisor acts on its next pass)")
     elif cmd == "stop":
         stop()
     else:

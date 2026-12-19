@@ -24,6 +24,7 @@ this process only handles what can wait a second.
 """
 import json
 import math
+import re
 import sys
 import time
 
@@ -137,13 +138,16 @@ def look_for_threats(now):
     return threats
 
 
-def way_home(name, worker, r, now, status=None):
+WALK_FAIL = re.compile(r"no path to (-?\d+),(-?\d+)")
+
+
+def way_home(name, worker, r, now, ovens=None):
     """Commands that take a finished worker home, or None to wait (agent/handin.py). A worker
-    with nothing in its hands just leaves. Otherwise each item goes to a chest that has room
-    for it: its own depot chests first, then the return chests, nearest first. A walk that
-    fails is tried by another standing spot; after three failures, or when no chest has room,
-    the worker waits on open ground (handin.PARK) and tries again every few minutes. The
-    reason is logged once per worker, never in a loop."""
+    with nothing in its hands just leaves. Otherwise plates go to their depot chests, ore into
+    the furnaces that smelt it, coal into furnace fuel, the rest into return chests with room,
+    nearest first, and then it leaves. A spot it found no path to is avoided on the next try;
+    what has no place yet is kept, the worker waits off the standing spots and tries again,
+    sooner while it is new. The reason is logged once per worker, never in a loop."""
     from . import handin
     if now < r["next"]:
         return None
@@ -156,31 +160,38 @@ def way_home(name, worker, r, now, status=None):
         r["next"] = now + 5
         return [{"type": "leave"}]
     here = (worker["x"], worker["y"])
-    if error and error.startswith("walk:") and r.get("stand"):
-        r.setdefault("bad", []).append(r["stand"])   # that spot cannot be reached from here
+    bad = r.setdefault("bad", [])
+    if error and error.startswith("walk:"):
+        m = WALK_FAIL.search(error)
+        if m:
+            bad.append((int(m.group(1)), int(m.group(2))))   # that spot cannot be reached from here
+        elif r.get("stand"):
+            bad.append(r["stand"])
+    r["fails"] = r.get("fails", 0) + 1 if error and r["tries"] else 0
     depots = handin.load()
     room = handin.room(depots, now)
-    cmds, left = handin.route(here, items, depots, room, r.get("bad", ()))
+    cmds, left = handin.route(here, items, depots, room, bad, handin.ovens(now) if ovens is None else ovens, now)
     r["tries"] += 1
     r["stand"] = next(((c["x"], c["y"]) for c in cmds if c["type"] == "walk"), None)
-    stuck = len(r.get("bad", ())) >= 3 or (error and error.startswith("walk:") and not cmds)
-    if stuck or not cmds:
-        why = ("no chest has room for " + ", ".join(f"{n} {i}" for i, n in sorted(left.items())[:4])) if not stuck \
-            else f"cannot reach a chest ({error})"
+    near_home = math.dist(here, handin.HOME) < 150
+    park = [{"type": "walk", "x": handin.PARK[0], "y": handin.PARK[1], "radius": 5}] \
+        if near_home and math.dist(here, handin.PARK) > 8 else []
+    if not cmds or len(bad) >= 8:
+        why = ("nothing has room for " + ", ".join(f"{n} {i}" for i, n in sorted(left.items())[:4])) if cmds or not bad \
+            else f"cannot reach a place to hand in ({error})"
         if r.get("told") != why:
             r["told"] = why
-            log(f"{name} cannot hand in: {why}; waiting on open ground, trying again every 3 minutes")
-        r["next"] = now + 180
+            log(f"{name} cannot hand in: {why}; waiting off the standing spots, trying again in 2 minutes")
+        r["next"] = now + 120
         r["bad"] = []
-        if math.dist(here, handin.PARK) > 12 and math.dist(here, handin.HOME) < 150:
-            return [{"type": "walk", "x": handin.PARK[0], "y": handin.PARK[1], "radius": 8}]
-        return None
-    r["next"] = now + (20 if r["tries"] <= 3 else 120)
+        return park or None
+    r["next"] = now + min(120, 5 * 2 ** r["fails"])
     if not r.get("said"):
         r["said"] = True
-        log(f"{name} has nothing to do" + (f" (stopped: {error})" if error else "") + ": storing items and leaving")
-    if left:   # the chests take only a part: bring that, then wait for room
-        return cmds + [{"type": "walk", "x": handin.PARK[0], "y": handin.PARK[1], "radius": 8}]
+        where = ", ".join(sorted({c.get("item") or "chest" for c in cmds if c["type"] in ("store", "feed", "refuel")}))
+        log(f"{name} has nothing to do" + (f" (stopped: {error})" if error else "") + f": handing in ({where}) and leaving")
+    if left:   # only a part has a place now: bring that, then wait off the spots (leave would fail)
+        return cmds + park
     return cmds + [{"type": "leave"}]
 
 
@@ -526,6 +537,9 @@ def returns_room(status, state):
     if now < state.get("returns_next", 0):
         return
     state["returns_next"] = now + 30
+    if not state.get("returns_adopted"):
+        state["returns_adopted"] = True
+        handin.adopt(log, forced)   # blocks counted on whose plan went missing are planned again
     carried = Counter()
     for name in retire:
         carried.update((status.get(name) or {}).get("items") or {})
@@ -689,7 +703,7 @@ def ammo(state):
                 warned[w["at"]] = now
                 log("ammo: " + w["text"])
         entries = out.get("roster")
-        if entries:
+        if entries is not None:
             roster = load_roster()
             new = {n: spec for n, spec in roster.items() if n not in quartermaster.HAULERS or n in entries}
             new.update(entries)

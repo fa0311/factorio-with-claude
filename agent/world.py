@@ -82,13 +82,29 @@ end
 for name in pairs(items.output_counts) do
   out[#out + 1] = string.format("s used:%s %.2f", name, items.get_flow_count{name = name, category = "output", precision_index = minute})
 end
-local pole = s.find_entities_filtered{area = AREA, type = "electric-pole", force = f, limit = 1}[1]
+-- Power of the main network: the one with the most generator capacity (an arbitrary pole
+-- found first was often on a small island: "0.2 of 39.6 MW" while the plant made 17 MW).
+local nets, gens = {}, {}
+for _, g in pairs(s.find_entities_filtered{area = AREA, force = f, type = "generator"}) do
+  local id = g.electric_network_id
+  if id then
+    nets[id] = (nets[id] or 0) + g.prototype.get_max_power_output()
+    gens[id] = gens[id] or g
+  end
+end
+local main, cap = nil, 0
+for id, c in pairs(nets) do if c > cap then main, cap = id, c end end
+local pole
+if main then
+  for _, q in pairs(s.find_entities_filtered{position = gens[main].position, radius = 16, type = "electric-pole", force = f}) do
+    if q.electric_network_id == main then pole = q break end
+  end
+end
 if pole then
-  local stats, used, cap = pole.electric_network_statistics, 0, 0
+  local stats, used = pole.electric_network_statistics, 0
   for name in pairs(stats.input_counts) do
     used = used + stats.get_flow_count{name = name, category = "input", precision_index = defines.flow_precision_index.five_seconds}
   end
-  for _, g in pairs(s.find_entities_filtered{area = AREA, force = f, type = "generator"}) do cap = cap + g.prototype.get_max_power_output() end
   out[#out + 1] = string.format("s power:used_kw %.1f", used * 60 / 1000)
   out[#out + 1] = string.format("s power:capacity_kw %.1f", cap * 60 / 1000)
 end

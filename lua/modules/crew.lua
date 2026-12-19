@@ -27,7 +27,8 @@
 --   store {x, y}                     put the whole inventory into the entity at x,y
 --   give  {to, item, count}          hand items to another worker within reach
 --   refuel {x, y, radius?, min?, give?, item?}   top up every burner machine around x,y
---   feed  {x, y, entity, item, radius?, give?, max?}  share an ingredient among machines
+--   feed  {x, y, entity, item, radius?, give?, max?, recipe?}  share an ingredient among machines
+--                                    (only those that take it; with recipe, only those on it)
 --   collect {x, y, entity, radius?, min?}  empty the output of every such machine
 -- A queue sent with loop=true starts over whenever it runs out, so a worker can hold a job.
 -- Everything is paid for from the worker's own inventory and respects reach.
@@ -117,13 +118,22 @@ end
 
 local handlers = {}
 
+-- The pathfinder counts other characters as obstacles (a character's collision layers are
+-- is_object, player, train, and every character has them): a standing spot with workers on
+-- it, or a worker that starts next to another, gets "no path" in the middle of open factory
+-- floor (2026-12-19: 73 workers stood with "no path" to the return chests). A "no path" answer
+-- is therefore asked again once with this mask, which every building, tree, rock, cliff, water
+-- and the map edge have (is_lower_object, doodad) and no character, car or train has. It is
+-- stricter elsewhere (rails, pipe-to-ground count as walls), so it is only the second opinion.
+local LOOSE = {layers = {is_lower_object = true, doodad = true}, consider_tile_transitions = true}
+
 local function request_path(w, cmd)
   local e = w.entity
   cmd.waypoints, cmd.index = nil, 1
   cmd.requests = (cmd.requests or 0) + 1
   cmd.path_id = e.surface.request_path{
     bounding_box = e.prototype.collision_box,
-    collision_mask = e.prototype.collision_mask,
+    collision_mask = cmd.loose and LOOSE or e.prototype.collision_mask,
     start = e.position,
     goal = {x = cmd.x, y = cmd.y},
     force = e.force,
@@ -491,10 +501,25 @@ local function visit(w, cmd, score, act)
   end
 end
 
+-- Whether a machine runs (or last ran) the recipe: an idle furnace keeps its last one.
+local function smelts(machine, recipe)
+  local ok, r = pcall(machine.get_recipe)
+  if ok and r then return r.name == recipe end
+  local ok2, p = pcall(function() return machine.previous_recipe end)
+  if ok2 and p then
+    local n = p.name
+    if type(n) ~= "string" then n = n and n.name end
+    return n == recipe
+  end
+  return false
+end
+
 handlers.feed = function(w, cmd)
   local e = w.entity
   if e.get_item_count(cmd.item) == 0 then return done(w) end
   visit(w, cmd, function(machine)
+    if not machine.can_insert{name = cmd.item} then return end -- a furnace on another ore, a full one
+    if cmd.recipe and not smelts(machine, cmd.recipe) then return end -- an idle copper furnace takes no iron ore
     local held = machine.get_item_count(cmd.item)
     if held < (cmd.max or 20) then return held end -- emptiest first
   end, function(machine)
@@ -691,9 +716,16 @@ M.events = {
     s.paths[event.id] = nil
     if not (w and w.cmd and w.cmd.path_id == event.id) then return end
     local cmd = w.cmd
+    if not event.path and not event.try_again_later and not cmd.loose and w.entity.valid then
+      -- Perhaps only other workers are in the way (see LOOSE): ask again without them.
+      cmd.loose = true
+      w.path_note = string.format("no path to %.1f,%.1f, asking past the workers", cmd.x, cmd.y)
+      return request_path(w, cmd)
+    end
     cmd.waypoints, cmd.index = {}, 1
     w.path_note = (event.path and (#event.path .. " points") or (event.try_again_later and "busy" or "no path"))
-      .. string.format(" to %.1f,%.1f", cmd.x, cmd.y)
+      .. string.format(" to %.1f,%.1f", cmd.x, cmd.y) .. (cmd.loose and " (past workers)" or "")
+    cmd.loose = nil   -- the next request (a re-plan) asks the plain way first again
     if event.path then
       cmd.nopath = 0
       for _, point in ipairs(event.path) do table.insert(cmd.waypoints, point.position) end

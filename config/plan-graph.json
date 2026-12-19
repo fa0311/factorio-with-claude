@@ -6,6 +6,10 @@
    "class": "defence",
    "optional": true,
    "note": "perimeter ring sector (bin/perimeter); queued by config/queue-pins.json or when its side faces a hot nest"
+  },
+  "defense-site-": {
+   "class": "defence",
+   "note": "defence v2 of an outpost (bin/defense site); queued by perimeter.tick"
   }
  },
  "depots": {
@@ -1099,6 +1103,24 @@
    "needs": [],
    "gives": {},
    "note": "pole line from an island to the main network (bin/power2 ties)"
+  },
+  "x-east-link": {
+   "class": "supply",
+   "needs": [
+    "east-iron-1"
+   ],
+   "gives": {},
+   "note": "builders' iron depot off the east plates at (84,-152) (agent/expand.py)"
+  },
+  "defense-site-x-iron-01": {
+   "class": "defence",
+   "gives": {
+    "covers": [
+     "x-iron-01",
+     "x-chain-01"
+    ]
+   },
+   "note": "defence v2 (bin/defense site)"
   }
  }
 }

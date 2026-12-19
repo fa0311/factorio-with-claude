@@ -165,10 +165,68 @@ class Health(unittest.TestCase):
         self.assertEqual(self.run_windows(g, 60, 0.4, 300), ["throttle"])
         self.assertEqual(g.cap, 150)
 
+    def test_slow_server_while_scanning_slows_the_scan_first(self):
+        g = Governor(256, 512)
+        g.sample(0, 0.0, 0.01, 200, 0, True)
+        self.assertEqual(g.sample(int(55 * 21), 21.0, 0.01, 200, 0, True), "slow-scan")
+        self.assertEqual(g.cap, 256)
+        self.assertGreater(g.scan_pace, explore.SCAN_PACE)
+        g.scan_pace = explore.SCAN_PACE_MAX   # the scan is as slow as it goes: now the scouts
+        self.assertEqual(g.sample(int(55 * 42), 42.0, 0.01, 200, 0, True), "throttle")
+        self.assertEqual(g.cap, 100)
+
     def test_holds_when_chunks_wait_for_generation(self):
         g = Governor(64, 512)
         self.assertEqual(self.run_windows(g, 60, 0.01, 60, waiting=200), [None])
         self.assertEqual(g.cap, 64)
+
+
+class Sides(unittest.TestCase):
+    def test_no_path_closes_one_side_only(self):
+        f = Field(reach=10000)
+        f.add_charted(square(3))
+        goal = (4, 0)
+        f.fail_side(goal, centre((3, 0)))               # from the west: lake
+        self.assertTrue(f.walled_from(goal, centre((3, 0))))
+        self.assertFalse(f.walled_from(goal, centre((4, -3))))   # from the north still open
+        self.assertNotIn(goal, f.dead)
+        f.fail_side(goal, centre((4, -3)))
+        f.fail_side(goal, centre((4, 3)))
+        self.assertIn(goal, f.dead)
+
+    def test_nest_clearance_never_below_100(self):
+        self.assertGreaterEqual(explore.NEST_R_MIN, 100)
+        f = Field(reach=10000)
+        f.add_charted(square(4))
+        f.add_danger("n", 200.0, 16.0, explore.NEST_R, "nest")
+        shut = explore.blocking(f, {"a": {"x": 200, "y": 16}, "b": {"x": -2000, "y": 0}})
+        self.assertEqual(len(shut), 1)
+        self.assertEqual((shut[0]["x"], shut[0]["y"]), (200, 16))
+
+
+class Finds(unittest.TestCase):
+    def row(self, x, amount, nest=300):
+        return {"amount": amount, "x": x, "y": 0, "dist": abs(x), "bearing": "E", "nest": nest, "grave": None, "partial": False}
+
+    def test_each_patch_announced_once_per_resource(self):
+        tables = {"iron-ore": [self.row(1000, 3_000_000), self.row(1050, 2_000_000), self.row(500, 500_000)],
+                  "copper-ore": [self.row(1000, 2_000_000)], "uranium-ore": [self.row(-800, 300_000)],
+                  "stone": [self.row(0, 9_000_000)]}
+        announced = [[5, 0]]   # an old iron entry at (500, 0)
+        found = explore.new_finds(tables, announced)
+        self.assertEqual(sorted(r for r, _ in found), ["copper-ore", "iron-ore", "uranium-ore"])
+        self.assertEqual(explore.new_finds(tables, announced), [])
+        self.assertEqual(explore.bearing_ja("NNW"), "北北西")
+
+    def test_goal_needs_iron_copper_coal_uranium_oil(self):
+        big = [self.row(i * 500, 2_000_000) for i in range(10)]
+        tables = {"iron-ore": big, "copper-ore": big, "coal": big[:5]}
+        self.assertFalse(explore.goal_all(tables, 10))
+        tables["uranium-ore"] = [self.row(0, 200_000)]
+        tables["crude-oil"] = [self.row(0, 50_000, nest=50)]
+        self.assertFalse(explore.goal_all(tables, 10))   # the only oil field sits by a nest
+        tables["crude-oil"].append(self.row(900, 50_000))
+        self.assertTrue(explore.goal_all(tables, 10))
 
 
 class Parsing(unittest.TestCase):
@@ -181,6 +239,7 @@ class Parsing(unittest.TestCase):
         self.assertEqual(cells, [(3, -4)])
         self.assertEqual(nests[0]["worms"], 5)
         self.assertEqual(waiting, 7)
+        self.assertEqual(explore.parse_cleared(text + "\nx 5 -9\nx 1"), [(5, -9)])
 
     def test_goal_counts_only_patches_clear_of_nests(self):
         patches = [{"name": "iron-ore", "amount": 2_000_000, "cx": i * 500.0, "cy": 0.0, "dist": i * 500.0,

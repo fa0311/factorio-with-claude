@@ -1126,6 +1126,9 @@ def main():
         return
     if args[0] == "check":
         sys.exit(1 if check(args[1:]) else 0)
+    if args[0] in ("fields", "field", "all-fields"):
+        from . import oil_fields
+        return oil_fields.main(args)
     for name in (STAGES if args[0] == "all" else [args[0]]):
         made = STAGES[name]()
         for plan in made if isinstance(made, list) else [made]:

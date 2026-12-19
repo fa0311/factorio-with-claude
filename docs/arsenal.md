@@ -1,0 +1,56 @@
+# 兵器庫 (bin/arsenal)
+
+銃や弾が一時的に大量に要るとき、手作業の作業員 (人海戦術) がデポの板から手でクラフトし、
+兵器庫のチェストに貯める。工場の機械は使わない。コードは `agent/arsenal.py`、設定は
+`config/arsenal.json`、状態は `runtime/arsenal.json`、ログは `runtime/logs/arsenal.log`。
+
+## 他のツールから使う (assault, garrison)
+
+```
+bin/arsenal where submachine-gun        # 1 行 1 チェスト: x y 個数
+bin/arsenal where firearm-magazine
+bin/arsenal where piercing-rounds-magazine
+bin/arsenal where gun-turret
+bin/arsenal where repair-pack
+```
+
+出力の x y にそのまま crew の `take {x, y, item, count}` を送ればよい。チェストの前
+(北列は y-1、南列は y+1) に立てば届く。個数は監督の最後の観測 (数秒前) の値なので、
+`take` は足りない分を黙って少なく取る前提で使う。Python からは
+`agent.arsenal.load_state()["chests"]` (item, x, y, placed, contents) を読んでもよい。
+置き場 `spare` は作業員の余り物入れで、在庫には数えない。
+
+## コマンド
+
+- `bin/arsenal run` 監督 (tmux ウィンドウ `arsenal`)。`runtime/arsenal.json` から再開する。
+- `bin/arsenal status` 注文ごとの在庫・目標・ETA と律速 (板か手か)、デポの空き、作業員数、UPS。
+- `bin/arsenal order ITEM N` 目標を変える (0 で閉じる)。監督は毎回設定を読み直す。
+- `bin/arsenal where ITEM` 上記。
+- `bin/arsenal site` 兵器庫の区画が空き地か確かめる。
+- `bin/arsenal plan [--write]` 区画を plans/arsenal.json として書く (lint/tidy に知らせる用)。
+- `bin/arsenal stop` 全員を帰して監督を終える。
+
+## 仕組み
+
+- 注文 (初期値): submachine-gun 600, firearm-magazine 60,000, piercing-rounds-magazine 10,000
+  (鋼の床を残せる分だけ), gun-turret 400, repair-pack 2,000。100 人規模の部隊を複数同時に
+  出す前提の量。研究されていないレシピは飛ばす (名前で引くだけの軽い読み取り)。
+- 材料は `config/depots.json` のデポチェストと `sources` に書いたチェストからだけ取る。
+  バスのレーンや研究所の列からは取らない。品目ごとの床 (`floors`、鉄 3,000、銅 400、鋼 300)
+  は全デポの合計で守り、建設員の分を食わない。
+- 1 回の往復: デポで板を取る → 兵器庫の立ち位置へ歩きながらクラフト (歯車などの中間品は
+  ゲームが自動で挟む) → 品目のチェストに入れる。チェストは作業員自身が鉄板から作って置く。
+- 区画は基地のデポ近くの空き地 (`block`、今は -7,4 から 46 x 20)。どの plan の足跡にも
+  world.db の建物にも水にも鉱床にも重ならない場所を `site` が選ぶ。
+- 人数: `crew.start` (50) から、払える仕事が人手を上回る間は 1 分ごとに倍、`crew.max` (320) まで。
+  板がなくなるか在庫が揃えば、作業員は手ぶらになって `leave` で帰る (人数は 0 へ)。
+- サーバー保護: UPS = game.tick の差 / 実時間 (20 秒以上の窓) が 57 未満なら新しい作業員を
+  出さない。20 秒続けば上限を半分にする。RCON の往復が 0.3 秒を超えても同じ。
+- 名前は日本語の名前だけ (うめきち など)。他のツールの名前と roster は避ける。
+
+## 限界
+
+板の供給が律速。デポの鉄は建設員が使い切ることが多く、床 3,000 を超えた分しか取らないので、
+大量生産には兵器庫専用の板の出口 (精錬列からチェストへ) を作り、そのチェストを
+`config/arsenal.json` の `sources` に足すのが本筋。`bin/arsenal status` の ETA 欄が
+`iron-plate (none comes in)` のときはこれが原因。

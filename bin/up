@@ -36,4 +36,8 @@ window chatter 'bin/chatter' 'bin/chatter'
 # windows above it when they die or hang (never the server, OBS or VOICEVOX).
 window director 'bin/director' 'bin/director'
 window watchdog 'agent.watchdog import main' 'bin/watchdog'
+# Supervisors that write their own logs (no tee): garrison, arsenal, explore.
+for sup in garrison arsenal explore census; do
+  pgrep -f "bin/$sup run" >/dev/null || tmux list-windows -t "$session" -F '#W' | grep -qx "$sup" || tmux new-window -d -t "$session" -n "$sup" "bin/$sup run"
+done
 tmux list-windows -t "$session" -F '#I #W'

@@ -38,12 +38,11 @@ DEFAULTS = {
         "piercing-rounds-magazine": {"target": 10000, "weight": 0.5},
         "gun-turret": {"target": 400},
         "repair-pack": {"target": 2000, "weight": 0.5},
-        "light-armor": {"target": 300, "weight": 0.3},
-        "heavy-armor": {"target": 100, "weight": 0.2},
-        "stone-wall": {"target": 4000, "weight": 0.5},
     },
     # What the depots keep for the builders: an item is only taken above its floor.
-    "floors": {"iron-plate": 5000, "copper-plate": 400, "steel-plate": 200, "stone-brick": 500, "default": 100},
+    "floors": {"iron-plate": 3000, "copper-plate": 400, "steel-plate": 300, "stone-brick": 500, "default": 100},
+    # Extra chests set aside for the arsenal ([{chest: [x, y], stand: [x, y]}]); floors count them too.
+    "sources": [],
     "crew": {"start": 50, "max": 320, "trip_seconds": 180, "idle_seconds": 45, "spawn_per_pass": 12},
     "health": {"ups": 57.0, "rtt": 0.3, "seconds": 20},
     "block": None,                    # {"x": tile, "y": tile}: set by `site` on the first run
@@ -436,7 +435,8 @@ def build_trip(block, chest_item, spots, takes, extra=()):
     cmds.append({"type": "craft", "recipe": chest_item, "count": len(spots)})
     for x, y in spots:
         door = block.door([x, y])
-        cmds.append({"type": "walk", "x": door[0], "y": door[1], "radius": 1.5})
+        # a tight radius: a crafter that stops on the chest's own tile blocks the place
+        cmds.append({"type": "walk", "x": door[0], "y": door[1], "radius": 0.4})
         cmds.append({"type": "place", "item": chest_item, "x": x, "y": y})
     cmds += list(extra)
     cmds.append({"type": "wait", "ticks": WAIT})
@@ -620,10 +620,14 @@ def spawn_with(name, at, cmds):
 
 
 class Health:
-    """UPS (game ticks over wall-clock seconds, a window of 20 s or more) and the RCON round trip."""
+    """UPS (game ticks over wall-clock seconds, a window of 20 s or more) and the RCON round trip.
+    `ok` is the last reading (no new crafters while it is false); `sick` means it has been bad for
+    the whole window (the crew limit is halved): one autosave hiccup does not cut the crew."""
 
     def __init__(self, cfg):
         self.cfg, self.samples, self.ups, self.rtt, self.ok = cfg, [], None, None, True
+        self.bad_since = None
+        self.sick = False
 
     def read(self, tick, rtt, now=None):
         now = now or time.time()
@@ -636,6 +640,11 @@ class Health:
             self.ups = (tick - base[1]) / (now - base[0])
             self.samples = [s for s in self.samples if s[0] >= base[0]]
         self.ok = (self.ups is None or self.ups >= self.cfg["health"]["ups"]) and rtt < self.cfg["health"]["rtt"]
+        if self.ok:
+            self.bad_since = None
+        elif self.bad_since is None:
+            self.bad_since = now
+        self.sick = self.bad_since is not None and now - self.bad_since >= span
         return self.ok
 
 
@@ -657,6 +666,8 @@ class Supervisor:
         out = []
         for d in json.loads(DEPOTS.read_text(encoding="utf-8")):
             out.append({"chest": d["chest"], "stand": d["stand"]})
+        for d in self.cfg.get("sources") or []:     # chests set aside for the arsenal (config)
+            out.append({"chest": d["chest"], "stand": d["stand"]})
         return out
 
     def spare(self):
@@ -672,8 +683,8 @@ class Supervisor:
         from . import crew, rcon
         t0 = time.time()
         tick = int(rcon.lua("rcon.print(game.tick)").strip())
-        rtt = time.time() - t0
-        self.health.read(tick, rtt)
+        t1 = time.time()
+        self.health.read(tick, t1 - t0, (t0 + t1) / 2)   # the tick was read about half way
         sources = self.source_points()
         chests = self.state["chests"]
         got = look([s["chest"] for s in sources] + [[c["x"], c["y"]] for c in chests])["chests"]
@@ -948,8 +959,8 @@ class Supervisor:
         h = self.health
         state["health"] = {"ups": h.ups and round(h.ups, 1), "rtt": round(h.rtt or 0, 3), "ok": h.ok}
         working = sum(1 for c in state["crew"].values() if (c.get("trip") or {}).get("kind") in ("make", "build"))
-        if now - self.cap_at >= max(60, cfg["health"]["seconds"]) or not h.ok and now - self.cap_at >= cfg["health"]["seconds"]:
-            cap = next_cap(state["cap"], cfg, h.ok, self.wanted + working, len(state["crew"]))
+        if now - self.cap_at >= max(60, cfg["health"]["seconds"]) or h.sick and now - self.cap_at >= cfg["health"]["seconds"]:
+            cap = next_cap(state["cap"], cfg, not h.sick, self.wanted + working, len(state["crew"]))
             if cap != state["cap"]:
                 log(f"crew limit {state['cap']} -> {cap} (UPS {state['health']['ups']}, RCON {state['health']['rtt']} s, "
                     f"{self.wanted + working} hands wanted)")

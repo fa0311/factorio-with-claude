@@ -1,5 +1,15 @@
-"""Clear an enemy nest with gun turrets carried by temporary crew workers (turret creep).
+"""Clear enemy nests: the standing horde (every charted nest), or one nest by turret creep or wave.
 
+  bin/assault run [--first 'X,Y;X,Y']  the standing campaign (tmux window `assault`; resumes from
+                                      runtime/assault.json): one wave of 100+ armed workers per
+                                      region, every charted nest nearest our assets first
+  bin/assault status                  waves, workers, own share, nests standing over time, cleared
+  bin/assault targets                 the ranked target list (read-only)
+  bin/assault stop                    the campaign sends everyone home (store, leave) and ends
+  bin/assault campaign                the same as `run` (the director's autopilot starts this name)
+  bin/assault status --game           the single assault registered in the game (lua module)
+
+One nest at a time (older tools, kept):
   bin/assault plan NEST               dry: survey, rings, stages, materials, ammunition, evolution cost
   bin/assault run NEST [--workers N]  do it and follow it to the end
       --mode creep   gun turrets carried by 2 to 4 workers (default 2)
@@ -45,6 +55,16 @@ SPAWN = (5, -13)
 NAMES = ["たける", "はやと", "りく", "げん"]  # the turret squad (not builders, not on the roster)
 WAVE_NAMES = ["だいき", "しょうた", "けんた", "ゆうま", "そうた", "かいと", "れん", "ゆうと", "はると", "こうき",
               "りょう", "たくみ", "なおき", "しゅん", "けいた", "まこと", "あつし", "ごろう", "いさむ", "つよし"]  # the wave (given names, as every worker)
+# The standing horde (bin/assault run): old-style given names from parts no other pool uses
+# (build, garrison, gang, explore; tests/test_assault.py checks). Part of WAVE_NAMES so that the
+# pools that avoid assault.WAVE_NAMES (garrison, build) avoid them too.
+HORDE_A = ["いわ", "くま", "とら", "たつ", "うし", "いの", "しか", "さる", "すぎ", "ふじ", "もり", "はや", "かね", "いし",
+           "くろ", "こま", "よね", "たね", "まめ", "なみ", "うみ", "やま", "かわ", "たに", "はし", "みね", "さか", "かぜ",
+           "くも", "ほし", "つき", "そら", "いね", "あわ", "むぎ", "くり"]
+HORDE_B = ["きち", "ぞう", "すけ", "へい", "ろう", "じ", "た", "お", "まる", "さく", "べえ", "ごろう", "はち", "のじょう",
+           "えもん", "じろう", "たろう", "さぶろう", "へえ", "ぞうまる"]
+HORDE_NAMES = [a + b for b in HORDE_B for a in HORDE_A]
+WAVE_NAMES = WAVE_NAMES + HORDE_NAMES
 WAVE_MAGAZINES = 40             # per wave worker
 GUN_RANGE, GUN_DPS = 18, 50     # submachine gun: 10 bullets a second (read from the game)
 WORM_DPS = 27                   # a small worm on one target, measured on a turret in the first run
@@ -1241,7 +1261,940 @@ def run(nest, origin, workers):
         PID.unlink(missing_ok=True)
 
 
-# (the standing campaign is the horde, below)
+# --- the horde: a standing campaign against every charted nest -------------------------------
+#
+# `bin/assault run` (no NEST): waves of brave armed workers, one per region around the factory
+# (N, NW, SW, S, SE, E), each sized from the nest it goes for, recruited continuously from the
+# assault's own share of the depots' iron and copper, sweeping every charted nest nearest to our
+# assets first, then outward, and coming back to cleared ground when a nest appears again.
+# The killing is done by the workers' own submachine guns: crew.lua makes an armed worker shoot
+# the nearest enemy within 16 tiles whatever it is doing. Nothing is spawned but the workers,
+# nothing is damaged by script. State: runtime/assault.json (killed and started again at will).
+
+STATE = RUNTIME / "assault.json"
+SAY = ROOT / "bin" / "say"
+REGIONS = {"E": -30, "N": -90, "NW": -150, "SW": 150, "S": 90, "SE": 30}   # sector centres, degrees (y south)
+WAVE_MIN, WAVE_MAX = 100, 400   # workers in one wave (the user's order: 100 and more)
+GUNS_PER_TARGET = 8             # guns a wave brings per spawner or worm
+DEATH_MARGIN = 3                # ... and this many workers per death the measured rate expects
+PRIOR = (10.0, 1.0)             # structures killed per death before anything was measured
+MAGS_MIN = 20                   # magazines a recruit is kitted with at least
+MAGS_MAX = 300                  # three stacks (stack size 100, read from the game)
+OVERKILL = 3.0                  # bullets fired per bullet needed (many guns on one target, misses)
+LOW = 8                         # a fighter below this goes to rearm
+REARM = 30                      # magazines crafted on a rearm trip
+GO_SHARE = 0.9                  # a wave attacks when this share of its size stands at the rally point
+FALL_BACK = 0.35                # ... and falls back when the fighters in the nest drop under this share
+SHARE = 0.4                     # of the depots' plate income (and of their stock at the start) is the assault's
+TOKEN_CAP = 30000
+CHEST_FLOOR = 0                 # the tokens are the share: a chest floor on top starved the assault for ever
+UPS_MIN = 57.0                  # below this nobody new is recruited
+BATCH = 16                      # recruits per pass at most
+KITTING_MAX = 80                # recruits shopping and crafting at once
+PASS = 3.0
+LEG = 96                        # tiles per walk order on long marches
+HOLDS = 6
+RALLY_GAP = 50                  # tiles between a nest's centre and its rally point
+SLOT_GAP = 8                    # a fighter's spot this far from its target (inside the 16 tiles it fires at)
+ATTACK_STALL = 480              # seconds without a kill before the wave falls back
+RECHECK = 1800                  # seconds before cleared ground is looked at again
+SKIP_AFTER = 3                  # attempts on one nest before it waits an hour
+NEST_JOIN = 40                  # spawners closer than this are one nest
+TARGETS_EVERY = 300             # seconds between two rebuilds of the target list
+SMG = {"iron-plate": 30, "copper-plate": 5}   # submachine gun with its gears (read from the game)
+MAG_IRON = 4
+COLOR = (0.95, 0.55, 0.1)
+
+
+def region_of(point, centre):
+    a = math.degrees(math.atan2(point[1] - centre[1], point[0] - centre[0]))
+    return min(REGIONS, key=lambda r: abs((a - REGIONS[r] + 180) % 360 - 180))
+
+
+def cluster(points, join=NEST_JOIN):
+    """Spawner positions -> nests [{x, y, spawners}] (single linkage within `join`)."""
+    nests = []
+    for p in points:
+        near = [n for n in nests if any(d(p, q) < join for q in n["pts"])]
+        merged = {"pts": [p]}
+        for n in near:
+            merged["pts"] += n["pts"]
+            nests.remove(n)
+        nests.append(merged)
+    out = []
+    for n in nests:
+        xs, ys = [q[0] for q in n["pts"]], [q[1] for q in n["pts"]]
+        out.append({"x": round(sum(xs) / len(xs), 1), "y": round(sum(ys) / len(ys), 1), "spawners": len(n["pts"])})
+    return out
+
+
+def wave_size(spawners, worms, units, measured=(0, 0)):
+    """Workers for a nest: guns per structure plus the deaths the measured kill rate expects."""
+    structures = spawners + worms
+    kpd = (measured[0] + PRIOR[0]) / (measured[1] + PRIOR[1])
+    deaths = structures / max(kpd, 0.5)
+    n = GUNS_PER_TARGET * structures + math.ceil(DEATH_MARGIN * deaths) + units // 2
+    return max(WAVE_MIN, min(WAVE_MAX, n))
+
+
+def per_bullet(damage, bonus, resist):
+    flat, pct = resist or (0, 0)
+    return max(1.0, damage * (1 + bonus) - flat) * (1 - pct)
+
+
+def magazines_for(sv, n, facts):
+    """Magazines each of n workers carries for this nest (from hp, armour and damage bonus)."""
+    dmg, bonus = facts["damage"], facts["bonus"]
+    spawner = per_bullet(dmg, bonus, facts["spawner_phys"])
+    bullets = sum(s["hp"] for s in sv["spawners"]) / spawner
+    bullets += sum(w["hp"] / per_bullet(dmg, bonus, facts["phys"].get(w["name"])) for w in sv["worms"])
+    units = sum(sv["units"].values()) + 10 * len(sv["spawners"])   # standing there and spawned during the fight
+    bullets += units * 75 / per_bullet(dmg, bonus, facts["phys"].get("medium-biter")) * facts["medium_share"] \
+        + units * 15 / per_bullet(dmg, bonus, None) * (1 - facts["medium_share"])
+    need = math.ceil(bullets * OVERKILL / 10 / n)
+    return max(MAGS_MIN, min(MAGS_MAX, need))
+
+
+def kit_cost(mags):
+    return {"iron-plate": SMG["iron-plate"] + MAG_IRON * mags, "copper-plate": SMG["copper-plate"]}
+
+
+def tokens_step(tokens, income, dt):
+    """The assault's own share: SHARE of the plate income accrues, whatever the scheduler says."""
+    out = dict(tokens)
+    for item, per_min in income.items():
+        out[item] = min(TOKEN_CAP, out.get(item, 0.0) + SHARE * per_min * dt / 60.0)
+    return out
+
+
+def legs(start, goal, leg=LEG):
+    """Walk orders cut into legs: one path request across the factory is slow and often fails."""
+    dist = d(start, goal)
+    cmds = []
+    for i in range(1, math.ceil(dist / leg)):
+        t = i * leg / dist
+        cmds.append({"type": "walk", "x": round(start[0] + (goal[0] - start[0]) * t, 1),
+                     "y": round(start[1] + (goal[1] - start[1]) * t, 1), "radius": leg / 8})
+    return cmds + [{"type": "walk", "x": round(goal[0], 1), "y": round(goal[1], 1), "radius": 3}]
+
+
+def spread(centre, i, r=1.6):
+    a, rr = i * 2.4, r * math.sqrt(i % 40)
+    return round(centre[0] + rr * math.cos(a), 1), round(centre[1] + rr * math.sin(a), 1)
+
+
+def rally_for(nest, toward, gap=RALLY_GAP):
+    u = unit(toward[0] - nest[0], toward[1] - nest[1])
+    return round(nest[0] + u[0] * gap, 1), round(nest[1] + u[1] * gap, 1)
+
+
+def slots(structures, fighters, rally, gap=SLOT_GAP):
+    """{fighter: (x, y)}: worms first, then spawners nearest the rally point; at least 15 guns on
+    each structure taken at once; every spot on the rally side of its target."""
+    order = sorted(structures, key=lambda s: (0 if s.get("worm") else 1, d(xy(s), rally)))
+    k = max(1, min(len(order), len(fighters) // 15))
+    out = {}
+    for i, f in enumerate(fighters):
+        t = order[i % k]
+        base = math.atan2(rally[1] - t["y"], rally[0] - t["x"])
+        a = base + ((i // k) % 9 - 4) * 0.25
+        out[f] = (round(t["x"] + gap * math.cos(a), 1), round(t["y"] + gap * math.sin(a), 1))
+    return out
+
+
+def hold_cmds():
+    return [dict(HOLD) for _ in range(HOLDS)]
+
+
+def fetch(taken, item):
+    """Walk to each chest of `taken` [(chest, count)] and take that many; the last take checks the total."""
+    cmds, total = [], 0
+    for i, (c, n) in enumerate(taken):
+        total += n
+        cmds += [{"type": "walk", "x": c["stand"][0], "y": c["stand"][1], "radius": 2},
+                 {"type": "take", "x": c["chest"][0], "y": c["chest"][1], "item": item, "count": total if i == len(taken) - 1 else n,
+                  "need": i == len(taken) - 1}]
+    return cmds
+
+
+def kit_cmds(site, mags, rally, start):
+    cmds = fetch(site["copper"], "copper-plate") + fetch(site["iron"], "iron-plate")
+    cmds += [{"type": "craft", "recipe": "iron-gear-wheel", "count": 10},
+             {"type": "craft", "recipe": "submachine-gun", "count": 1},
+             {"type": "craft", "recipe": "firearm-magazine", "count": mags},
+             {"type": "arm"}, {"type": "brave"}]
+    return cmds + legs(site["iron"][-1][0]["stand"], rally) + hold_cmds()
+
+
+def rearm_cmds(taken, mags, back_to, here):
+    cmds = legs(here, taken[0][0]["stand"]) + fetch(taken, "iron-plate")
+    cmds += [{"type": "craft", "recipe": "firearm-magazine", "count": mags}, {"type": "arm"}]
+    return cmds + legs(taken[-1][0]["stand"], back_to) + hold_cmds()
+
+
+# game access for the horde (every call bounded: the crew's own table, a list of chests, or a
+# box of at most 160 tiles around one nest) ---------------------------------------------------------
+
+H_OBSERVE = r'''
+local W = storage.claude.crew.workers
+local rows = {}
+for name, w in pairs(W) do
+  if w.horde and w.entity and w.entity.valid then
+    local e = w.entity
+    local main = e.get_main_inventory()
+    local ammo = e.get_inventory(defines.inventory.character_ammo)
+    local guns = e.get_inventory(defines.inventory.character_guns)
+    local m = main.get_item_count("firearm-magazine")
+    if m > 0 and guns.get_item_count() > 0 and ammo.get_item_count() < 20 and e.crafting_queue_size == 0 then
+      local moved = ammo.insert{name = "firearm-magazine", count = m}
+      if moved > 0 then main.remove{name = "firearm-magazine", count = moved} end
+    end
+    local mags = ammo.get_item_count() + main.get_item_count("firearm-magazine") + main.get_item_count("piercing-rounds-magazine")
+    rows[#rows + 1] = {name, math.floor(e.position.x * 10) / 10, math.floor(e.position.y * 10) / 10, math.floor(e.health), mags,
+      guns.get_item_count(), w.cmd and w.cmd.type or "", (w.cmd and w.cmd.hold) and 1 or 0, #w.queue, w.error or "",
+      w.horde, e.crafting_queue_size, main.is_empty() and 1 or 0}
+  end
+end
+local s = game.surfaces[1]
+rcon.print(helpers.table_to_json({rows = rows, tick = game.tick, evo = game.forces.enemy.get_evolution_factor(s)}))
+'''
+
+H_SPAWN = r'''
+local o = helpers.json_to_table([==[
+%s]==])
+local out = {}
+for _, r in ipairs(o) do
+  local res = remote.call("claude", "call", "crew", "spawn", r.name, r.x, r.y, {%s, %s, %s})
+  if res == "ok" then
+    storage.claude.crew.workers[r.name].horde = r.wave
+    remote.call("claude", "call", "crew", "order", r.name, helpers.table_to_json(r.cmds), false, false)
+  end
+  out[#out + 1] = res
+end
+rcon.print(helpers.table_to_json(out))
+'''
+
+H_ORDER = r'''
+local o = helpers.json_to_table([==[
+%s]==])
+local n = 0
+for _, r in ipairs(o) do
+  local w = storage.claude.crew.workers[r[1]]
+  if w then
+    remote.call("claude", "call", "crew", "order", r[1], helpers.table_to_json(r[2]), true, false)
+    if r[3] then w.horde = r[3] end
+    n = n + 1
+  end
+end
+rcon.print(n)
+'''
+
+H_CHESTS = r'''
+local s = game.surfaces[1]
+local out = {}
+for i, c in ipairs(helpers.json_to_table([==[
+%s]==])) do
+  local chest = s.find_entities_filtered{position = {c[1], c[2]}, type = "container"}[1]
+  out[i] = chest and chest.get_inventory(defines.inventory.chest).get_item_count(c[3]) or -1
+end
+rcon.print(helpers.table_to_json(out))
+'''
+
+H_LITTER = r'''
+local s = game.surfaces[1]
+local x, y, r = %s, %s, math.min(%s, 80)
+local out = {}
+for _, e in pairs(s.find_entities_filtered{area = {{x - r, y - r}, {x + r, y + r}}, type = {"character-corpse", "item-entity"}, limit = 60}) do
+  out[#out + 1] = {math.floor(e.position.x), math.floor(e.position.y), e.type == "character-corpse" and 1 or 0}
+end
+rcon.print(helpers.table_to_json(out))
+'''
+
+H_DISARM = r'''
+local n = 0
+for _, name in ipairs(helpers.json_to_table([==[
+%s]==])) do
+  local w = storage.claude.crew.workers[name]
+  if w and w.entity and w.entity.valid then
+    local e = w.entity
+    local main = e.get_main_inventory()
+    for _, id in pairs{defines.inventory.character_guns, defines.inventory.character_ammo, defines.inventory.character_armor} do
+      local slot = e.get_inventory(id)
+      for _, stack in pairs(slot.get_contents()) do
+        local moved = main.insert{name = stack.name, count = stack.count}
+        if moved > 0 then slot.remove{name = stack.name, count = moved} end
+      end
+    end
+    n = n + 1
+  end
+end
+rcon.print(n)
+'''
+
+H_FACTS = r'''
+local f = game.forces.player
+local function res(n) local p = prototypes.entity[n] local r = p and p.resistances and p.resistances.physical
+  return r and {r.decrease, r.percent} end
+local dmg
+local function walk(t) if type(t) ~= "table" then return end
+  for k, v in pairs(t) do if k == "damage" and type(v) == "table" and v.amount then dmg = v.amount else walk(v) end end end
+walk(prototypes.item["firearm-magazine"].get_ammo_type().action)
+local share = {}
+for _, r in pairs(prototypes.entity["biter-spawner"].result_units) do
+  local pts = {}
+  for _, s in pairs(r.spawn_points) do pts[#pts + 1] = {s.evolution_factor, s.weight} end
+  share[r.unit] = pts
+end
+rcon.print(helpers.table_to_json({damage = dmg, bonus = f.get_ammo_damage_modifier("bullet"),
+  spawner_phys = res("biter-spawner"), phys = {["medium-worm-turret"] = res("medium-worm-turret"),
+  ["big-worm-turret"] = res("big-worm-turret"), ["medium-biter"] = res("medium-biter")},
+  spawn = share, evo = game.forces.enemy.get_evolution_factor(game.surfaces[1]),
+  stack = prototypes.item["firearm-magazine"].stack_size}))
+'''
+
+
+def hjson(code):
+    out = rcon.lua(code).strip()
+    if not out.startswith(("{", "[")) and not out.lstrip("-").isdigit():
+        out = rcon.lua(code).strip()   # the first /sc after a server start only warns
+    return json.loads(out)
+
+
+def medium_share(spawn, evo):
+    w = {}
+    for unit_, pts in spawn.items():
+        pts = sorted(pts)
+        v = 0.0
+        if evo >= pts[-1][0]:
+            v = pts[-1][1]
+        for (e1, w1), (e2, w2) in zip(pts, pts[1:]):
+            if e1 <= evo < e2:
+                v = w1 + (w2 - w1) * (evo - e1) / (e2 - e1)
+        w[unit_] = v
+    total = sum(w.values()) or 1.0
+    return sum(v for k, v in w.items() if not k.startswith("small")) / total
+
+
+def facts():
+    f = hjson(H_FACTS)
+    f["medium_share"] = medium_share(f.get("spawn") or {}, f["evo"])
+    f["phys"] = {k: v for k, v in (f.get("phys") or {}).items() if isinstance(v, list)}
+    return f
+
+
+def plate_sources():
+    """Plate chests: depots of config/depots.json and general (returns) chests."""
+    refresh_depots()
+    out = []
+    for dp in DEPOTS:
+        if dp.get("item") in ("iron-plate", "copper-plate"):
+            out.append({"item": dp["item"], "chest": dp["chest"], "stand": dp["stand"]})
+        elif "item" not in dp or dp.get("returns"):
+            out += [{"item": i, "chest": dp["chest"], "stand": dp["stand"]} for i in ("iron-plate", "copper-plate")]
+    seen = {tuple(c["chest"]) for c in out}
+    try:   # the settlers' plate chests (runtime/gang.json), as the garrison pays from them
+        gangs = json.loads((RUNTIME / "gang.json").read_text(encoding="utf-8")).get("gangs", [])
+    except (OSError, ValueError, AttributeError):
+        gangs = []
+    for g in (gangs.values() if isinstance(gangs, dict) else gangs):
+        if isinstance(g, dict) and g.get("product") in ("iron-plate", "copper-plate") and g.get("depot_stand"):
+            for c in g.get("chests_up") or []:
+                if tuple(c) not in seen:
+                    seen.add(tuple(c))
+                    out.append({"item": g["product"], "chest": c, "stand": g["depot_stand"]})
+    return out
+
+
+def chest_counts(srcs):
+    out = []
+    for i in range(0, len(srcs), 60):
+        part = srcs[i:i + 60]
+        got = hjson(H_CHESTS % json.dumps([[c["chest"][0], c["chest"][1], c["item"]] for c in part]))
+        out += got if isinstance(got, list) else [-1] * len(part)
+    for c, n in zip(srcs, out):
+        c["n"] = n
+    return [c for c in srcs if c["n"] >= 0]
+
+
+def batch_lua(template, rows, size=2600):
+    """Send rows in as few calls as the RCON packet allows; returns the replies."""
+    out, part = [], []
+    for r in rows:
+        part.append(r)
+        if len(json.dumps(part, ensure_ascii=False)) > size:
+            if len(part) > 1:
+                part.pop()
+                out.append(rcon.lua(template % json.dumps(part, ensure_ascii=False)).strip())
+                part = [r]
+    if part:
+        out.append(rcon.lua(template % json.dumps(part, ensure_ascii=False)).strip())
+    return out
+
+
+# where things are (offline: the local map, plans, the explore and threat files) -----------------
+
+def asset_points():
+    """Chunk centres of the factory: what stands, every plan file, and the next expansion sites."""
+    from . import perimeter, tidy
+    from .world import World
+    pts = set()
+    try:
+        site = perimeter.Site()
+        for cx, cy in site.factory_cells():
+            pts.add((math.floor(cx * 4 / 32), math.floor(cy * 4 / 32)))
+    except Exception as e:   # the map being rewritten: plans alone still give the extent
+        log(f"targets: factory cells unavailable ({e!r})")
+    for name, plan in tidy.plan_files().items():
+        for e in plan.get("entities", []):
+            pts.add((math.floor(e["x"] / 32), math.floor(e["y"] / 32)))
+    chunks = [(c[0] * 32 + 16, c[1] * 32 + 16) for c in pts]
+    sites = []
+    try:
+        rows = World().db.execute("select name, cx, cy, amount from patch where name in "
+                                  "('iron-ore', 'copper-ore', 'coal', 'stone', 'uranium-ore', 'crude-oil') "
+                                  "order by dist").fetchall()
+        for name, cx, cy, amount in rows:
+            if (amount or 0) >= 1_000_000 or name == "crude-oil":
+                if chunks and min(d((cx, cy), c) for c in chunks) > 64:
+                    sites.append((cx, cy))
+            if len(sites) >= 8:
+                break
+    except Exception:
+        pass
+    return chunks, sites
+
+
+def known_nests():
+    """Every charted nest: spawners in the local map clustered, plus the scouts' and bin/threat's."""
+    from .world import World
+    pts = [(x, y) for x, y in World().db.execute(
+        "select x, y from entity where type = 'unit-spawner' and force = 'enemy'")]
+    nests = cluster(pts)
+    for path, key in ((RUNTIME / "explore-danger.json", "nests"), (RUNTIME / "threat-nests.json", None)):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        for n in (data.get(key) if key else data) or []:
+            if (n.get("spawners") or 0) > 0 and all(d((n["x"], n["y"]), xy(m)) > NEST_JOIN for m in nests):
+                nests.append({"x": float(n["x"]), "y": float(n["y"]), "spawners": n["spawners"]})
+            for m in nests:
+                if key is None and d((n["x"], n["y"]), xy(m)) <= NEST_JOIN and n.get("cloud_gap") == 0:
+                    m["cloud"] = True
+    return nests
+
+
+def rank_targets(nests, chunks, sites):
+    """Distance to the nearest asset (in the pollution cloud counts 50 tiles nearer), region."""
+    assets = chunks + sites
+    if not assets:
+        return []
+    cx = sum(p[0] for p in chunks or assets) / len(chunks or assets)
+    cy = sum(p[1] for p in chunks or assets) / len(chunks or assets)
+    out = []
+    for n in nests:
+        dist = min(d(xy(n), a) for a in assets) - 16
+        near = min(assets, key=lambda a: d(xy(n), a))
+        out.append({**n, "dist": round(max(0, dist)), "key": max(0, dist) - (50 if n.get("cloud") else 0),
+                    "region": region_of(xy(n), (cx, cy)), "toward": [round(near[0]), round(near[1])]})
+    out.sort(key=lambda n: n["key"])
+    return out
+
+
+# the supervisor ---------------------------------------------------------------------------------
+
+def say(text):
+    try:
+        import subprocess
+        subprocess.Popen([str(SAY), text], cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        pass
+
+
+def nest_key(n):
+    return f"{round(n['x'])},{round(n['y'])}"
+
+
+class Horde:
+    def __init__(self):
+        try:
+            self.s = json.loads(STATE.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            self.s = {}
+        s = self.s
+        s.setdefault("waves", {})
+        s.setdefault("workers", {})     # name -> {wave, role}
+        s.setdefault("nests", {})       # key -> {x, y, state: cleared|gone|skip, at, tries}
+        s.setdefault("cleared", [])
+        s.setdefault("measured", [0, 0])   # structures killed, workers lost (in waves that fought)
+        s.setdefault("tokens", None)
+        s.setdefault("history", [])
+        s.setdefault("spent", {"iron-plate": 0, "copper-plate": 0})
+        self.targets, self.targets_at = [], 0
+        self.facts = None
+        self.ups, self.mark = None, None
+        self.last_pass = time.time()
+        self.chests, self.chests_at = [], 0
+
+    def save(self):
+        self.s["saved"] = time.time()
+        from .paths import write_atomic
+        write_atomic(STATE, json.dumps(self.s, ensure_ascii=False, indent=0) + "\n")
+
+    # -- looks
+    def observe(self):
+        o = hjson(H_OBSERVE)
+        rows = o["rows"] if isinstance(o["rows"], list) else []
+        o["rows"] = {r[0]: {"x": r[1], "y": r[2], "hp": r[3], "mags": r[4], "gun": r[5], "doing": r[6], "hold": r[7],
+                            "queued": r[8], "error": r[9], "wave": r[10], "crafting": r[11], "empty": r[12]} for r in rows}
+        now = time.time()
+        if self.mark and now - self.mark[0] >= 10:
+            self.ups = round((o["tick"] - self.mark[1]) / (now - self.mark[0]), 1)
+            self.mark = (now, o["tick"])
+        elif not self.mark:
+            self.mark = (now, o["tick"])
+        return o
+
+    def refresh_targets(self, force=False):
+        now = time.time()
+        if not force and now - self.targets_at < TARGETS_EVERY:
+            return
+        self.targets_at = now
+        chunks, sites = asset_points()
+        self.targets = rank_targets(known_nests(), chunks, sites)
+        alive = [t for t in self.targets if self.s["nests"].get(nest_key(t), {}).get("state") not in ("cleared", "gone")]
+        evo = self.facts["evo"] if self.facts else None
+        self.s["history"] = (self.s["history"] + [[int(now), len(alive), len(self.s["cleared"]), evo]])[-500:]
+        log(f"targets: {len(alive)} charted nests standing ({len(self.targets)} known), {len(self.s['cleared'])} cleared; "
+            f"assets {len(chunks)} chunks + {len(sites)} expansion sites; evolution {evo if evo is None else round(evo, 4)}; "
+            "nearest: " + ", ".join(f"({t['x']:.0f},{t['y']:.0f}) {t['region']} {t['dist']} tiles" for t in alive[:6]))
+
+    def free_target(self, region, now):
+        taken = {w.get("target_key") for w in self.s["waves"].values() if w.get("target")}
+        def usable(t):
+            rec = self.s["nests"].get(nest_key(t), {})
+            if nest_key(t) in taken:
+                return False
+            if rec.get("state") in ("cleared", "gone") and now - rec.get("at", 0) < RECHECK:
+                return False
+            if rec.get("state") == "skip" and now - rec.get("at", 0) < 3600:
+                return False
+            return True
+        first = [t for t in self.targets if usable(t) and any(d(xy(t), f) < NEST_JOIN for f in self.s.get("first", []))]
+        if first:
+            return next((t for t in first if t["region"] == region), first[0])
+        mine = [t for t in self.targets if t["region"] == region and usable(t)]
+        return mine[0] if mine else next((t for t in self.targets if usable(t)), None)
+
+    def income(self):
+        try:
+            inc = json.loads((RUNTIME / "budget.json").read_text())["income"]
+            return {"iron-plate": float(inc["iron-plate"]), "copper-plate": float(inc["copper-plate"])}
+        except (OSError, ValueError, KeyError, TypeError):
+            return {"iron-plate": 1500.0, "copper-plate": 300.0}
+
+    def chest_list(self, now):
+        if now - self.chests_at > 20:
+            self.chests = chest_counts(plate_sources())
+            self.chests_at = now
+        return self.chests
+
+    def pick(self, item, n, toward, most=3):
+        """Up to `most` chests that hold n of `item` together, nearest `toward` first: [(chest, count)]."""
+        have = sorted((c for c in self.chests if c["item"] == item and c["n"] > CHEST_FLOOR), key=lambda c: d(c["chest"], toward))
+        out, left = [], n
+        for c in have[:most]:
+            k = min(left, c["n"] - CHEST_FLOOR)
+            out.append((c, k))
+            left -= k
+            if left <= 0:
+                break
+        if left > 0:
+            return None
+        for c, k in out:
+            c["n"] -= k
+        return out
+
+    def unpick(self, taken):
+        for c, k in taken or []:
+            c["n"] += k
+
+    # -- the pass
+    def step(self):
+        now = time.time()
+        dt, self.last_pass = now - self.last_pass, now
+        if self.facts is None or now - self.facts.get("_at", 0) > 600:
+            self.facts = facts()
+            self.facts["_at"] = now
+        self.refresh_targets()
+        o = self.observe()
+        rows = o["rows"]
+        self.facts["evo"] = o["evo"]
+        if self.s["tokens"] is None:
+            self.chest_list(now)
+            stock = {i: sum(max(0, c["n"] - CHEST_FLOOR) for c in self.chests if c["item"] == i) for i in ("iron-plate", "copper-plate")}
+            self.s["tokens"] = {i: SHARE * v for i, v in stock.items()}
+        self.s["tokens"] = tokens_step(self.s["tokens"], self.income(), min(dt, 60))
+        # the dead and the vanished
+        for name in list(self.s["workers"]):
+            if name not in rows:
+                rec = self.s["workers"].pop(name)
+                if rec.get("role") != "leaving":
+                    wave = self.s["waves"].get(rec.get("wave"))
+                    if wave is not None:
+                        wave["deaths"] = wave.get("deaths", 0) + 1
+                        if wave.get("phase") == "attack":
+                            wave["fight_deaths"] = wave.get("fight_deaths", 0) + 1
+                    log(f"  {name} ({rec.get('wave')}) is down")
+        for name, r in rows.items():   # adopted after a restart of this process
+            if name not in self.s["workers"]:
+                self.s["workers"][name] = {"wave": r["wave"] if r["wave"] in REGIONS else "E", "role": "rally"}
+        # the wave going for the nest nearest our assets is paid first
+        rank = {nest_key(t): i for i, t in enumerate(self.targets)}
+        for region in sorted(REGIONS, key=lambda r: rank.get((self.s["waves"].get(r) or {}).get("target_key"), 10 ** 6)):
+            self.wave(region, rows, now)
+        self.homebound(rows)
+        self.save()
+
+    def members(self, region, rows, role=None):
+        return [n for n, rec in self.s["workers"].items() if rec["wave"] == region and n in rows
+                and (role is None or rec["role"] == role)]
+
+    def wave(self, region, rows, now):
+        w = self.s["waves"].setdefault(region, {"phase": "idle", "deaths": 0, "kills": 0})
+        if not w.get("target"):
+            t = self.free_target(region, now)
+            if not t:
+                w["phase"] = "idle"
+                return
+            sv = survey(t["x"], t["y"], 60)
+            if not sv["spawners"] and not sv["worms"]:
+                self.s["nests"][nest_key(t)] = {"x": t["x"], "y": t["y"], "state": "gone", "at": now}
+                return
+            c = centre_of(sv["spawners"] or sv["worms"])
+            units = sum(sv["units"].values())
+            n = wave_size(len(sv["spawners"]), len(sv["worms"]), units, self.s["measured"])
+            mags = magazines_for(sv, n, self.facts)
+            rally = rally_for(c, t["toward"])
+            w.update(target=[round(c[0], 1), round(c[1], 1)], target_key=nest_key(t), size=n, mags=mags, rally=list(rally),
+                     phase="muster", since=now, structures=len(sv["spawners"]) + len(sv["worms"]), last_kill=now,
+                     fight_deaths=0, tries=self.s["nests"].get(nest_key(t), {}).get("tries", 0))
+            log(f"[{region}] target ({c[0]:.0f},{c[1]:.0f}) {t['dist']} tiles from our assets: {len(sv['spawners'])} spawners, "
+                f"{len(sv['worms'])} worms, {units} units -> wave of {n}, {mags} magazines each; rally {rally}")
+            # those already in the wave walk to the new rally point
+            self.send({m: legs((rows[m]["x"], rows[m]["y"]), spread(rally, i)) + hold_cmds()
+                       for i, m in enumerate(self.members(region, rows)) if self.s["workers"][m]["role"] in ("rally", "fight")})
+            for m in self.members(region, rows):
+                if self.s["workers"][m]["role"] == "fight":
+                    self.s["workers"][m]["role"] = "rally"
+        self.errors(region, rows, w)
+        self.recruit(region, rows, w, now)
+        self.rearm(region, rows, w)
+        if w["phase"] == "muster":
+            ready = [m for m in self.members(region, rows, "rally")
+                     if d((rows[m]["x"], rows[m]["y"]), w["rally"]) < 20 and rows[m]["gun"] and rows[m]["mags"] >= LOW]
+            w["ready"] = len(ready)
+            if len(ready) >= GO_SHARE * w["size"]:
+                self.attack(region, rows, w, ready, now)
+        elif w["phase"] == "attack":
+            self.fight(region, rows, w, now)
+
+    def errors(self, region, rows, w):
+        fix = {}
+        for m in self.members(region, rows):
+            r = rows[m]
+            if r["error"] or (not r["doing"] and not r["queued"]):
+                rec = self.s["workers"][m]
+                rec["errors"] = rec.get("errors", 0) + (1 if r["error"] else 0)
+                if r["error"]:
+                    log(f"  [{region}] {m}: {r['error'][:80]}")
+                if rec["role"] == "kit" and not r["gun"]:
+                    rec["role"] = "home"   # could not pay its kit: hands in what it took
+                elif r["gun"] and w.get("rally"):
+                    rec["role"] = "rally"
+                    fix[m] = legs((r["x"], r["y"]), spread(w["rally"], len(fix))) + hold_cmds()
+                if rec.get("errors", 0) >= 4:
+                    rec["role"] = "home"
+        self.send(fix)
+
+    def recruit(self, region, rows, w, now):
+        if w["phase"] not in ("muster", "attack") or not w.get("rally"):
+            return
+        have = len(self.members(region, rows))
+        want = w["size"] - have
+        kitting = sum(1 for rec in self.s["workers"].values() if rec["role"] == "kit")
+        if want <= 0 or kitting >= KITTING_MAX or (self.ups is not None and self.ups < UPS_MIN):
+            return
+        cost = kit_cost(w["mags"])
+        tok = self.s["tokens"]
+        self.chest_list(now)
+        used = set(self.s["workers"]) | set(rows)
+        try:
+            busy = set(crew.status())
+        except Exception:
+            busy = set()
+        pool = [n for n in HORDE_NAMES if n not in used and n not in busy]
+        out = []
+        for _ in range(min(want, BATCH, KITTING_MAX - kitting)):
+            if tok["iron-plate"] < cost["iron-plate"] or tok["copper-plate"] < cost["copper-plate"] or not pool:
+                break
+            iron = self.pick("iron-plate", cost["iron-plate"], w["rally"])
+            if not iron:
+                break
+            copper = self.pick("copper-plate", cost["copper-plate"], iron[0][0]["chest"], most=1)
+            if not copper:
+                self.unpick(iron)
+                break
+            name = pool.pop(0)
+            for k in cost:
+                tok[k] -= cost[k]
+                self.s["spent"][k] = self.s["spent"].get(k, 0) + cost[k]
+            site = {"iron": iron, "copper": copper}
+            spot = spread(copper[0][0]["stand"], len(out), 1.0)
+            out.append({"name": name, "x": spot[0], "y": spot[1], "wave": region,
+                        "cmds": kit_cmds(site, w["mags"], spread(w["rally"], have + len(out)), spot)})
+            self.s["workers"][name] = {"wave": region, "role": "kit", "since": now}
+        if out:
+            self.spawn(out)
+            log(f"[{region}] {len(out)} recruits kit up ({w['mags']} magazines each); "
+                f"wave {have + len(out)}/{w['size']}; tokens iron {tok['iron-plate']:.0f} copper {tok['copper-plate']:.0f}")
+
+    def spawn(self, rows_):
+        tpl = H_SPAWN.replace("{%s, %s, %s}", "{" + ", ".join(str(c) for c in COLOR) + "}")
+        return batch_lua(tpl, rows_)
+
+    def send(self, orders, wave=None):
+        if orders:
+            batch_lua(H_ORDER, [[n, cmds, wave] for n, cmds in orders.items()])
+
+    def rearm(self, region, rows, w):
+        out = {}
+        tok = self.s["tokens"]
+        for m in self.members(region, rows):
+            rec, r = self.s["workers"][m], rows[m]
+            if rec["role"] == "kit" and r["gun"] and r["doing"] == "wait":
+                rec["role"] = "rally"
+            if rec["role"] == "rearm" and r["doing"] == "wait" and r["mags"] >= LOW:
+                rec["role"] = "rally"
+            if rec["role"] in ("rally", "fight") and r["gun"] and r["mags"] < LOW and r["doing"] in ("wait", ""):
+                if tok["iron-plate"] < MAG_IRON * REARM:
+                    continue
+                chest = self.pick("iron-plate", MAG_IRON * REARM, (r["x"], r["y"]))
+                if not chest:
+                    continue
+                tok["iron-plate"] -= MAG_IRON * REARM
+                self.s["spent"]["iron-plate"] = self.s["spent"].get("iron-plate", 0) + MAG_IRON * REARM
+                rec["role"] = "rearm"
+                out[m] = rearm_cmds(chest, REARM, spread(w.get("rally") or chest[0][0]["stand"], len(out)), (r["x"], r["y"]))
+        if out:
+            log(f"[{region}] {len(out)} go to rearm ({REARM} magazines each)")
+        self.send(out)
+
+    def attack(self, region, rows, w, ready, now):
+        sv = survey(*w["target"], 60)
+        structs = [{**x, "worm": True} for x in sv["worms"]] + list(sv["spawners"])
+        if not structs:
+            self.fallen(region, rows, w, now, sv)
+            return
+        orders = {m: [{"type": "walk", "x": p[0], "y": p[1], "radius": 2}] + hold_cmds()
+                  for m, p in slots(structs, ready, w["rally"]).items()}
+        for m in ready:
+            self.s["workers"][m]["role"] = "fight"
+        self.send(orders)
+        w.update(phase="attack", attack_at=now, last_kill=now, left=len(structs), fight_deaths=0, fighters=len(ready))
+        log(f"[{region}] === WAVE OF {len(ready)} ATTACKS ({w['target'][0]:.0f},{w['target'][1]:.0f}): "
+            f"{len(sv['spawners'])} spawners, {len(sv['worms'])} worms, {sum(sv['units'].values())} units ===")
+        if len(ready) >= 100 and not self.s.get("first_march"):
+            self.s["first_march"] = now
+        say(f"{len(ready)}人の部隊が巣に突撃するのだ")
+
+    def fight(self, region, rows, w, now):
+        sv = survey(*w["target"], 60)
+        structs = [{**x, "worm": True} for x in sv["worms"]] + list(sv["spawners"])
+        if len(structs) < w.get("left", 0):
+            self.s["measured"][0] += w["left"] - len(structs)
+            w["kills"] = w.get("kills", 0) + w["left"] - len(structs)
+            w["last_kill"] = now
+            w["left"] = len(structs)
+        if not structs:
+            self.fallen(region, rows, w, now, sv)
+            return
+        fighters = self.members(region, rows, "fight")
+        if len(fighters) < FALL_BACK * w.get("fighters", w["size"]) or now - w["last_kill"] > ATTACK_STALL:
+            why = f"{len(fighters)} fighters left" if len(fighters) < FALL_BACK * w.get("fighters", w["size"]) else "no kill for 8 min"
+            self.s["measured"][1] += w.get("fight_deaths", 0)
+            rec = self.s["nests"].setdefault(w["target_key"], {"x": w["target"][0], "y": w["target"][1]})
+            rec["tries"] = rec.get("tries", 0) + 1
+            log(f"[{region}] falls back from ({w['target'][0]:.0f},{w['target'][1]:.0f}): {why}; {len(structs)} structures left; "
+                f"attempt {rec['tries']}")
+            self.send({m: legs((rows[m]["x"], rows[m]["y"]), spread(w["rally"], i)) + hold_cmds() for i, m in enumerate(fighters)})
+            for m in fighters:
+                self.s["workers"][m]["role"] = "rally"
+            if rec["tries"] >= SKIP_AFTER:
+                rec.update(state="skip", at=now)
+                w["target"] = None
+                w["phase"] = "idle"
+            else:
+                w["phase"] = "muster"
+                w["size"] = min(WAVE_MAX, int(w["size"] * 1.5))
+            return
+        # those who arrived and have nothing in range move on to the nearest structure left
+        idle = [m for m in fighters if rows[m]["doing"] == "wait"
+                and min(d((rows[m]["x"], rows[m]["y"]), xy(s)) for s in structs) > 14]
+        if idle:
+            self.send({m: [{"type": "walk", "x": p[0], "y": p[1], "radius": 2}] + hold_cmds()
+                       for m, p in slots(structs, idle, (rows[idle[0]]["x"], rows[idle[0]]["y"])).items()})
+        # reinforcements at the rally point join
+        joined = [m for m in self.members(region, rows, "rally") if rows[m]["doing"] == "wait" and rows[m]["gun"]
+                  and rows[m]["mags"] >= LOW and d((rows[m]["x"], rows[m]["y"]), w["rally"]) < 20]
+        if joined:
+            for m in joined:
+                self.s["workers"][m]["role"] = "fight"
+            self.send({m: [{"type": "walk", "x": p[0], "y": p[1], "radius": 2}] + hold_cmds()
+                       for m, p in slots(structs, joined, w["rally"]).items()})
+
+    def fallen(self, region, rows, w, now, sv):
+        t = w["target"]
+        self.s["measured"][1] += w.get("fight_deaths", 0)
+        self.s["nests"][w["target_key"]] = {"x": t[0], "y": t[1], "state": "cleared", "at": now}
+        self.s["cleared"].append({"x": t[0], "y": t[1], "at": int(now), "region": region,
+                                  "structures": w.get("structures"), "deaths": w.get("fight_deaths", 0),
+                                  "evo": round(self.facts["evo"], 4)})
+        n = len(self.s["cleared"])
+        log(f"=== NEST ({t[0]:.0f}, {t[1]:.0f}) IS DEAD ({region}: {w.get('structures')} structures, "
+            f"{w.get('fight_deaths', 0)} workers lost; {n} cleared; evolution {self.facts['evo']:.4f}) ===")
+        if not self.s.get("first_kill"):
+            self.s["first_kill"] = now
+        say(f"巣をひとつ潰したのだ。これで{n}個目なのだ")
+        # pick up what lies there (fallen comrades' kits, anything dropped), then the next nest
+        litter = hjson(H_LITTER % (t[0], t[1], 60))
+        litter = litter if isinstance(litter, list) else []
+        fighters = self.members(region, rows, "fight") + self.members(region, rows, "rally")
+        jobs = {m: [] for m in fighters}
+        for i, (x, y, corpse) in enumerate(litter):
+            if not fighters:
+                break
+            m = min(fighters, key=lambda f: d((rows[f]["x"], rows[f]["y"]), (x, y)) + 30 * len(jobs[f]))
+            jobs[m] += [{"type": "walk", "x": x, "y": y, "radius": 1.5}, {"type": "loot"},
+                        {"type": "pickup", "x": x, "y": y, "radius": 6}]
+        orders = {}
+        for m in fighters:
+            self.s["workers"][m]["role"] = "rally"
+            orders[m] = jobs[m] + [{"type": "pickup", "x": rows[m]["x"], "y": rows[m]["y"], "radius": 8}] + hold_cmds()
+        self.send(orders)
+        if litter:
+            log(f"[{region}] picking up {len(litter)} things in the nest area")
+        w.update(target=None, target_key=None, phase="idle")
+
+    def homebound(self, rows):
+        """Workers sent home: walk to the return chests, hand everything in, leave."""
+        returns = [dp for dp in DEPOTS if dp.get("returns")] or [dp for dp in DEPOTS if "item" not in dp]
+        if not returns:
+            return
+        first = returns[0]
+        go, arrived = {}, []
+        for m, rec in self.s["workers"].items():
+            if m not in rows or rec["role"] not in ("home", "leaving"):
+                continue
+            r = rows[m]
+            if rec["role"] == "home":
+                rec["role"] = "leaving"
+                go[m] = legs((r["x"], r["y"]), first["stand"]) + hold_cmds()
+            elif r["doing"] == "wait" and d((r["x"], r["y"]), first["stand"]) < 6:
+                arrived.append(m)
+        self.send(go)
+        if arrived:
+            rcon.lua(H_DISARM % json.dumps(arrived, ensure_ascii=False))
+            cmds = []
+            for dp in returns:
+                cmds += [{"type": "walk", "x": dp["stand"][0], "y": dp["stand"][1], "radius": 1},
+                         {"type": "store", "x": dp["chest"][0], "y": dp["chest"][1], "skip": True}]
+            self.send({m: cmds + [{"type": "leave"}] + hold_cmds() for m in arrived})
+
+    def stop(self, rows):
+        for m in self.s["workers"]:
+            if m in rows and self.s["workers"][m]["role"] != "leaving":
+                self.s["workers"][m]["role"] = "home"
+        for w in self.s["waves"].values():
+            w.update(target=None, target_key=None, phase="idle")
+        self.homebound(rows)
+        self.save()
+
+
+def run_horde(first=None):
+    ensure_module()
+    try:
+        pid = int(PID.read_text())
+        if pid != os.getpid():
+            os.kill(pid, 0)
+            raise SystemExit(f"the assault supervisor runs already (pid {pid})")
+    except (OSError, ValueError):
+        pass
+    PID.write_text(str(os.getpid()))
+    h = Horde()
+    h.s.pop("stop", None)
+    if first:
+        h.s["first"] = [list(f) for f in first]
+        log("first: " + " ".join(f"({f[0]:.0f},{f[1]:.0f})" for f in first))
+    log(f"horde: standing campaign against every charted nest; regions {', '.join(REGIONS)}; waves {WAVE_MIN}-{WAVE_MAX}; "
+        f"own share {SHARE:.0%} of the plate income; recruiting only while the server keeps {UPS_MIN:.0f} UPS")
+    h.refresh_targets(force=True)
+    errors = 0
+    try:
+        while True:
+            try:
+                if STATE.exists() and json.loads(STATE.read_text(encoding="utf-8")).get("stop"):
+                    h.s["stop"] = True
+                    log("stop requested: everyone goes home")
+                    h.stop(h.observe()["rows"])
+                    return
+                h.step()
+                errors = 0
+            except Exception as e:  # a dropped connection, a server restart: try again, never leave the field
+
+                errors += 1
+                log(f"pass failed ({e!r}); again in {PASS * errors:.0f} s")
+                time.sleep(min(60, PASS * errors))
+            time.sleep(PASS)
+    finally:
+        try:
+            if int(PID.read_text()) == os.getpid():
+                PID.unlink()
+        except (OSError, ValueError):
+            pass
+
+
+def horde_status():
+    try:
+        s = json.loads(STATE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        print("no standing campaign yet (runtime/assault.json missing)")
+        return
+    alive = False
+    try:
+        os.kill(int(PID.read_text()), 0)
+        alive = True
+    except (OSError, ValueError):
+        pass
+    age = time.time() - s.get("saved", 0)
+    print(f"assault supervisor: {'running' if alive else 'NOT running'}; state saved {age:.0f} s ago")
+    roles = Counter(rec["role"] for rec in s["workers"].values())
+    print(f"workers {len(s['workers'])}: " + ", ".join(f"{k} {v}" for k, v in sorted(roles.items())))
+    tok = s.get("tokens") or {}
+    print(f"own share: iron {tok.get('iron-plate', 0):.0f}, copper {tok.get('copper-plate', 0):.0f} tokens; "
+          f"spent iron {s['spent'].get('iron-plate', 0)}, copper {s['spent'].get('copper-plate', 0)}")
+    m = s.get("measured", [0, 0])
+    print(f"measured: {m[0]} structures killed for {m[1]} workers lost in fights")
+    for region, w in sorted(s["waves"].items()):
+        n = sum(1 for rec in s["workers"].values() if rec["wave"] == region)
+        tgt = f"({w['target'][0]:.0f},{w['target'][1]:.0f})" if w.get("target") else "-"
+        print(f"  {region:3} {w.get('phase', '-'):7} target {tgt:12} size {w.get('size', '-')}, members {n}, "
+              f"ready {w.get('ready', '-')}, kills {w.get('kills', 0)}, deaths {w.get('deaths', 0)}")
+    h = s.get("history") or []
+    if h:
+        print("charted nests standing over time: " + "  ".join(
+            f"{time.strftime('%H:%M', time.localtime(t))} {n} (evo {e if e is None else round(e, 3)})" for t, n, c, e in h[-8:]))
+    print(f"cleared {len(s['cleared'])}: " + "  ".join(f"({c['x']:.0f},{c['y']:.0f})" for c in s["cleared"][-20:]))
 
 
 def abort():
@@ -1267,7 +2220,7 @@ def main():
     rest = []
     it = iter(args)
     for a in it:
-        if a in ("--workers", "--from", "--mode", "--reach"):
+        if a in ("--workers", "--from", "--mode", "--reach", "--first"):
             opts[a] = next(it)
         elif a.startswith("--") and "=" in a:
             k, v = a.split("=", 1)
@@ -1281,6 +2234,17 @@ def main():
     if cmd == "load":
         load_module()
         print("loaded")
+    elif cmd in ("run", "campaign") and (len(rest) == 1 or "--first" in opts):
+        run_horde([tuple(float(v) for v in f.split(",")) for f in opts["--first"].split(";")] if "--first" in opts else None)
+    elif cmd == "stop":
+        s = json.loads(STATE.read_text(encoding="utf-8")) if STATE.exists() else {}
+        s["stop"] = True
+        from .paths import write_atomic
+        write_atomic(STATE, json.dumps(s, ensure_ascii=False) + "\n")
+        print("stop flagged: the supervisor sends everyone home (follow runtime/logs/assault.log)")
+    elif cmd == "targets":
+        h = Horde()
+        h.refresh_targets(force=True)
     elif cmd in ("plan", "run") and len(rest) == 2:
         ensure_module()
         nest = resolve(rest[1])
@@ -1305,14 +2269,13 @@ def main():
         plan = draft(nest, origin, workers)
         kits, info, problem = kit_for(workers, spare_for(plan["survey"], workers))
         sys.exit(0 if describe(plan, kits, info, problem) else 1)
-    elif cmd == "campaign":
-        first = [tuple(float(v) for v in a.split(",")) for a in rest[1:]]
-        campaign(first, origin, mode, workers, int(opts.get("--reach", 2)))
     elif cmd == "abort":
         abort()
-    elif cmd == "status":
+    elif cmd == "status" and "--game" in args:
         ensure_module()
         print(json.dumps(state(), ensure_ascii=False, indent=1))
+    elif cmd == "status":
+        horde_status()
     elif cmd == "next":
         rank()
     else:

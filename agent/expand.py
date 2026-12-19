@@ -1492,6 +1492,9 @@ def check(names, verbose=True):
 
 # ---------------------------------------------------------------- the plant: a whole patch, drilled and smelted
 
+# config/expand.json "plant" overrides these
+PLANT = {"min_ore": 6, "hub": [0, -60], "furnace": "stone-furnace", "depot": 8, "bar": 16, "grid_reach": 300}
+
 FAST = {"transport-belt": "fast-transport-belt", "underground-belt": "fast-underground-belt", "splitter": "fast-splitter"}
 
 
@@ -1682,7 +1685,7 @@ def plant(name, g, cfg, patch, dry=False, quiet=False, over=None):
     lane), plates of two lanes on the two sides of one fast belt (the trunk heads), builders'
     depot chests on the first lane, power from the grid by poles. `over` (config plant.patches,
     by name): at, flow, row, skip, drop, adopt, coal_from, heads."""
-    pc, over = cfg["plant"], over or {}
+    pc, over = {**PLANT, **cfg.get("plant", {})}, over or {}
     ore, product = patch["name"], PLATE[patch["name"]]
     furnace = pc["furnace"] if g.researched(TIER_TECH[pc["furnace"]]) else "stone-furnace"
     drop = set(over.get("drop", []))

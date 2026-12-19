@@ -776,21 +776,49 @@ HELPERS_OUT = 8  # helpers working at once at most (sweeps, scraps, lumber toget
 TRIP = 60         # inventory stacks a scrapping helper fills before it hands in (a character holds 80)
 
 
+# Entities that stand for one another on a plan's spot: verify counts any tier of the planned
+# entity as standing, so an area scrap keeps every member of the planned entity's family.
+FAMILIES = [
+    {"transport-belt", "fast-transport-belt", "express-transport-belt", "turbo-transport-belt"},
+    {"underground-belt", "fast-underground-belt", "express-underground-belt", "turbo-underground-belt"},
+    {"splitter", "fast-splitter", "express-splitter", "turbo-splitter"},
+    {"burner-inserter", "inserter", "long-handed-inserter", "fast-inserter", "bulk-inserter", "stack-inserter"},
+    {"stone-furnace", "steel-furnace", "electric-furnace"},
+    {"small-electric-pole", "medium-electric-pole", "big-electric-pole", "substation"},
+    {"assembling-machine-1", "assembling-machine-2", "assembling-machine-3"},
+    {"burner-mining-drill", "electric-mining-drill"},
+    {"wooden-chest", "iron-chest", "steel-chest"},
+    {"rail", "straight-rail", "half-diagonal-rail", "curved-rail-a", "curved-rail-b"},
+]
+FAMILY = {name: fam for fam in FAMILIES for name in fam}
+
+
 def protected():
-    """Positions (in half tiles) that an area scrap never touches: every spot a plan builds
-    on, whatever tier stands there (verify counts a higher tier as standing, so must scrap),
-    every depot chest (config/depots.json: the builders' stock is in them), and every chest or
-    machine a roster job takes from or stores in."""
-    spots = set()
+    """Positions (in half tiles) that an area scrap never touches whatever stands there, and
+    what may stand on them: {spot: set of entity names, or None for anything}. A plan's spot
+    keeps the planned entity and every tier of its family (verify counts another tier as
+    standing); anything else there is in the plan's way and may go. Every depot chest
+    (config/depots.json: the builders' stock is in them) and every chest or machine a roster
+    job takes from or stores in keeps whatever stands on it (None)."""
+    spots = {}
+
+    def claim(x, y, names):
+        key = (round(x * 2), round(y * 2))
+        if names is None or spots.get(key, set()) is None:
+            spots[key] = None
+        else:
+            spots.setdefault(key, set()).update(names)
+
     for path in (ROOT / "plans").glob("*.json"):
         try:
             entities = json.loads(path.read_text(encoding="utf-8"))["entities"]
         except (OSError, ValueError, KeyError):
             raise SystemExit(f"scrap: cannot read {path.name} (being written?); nothing scrapped, try again")
         for e in entities:
-            spots.add((round(e["x"] * 2), round(e["y"] * 2)))
+            names = {e["item"], e.get("entity") or e["item"]}
+            claim(e["x"], e["y"], set().union(*(FAMILY.get(n, {n}) for n in names)))
     for d in json.loads((ROOT / "config" / "depots.json").read_text(encoding="utf-8")):
-        spots.add((round(d["chest"][0] * 2), round(d["chest"][1] * 2)))
+        claim(d["chest"][0], d["chest"][1], None)
     try:
         roster = json.loads((ROOT / "config" / "roster.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -798,8 +826,16 @@ def protected():
     for spec in roster.values():
         for c in spec.get("job", []):
             if c.get("type") in ("take", "store", "put") and "x" in c:
-                spots.add((round(c["x"] * 2), round(c["y"] * 2)))
+                claim(c["x"], c["y"], None)
     return spots
+
+
+def kept(spots, name, x, y):
+    """True when an area scrap leaves the entity `name` at x,y alone because of `spots` (protected())."""
+    key = (round(x * 2), round(y * 2))
+    if key not in spots:
+        return False
+    return spots[key] is None or name in spots[key]
 
 
 def load_of(e):
@@ -837,8 +873,9 @@ def helpers_free():
 
 
 def scrap(x1, y1, x2, y2, workers=2, dry=False, keep=(), turrets=False, only=None):
-    """Take down everything of ours in the area that stands on no plan's spot, except the
-    KEEP kinds, depot and roster chests (protected) and whatever is named in `keep`.
+    """Take down everything of ours in the area that stands on no plan's spot or on a spot
+    planned for another kind of entity, except the KEEP kinds, depot and roster chests
+    (protected) and whatever is named in `keep`.
     `turrets` lets gun turrets be taken too (the ones a plan no longer lists: take the turret
     out of its plan file first, or the foreman builds it again). `only` limits the scrap to
     those exact (name, x, y). The list is always printed; `dry` stops there."""
@@ -861,7 +898,7 @@ for _, e in pairs(game.surfaces[1].find_entities_filtered{{area = {{{{{x1}, {y1}
 end
 rcon.print(helpers.table_to_json(out))""") or []
     wanted = None if only is None else {(n, round(x * 2), round(y * 2)) for n, x, y in only}
-    doomed = [e for e in found if (round(e["x"] * 2), round(e["y"] * 2)) not in spots and e["name"] not in spare
+    doomed = [e for e in found if not kept(spots, e["name"], e["x"], e["y"]) and e["name"] not in spare
               and (wanted is None or (e["name"], round(e["x"] * 2), round(e["y"] * 2)) in wanted)]
     count = Counter(e["name"] for e in doomed)
     print(f"scrapping {len(doomed)} of {len(found)} entities: " + ", ".join(f"{n} {name}" for name, n in count.items()))
@@ -879,7 +916,8 @@ rcon.print(helpers.table_to_json(out))""") or []
     from . import handin
     depots = handin.load()
     room = handin.room(depots)
-    return start(scrap_jobs(doomed, min(workers, free), lambda pos, items: handin.route(pos, items, depots, room)[0]), HELPERS)
+    ovens = handin.ovens()
+    return start(scrap_jobs(doomed, min(workers, free), lambda pos, items: handin.route(pos, items, depots, room, (), ovens)[0]), HELPERS)
 
 
 def lumber(count=30, near=(40, -20)):

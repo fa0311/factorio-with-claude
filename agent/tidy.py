@@ -99,6 +99,11 @@ def config_chests():
         for c in spec.get("job", []):
             if c.get("type") in ("take", "store", "put") and "x" in c:
                 out.setdefault((half(c["x"]), half(c["y"])), f"roster job of {who}")
+    try:  # the armoury chests of bin/arsenal (docs/arsenal.md)
+        for c in json.loads((ROOT / "runtime" / "arsenal.json").read_text(encoding="utf-8")).get("chests", []):
+            out.setdefault((half(c["x"]), half(c["y"])), f"armoury ({c['item']})")
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
     return out
 
 

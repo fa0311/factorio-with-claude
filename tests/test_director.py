@@ -361,15 +361,42 @@ class HandIn(unittest.TestCase):
     def room(self, *pairs):
         return [{"free": f, "fit": t, "there": True} for f, t in pairs]
 
-    def test_plates_go_to_the_iron_depots_on_the_way_home_and_the_rest_to_a_chest_with_room(self):
+    OVENS = [{"key": "a", "name": "stone-furnace", "product": "iron-plate", "n": 10, "x": 400.0, "y": 0.0, "used": 0},
+             {"key": "b", "name": "stone-furnace", "product": "copper-plate", "n": 10, "x": 440.0, "y": 0.0, "used": 0},
+             {"key": "c", "name": "stone-furnace", "product": "iron-plate", "n": 10, "x": 0.0, "y": -40.0, "used": 0}]
+
+    def ovens(self):
+        return [dict(o) for o in self.OVENS]
+
+    def test_plates_go_to_the_iron_depots_and_ore_into_the_furnaces_that_smelt_it(self):
         from agent import handin
         room = self.room((0, 0), (8, 800), (8, 800), (5, 0))
-        cmds, left = handin.route((450, 0), {"iron-plate": 1000, "iron-ore": 100}, self.DEPOTS, room)
+        cmds, left = handin.route((450, 0), {"iron-plate": 1000, "iron-ore": 100}, self.DEPOTS, room, (), self.ovens())
         self.assertEqual(left, {})
         stores = [(c["x"], c.get("item")) for c in cmds if c["type"] == "store"]
-        self.assertEqual(stores, [(300.5, "iron-plate"), (8.5, None), (6.5, "iron-plate")])
+        self.assertEqual(stores, [(300.5, "iron-plate"), (6.5, "iron-plate")])
+        feeds = [(c["x"], c["item"], c["recipe"]) for c in cmds if c["type"] == "feed"]
+        self.assertEqual(feeds, [(400.0, "iron-ore", "iron-plate")])   # the iron furnaces, not the nearer copper ones
+        self.assertEqual(cmds.index(next(c for c in cmds if c["type"] == "feed")), 1)   # on the way, before the depots
         self.assertEqual(room[1]["fit"], 0)       # reserved: the next worker is sent elsewhere
-        self.assertTrue(all(c["radius"] == handin.NEAR for c in cmds if c["type"] == "walk"))   # never onto the spot itself
+        self.assertTrue(all(c["radius"] == handin.NEAR for c in cmds if c["type"] == "walk" and "item" not in c
+                            and (c["x"], c["y"]) not in {(o["x"], o["y"]) for o in self.OVENS}))   # never onto the spot itself
+
+    def test_ore_never_goes_into_a_mixed_chest(self):
+        from agent import handin
+        room = self.room((9, 0), (0, 0), (0, 0), (9, 0))
+        cmds, left = handin.route((0, 0), {"iron-ore": 400, "copper-ore": 50}, self.DEPOTS, room, (), [])
+        self.assertEqual((cmds, left), ([], {"iron-ore": 400, "copper-ore": 50}))
+
+    def test_furnaces_fill_up_and_the_next_worker_goes_elsewhere(self):
+        from agent import handin
+        ovens = self.ovens()     # 10 iron furnaces near (0,-40) take 400 ore, 10 more far away
+        empty = self.room((0, 0), (0, 0), (0, 0), (0, 0))
+        first, _ = handin.route((0, 0), {"iron-ore": 400}, self.DEPOTS, empty, (), ovens)
+        second, left = handin.route((0, 0), {"iron-ore": 500}, self.DEPOTS, empty, (), ovens)
+        self.assertEqual([c["x"] for c in first if c["type"] == "feed"], [0.0])
+        self.assertEqual([c["x"] for c in second if c["type"] == "feed"], [400.0])
+        self.assertEqual(left, {"iron-ore": 100})   # kept, not put into a chest
 
     def test_no_room_is_said_and_nothing_is_sent_to_a_full_chest(self):
         from agent import handin
@@ -378,16 +405,17 @@ class HandIn(unittest.TestCase):
 
     def test_a_spot_that_could_not_be_reached_is_avoided(self):
         from agent import handin
-        cmds, left = handin.route((0, 0), {"wood": 50}, self.DEPOTS, self.room((9, 0), (0, 0), (0, 0), (9, 0)), bad=[(7.5, -17.5)])
+        cmds, left = handin.route((0, 0), {"wood": 50}, self.DEPOTS, self.room((9, 0), (0, 0), (0, 0), (9, 0)), bad=[(8, -18)])
         self.assertEqual([c["x"] for c in cmds if c["type"] == "store"], [4.5])
 
-    def test_more_chests_are_wanted_for_what_waits(self):
+    def test_more_chests_are_wanted_for_what_waits_but_not_for_ore(self):
         from agent import handin
         room = self.room((0, 0), (8, 800), (8, 800), (0, 0))
         self.assertEqual(handin.want({"iron-plate": 1600}, self.DEPOTS, room), handin.LOW)
-        self.assertEqual(handin.want({"iron-ore": 18000}, self.DEPOTS, room), 360 + handin.LOW)
+        self.assertEqual(handin.want({"iron-ore": 18000, "coal": 500}, self.DEPOTS, room), handin.LOW)
+        self.assertEqual(handin.want({"firearm-magazine": 5000}, self.DEPOTS, room), 100 + handin.LOW)
 
-    def test_way_home_logs_the_reason_once_and_waits(self):
+    def test_way_home_logs_the_reason_once_and_waits_off_the_spots(self):
         from agent import handin
         logged = []
         r = {"since": 0, "tries": 0, "next": 0}
@@ -395,11 +423,42 @@ class HandIn(unittest.TestCase):
         with mock.patch.object(handin, "load", lambda: self.DEPOTS), \
                 mock.patch.object(handin, "room", lambda *a, **k: self.room((0, 0), (0, 0), (0, 0), (0, 0))), \
                 mock.patch.object(director, "log", logged.append):
-            first = director.way_home("a", worker, r, 1000)
+            first = director.way_home("a", worker, r, 1000, ovens=[])
             r["next"] = 0
-            director.way_home("a", worker, r, 2000)
-        self.assertEqual(first, [{"type": "walk", "x": handin.PARK[0], "y": handin.PARK[1], "radius": 8}])   # off the standing spots
+            director.way_home("a", worker, r, 2000, ovens=[])
+        self.assertEqual(first, [{"type": "walk", "x": handin.PARK[0], "y": handin.PARK[1], "radius": 5}])   # off the standing spots
         self.assertEqual(len(logged), 1)
+
+    def test_way_home_avoids_the_spot_it_found_no_path_to(self):
+        from agent import handin
+        r = {"since": 0, "tries": 1, "next": 0}
+        worker = {"x": 0, "y": 0, "items": {"wood": 50}, "error": "walk: no path to 8,-18", "queued": 0}
+        with mock.patch.object(handin, "load", lambda: self.DEPOTS), \
+                mock.patch.object(handin, "room", lambda *a, **k: self.room((9, 0), (0, 0), (0, 0), (9, 0))), \
+                mock.patch.object(director, "log", lambda m: None):
+            cmds = director.way_home("a", worker, r, 1000, ovens=[])
+        self.assertEqual([c["x"] for c in cmds if c["type"] == "store"], [4.5])
+        self.assertEqual(cmds[-1], {"type": "leave"})
+        self.assertEqual(r["next"], 1010)   # an error again: tried again sooner than a wait, later than at once
+
+    def test_a_block_registered_without_a_plan_is_planned_again(self):
+        from agent import handin
+        with Sandbox(FakeWorld()) as box:
+            depots = box.root / "config" / "depots.json"
+            _, entries = handin.block_entries(20, -7)
+            depots.write_text(json.dumps(self.DEPOTS + entries))
+            queue = box.root / "config" / "build-queue.json"
+            queue.write_text("[]")
+            with mock.patch.object(handin, "DEPOTS", depots), mock.patch.object(handin, "PLANS", box.plans), \
+                    mock.patch.object(handin, "ROOT", box.root):
+                made = handin.adopt(lambda m: None)
+                again = handin.adopt(lambda m: None)
+            self.assertEqual((made, again), (["returns-1"], []))
+            plan = json.loads((box.plans / "returns-1.json").read_text())
+            self.assertEqual(len(plan["entities"]), 16)
+            self.assertEqual(json.loads(queue.read_text()), ["returns-1"])
+            self.assertTrue(all(d.get("plan") == "returns-1" for d in json.loads(depots.read_text()) if d.get("returns")
+                                and d["chest"][1] in (-6.5, -4.5)))
 
     def test_scrap_helpers_hand_in_before_the_inventory_is_full(self):
         doomed = [{"name": "iron-chest", "x": float(i), "y": 0.0, "holds": {"iron-plate": 1200}} for i in range(5)]

@@ -674,11 +674,12 @@ def nearest_edge_spot(p, sub, box):
 
 # --- site finder --------------------------------------------------------------------------------
 
-def find_site(p, w, h, margin=2, nest_r=160, water=False, step=4, bounds=(-440, -500, 440, 350)):
+def find_site(p, w, h, margin=2, nest_r=160, water=False, step=4, bounds=(-440, -500, 440, 350), centre=BASE_CENTRE,
+              shore=30):
     """Top-left of a w x h rectangle (plus `margin` all round) on free land: no water, no ore,
     nothing standing but trees and rocks, no other plan's ground, at least `nest_r` from a nest,
-    inside the charted map. With `water`, a shore within 30 tiles. Nearest the base centre wins,
-    trees cost a little (the builder cuts them)."""
+    inside the charted map. With `water`, a shore within `shore` tiles. Nearest `centre` (the base
+    centre by default) wins, trees cost a little (the builder cuts them)."""
     X1, Y1, X2, Y2 = bounds
     W, H = X2 - X1, Y2 - Y1
     nests = [(x, y) for x, y in p.world.db.execute("select x, y from entity where type = 'unit-spawner'")]
@@ -698,9 +699,20 @@ def find_site(p, w, h, margin=2, nest_r=160, water=False, step=4, bounds=(-440, 
                 trees[y - Y1][x - X1] = 1
             else:
                 blocked[y - Y1][x - X1] = 1
-    for (x, y) in list(p.reserved) + list(p.tiles):
+    for (x, y) in list(p.reserved) + list(p.tiles) + list(p.held):
         if X1 <= x < X2 and Y1 <= y < Y2:
             blocked[y - Y1][x - X1] = 1
+    charted = {(cx, cy) for cx, cy in p.world.db.execute(
+        "select cx, cy from charted where cx between ? and ? and cy between ? and ?", (X1 // 32, X2 // 32, Y1 // 32, Y2 // 32))}
+    if charted:     # an uncharted chunk is not known to be land
+        for cy in range(Y1 // 32, (Y2 - 1) // 32 + 1):
+            for cx in range(X1 // 32, (X2 - 1) // 32 + 1):
+                if (cx, cy) in charted:
+                    continue
+                for y in range(max(Y1, cy * 32), min(Y2, cy * 32 + 32)):
+                    row = blocked[y - Y1]
+                    for x in range(max(X1, cx * 32), min(X2, cx * 32 + 32)):
+                        row[x - X1] = 1
 
     def prefix(g):
         s = [[0] * (W + 1) for _ in range(H + 1)]
@@ -728,9 +740,9 @@ def find_site(p, w, h, margin=2, nest_r=160, water=False, step=4, bounds=(-440, 
             cx, cy = X1 + x + ww / 2, Y1 + y + hh / 2
             if any(math.dist((cx, cy), n) < nest_r + max(w, h) / 2 for n in nests):
                 continue
-            if water and total(sw, x - 30, y - 30, ww + 60, hh + 60) < 40:
+            if water and total(sw, x - shore, y - shore, ww + 2 * shore, hh + 2 * shore) < 40:
                 continue
-            score = math.dist((cx, cy), BASE_CENTRE) + 0.05 * total(st, x, y, ww, hh)
+            score = math.dist((cx, cy), centre) + 0.05 * total(st, x, y, ww, hh)
             if best is None or score < best[0]:
                 best = (score, X1 + x + margin, Y1 + y + margin)
     return best and best[1:]
@@ -983,9 +995,11 @@ def check(names, dry=False):
     """bin/oil check (overlaps, fluids, power) and the heat check of plans or dry plans."""
     from .oil import check as oil_check
     bad = 0
+    if dry and len(names) > 1:   # dry plans that belong together (a site and its line) are checked as one
+        bad += len(oil_check([str(DRY / f"{n}.json") for n in names], exclude=list(names)))
     for n in names:
         path = DRY / f"{n}.json" if dry else PLANS / f"{n}.json"
-        problems = oil_check([str(path)], exclude=[n]) if dry else oil_check([n])
+        problems = [] if dry and len(names) > 1 else oil_check([str(path)], exclude=[n]) if dry else oil_check([n])
         ents = json.loads(path.read_text(encoding="utf-8"))["entities"]
         hp, info = heat_check(ents)
         if info["reactors"] or info["exchangers"]:
@@ -1227,6 +1241,473 @@ def generate(name, dry, quiet):
     check([name], dry=dry)
 
 
+# --- (d) tiling steam blocks on far coal, the big-pole backbone -----------------------------------
+
+BLOCK_ROWS = 10                    # boilers on each side of a block's belt
+BLOCK_W, BLOCK_H = 27, 4 * BLOCK_ROWS + 1
+# Waves: (site name, a point in the coal patch, blocks). The patch is looked up by that point in
+# world.db's patch table (ids change when bin/atlas rebuilds). Wave 1 takes the grid to 160 MW,
+# wave 2 to 500 MW (docs/power2.md section 10).
+STEAM_WAVES = {
+    1: [("north", (-128, -1116), 4)],
+    2: [("north", (-128, -1116), 0), ("west", (-712, -368), 2), ("far-east", (1109, -24), 2), ("wsw", (-1121, 628), 4)],
+}
+LINE_TARGETS = {   # where each site's big-pole line joins the grid: standing poles within 60 tiles of this point
+    "north": (-31, -139), "west": (-407, -340), "far-east": (469, -28), "wsw": (-31, -139),
+}
+BACKBONE_EAST = ((104, -29), (469, -28))   # base trunk pole -> the east ore's poles (x 400..470)
+V2_SPINE_X = 254                           # the v2 grid's corridor x = 255: its middle rows are 254..255
+V2_SPINE_Y = (-40, -290)                   # cells j = -1, -2 (docs/scale.md)
+RULE_X = 2.0                               # capacity >= 2 x (standing + queued design load)
+
+
+def steam_ratio():
+    """Offshore pump : boilers : engines, and the coal of one boiler, from the prototypes."""
+    water = N.steam_per_s(N.boiler_w, N.e("boiler")["target_temp"])
+    return {"boilers_per_pump": N.pump / water, "engines_per_boiler": N.boiler_w / N.engine_w,
+            "water_per_boiler": water, "coal_per_boiler_min": N.boiler_w / N.fuel["coal"] * 60}
+
+
+def block_numbers(blocks=1):
+    """MW, coal/min, drills, pumps and parts of `blocks` steam blocks."""
+    r = steam_ratio()
+    boilers = 2 * BLOCK_ROWS * blocks
+    engines = round(boilers * r["engines_per_boiler"])
+    coal = boilers * r["coal_per_boiler_min"]
+    return {"blocks": blocks, "boilers": boilers, "engines": engines, "pumps": 2 * blocks,
+            "mw": min(boilers * N.boiler_w, engines * N.engine_w) / 1e6, "coal_min": coal,
+            "drills": math.ceil(coal / 30.0), "belts_yellow": coal / 900}
+
+
+def steam_block(p, bx, y0, rows=BLOCK_ROWS):
+    """One block, 27 x 41 from (bx - 13, y0): a north-flowing coal belt on column bx (fed at its
+    south end, (bx, y0 + 4 rows)), on each side `rows` boilers chained by one-tile pipes, each
+    boiler with an inserter from the belt and two engines; medium poles on every other gap row.
+    Returns the two water chains: [(x of the boilers' water ports, side)]."""
+    p.belt([(bx, y0 + 4 * rows), (bx, y0 + 1)], last="north")
+    for k in range(rows):
+        top = y0 + 4 * k
+        p.machine("boiler", bx + 2, top, dir="east")
+        p.machine("steam-engine", bx + 4, top, dir="east")
+        p.machine("steam-engine", bx + 9, top, dir="east")
+        p.add("inserter", bx + 1, top + 1, drop="east")
+        p.machine("boiler", bx - 3, top, dir="west")
+        p.machine("steam-engine", bx - 8, top, dir="west")
+        p.machine("steam-engine", bx - 13, top, dir="west")
+        p.add("inserter", bx - 1, top + 1, drop="west")
+        if k < rows - 1:
+            p.lay_pipe((bx + 2, top + 3), "water")
+            p.lay_pipe((bx - 2, top + 3), "water")
+        if k % 2 == 0:
+            for x in (bx - 8, bx - 1, bx + 7):
+                p.add("medium-electric-pole", x, top + 3)
+    return [(bx + 2, "east"), (bx - 2, "west")]
+
+
+def water_chain(p, x, y0, rows, rect):
+    """An offshore pump on the nearest shore, piped to the north or south end of one boiler chain."""
+    from .oil import offshore_spots
+    goals = {(x, y0 - 1): "south", (x, y0 + 4 * rows - 1): "north"}
+    avoid = {t for t in rect if t not in goals}
+    for land, d, back in offshore_spots(p, (x, y0 + 2 * rows))[:12]:
+        saved, p.problems = p.problems, []
+        ok = p.machine("offshore-pump", *land, dir=d) is not None and \
+            p.connect((back, d), goals, "water", avoid=avoid, margin=40, ug_cost=4)
+        p.problems = saved
+        if ok:
+            return True
+        if p.entities and p.entities[-1]["item"] == "offshore-pump":
+            drop_last(p)
+    p.problems.append(f"no offshore pump could be piped to the boiler chain at x={x}, y={y0}")
+    return False
+
+
+def coal_patch(point):
+    """The coal patch row (world.db patch table) whose box holds `point`, else the nearest."""
+    con = db()
+    rows = con.execute("select id, amount, tiles, cx, cy, x1, y1, x2, y2, nest_dist, nest_spawners, drills, per_min "
+                       "from patch where kind = 'ore' and name = 'coal'").fetchall()
+    con.close()
+    keys = ("id", "amount", "tiles", "cx", "cy", "x1", "y1", "x2", "y2", "nest_dist", "nest_spawners", "drills", "per_min")
+    if not rows:
+        return None
+    best = min(rows, key=lambda r: 0 if r[5] <= point[0] <= r[7] and r[6] <= point[1] <= r[8] else math.dist(point, (r[3], r[4])))
+    return dict(zip(keys, best))
+
+
+def steam_site(name, point, blocks, wave, dry=False):
+    """plans/power2-steam-NAME-W.json: `blocks` steam blocks on free land beside the coal patch at
+    `point`, each within reach of a shore (its two offshore pumps), wired together by medium poles,
+    with a big hub pole on the side nearest the grid. The coal comes from the patch's drills (the
+    expander's plan): one yellow belt per block into its feed tile."""
+    pname = f"power2-steam-{name}-{wave}"
+    p = new_plan(pname, "", dry)
+    patch = coal_patch(point)
+    if not patch:
+        p.problems.append("no coal patch in world.db (bin/atlas build)")
+        return p
+    cx, cy = patch["cx"], patch["cy"]
+    bounds = (int(patch["x1"]) - 160, int(patch["y1"]) - 160, int(patch["x2"]) + 160, int(patch["y2"]) + 160)
+    feeds = []
+    for b in range(blocks):
+        site = find_site(p, BLOCK_W, BLOCK_H, margin=2, nest_r=60, water=True, step=2, bounds=bounds,
+                         centre=(cx, cy), shore=22)
+        if not site:
+            p.problems.append(f"block {b + 1}: no free {BLOCK_W} x {BLOCK_H} site within 160 tiles of the patch and 22 of a shore")
+            return p
+        x0, y0 = site
+        bx = x0 + 13
+        rect = {(x, y) for x in range(x0 - 1, x0 + BLOCK_W + 1) for y in range(y0 - 1, y0 + BLOCK_H + 1)}
+        p.phase = 10 * b
+        chains = steam_block(p, bx, y0)
+        p.phase = 10 * b + 1
+        for x, _ in chains:
+            water_chain(p, x, y0, BLOCK_ROWS, rect)
+        feeds.append({"block": b + 1, "feed": [bx, y0 + 4 * BLOCK_ROWS + 1], "dir": "north",
+                      "coal_min": round(block_numbers()["coal_min"])})
+        # keep the feed tile and the column south of it free for the expander's belt
+        p.held |= {(bx, y0 + 4 * BLOCK_ROWS + k) for k in range(1, 4)}
+    p.phase = 10 * blocks
+    # Each block's medium poles are one group; a big pole beside each block, and big-pole hops
+    # (searched, kept off the ore) join the blocks: no small wiring across the coal patch.
+    target = LINE_TARGETS.get(name, BASE_CENTRE)
+    reach_big = N.e("big-electric-pole")["wire"] - 0.5
+    bigs = []
+    for b, f in enumerate(feeds):
+        bx, y0 = f["feed"][0], f["feed"][1] - 4 * BLOCK_ROWS - 1
+        mine = [(e["x"], e["y"]) for e in p.entities if e["item"] == "medium-electric-pole"
+                and bx - 13 <= e["x"] <= bx + 14 and y0 <= e["y"] <= y0 + BLOCK_H]
+        spots = [(x, y) for (mx, my) in mine for x in range(int(mx) - 9, int(mx) + 9) for y in range(int(my) - 9, int(my) + 9)
+                 if math.dist((x + 1, y + 1), (mx, my)) <= 8.5 and free2(p, x, y)]
+        if not spots:
+            p.problems.append(f"block {b + 1}: no room for its big pole")
+            return p
+        spot = min(spots, key=lambda s_: math.dist((s_[0] + 1, s_[1] + 1), target))
+        p.add("big-electric-pole", *spot)
+        bigs.append(spot)
+    order = sorted(range(len(bigs)), key=lambda i: math.dist(bigs[i], target))
+    hub = bigs[order[0]]
+    joined = [hub]
+    cost = line_cost(p, ore=3.0)
+    for i in order[1:]:
+        goals = [((x + 1, y + 1), 32.0) for x, y in joined]
+        path = big_path(p, bigs[i], goals, (hub[0] + 1, hub[1] + 1), cost=cost)
+        if path is None:
+            p.problems.append(f"no big-pole hop from block pole {bigs[i]} to the others")
+            return p
+        for s_ in path:
+            p.add("big-electric-pole", *s_)
+        joined += [bigs[i]] + path
+    n = block_numbers(blocks)
+    p.description = (f"Steam wave {wave}, site {name}: {blocks} blocks of 20 boilers / 40 engines / 2 offshore pumps "
+                     f"(2.1 ratio 1 pump : 20 boilers : 40 engines) = {n['mw']:.0f} MW, coal {n['coal_min']:.0f}/min from the "
+                     f"patch at ({cx:.0f},{cy:.0f}) ({patch['amount']:,} coal, {patch['drills']} drills max = "
+                     f"{patch['per_min']:.0f}/min): one yellow belt of {n['coal_min'] / max(1, blocks):.0f}/min into each feed tile. "
+                     f"Hub big pole {hub}; power2-line-{name} wires it to the grid.")
+    p.mw = n["mw"]
+    p.feeds = feeds
+    p.hub = hub
+    p.patch = patch
+    return p
+
+
+# Big-pole lines found by search: any direction, around water, cliffs, buildings and other plans.
+
+def _big_offsets(reach):
+    """Hops for the big-pole search: 96 directions x 3 lengths near the wire reach."""
+    out = set()
+    for k in range(96):
+        a = 2 * math.pi * k / 96
+        for r in (reach - 1.0, reach - 4.0, reach - 9.0):
+            dx, dy = round(r * math.cos(a)), round(r * math.sin(a))
+            if math.hypot(dx, dy) <= reach - 0.5:
+                out.add((dx, dy))
+    return sorted(out)
+
+
+def big_path(p, start, goals, target, reach=None, limit=40000, cost=None, weight=1.5):
+    """Top-left tiles of big poles from the big pole whose top-left is `start` to a pole that
+    stands in `goals` [(centre, wire reach)]: weighted A* over 2 x 2 spots, each hop at most
+    `reach`. `cost(x, y)`: extra cost of a spot (ore, nests, trees). Returns the spots after
+    `start` ([] when start already reaches a goal), or None."""
+    reach = reach or (N.e("big-electric-pole")["wire"] - 0.5)
+    cost = cost or (lambda x, y: 0.0)
+    offs = _big_offsets(reach)
+    ok = {}
+
+    def free(t):
+        v = ok.get(t)
+        if v is None:
+            v = ok[t] = free2(p, *t)
+        return v
+
+    def done(s):
+        c = (s[0] + 1, s[1] + 1)
+        return any(math.dist(c, g) <= min(reach, r) - 0.5 for g, r in goals)
+    h = lambda s: weight * math.dist((s[0] + 1, s[1] + 1), target) / reach
+    best, prev, closed = {start: 0.0}, {}, set()
+    heap = [(h(start), 0.0, start)]
+    while heap and len(closed) < limit:
+        _, g, s = heapq.heappop(heap)
+        if s in closed:
+            continue
+        closed.add(s)
+        if done(s):
+            path = []
+            while s != start:
+                path.append(s)
+                s = prev[s]
+            return path[::-1]
+        for dx, dy in offs:
+            t = (s[0] + dx, s[1] + dy)
+            if t in closed or not free(t):
+                continue
+            c = g + 1.0 + cost(*t)
+            if c < best.get(t, 1e18):
+                best[t], prev[t] = c, s
+                heapq.heappush(heap, (c + h(t), c, t))
+    return None
+
+
+def standing_poles(p, near, radius=60):
+    """[(centre, wire reach)] of the poles standing within `radius` of `near` (world.db)."""
+    from .oil import PROTOS
+    rows = p.world.db.execute("select name, x, y from entity where type = 'electric-pole' and force = 'player' "
+                              "and x between ? and ? and y between ? and ?",
+                              (near[0] - radius, near[0] + radius, near[1] - radius, near[1] + radius)).fetchall()
+    out = []
+    for name, x, y in rows:
+        proto = PROTOS.entity(name)
+        out.append(((x, y), proto["wire"] if proto else 7.5))
+    return out
+
+
+def line_cost(p, ore=0.5):
+    """Extra cost of a big-pole spot: ore under it, trees, and nests within 100 tiles."""
+    nests = [(x, y) for x, y in p.world.db.execute("select x, y from entity where type = 'unit-spawner'")]
+    grid = defaultdict(list)
+    for x, y in nests:
+        grid[(int(x // 64), int(y // 64))].append((x, y))
+
+    def cost(x, y):
+        c = 0.0
+        for i in (0, 1):
+            for j in (0, 1):
+                t = (x + i, y + j)
+                if t in p.world.ore:
+                    c += ore
+                if t in p.world.wild:
+                    c += 0.05
+        gx, gy = int(x // 64), int(y // 64)
+        for a in (-2, -1, 0, 1, 2):
+            for b in (-2, -1, 0, 1, 2):
+                for n in grid.get((gx + a, gy + b), ()):
+                    d = math.dist((x, y), n)
+                    if d < 100:
+                        c += (100 - d) / 20
+        return c
+    return cost
+
+
+def line_plan(name, start_spot, target, dry=False, start_is_new=False, doc=""):
+    """plans/NAME.json: big poles from the spot `start_spot` (a big pole of another plan, or a new
+    one when `start_is_new`) to the standing poles near `target`."""
+    p = new_plan(name, doc, dry)
+    goals = standing_poles(p, target)
+    if not goals:
+        p.problems.append(f"no standing pole within 60 tiles of {target}")
+        return p
+    p.phase = 0
+    if start_is_new:
+        if not free2(p, *start_spot):
+            p.problems.append(f"the first big pole's spot {start_spot} is taken")
+            return p
+        p.add("big-electric-pole", *start_spot)
+    path = big_path(p, tuple(start_spot), goals, target, cost=line_cost(p))
+    if path is None:
+        p.problems.append(f"no big-pole route from {start_spot} to the poles near {target}")
+        return p
+    for k, s in enumerate(path):
+        p.phase = 1 + k // 10
+        p.add("big-electric-pole", *s)
+    length = math.dist(start_spot, path[-1]) if path else 0
+    p.description = (doc + " " if doc else "") + (f"{len(path) + (1 if start_is_new else 0)} big poles from {tuple(start_spot)} to the "
+                                                   f"grid near {target} ({length:.0f} tiles as the crow flies).")
+    return p
+
+
+def line_for(name, wave, dry=False):
+    """The big-pole line from a steam site's hub to the grid."""
+    path = (DRY if dry else PLANS) / f"power2-steam-{name}-{wave}.json"
+    if not path.exists():
+        p = new_plan(f"power2-line-{name}", "", dry)
+        p.problems.append(f"generate power2-steam-{name}-{wave} first ({path} is missing)")
+        return p
+    data = json.loads(path.read_text(encoding="utf-8"))
+    hub = data.get("hub")
+    if not hub:
+        p = new_plan(f"power2-line-{name}", "", dry)
+        p.problems.append(f"{path.name} has no hub")
+        return p
+    return line_plan(f"power2-line-{name}", tuple(hub), LINE_TARGETS.get(name, BASE_CENTRE), dry,
+                     doc=f"Backbone: the steam site {name} (hub pole {tuple(hub)}) to the main grid.")
+
+
+def backbone_east(dry=False):
+    """Big poles from the base trunk to the east ore (x 400..470, y -30..30): the first big pole
+    beside the trunk's pole nearest (104,-29), then a search to the east ore's poles."""
+    p = new_plan("power2-backbone-east", "", dry)
+    src = standing_poles(p, BACKBONE_EAST[0], 12)
+    if not src:
+        p.problems.append(f"no standing pole near {BACKBONE_EAST[0]}")
+        return p
+    (c, r) = min(src, key=lambda g: math.dist(g[0], BACKBONE_EAST[0]))
+    spots = [(x, y) for x in range(int(c[0]) - 8, int(c[0]) + 8) for y in range(int(c[1]) - 8, int(c[1]) + 8)
+             if math.dist((x + 1, y + 1), c) <= min(r, 30) - 0.5 and free2(p, x, y)]
+    if not spots:
+        p.problems.append(f"no room for a big pole beside the pole at {c}")
+        return p
+    first = min(spots, key=lambda s: math.dist((s[0] + 1, s[1] + 1), BACKBONE_EAST[1]))
+    p.phase = 0
+    p.add("big-electric-pole", *first)
+    goals = standing_poles(p, BACKBONE_EAST[1], 40)
+    path = big_path(p, first, goals, BACKBONE_EAST[1], cost=line_cost(p))
+    if path is None:
+        p.problems.append("no big-pole route to the east ore")
+        return p
+    for k, s in enumerate(path):
+        p.phase = 1 + k // 10
+        p.add("big-electric-pole", *s)
+    p.description = (f"Backbone east: {len(path) + 1} big poles from the trunk pole {c} to the east ore's poles near "
+                     f"{BACKBONE_EAST[1]}, so the east ore, the v2 grid and the far-east steam site share one strong line.")
+    return p
+
+
+def backbone_v2(dry=False):
+    """Big poles on the v2 grid's west corridor (x = 255, middle columns 254..255), y -40..-290,
+    joined to the east backbone: every cell (0,-1), (0,-2) and the cells east draw from it
+    (docs/scale.md: power on the corridor's middle rows)."""
+    p = new_plan("power2-backbone-v2", "", dry)
+    reach = N.e("big-electric-pole")["wire"] - 0.5
+    y = V2_SPINE_Y[0]
+    spots = []
+    while y >= V2_SPINE_Y[1]:
+        for dy in range(0, 6):
+            if free2(p, V2_SPINE_X, y - dy):
+                spots.append((V2_SPINE_X, y - dy))
+                break
+        else:
+            p.problems.append(f"v2 corridor: no free 2x2 at x={V2_SPINE_X} near y={y}")
+            return p
+        y = spots[-1][1] - int(reach) + 2
+    p.phase = 0
+    for s in spots:
+        p.add("big-electric-pole", *s)
+    # Join the spine's south end to the east backbone (a reserved plan) or a standing pole.
+    east = PLANS / "power2-backbone-east.json"
+    joins = []
+    if east.exists():
+        joins = [((e["x"], e["y"]), 32.0) for e in json.loads(east.read_text(encoding="utf-8"))["entities"]
+                 if e["item"] == "big-electric-pole"]
+    joins += standing_poles(p, (V2_SPINE_X, -30), 30)
+    s0 = (spots[0][0] + 1, spots[0][1] + 1)
+    if not any(math.dist(s0, g) <= min(reach, r) - 0.5 for g, r in joins):
+        path = big_path(p, spots[0], joins, (V2_SPINE_X, -30), cost=line_cost(p)) if joins else None
+        if not path:
+            p.problems.append("the v2 spine reaches neither the east backbone nor a standing pole")
+            return p
+        for s in path:
+            p.add("big-electric-pole", *s)
+    p.description = (f"Backbone v2: big poles on the grid corridor x = {V2_SPINE_X}..{V2_SPINE_X + 1} from y {V2_SPINE_Y[0]} "
+                     f"to {V2_SPINE_Y[1]}, joined to the east backbone; cells draw from their south corridor (docs/scale.md).")
+    return p
+
+
+def steam_wave(wave, save_=False, quiet=False):
+    """Generate a wave's site plans and their lines (runtime/power2-dry/, or plans/ with save_).
+    Prints the numbers, the coal request for the expander, and the plan-graph lines."""
+    dry = not save_
+    sites = STEAM_WAVES.get(wave)
+    if not sites:
+        raise SystemExit(f"no steam wave {wave}; waves: {', '.join(map(str, STEAM_WAVES))}")
+    made, bad = [], 0
+    for name, point, blocks in sites:
+        if not blocks:
+            continue
+        p = steam_site(name, point, blocks, wave, dry)
+        if p.problems:
+            print(f"power2-steam-{name}-{wave}: " + "; ".join(p.problems[:6]))
+            bad += 1
+            continue
+        save(p, dry, hub=list(p.hub), feeds=p.feeds, mw=round(p.mw, 1))
+        made.append(p.name)
+        n = block_numbers(blocks)
+        pt = p.patch
+        print(f"{p.name}: {len(p.entities)} entities, {n['mw']:.0f} MW, coal {n['coal_min']:.0f}/min = {n['drills']} drills "
+              f"on the coal patch at ({pt['cx']:.0f},{pt['cy']:.0f}) [{pt['amount']:,}, {pt['drills']} drills max, "
+              f"nest {pt['nest_dist']:.0f} tiles], {p.bill()}")
+        for f in p.feeds:
+            print(f"  expand request: block {f['block']}: {f['coal_min']} coal/min on a yellow belt heading {f['dir']} into "
+                  f"({f['feed'][0]},{f['feed'][1]})")
+        line = (DRY if dry else PLANS) / f"power2-line-{name}.json"
+        q = line_for(name, wave, dry)
+        if q.problems:
+            print(f"{q.name}: " + "; ".join(q.problems[:6]))
+            bad += 1
+            continue
+        save(q, dry)
+        made.append(q.name)
+        print(f"{q.name}: {len(q.entities)} big poles, {q.bill()}  -> {line}")
+    return made, bad
+
+
+def wave_status(wave, keys=None):
+    """[(plan, built share or None)] of a wave's plans in build order (line first, then the site)."""
+    out = []
+    for name, _, blocks in STEAM_WAVES.get(wave, []):
+        if not blocks:
+            continue
+        for n in (f"power2-line-{name}", f"power2-steam-{name}-{wave}"):
+            out.append((n, built_share(n, keys) if keys is not None else None))
+    return out
+
+
+def capacity_rule(cap_w, committed_w, waves, queue, gated=lambda n: False):
+    """The rule (user, 2026-12-19): capacity >= RULE_X x the demand forecast (standing + queued
+    plans at design load). When it does not hold, the next steam wave's first plan that exists,
+    is researched and does not stand is put first. `waves`: [(wave, [(plan, share)])] in order.
+    Returns (plan or None, why)."""
+    if cap_w >= RULE_X * committed_w:
+        return None, ""
+    why = (f"capacity {cap_w / 1e6:.1f} MW < {RULE_X:.0f} x {committed_w / 1e6:.1f} MW (standing + queued at design)")
+    for _, plans in waves:
+        for n, share in plans:
+            if share is None or share >= 0.98 or gated(n):
+                continue
+            return n, why
+    return None, why + ": no steam wave plan left to build (bin/power2 steam N --save, or nuclear)"
+
+
+def print_steam():
+    r = steam_ratio()
+    one = block_numbers()
+    print(f"2.1 ratio: 1 offshore pump ({N.pump:.0f} water/s) : {r['boilers_per_pump']:.0f} boilers ({r['water_per_boiler']:.0f}/s, "
+          f"{N.boiler_w / 1e6:.1f} MW, coal {r['coal_per_boiler_min']:.0f}/min) : {r['boilers_per_pump'] * r['engines_per_boiler']:.0f} "
+          f"engines ({N.engine_w / 1e6:.1f} MW)")
+    print(f"block ({BLOCK_W} x {BLOCK_H}): {one['boilers']} boilers, {one['engines']} engines, {one['pumps']} pumps = {one['mw']:.0f} MW, "
+          f"coal {one['coal_min']:.0f}/min = {one['drills']} electric drills = {one['belts_yellow']:.2f} yellow belt")
+    for wave, sites in STEAM_WAVES.items():
+        for name, point, blocks in sites:
+            if not blocks:
+                continue
+            pt = coal_patch(point) or {}
+            n = block_numbers(blocks)
+            hours = pt.get("amount", 0) / n["coal_min"] / 60 if n["coal_min"] else 0
+            print(f"wave {wave} {name:9} {blocks} blocks {n['mw']:5.0f} MW  coal {n['coal_min']:5.0f}/min = {n['drills']:3} drills on "
+                  f"({pt.get('cx', 0):.0f},{pt.get('cy', 0):.0f}) {pt.get('amount', 0):,} ({pt.get('drills')} drills max, "
+                  f"{hours:.0f} h at this rate, nest {pt.get('nest_dist', 0):.0f})")
+
+
 # --- ties: islands of poles wired to the main network ---------------------------------------------
 
 TIES = ROOT / "runtime" / "power-ties.json"
@@ -1329,7 +1810,7 @@ def ties_main(dry=False, quiet=False):
 def main():
     args = sys.argv[1:]
     quiet, dry = "-q" in args, "--dry" in args
-    args = [a for a in args if a not in ("-q", "--dry", "--json")]
+    args = [a for a in args if a not in ("-q", "--dry", "--json", "--save")]
     as_json = "--json" in sys.argv
     if not args:
         return print_roadmap()
@@ -1353,8 +1834,26 @@ def main():
         return
     if cmd == "ties":
         return ties_main(dry, quiet)
+    if cmd == "steam":
+        if len(args) < 2:
+            return print_steam()
+        _, bad = steam_wave(int(args[1]), save_="--save" in sys.argv, quiet=quiet)
+        sys.exit(1 if bad else 0)
+    if cmd == "backbone":
+        bad = 0
+        for fn in (backbone_east, backbone_v2):
+            p = fn(dry=not ("--save" in sys.argv))
+            if p.problems:
+                print(f"{p.name}: " + "; ".join(p.problems[:6]))
+                bad += 1
+                continue
+            path = save(p, not ("--save" in sys.argv))
+            print(f"{p.name}: {len(p.entities)} big poles, {p.bill()} -> {path}")
+        sys.exit(1 if bad else 0)
+    if cmd == "uranium":
+        return print_uranium()
     if cmd == "check":
-        names = [n for n, _, _, _ in stages() if ((DRY if dry else PLANS) / f"{n}.json").exists()]
+        names = args[1:] or sorted(q.stem for q in (DRY if dry else PLANS).glob("power2-*.json"))
         sys.exit(1 if check(names, dry=dry) else 0)
     names = [n for n, _, _, _ in stages()]
     if cmd == "all":

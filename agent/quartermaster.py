@@ -829,6 +829,70 @@ def main():
         sys.exit(__doc__)
 
 
+LOG = RUNTIME / "logs" / "director.log"
+UNSERVED = RUNTIME / "quartermaster-unserved.json"
+BENCH_REPEAT = 2      # the same stop this many times in BENCH_WINDOW: the hauler leaves
+BENCH_WINDOW = 600    # seconds of director.log looked at
+BENCH_FOR = 3600      # seconds a benched hauler stays off the roster before its loop is tried again
+
+
+def failures(text, now_s, window=BENCH_WINDOW):
+    """{hauler: (error, count)} of the latest repeated stop of each hauler in the director
+    log text ("HH:MM:SS NAME stopped (ERROR); restarting the job") within `window` seconds of
+    `now_s` (seconds since midnight)."""
+    import re
+    seen = {}
+    for line in text.splitlines():
+        m = re.match(r"(\d\d):(\d\d):(\d\d) (\S+) stopped \((.*)\); restarting the job", line)
+        if not m or m[4] not in HAULERS:
+            continue
+        age = (now_s - (int(m[1]) * 3600 + int(m[2]) * 60 + int(m[3]))) % 86400
+        if age > window:
+            continue
+        err = m[5]
+        last = seen.get(m[4])
+        seen[m[4]] = (err, last[1] + 1 if last and last[0] == err else 1)
+    return seen
+
+
+def bench(state, loops, now=None, text=None):
+    """No hauler sits in a restart loop: one whose job stopped BENCH_REPEAT times the same way
+    leaves the roster (the director then has it hand in and leave) for BENCH_FOR seconds, and
+    the turrets of its loop are written to runtime/quartermaster-unserved.json for belt or chest
+    supply (bin/defense site, defence v2). Returns (loops still hauled, notes)."""
+    now = now or time.time()
+    benched = state.setdefault("qm_benched", {})
+    if text is None:
+        try:
+            with open(LOG, "rb") as fh:
+                fh.seek(0, 2)
+                fh.seek(max(0, fh.tell() - 400_000))
+                text = fh.read().decode("utf-8", "replace")
+        except OSError:
+            text = ""
+    lt = time.localtime(now)
+    for name, (err, n) in failures(text, lt.tm_hour * 3600 + lt.tm_min * 60 + lt.tm_sec).items():
+        if n >= BENCH_REPEAT and name not in benched:
+            benched[name] = {"error": err, "since": now}
+    for name in [n for n, b in benched.items() if now - b["since"] > BENCH_FOR]:
+        del benched[name]
+    keep, notes, unserved = [], [], []
+    for lp in loops:
+        if lp["name"] in benched:
+            ts = [(u["x"], u["y"]) for _, g in lp["route"] for u in g]
+            unserved += ts
+            notes.append(f"{lp['name']} left the roster ({benched[lp['name']]['error']}, {BENCH_REPEAT}x): "
+                         f"{len(ts)} turrets need belt or chest supply (bin/defense site)")
+        else:
+            keep.append(lp)
+    try:
+        UNSERVED.write_text(json.dumps({"time": int(now), "benched": benched, "turrets": unserved}, ensure_ascii=False) + "\n",
+                            encoding="utf-8")
+    except OSError:
+        pass
+    return keep, notes
+
+
 def tick(state, obs=None, rows=None):
     """For the director, once a minute: sample the turrets (rates), warn about low ones, and
     return new roster entries when the set of hauled turrets or the source changed.
@@ -840,6 +904,8 @@ def tick(state, obs=None, rows=None):
                                    f"supply {r['supply']}"}
             for r in rows if (r["left"] < LOW_MINUTES or r["mags"] < 3) and not (r["supply"] == "line" and r["detail"] != "belt 0")]
     loops, src, craft, _ = routes(rows, obs)
+    loops, benched = bench(state, loops)
+    warn += [{"at": "bench:" + n.split(" ")[0], "text": n} for n in benched]
     pierce = piercing_ready(src)
     shape = json.dumps([sorted((u["x"], u["y"]) for _, g in lp["route"] for u in g) for lp in loops] +
                        [src[AMMO]["chest"], craft, pierce])

@@ -8,6 +8,10 @@ site, piercing rounds. Killing nests is bin/assault's job (armed workers, agent/
                                sites: plans/defense-g-*.json
   bin/defense guards           the same for every plan that is not a defence plan, plus the
                                bus bands up to y=-300 (defense-5-nw)
+  bin/defense site [PLAN...] [--save]
+                               defence v2: a belt-fed ring of 4-turret clusters around every
+                               outpost (or the outposts of those plans), its own magazine
+                               assembler on the outpost's iron chest: plans/defense-site-*.json
   bin/defense --walls ...      also wall the clusters (needs stone bricks; docs/defense.md says
                                why this run does without)
 
@@ -617,6 +621,253 @@ def guard_plans(names):
     return out
 
 
+# --- defence v2: a belt-fed turret ring around an outpost -------------------------------
+#
+# The outline of every outpost comes from agent/perimeter.py (the factory as it stands and is
+# queued, grown by 8 tiles). Clusters of 4 turrets (Line.cluster: 4 belt tiles, a turret and an
+# inserter on each side of every second tile) sit on that outline every SITE_SPACING tiles,
+# SITE_SPACING_HOT on the stretch that faces a nest the pollution cloud reaches. One belt
+# visits them all in order around the outline. It starts at a magazine assembler that takes
+# iron plates from the nearest iron depot chest (an expansion cell's own plate chests): the
+# outpost arms itself from its own plates, nobody carries ammunition.
+
+SITE = "defense-site-"
+SITE_SPACING, SITE_SPACING_HOT = 26, 18   # outline tiles between two clusters
+SITE_MIN_CLUSTERS = 3                    # fewer clusters than this: no belt, the ring posts hold the outpost
+SOURCE_REACH = 160                       # an iron depot chest further than this from the outline is no source
+SITE_TRIES = [(0, 0), (3, 0), (-3, 0), (6, 0), (-6, 0), (0, 5), (0, -5), (3, 5), (3, -5)]  # (out, along)
+
+
+def iron_chests():
+    """[(chest tile, [stand tiles])] of every iron plate depot: the `depots` records of plans
+    (expansion cells) and config/depots.json (not the old ones)."""
+    out, seen = [], set()
+    recs = []
+    for path in sorted(PLAN_DIR.glob("*.json")):
+        try:
+            recs += json.loads(path.read_text(encoding="utf-8")).get("depots") or []
+        except (OSError, ValueError):
+            continue
+    try:
+        recs += [d for d in json.loads((PLAN_DIR.parent / "config" / "depots.json").read_text()) if not d.get("old")]
+    except (OSError, ValueError):
+        pass
+    for d in recs:
+        if not isinstance(d, dict) or d.get("item") != "iron-plate" or "chest" not in d:
+            continue
+        c = (math.floor(d["chest"][0]), math.floor(d["chest"][1]))
+        if c in seen:
+            continue
+        seen.add(c)
+        stand = d.get("stand")
+        out.append((c, [(math.floor(stand[0]), math.floor(stand[1]))] if stand else []))
+    return out
+
+
+class Snapshot:
+    """Undo for a Plan: what was laid after the snapshot goes away again."""
+
+    def __init__(self, p, line=None):
+        self.p, self.line = p, line
+        self.n, self.tiles, self.problems = len(p.entities), dict(p.tiles), len(p.problems)
+        self.head = line and (line.head, line.length)
+
+    def failed(self):
+        return len(self.p.problems) > self.problems
+
+    def undo(self):
+        p = self.p
+        del p.entities[self.n:]
+        del p.order[self.n:]
+        del p.problems[self.problems:]
+        p.tiles = self.tiles
+        if self.line:
+            self.line.head, self.line.length = self.head
+
+
+def magazine_source(p, chests, near):
+    """A magazine assembler beside the iron chest nearest to `near` (a point): inserter from
+    the chest, the assembler, an output inserter, and the tile where the ammo belt starts.
+    Returns (start tile, heading, chest) or None."""
+    for c, stands in sorted(chests, key=lambda cs: math.dist(cs[0], near)):
+        if math.dist(c, near) > SOURCE_REACH:
+            break
+        for d in sorted(STEP, key=lambda d: math.dist(move(c, d, 6), near)):
+            side = LEFT[d]
+            s = Snapshot(p)
+            held = set(p.held)
+            p.held.update(stands)
+            m = move(c, d, 3)
+            p.add("inserter", *move(c, d), drop=d)
+            p.add("assembling-machine-1", m[0] - 1, m[1] - 1, recipe=AMMO)
+            p.add("inserter", *move(c, d, 5), drop=d)
+            a, b = move(move(c, d), side), move(move(c, d, 5), side)
+            p.add(POLE, *a)
+            p.add(POLE, *b)
+            start = move(c, d, 6)
+            if not s.failed() and p._can(*start):
+                p.wire(a, b)
+                if not s.failed():
+                    power(p, a)
+                if not s.failed():
+                    return start, d, c
+            s.undo()
+            p.held = held
+    return None
+
+
+def site_spots(d, k):
+    """Cluster spots on outline ring k, in order around it: [(x, y, normal, hot)]."""
+    from . import perimeter as per
+    ring = d["outline"]["rings"][k]
+    pts = [q for q in d["points"] if q["ring"] == k]
+    if not pts:
+        return []
+    cx, cy = ring["centre"]
+    pts.sort(key=lambda q: math.atan2(q["y"] - cy, q["x"] - cx))
+    chosen = []
+    for q in pts:
+        gap = SITE_SPACING_HOT if q["hot"] else SITE_SPACING
+        if all(math.dist((q["x"], q["y"]), (c[0], c[1])) >= gap for c in chosen):
+            cell = (math.floor(q["x"] / per.CELL), math.floor(q["y"] / per.CELL))
+            chosen.append((q["x"], q["y"], per.normal(ring, cell), q["hot"]))
+    return chosen
+
+
+def axis(v):
+    """The compass direction nearest to vector v."""
+    return ("east" if v[0] > 0 else "west") if abs(v[0]) >= abs(v[1]) else ("south" if v[1] > 0 else "north")
+
+
+def site_plan(name, d, k, sites=(), chests=None):
+    """Defence v2 for outline ring k of the perimeter design d. Returns (plan, meta, notes)."""
+    from . import perimeter as per
+    reserve = {q.stem for q in PLAN_DIR.glob("*.json") if not q.stem.startswith(per.PREFIX)}
+    p = Plan(name, "", world=d["site"].world, reserve=reserve)
+    spots = site_spots(d, k)
+    notes = []
+    if not spots:
+        p.problems.append(f"ring {k} has no outline points to hold")
+        return p, {}, notes
+    centre = d["outline"]["rings"][k]["centre"]
+    chests = iron_chests() if chests is None else chests
+    near = min(((s[0], s[1]) for s in spots), key=lambda s: min((math.dist(s, c) for c, _ in chests), default=1e9))
+    src = magazine_source(p, chests, near)
+    if not src:
+        p.problems.append(f"no iron depot chest within {SOURCE_REACH} tiles of the outline with room for a magazine assembler")
+        return p, {}, notes
+    start, _, chest = src
+    line = Line(p, start)
+    # Visit the spots around the ring starting with the one nearest the source.
+    first = min(range(len(spots)), key=lambda i: math.dist(spots[i][:2], start))
+    order = spots[first:] + spots[:first]
+    # Go round the way whose second spot is nearer (the shorter first leg).
+    if len(order) > 2 and math.dist(order[-1][:2], start) < math.dist(order[1][:2], start):
+        order = [order[0]] + order[1:][::-1]
+    placed, prev_pole, skipped, held = 0, None, [], 0
+    standing = d["standing"]
+    for i, (x, y, n, hot) in enumerate(order):
+        if sum(1 for t in standing if math.dist(t, (x, y)) <= 16) >= (3 if hot else 2):
+            held += 1
+            continue   # turrets that stand hold this stretch already; the belt does not detour to them
+        nxt = order[i + 1] if i + 1 < len(order) else None
+        tangent = (-n[1], n[0])
+        heading = axis(tangent)
+        if nxt and math.dist(move((x, y), heading, 8), nxt[:2]) > math.dist(move((x, y), OPPOSITE[heading], 8), nxt[:2]):
+            heading = OPPOSITE[heading]
+        done = False
+        for out, along in SITE_TRIES:
+            tx = round(x + n[0] * out + STEP[heading][0] * along)
+            ty = round(y + n[1] * out + STEP[heading][1] * along)
+            to = move((tx, ty), OPPOSITE[heading], 1)
+            s = Snapshot(p, line)
+            line.go(to, last=heading, clear=4)
+            if s.failed():
+                s.undo()
+                continue
+            _, pole = line.cluster(heading, pairs=2, walls=WALLS)
+            if s.failed():
+                s.undo()
+                continue
+            w = Snapshot(p)
+            if prev_pole and math.dist(prev_pole, pole) < 60:
+                p.wire(prev_pole, pole)
+            if not prev_pole or w.failed() or math.dist(prev_pole, pole) >= 60:
+                w.undo()
+                power(p, pole)
+            if w.failed():
+                s.undo()
+                continue
+            prev_pole, done = pole, True
+            placed += 1
+            break
+        if not done:
+            skipped.append((round(x), round(y)))
+    if held:
+        notes.append(f"{held} stretches of the outline are held by standing turrets already")
+    if skipped:
+        notes.append(f"no room for a cluster near {', '.join(f'({a},{b})' for a, b in skipped)} (the ring posts cover those)")
+    if placed < SITE_MIN_CLUSTERS:
+        p.problems.append(f"only {placed} clusters fit ({held} stretches held already): not worth an ammo belt; "
+                          "the ring posts hold this outpost")
+    turrets = sum(1 for e in p.entities if e["item"] == "gun-turret")
+    hot_nests = [n for n in d["site"].hot if math.dist((n["x"], n["y"]), centre) < 450]
+    facing = [[round(n["x"], 1), round(n["y"], 1)] for n in hot_nests]
+    # Build order: the turrets first (they shoot with the magazines they are placed with),
+    # those nearest a polluted nest before the others; then poles, inserters, the belt and the
+    # assembler. A partial build stops where the depots run dry: that is the right place.
+    toward = [(n["x"], n["y"]) for n in (hot_nests or d["site"].nests)] or [centre]
+    rank = {"gun-turret": 0, POLE: 2, "inserter": 3, "transport-belt": 4, "underground-belt": 4}
+    for i, e in enumerate(p.entities):
+        r = rank.get(e["item"], 5)
+        p.order[i] = r * 10000 + (min(math.dist((e["x"], e["y"]), t) for t in toward) if r == 0 else i)
+    p.line_length = line.length
+    p.description = (f"Defence v2 for the outpost around ({centre[0]:.0f},{centre[1]:.0f})"
+                     + (f" ({', '.join(sites)})" if sites else "") +
+                     f": {placed} clusters of 4 gun turrets ({turrets}) on its outline, every {SITE_SPACING} tiles "
+                     f"({SITE_SPACING_HOT} toward polluted nests), one ammo belt of {line.length} tiles from a magazine "
+                     f"assembler on the iron chest at ({chest[0]},{chest[1]}). Generated by bin/defense site; regenerate, do not edit.")
+    meta = {"order": 2, "kind": "site", "facing": facing, "after": [], "site": list(sites)}
+    return p, meta, notes
+
+
+def ring_sites(d, k):
+    """The plans that make up outline ring k (most entities inside it first)."""
+    from . import perimeter as per
+    ring = d["outline"]["rings"][k]["cells"]
+    count = {}
+    for name, plan in d["site"].files.items():
+        if name.startswith(per.NOT_FACTORY_PLANS):
+            continue
+        n = sum(1 for e in plan["entities"] if (math.floor(e["x"] / per.CELL), math.floor(e["y"] / per.CELL)) in ring)
+        if n >= 20:
+            count[name] = n
+    return sorted(count, key=lambda n: -count[n])
+
+
+def site_name(sites, d, k):
+    if sites:
+        return SITE + sites[0]
+    cx, cy = d["outline"]["rings"][k]["centre"]
+    return SITE + f"{round(cx)}-{round(cy)}".replace("-", "m")
+
+
+def site_plans(d=None, only=None):
+    """[(plan, meta, notes)] for every outpost ring of the perimeter design (ring 0 is the
+    base) or for the rings whose sites include a plan in `only`."""
+    from . import perimeter as per
+    d = d or per.design()
+    chests = iron_chests()
+    out = []
+    for k in range(1, len(d["outline"]["rings"])):
+        sites = ring_sites(d, k)
+        if only and not set(only) & set(sites):
+            continue
+        name = site_name(sites, d, k)
+        out.append((name, *site_plan(name, d, k, sites, chests)))
+    return out
+
+
 # What each fixed plan is for, in the order to build them (agent/threat.py `escalate`):
 # faces = nests whose pollution or nearness calls for it; after = plans that must stand first;
 # needs = stock in the depots before it can be built.
@@ -776,6 +1027,22 @@ def main():
             for q in PLAN_DIR.glob("defense-g-*.json"):
                 if q.stem not in made:
                     print(f"{q.stem}: no longer needed (left in place; delete it if it is not queued)")
+        return
+    if args[0] == "site":
+        only = [a[:-5] if a.endswith(".json") else a for a in (x.split("/")[-1] for x in args[1:])]
+        for name, p, meta, notes in site_plans(only=only or None):
+            for n in notes:
+                print(f"  {name}: {n}")
+            if "--save" in sys.argv:
+                show(p, meta, quiet)
+            else:
+                print(draw(p) if p.tiles and not quiet else "", end="")
+                if p.problems:
+                    print(f"{name}: cannot lay this out:\n  " + "\n  ".join(p.problems))
+                    continue
+                (fe, cu, wood, stone), held = cost(p)
+                print(f"{name}: {len(p.entities)} entities {p.bill()}\n  raw {fe:.0f} iron, {cu:.0f} copper; "
+                      f"the line holds {held} magazines once full\n  {p.description}\n  (--save writes it)")
         return
     if args[0] == "refill-job":
         print(json.dumps(refill_job(), ensure_ascii=False))
