@@ -581,6 +581,566 @@
    "item": "iron-chest",
    "x": 461.5,
    "y": 21.5
+  },
+  {
+   "item": "stone-furnace",
+   "x": -63.0,
+   "y": -8.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": -61.0,
+   "y": -8.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": -59.0,
+   "y": -8.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": -55.0,
+   "y": -8.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": -53.0,
+   "y": -8.0
+  },
+  {
+   "item": "iron-chest",
+   "x": -58.5,
+   "y": -0.5
+  },
+  {
+   "item": "iron-chest",
+   "x": -57.5,
+   "y": 0.5
+  },
+  {
+   "item": "stone-furnace",
+   "x": -45.0,
+   "y": 1.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": -51.0,
+   "y": 1.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": -53.0,
+   "y": 1.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": -48.0,
+   "y": 1.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": -55.0,
+   "y": 1.0
+  },
+  {
+   "item": "iron-chest",
+   "x": -44.5,
+   "y": -0.5
+  },
+  {
+   "item": "iron-chest",
+   "x": -44.5,
+   "y": -2.5
+  },
+  {
+   "item": "stone-furnace",
+   "x": 446.0,
+   "y": -13.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 450.0,
+   "y": -1.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 449.0,
+   "y": -4.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 446.0,
+   "y": -7.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 451.0,
+   "y": -5.0
+  },
+  {
+   "item": "iron-chest",
+   "x": 451.5,
+   "y": -9.5
+  },
+  {
+   "item": "iron-chest",
+   "x": 453.5,
+   "y": -9.5
+  },
+  {
+   "item": "stone-furnace",
+   "x": 443.0,
+   "y": -6.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 443.0,
+   "y": -8.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 441.0,
+   "y": -7.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 444.0,
+   "y": -11.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 442.0,
+   "y": -3.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 441.0,
+   "y": -5.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 444.0,
+   "y": -4.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 444.0,
+   "y": -2.0
+  },
+  {
+   "item": "iron-chest",
+   "x": 442.5,
+   "y": -9.5
+  },
+  {
+   "item": "iron-chest",
+   "x": 440.5,
+   "y": -9.5
+  },
+  {
+   "item": "stone-furnace",
+   "x": 451.0,
+   "y": -3.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 447.0,
+   "y": -3.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 453.0,
+   "y": -6.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 453.0,
+   "y": -4.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 453.0,
+   "y": -2.0
+  },
+  {
+   "item": "iron-chest",
+   "x": 444.5,
+   "y": -12.5
+  },
+  {
+   "item": "stone-furnace",
+   "x": 433.0,
+   "y": 3.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 433.0,
+   "y": 6.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 433.0,
+   "y": 1.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 433.0,
+   "y": 8.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 440.0,
+   "y": 9.0
+  },
+  {
+   "item": "iron-chest",
+   "x": 434.5,
+   "y": 6.5
+  },
+  {
+   "item": "stone-furnace",
+   "x": 436.0,
+   "y": 11.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 441.0,
+   "y": 14.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 439.0,
+   "y": 11.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 439.0,
+   "y": 13.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 444.0,
+   "y": 11.0
+  },
+  {
+   "item": "iron-chest",
+   "x": 440.5,
+   "y": 15.5
+  },
+  {
+   "item": "stone-furnace",
+   "x": 451.0,
+   "y": 9.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 453.0,
+   "y": 9.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 448.0,
+   "y": 15.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 446.0,
+   "y": 12.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 448.0,
+   "y": 13.0
+  },
+  {
+   "item": "iron-chest",
+   "x": 441.5,
+   "y": 10.5
+  },
+  {
+   "item": "iron-chest",
+   "x": 440.5,
+   "y": 11.5
+  },
+  {
+   "item": "stone-furnace",
+   "x": 455.0,
+   "y": 11.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 455.0,
+   "y": 15.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 453.0,
+   "y": 12.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 451.0,
+   "y": 12.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 455.0,
+   "y": 13.0
+  },
+  {
+   "item": "iron-chest",
+   "x": 449.5,
+   "y": 9.5
+  },
+  {
+   "item": "iron-chest",
+   "x": 448.5,
+   "y": 11.5
+  },
+  {
+   "item": "stone-furnace",
+   "x": 470.0,
+   "y": 11.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 469.0,
+   "y": 6.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 471.0,
+   "y": 9.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 471.0,
+   "y": 7.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 471.0,
+   "y": 13.0
+  },
+  {
+   "item": "iron-chest",
+   "x": 471.5,
+   "y": 10.5
+  },
+  {
+   "item": "iron-chest",
+   "x": 472.5,
+   "y": 12.5
+  },
+  {
+   "item": "stone-furnace",
+   "x": 443.0,
+   "y": 13.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 443.0,
+   "y": 15.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 445.0,
+   "y": 16.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 450.0,
+   "y": 14.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 450.0,
+   "y": 16.0
+  },
+  {
+   "item": "iron-chest",
+   "x": 440.5,
+   "y": 17.5
+  },
+  {
+   "item": "iron-chest",
+   "x": 441.5,
+   "y": 18.5
+  },
+  {
+   "item": "stone-furnace",
+   "x": 462.0,
+   "y": 11.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 462.0,
+   "y": 16.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 460.0,
+   "y": 12.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 457.0,
+   "y": 15.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 460.0,
+   "y": 14.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 459.0,
+   "y": 16.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 462.0,
+   "y": 13.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 453.0,
+   "y": 14.0
+  },
+  {
+   "item": "iron-chest",
+   "x": 455.5,
+   "y": 9.5
+  },
+  {
+   "item": "iron-chest",
+   "x": 455.5,
+   "y": 8.5
+  },
+  {
+   "item": "stone-furnace",
+   "x": 468.0,
+   "y": 11.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 468.0,
+   "y": 13.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 464.0,
+   "y": 11.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 468.0,
+   "y": 15.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 466.0,
+   "y": 16.0
+  },
+  {
+   "item": "iron-chest",
+   "x": 469.5,
+   "y": 14.5
+  },
+  {
+   "item": "iron-chest",
+   "x": 471.5,
+   "y": 14.5
+  },
+  {
+   "item": "stone-furnace",
+   "x": 440.0,
+   "y": 20.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 450.0,
+   "y": 18.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 443.0,
+   "y": 21.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 445.0,
+   "y": 22.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 447.0,
+   "y": 20.0
+  },
+  {
+   "item": "iron-chest",
+   "x": 441.5,
+   "y": 19.5
+  },
+  {
+   "item": "iron-chest",
+   "x": 442.5,
+   "y": 18.5
+  },
+  {
+   "item": "stone-furnace",
+   "x": 452.0,
+   "y": 18.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 454.0,
+   "y": 18.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 451.0,
+   "y": 20.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 453.0,
+   "y": 20.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 451.0,
+   "y": 22.0
+  },
+  {
+   "item": "iron-chest",
+   "x": 455.5,
+   "y": 16.5
+  },
+  {
+   "item": "iron-chest",
+   "x": 457.5,
+   "y": 16.5
+  },
+  {
+   "item": "stone-furnace",
+   "x": 458.0,
+   "y": 19.0
+  },
+  {
+   "item": "stone-furnace",
+   "x": 452.0,
+   "y": 16.0
+  },
+  {
+   "item": "iron-chest",
+   "x": 461.5,
+   "y": 18.5
+  },
+  {
+   "item": "iron-chest",
+   "x": 459.5,
+   "y": 17.5
   }
  ]
 }

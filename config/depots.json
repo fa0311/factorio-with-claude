@@ -371,182 +371,6 @@
  {
   "item": "iron-plate",
   "chest": [
-   281.5,
-   -4.5
-  ],
-  "stand": [
-   281.5,
-   -5.5
-  ]
- },
- {
-  "item": "iron-plate",
-  "chest": [
-   281.5,
-   -0.5
-  ],
-  "stand": [
-   281.5,
-   0.5
-  ]
- },
- {
-  "item": "iron-plate",
-  "chest": [
-   280.5,
-   -4.5
-  ],
-  "stand": [
-   280.5,
-   -5.5
-  ]
- },
- {
-  "item": "iron-plate",
-  "chest": [
-   280.5,
-   -0.5
-  ],
-  "stand": [
-   280.5,
-   0.5
-  ]
- },
- {
-  "item": "iron-plate",
-  "chest": [
-   278.5,
-   -4.5
-  ],
-  "stand": [
-   278.5,
-   -5.5
-  ]
- },
- {
-  "item": "iron-plate",
-  "chest": [
-   278.5,
-   -0.5
-  ],
-  "stand": [
-   278.5,
-   0.5
-  ]
- },
- {
-  "item": "iron-plate",
-  "chest": [
-   277.5,
-   -4.5
-  ],
-  "stand": [
-   277.5,
-   -5.5
-  ]
- },
- {
-  "item": "iron-plate",
-  "chest": [
-   277.5,
-   -0.5
-  ],
-  "stand": [
-   277.5,
-   0.5
-  ]
- },
- {
-  "item": "iron-plate",
-  "chest": [
-   275.5,
-   -4.5
-  ],
-  "stand": [
-   275.5,
-   -5.5
-  ]
- },
- {
-  "item": "iron-plate",
-  "chest": [
-   275.5,
-   -0.5
-  ],
-  "stand": [
-   275.5,
-   0.5
-  ]
- },
- {
-  "item": "iron-plate",
-  "chest": [
-   274.5,
-   -4.5
-  ],
-  "stand": [
-   274.5,
-   -5.5
-  ]
- },
- {
-  "item": "iron-plate",
-  "chest": [
-   274.5,
-   -0.5
-  ],
-  "stand": [
-   274.5,
-   0.5
-  ]
- },
- {
-  "item": "iron-plate",
-  "chest": [
-   272.5,
-   -4.5
-  ],
-  "stand": [
-   272.5,
-   -5.5
-  ]
- },
- {
-  "item": "iron-plate",
-  "chest": [
-   272.5,
-   -0.5
-  ],
-  "stand": [
-   272.5,
-   0.5
-  ]
- },
- {
-  "item": "iron-plate",
-  "chest": [
-   271.5,
-   -4.5
-  ],
-  "stand": [
-   271.5,
-   -5.5
-  ]
- },
- {
-  "item": "iron-plate",
-  "chest": [
-   271.5,
-   -0.5
-  ],
-  "stand": [
-   271.5,
-   0.5
-  ]
- },
- {
-  "item": "iron-plate",
-  "chest": [
    -56.5,
    -16.5
   ],
@@ -639,5 +463,725 @@
    -0.5
   ],
   "gang": 11
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   437.5,
+   1.5
+  ],
+  "stand": [
+   437.5,
+   0.5
+  ],
+  "gang": 10
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   439.5,
+   18.5
+  ],
+  "stand": [
+   438.5,
+   18.5
+  ],
+  "gang": 14
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   448.5,
+   25.5
+  ],
+  "stand": [
+   448.5,
+   26.5
+  ],
+  "gang": 17
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   459.5,
+   21.5
+  ],
+  "stand": [
+   460.5,
+   21.5
+  ],
+  "gang": 18
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   437.5,
+   10.5
+  ],
+  "stand": [
+   437.5,
+   11.5
+  ],
+  "gang": 12
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   465.5,
+   19.5
+  ],
+  "stand": [
+   464.5,
+   19.5
+  ],
+  "gang": 15
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   464.5,
+   18.5
+  ],
+  "stand": [
+   465.5,
+   18.5
+  ],
+  "gang": 16
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   460.5,
+   -2.5
+  ],
+  "stand": [
+   460.5,
+   -1.5
+  ],
+  "gang": 7
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   280.5,
+   -4.5
+  ],
+  "stand": [
+   280.5,
+   -5.5
+  ]
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   280.5,
+   -0.5
+  ],
+  "stand": [
+   280.5,
+   0.5
+  ]
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   279.5,
+   -4.5
+  ],
+  "stand": [
+   279.5,
+   -5.5
+  ]
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   279.5,
+   -0.5
+  ],
+  "stand": [
+   279.5,
+   0.5
+  ]
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   277.5,
+   -4.5
+  ],
+  "stand": [
+   277.5,
+   -5.5
+  ]
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   277.5,
+   -0.5
+  ],
+  "stand": [
+   277.5,
+   0.5
+  ]
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   276.5,
+   -4.5
+  ],
+  "stand": [
+   276.5,
+   -5.5
+  ]
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   276.5,
+   -0.5
+  ],
+  "stand": [
+   276.5,
+   0.5
+  ]
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   274.5,
+   -4.5
+  ],
+  "stand": [
+   274.5,
+   -5.5
+  ]
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   274.5,
+   -0.5
+  ],
+  "stand": [
+   274.5,
+   0.5
+  ]
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   273.5,
+   -4.5
+  ],
+  "stand": [
+   273.5,
+   -5.5
+  ]
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   273.5,
+   -0.5
+  ],
+  "stand": [
+   273.5,
+   0.5
+  ]
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   271.5,
+   -4.5
+  ],
+  "stand": [
+   271.5,
+   -5.5
+  ]
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   271.5,
+   -0.5
+  ],
+  "stand": [
+   271.5,
+   0.5
+  ]
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   270.5,
+   -4.5
+  ],
+  "stand": [
+   270.5,
+   -5.5
+  ]
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   270.5,
+   -0.5
+  ],
+  "stand": [
+   270.5,
+   0.5
+  ]
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   195.5,
+   276.5
+  ],
+  "stand": [
+   195.5,
+   275.5
+  ]
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   195.5,
+   280.5
+  ],
+  "stand": [
+   195.5,
+   281.5
+  ]
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   194.5,
+   276.5
+  ],
+  "stand": [
+   194.5,
+   275.5
+  ]
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   194.5,
+   280.5
+  ],
+  "stand": [
+   194.5,
+   281.5
+  ]
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   192.5,
+   276.5
+  ],
+  "stand": [
+   192.5,
+   275.5
+  ]
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   192.5,
+   280.5
+  ],
+  "stand": [
+   192.5,
+   281.5
+  ]
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   191.5,
+   276.5
+  ],
+  "stand": [
+   191.5,
+   275.5
+  ]
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   191.5,
+   280.5
+  ],
+  "stand": [
+   191.5,
+   281.5
+  ]
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   189.5,
+   276.5
+  ],
+  "stand": [
+   189.5,
+   275.5
+  ]
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   189.5,
+   280.5
+  ],
+  "stand": [
+   189.5,
+   281.5
+  ]
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   188.5,
+   276.5
+  ],
+  "stand": [
+   188.5,
+   275.5
+  ]
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   188.5,
+   280.5
+  ],
+  "stand": [
+   188.5,
+   281.5
+  ]
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   186.5,
+   276.5
+  ],
+  "stand": [
+   186.5,
+   275.5
+  ]
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   186.5,
+   280.5
+  ],
+  "stand": [
+   186.5,
+   281.5
+  ]
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   185.5,
+   276.5
+  ],
+  "stand": [
+   185.5,
+   275.5
+  ]
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   185.5,
+   280.5
+  ],
+  "stand": [
+   185.5,
+   281.5
+  ]
+ },
+ {
+  "item": "copper-plate",
+  "chest": [
+   177.5,
+   147.5
+  ],
+  "stand": [
+   177.5,
+   146.5
+  ]
+ },
+ {
+  "item": "copper-plate",
+  "chest": [
+   177.5,
+   151.5
+  ],
+  "stand": [
+   177.5,
+   152.5
+  ]
+ },
+ {
+  "item": "copper-plate",
+  "chest": [
+   176.5,
+   147.5
+  ],
+  "stand": [
+   176.5,
+   146.5
+  ]
+ },
+ {
+  "item": "copper-plate",
+  "chest": [
+   176.5,
+   151.5
+  ],
+  "stand": [
+   176.5,
+   152.5
+  ]
+ },
+ {
+  "item": "copper-plate",
+  "chest": [
+   174.5,
+   147.5
+  ],
+  "stand": [
+   174.5,
+   146.5
+  ]
+ },
+ {
+  "item": "copper-plate",
+  "chest": [
+   174.5,
+   151.5
+  ],
+  "stand": [
+   174.5,
+   152.5
+  ]
+ },
+ {
+  "item": "copper-plate",
+  "chest": [
+   173.5,
+   147.5
+  ],
+  "stand": [
+   173.5,
+   146.5
+  ]
+ },
+ {
+  "item": "copper-plate",
+  "chest": [
+   173.5,
+   151.5
+  ],
+  "stand": [
+   173.5,
+   152.5
+  ]
+ },
+ {
+  "item": "copper-plate",
+  "chest": [
+   171.5,
+   147.5
+  ],
+  "stand": [
+   171.5,
+   146.5
+  ]
+ },
+ {
+  "item": "copper-plate",
+  "chest": [
+   171.5,
+   151.5
+  ],
+  "stand": [
+   171.5,
+   152.5
+  ]
+ },
+ {
+  "item": "copper-plate",
+  "chest": [
+   170.5,
+   147.5
+  ],
+  "stand": [
+   170.5,
+   146.5
+  ]
+ },
+ {
+  "item": "copper-plate",
+  "chest": [
+   170.5,
+   151.5
+  ],
+  "stand": [
+   170.5,
+   152.5
+  ]
+ },
+ {
+  "item": "copper-plate",
+  "chest": [
+   168.5,
+   147.5
+  ],
+  "stand": [
+   168.5,
+   146.5
+  ]
+ },
+ {
+  "item": "copper-plate",
+  "chest": [
+   168.5,
+   151.5
+  ],
+  "stand": [
+   168.5,
+   152.5
+  ]
+ },
+ {
+  "item": "copper-plate",
+  "chest": [
+   167.5,
+   147.5
+  ],
+  "stand": [
+   167.5,
+   146.5
+  ]
+ },
+ {
+  "item": "copper-plate",
+  "chest": [
+   167.5,
+   151.5
+  ],
+  "stand": [
+   167.5,
+   152.5
+  ]
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   451.5,
+   -9.5
+  ],
+  "stand": [
+   452.5,
+   -9.5
+  ],
+  "gang": 21
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   442.5,
+   -9.5
+  ],
+  "stand": [
+   441.5,
+   -9.5
+  ],
+  "gang": 22
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   444.5,
+   -12.5
+  ],
+  "stand": [
+   443.5,
+   -12.5
+  ],
+  "gang": 23
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   434.5,
+   6.5
+  ],
+  "stand": [
+   434.5,
+   5.5
+  ],
+  "gang": 24
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   440.5,
+   15.5
+  ],
+  "stand": [
+   440.5,
+   16.5
+  ],
+  "gang": 25
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   449.5,
+   9.5
+  ],
+  "stand": [
+   449.5,
+   10.5
+  ],
+  "gang": 27
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   455.5,
+   9.5
+  ],
+  "stand": [
+   454.5,
+   9.5
+  ],
+  "gang": 30
+ },
+ {
+  "item": "iron-plate",
+  "chest": [
+   441.5,
+   19.5
+  ],
+  "stand": [
+   442.5,
+   19.5
+  ],
+  "gang": 32
  }
 ]

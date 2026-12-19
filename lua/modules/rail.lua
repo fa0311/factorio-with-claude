@@ -98,10 +98,11 @@ end
 --
 --   1. A train that stands at a station does not leave (it is switched to manual, and back to
 --      automatic when the line is clear) while a hazard is on the line:
---        - anybody on the track itself (a rail tile or a tile beside one), or
+--        - anybody on the track itself (standing on a rail tile), or
 --        - a worker with work to do, or a player's character, within REACH tiles of the track.
 --      An idle worker standing off the track is no hazard: it cannot move without a command,
---      and with one it becomes a hazard.
+--      and with one it becomes a hazard. An idle worker left standing on the track is sent
+--      two tiles aside after a second (a walk command at the end of its queue).
 --   2. While a train of the line is moving, no worker off the track takes a step inside the
 --      zone: it stands where it is until the train stands again (a run lasts 10-30 s). A
 --      worker somehow on the track is left alone, so that it walks off.
@@ -122,17 +123,15 @@ local function key(x, y)
   return (x + 1048576) * 2097152 + (y + 1048576)
 end
 
--- Remember the ground of a line: `on` = rail tiles and the tiles beside them, `zone` = 2-tile
--- cells within REACH cells of a rail tile.
+-- Remember the ground of a line: `on` = rail tiles (a train is 1.2 wide on a 2-tile track: beside
+-- the rails nobody is hit), `zone` = 2-tile cells within REACH cells of a rail tile.
 local function register(home, boxes)
   if type(boxes) ~= "table" or #boxes == 0 or #boxes > MAX_BOXES then return false end
   local on, zone, cells = {}, {}, {}
   for _, b in ipairs(boxes) do
     for x = b[1], b[3] do
       for y = b[2], b[4] do
-        for dx = -1, 1 do
-          for dy = -1, 1 do on[key(x + dx, y + dy)] = true end
-        end
+        on[key(x, y)] = true
         cells[key(math.floor(x / 2), math.floor(y / 2))] = {math.floor(x / 2), math.floor(y / 2)}
       end
     end
@@ -178,6 +177,20 @@ local function guard_line(s, home, line, crew)
       local x, y = math.floor(e.position.x), math.floor(e.position.y)
       if line.on[key(x, y)] then
         hazard = hazard or w.name or "worker"
+        if busy(w) then
+          w.on_track = nil
+        else
+          w.on_track = (w.on_track or 0) + 1
+          if w.on_track > 60 then -- left standing on the rails: step aside
+            w.on_track = nil
+            for _, d in ipairs({{0, 2}, {0, -2}, {2, 0}, {-2, 0}, {0, 3}, {0, -3}, {3, 0}, {-3, 0}}) do
+              if not line.on[key(x + d[1], y + d[2])] then
+                table.insert(w.queue, {type = "walk", x = x + d[1] + 0.5, y = y + d[2] + 0.5, radius = 0.5})
+                break
+              end
+            end
+          end
+        end
       elseif line.zone[key(math.floor(x / 2), math.floor(y / 2))] then
         if busy(w) then hazard = hazard or w.name or "worker" end
         if moving then -- half 2: stand still (crew set the walking state a moment ago)

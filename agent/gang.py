@@ -270,10 +270,11 @@ def gang_at(ground, kind, cx, cy, size):
     def ok(t):
         # Not next to the founder: it walks in and stops up to 0.4 tiles off its spot, then
         # places the furnaces. The others are spawned on the centre of their tile.
-        return ground.free(t) and t not in used and not (abs(t[0] - founder[0]) < 2 and abs(t[1] - founder[1]) < 2)
+        # Planned ground that is not at the head of the queue is used last (see clear_plans).
+        return ground.standable(t) and t not in used and not (abs(t[0] - founder[0]) < 2 and abs(t[1] - founder[1]) < 2)
 
     def rank(tiles, p):
-        return (sum(1 for t in tiles if t in ground.ore), math.dist(p, (mx, my)))
+        return (sum(1 for t in tiles if t in ground.soft), sum(1 for t in tiles if t in ground.ore), math.dist(p, (mx, my)))
 
     furnaces = []
     need = math.ceil(spec["furnaces"] * size)
@@ -316,7 +317,7 @@ def gang_at(ground, kind, cx, cy, size):
         return None
     used.update(chests)
     used.add(depot)
-    soft = [s for s in stands if s in ground.soft]
+    soft = [t for t in list(stands) + sorted(used) if t in ground.soft]
     things = furnaces + [(c[0] + 0.5, c[1] + 0.5) for c in chests]
     fx = sum(p[0] for p in (furnaces or things)) / len(furnaces or things)
     fy = sum(p[1] for p in (furnaces or things)) / len(furnaces or things)
@@ -751,7 +752,7 @@ class Supervisor:
                 c["reissue"] = True
                 return
         used = [(math.floor(c["stand"][0]), math.floor(c["stand"][1])) for c in state["carriers"].values()]
-        stand = side_stand(ground, "coal", g["centre"], 5000, used)
+        stand = side_stand(ground, "coal", g["centre"], 1500, used)
         if not stand:
             self.note("coal", "no free coal tile for a carrier: the furnaces of the new gang get no fuel")
             return
@@ -870,9 +871,11 @@ class Supervisor:
             return
         hot, _ = plan_tiles(head)
         for g in gangs:
-            if g.get("soft") and not g.get("retired") and any((math.floor(s[0]), math.floor(s[1])) in hot for s in g["stands"]):
-                log(f"gang {g['id']} stands where a plan at the head of the queue builds: it goes home")
-                retire_gang(g)
+            if g.get("soft") and not g.get("retired") and (
+                    any((math.floor(s[0]), math.floor(s[1])) in hot for s in g["stands"])
+                    or any(tuple(t) in hot for t in g["tiles"])):
+                log(f"gang {g['id']} stands where a plan at the head of the queue builds: it clears the ground and goes home")
+                retire_gang(g, hot)
         retire_carriers(self.state)
 
     def guards(self, gangs, status):
@@ -1034,11 +1037,30 @@ class Supervisor:
         return keep
 
 
-def retire_gang(g):
+def on_tiles(p, size, tiles):
+    x, y = round(p[0] - size / 2), round(p[1] - size / 2)
+    return any((x + i, y + j) in tiles for i in range(size) for j in range(size))
+
+
+def unregister_depot(chest):
+    have = json.loads(DEPOTS.read_text(encoding="utf-8"))
+    keep = [d for d in have if not (d.get("gang") and tuple(d["chest"]) == tuple(chest))]
+    if len(keep) != len(have):
+        write_atomic(DEPOTS, json.dumps(keep, ensure_ascii=False, indent=1) + "\n")
+
+
+def retire_gang(g, hot=()):
     """Everyone of the gang hands in at its chest and leaves. Whoever still carries something
-    is taken home by the director (off the roster and idle: it stores in the return chests)."""
+    is taken home by the director (off the roster and idle: it stores in the return chests).
+    `hot`: tiles a plan needs now; the furnaces and chests on them are mined and taken along."""
     from . import crew
     status = crew.status()
+    doomed = [{"type": "unbuild", "x": f[0], "y": f[1], "name": "stone-furnace"} for f in g["furnaces"] if on_tiles(f, 2, hot)]
+    for c in g["chests"]:
+        if on_tiles(c, 1, hot):
+            unregister_depot(c)
+            doomed.append({"type": "unbuild", "x": c[0], "y": c[1], "name": "iron-chest"})
+    present = [n for n in g["members"] if n in status]
     for i, name in enumerate(g["members"]):
         if name not in status:
             continue
@@ -1050,6 +1072,8 @@ def retire_gang(g):
             cmds.append({"type": "collect", "x": cx, "y": cy, "radius": g["radius"], "entity": "stone-furnace"})
         for c in g["chests"]:
             cmds.append({"type": "store", "x": c[0], "y": c[1], "skip": True})
+        if doomed and name == present[-1]:
+            cmds += [{"type": "wait", "ticks": 120}] + doomed
         crew.order(name, cmds + [{"type": "leave"}], True)
     g["retired"] = True
     log(f"gang {g['id']} goes home")
@@ -1108,7 +1132,7 @@ def cmd_plan(n, kind, wanted):
                 f"({g['ore_left'] / len(g['stands']) / (MINE_PER_S * 3600):.1f} h)")
         if g["furnaces"]:
             stone = side_stand(ground, "stone", g["centre"], 5 * len(g["furnaces"]) + 100)
-            coal = side_stand(ground, "coal", g["centre"], 5000)
+            coal = side_stand(ground, "coal", g["centre"], 1500)
             line += (f"  stone {math.dist(stone, g['centre']):.0f} tiles" if stone else "  NO STONE") \
                 + (f"  coal {math.dist(coal, g['centre']):.0f} tiles" if coal else "  NO COAL")
         line += far + (f"  {g['soft']} on planned ground" if g.get("soft") else "")
