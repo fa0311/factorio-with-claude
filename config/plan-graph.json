@@ -1459,6 +1459,14 @@
    },
    "by": "electric-mining-drill",
    "note": "bin/expand east: 58 drills, 62 steel furnaces in 8 lanes on patch 35 (452,9); replaces east-iron-1/-2, coal-2-east and rocket-feed's east part"
+  },
+  "robots-feed": {
+   "class": "supply",
+   "tech": [
+    "construction-robotics"
+   ],
+   "gives": {},
+   "note": "capped passive providers fed from builders' depot chests inside robot coverage; bin/robots feed"
   }
  }
 }

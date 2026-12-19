@@ -3,6 +3,8 @@
  "manual": false,
  "builder": "robots",
  "first": [
+  "robots-feed",
+  "mall-2",
   "robots-fab",
   "robots-depot",
   "x-east-plant-a",
@@ -17,7 +19,6 @@
   "builder-copper",
   "steel-tap",
   "mall-feed",
-  "mall-2",
   "mine-stone-1",
   "oil-advanced",
   "military-coal",

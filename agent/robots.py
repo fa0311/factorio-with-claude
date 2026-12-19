@@ -30,6 +30,7 @@
                                       bus; robots go by inserter into its roboport
   bin/robots cloud [--save] [--max=N] the cloud rule: polluted chunks (+ one spacing) outside the construction area and
                                       the next ring of roboports that covers them (--save: plans/robots-ring-NN.json)
+  bin/robots feed [--dry]             plans/robots-feed.json: capped passive providers fed from depot chests in coverage
   bin/robots fab2 [--dry] [-q]        plans/robots-fab-2.json: the 18 robots/min block (own input lanes)
   bin/robots depot [--dry] [-q]       plans/robots-depot.json: barred depot chests tapped off the plastic and
                                       advanced-circuit lanes (roboports are hand-crafted from them)
@@ -1692,6 +1693,92 @@ def depot_taps(save=True):
     return p, depots
 
 
+# --- network feed: depot stock the robots can reach (2026-12-20) ---------------------------
+# Robots build only from what is in the network. The mall's chests are passive providers
+# (agent/mall.py --logistic); what only the builders' depot chests hold (plates, bricks,
+# intermediates, coal for furnace fuel) reaches the network by an inserter from the depot chest
+# into a passive provider beside it, capped by the provider's bar (the depot keeps the rest for
+# the walkers). A passive provider, not a storage chest: robots never put what they take down
+# into it, so it holds only its item. Only depot chests inside a standing roboport's
+# construction area of the network count.
+FEED_NAME = "robots-feed"
+FEED_ITEMS = {"iron-plate": 4, "copper-plate": 4, "steel-plate": 4, "stone-brick": 4,
+              "iron-gear-wheel": 2, "electronic-circuit": 2, "coal": 2}   # item -> provider bar (stacks)
+FEED_PER_ITEM = 1
+POLE_REACH = {"small-electric-pole": 2.5, "medium-electric-pole": 3.5, "big-electric-pole": 2, "substation": 9}
+
+
+def feed(save=True, quiet=False):
+    """plans/robots-feed.json: one capped passive provider per FEED_ITEMS item, filled by an
+    inserter from the fullest depot chest of that item inside the network's coverage."""
+    from .layout import Plan, STEP
+    p = Plan(FEED_NAME, "")
+    for t, (owner, item) in list(p.reserved.items()):      # other plans' poles are not shared
+        if item in POLES:
+            p.reserved[t] = (owner, "pole:" + item)
+    depots = json.loads((ROOT / "config" / "depots.json").read_text(encoding="utf-8"))
+    db = _db()
+    stock = {(x, y, item): n for x, y, item, n in db.execute("select x, y, item, count from stock")}
+    ports = [tuple(r) for r in db.execute("select x, y from entity where name = 'roboport' and force = 'player'")]
+    db.close()
+    poles = {t: n for t, n in p.world.solid.items() if n in POLE_REACH}
+    poles.update({t: it.split(":", 1)[1] for t, (_, it) in p.reserved.items() if it.startswith("pole:")
+                  and it.split(":", 1)[1] in POLE_REACH})
+    powered = lambda t: any(abs(t[0] - q[0]) <= POLE_REACH[n] and abs(t[1] - q[1]) <= POLE_REACH[n] for q, n in poles.items())
+    out, notes = [], []
+    stands = {(math.floor(d["stand"][0]), math.floor(d["stand"][1])) for d in depots if "stand" in d}
+    for item, bar in FEED_ITEMS.items():
+        cands = sorted((d for d in depots if d.get("item") == item and not d.get("returns")),
+                       key=lambda d: -stock.get((d["chest"][0], d["chest"][1], item), 0))
+        got = 0
+        for d in cands:
+            if got >= FEED_PER_ITEM:
+                break
+            cx, cy = math.floor(d["chest"][0]), math.floor(d["chest"][1])
+            if not covered(cx, cy, ports) or not stock.get((d["chest"][0], d["chest"][1], item)):
+                continue
+            for side in ("north", "south", "east", "west"):
+                dx, dy = STEP[side]
+                ins, box = (cx + dx, cy + dy), (cx + 2 * dx, cy + 2 * dy)
+                if not (p._can(*ins) and p._can(*box)) or ins in stands or box in stands:
+                    continue
+                pole = None
+                if not powered(ins):
+                    pole = next((t for t in ((ins[0] + dy, ins[1] + dx), (ins[0] - dy, ins[1] - dx),
+                                              (box[0] + dy, box[1] + dx), (box[0] - dy, box[1] - dx))
+                                 if p._can(*t) and t not in stands), None)
+                    if pole is None:
+                        continue
+                p.add("inserter", *ins, drop=side)
+                p.add("passive-provider-chest", *box, bar=bar, role="feed")
+                if pole:
+                    p.add("medium-electric-pole", *pole)
+                    q = min(poles, key=lambda t: math.dist(t, pole))
+                    if math.dist(q, pole) > 7:
+                        ends = [(q[0] + a, q[1] + b) for a in range(-7, 8) for b in range(-7, 8)
+                                if 0 < math.hypot(a, b) <= 7 and p._can(q[0] + a, q[1] + b)]
+                        end = min(ends, key=lambda t: math.dist(t, pole), default=None)
+                        if end and end != pole:
+                            p.wire(pole, end, reach=7, item="medium-electric-pole")
+                    poles[pole] = "medium-electric-pole"
+                out.append((item, (cx, cy), box))
+                notes.append(f"{item} from ({cx},{cy}) into ({box[0]},{box[1]}), {bar} stacks")
+                got += 1
+                break
+        if not got:
+            notes.append(f"{item}: no depot chest with stock inside the network's coverage")
+    p.tiers = False
+    p.description = ("Network feed: capped passive providers filled by an inserter from builders' depot chests, so "
+                     "robots reach plates, bricks, intermediates and fuel: " + "; ".join(notes) + ". agent/robots.py feed()")
+    if not quiet:
+        print(p.description)
+        if p.problems:
+            print("problems:\n  " + "\n  ".join(p.problems))
+    if save and out and not p.problems:
+        print(p.save())
+    return p, out
+
+
 # --- the game: coverage, ghosts, status ---------------------------------------------------
 
 def roboport_sites():
@@ -2209,12 +2296,35 @@ def _cut_stock(stock, taken=None, floor=None, budget=None):
             cut -= k
 
 
+def split_by_stock(plan, r):
+    """(robot, waiting, walk) entity indices from a ghost() report: ghosts that stand first, then
+    new ghosts and upgrades, while the network's stock (r["stock"]) lasts; trees and old
+    buildings in the way are robot orders; everything else is walked."""
+    have = Counter({k: int(v) for k, v in (r.get("stock") or {}).items()})
+
+    def served(i):
+        e = plan["entities"][i]
+        want = Counter({e["item"]: 1, **(e.get("put") or {})})
+        if all(have[k] >= n for k, n in want.items()):
+            have.subtract(want)
+            return True
+        return False
+
+    pending = [i for i in sorted(set(r.get("ghost", []))) if served(i)]
+    placing = [i for i in sorted(set(r.get("place", [])) | set(r.get("upgrade", []))) if served(i)]
+    robot = sorted(set(placing) | set(r.get("clearing", [])) | set(r.get("waiting", [])))
+    waiting = set(pending)
+    done = set(r.get("exists", [])) - set(r.get("adjust", []))
+    walk = [i for i in range(len(plan["entities"])) if i not in set(robot) and i not in waiting and i not in done]
+    return robot, waiting, walk
+
+
 def prepare(path, workers=1, partial=False, taken=None, floor=None, budget=None):
-    """build.prepare when robots build: entities inside coverage are ghosted (at start) and the
-    materials they lack in the network are carried to the nearest hub storage chest by one
-    courier (taken from the depots, hand-crafted as the builders do); what robots cannot do
-    (outside coverage, turning or re-recipeing what stands, refused ghosts) is walked as before.
-    Without a working network this is exactly build.prepare.
+    """build.prepare when robots build: entities inside coverage whose items the network holds
+    (mall passive providers, robots-feed, storage) are ghosted (at start); everything else is
+    walked as before: outside coverage, items the network lacks (also ghosts already standing
+    that wait for such an item: the walker builds over them), turning or re-recipeing what
+    stands, refused ghosts. Without a working network this is exactly build.prepare.
 
     Returns (plan, info, jobs, left) like build.prepare. plan["_ghost"] lists the indices to
     ghost when the jobs start (see start), plan["_pending"] counts ghosts and orders already
@@ -2230,12 +2340,13 @@ def prepare(path, workers=1, partial=False, taken=None, floor=None, budget=None)
     r = ghost(plan, candidates, dry=True, sites=sites)
     if not r["researched"] or not r["ports"]:
         return fallback()
-    robot = sorted(set(r["place"]) | set(r["upgrade"]) | set(r["clearing"]) | set(r["waiting"]))
-    waiting = set(r["ghost"])
-    walk = [i for i in range(len(plan["entities"])) if i not in set(robot) and i not in waiting
-            and i not in set(r["exists"]) - set(r["adjust"])]
+    # Robots get only what the network holds (2026-12-20: 496 ghosts of x-east-plant-a waited
+    # for fast belts the network did not have while the walkers were kept off them). The ghosts
+    # that stand first, then new ones, while the network's stock lasts; everything else, and
+    # every ghost whose item is not in the network, is the walkers' (a walker builds over a ghost).
+    robot, waiting, walk = split_by_stock(plan, r)
     sub = {**plan, "entities": [plan["entities"][i] for i in walk]}
-    info = build.survey(sub, extra=[plan["entities"][i]["item"] for i in robot])
+    info = build.survey(sub, extra=[])
     later = build.later_recipes(path)
     for ent, res in zip(sub["entities"], info["entities"]):
         if (ent["x"], ent["y"]) in later:
@@ -2243,38 +2354,15 @@ def prepare(path, workers=1, partial=False, taken=None, floor=None, budget=None)
     stock = build.Stock(info)
     _cut_stock(stock, taken, floor, budget)
     jobs, left = build.arrange(sub, info, stock, workers, partial) if walk else ([], 0)
-    # The courier: what the new ghosts need beyond what the network holds, from the depots.
-    have = Counter(r["stock"])
-    kit, ghosted = build.Kit(stock), []
-    for i in robot:
-        e = plan["entities"][i]
-        want = Counter({e["item"]: 1, **(e.get("put") or {})})
-        short = {k: n - min(n, have[k]) for k, n in want.items()}
-        have.subtract({k: min(n, have[k]) for k, n in want.items()})
-        if any(short.values()):
-            first, *rest = [(k, n) for k, n in short.items() if n]
-            if kit.add({"item": first[0], "put": dict(rest)} if first[1] == 1 else {"item": first[0], "put": {first[0]: first[1] - 1, **dict(rest)}}):
-                if not partial:
-                    raise SystemExit(f"cannot build: short of {first[0]} for the robots")
-                left += len(robot) - len(ghosted)
-                break
-        ghosted.append(i)
-    if kit.need and ghosted:
-        e0 = plan["entities"][ghosted[0]]
-        chest, stand = min(hubs, key=lambda h: math.dist(h[0], (e0["x"], e0["y"])))
-        cmds = build.fetch(kit, stand)
-        cmds.append({"type": "walk", "x": stand[0], "y": stand[1], "radius": 0.5})
-        for item, n in kit.need.items():
-            cmds.append({"type": "put", "x": chest[0], "y": chest[1], "item": item, "count": n})
-        jobs.append((ghosted, kit, cmds))
-    elif ghosted:
-        jobs.append((ghosted, None, []))      # everything is in the network already: ghosts only
+    ghosted = list(robot)
+    if ghosted:
+        jobs.append((ghosted, None, []))      # in the network already: ghosts only, no courier
     plan["_ghost"], plan["_pending"] = ghosted, len(waiting)
     return plan, info, jobs, left
 
 
 def start(plan, jobs):
-    """Place the ghosts the prepare chose, then send the builders and the courier."""
+    """Place the ghosts the prepare chose, then send the walking builders."""
     from . import build
     if plan.get("_ghost"):
         ghost(plan, plan["_ghost"], dry=False)
@@ -2356,6 +2444,8 @@ def main():
         print(p.description if not p.problems else "problems:\n  " + "\n  ".join(p.problems))
         for d in deps:
             print("  " + json.dumps(d) + ",")
+    elif cmd == "feed":
+        feed(save="--dry" not in flags)
     elif cmd == "cloud":
         cloud_cover(save="--save" in flags, limit=int(opt.get("--max", CLOUD_PLAN_MAX)))
     elif cmd == "fab2":

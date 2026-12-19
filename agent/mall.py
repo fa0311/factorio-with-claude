@@ -419,7 +419,7 @@ def unit_row(bus, units, belts, rec, chest="iron-chest", bars=None, machine=AM2,
         end = cx + 4 * len(line)
         item = unit[0]
         bar = (bars or {}).get(item, MALL_BAR)
-        p.add(chest, end, y + 4, **({"bar": bar} if chest == "iron-chest" else {}), role="mall")
+        p.add(chest, end, y + 4, bar=bar, role="mall")
         depots.append((item, (end + 0.5, y + 4.5), (end + 0.5, y + 3.5)))
         cx = end + 1
     row = Row(p, x, width, {lane: (rows[lane], "in", belts[lane]) for lane in used})
@@ -567,8 +567,10 @@ def mall(logistic=False, bands=None, inter=(0, 0), bars=None, draw=False, rows=(
         p2.problems = list(p.problems)
     for e in (p.entities + (p2.entities if p2 else [])):
         if logistic and e.get("role") == "mall":
+            # A passive provider in robot coverage: robots fetch from it, and they never put
+            # anything into it (a storage chest would fill with what they take down). The bar
+            # stays: the chest still caps the mall's output (2026-12-20).
             e["replace"] = True
-            e.pop("bar", None)
     picture = p.draw(margin=1) if draw else None
     p.entities, p.order = p.entities[:k], p.order[:k]
     p.tiles = {t: i for t, i in p.tiles.items() if i < k}

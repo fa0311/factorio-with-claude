@@ -1,0 +1,18 @@
+{
+ "name": "robots-feed",
+ "description": "Network feed: capped passive providers filled by an inserter from builders' depot chests, so robots reach plates, bricks, intermediates and fuel: iron-plate from (-13,-90) into (-11,-90), 4 stacks; copper-plate from (21,-38) into (23,-38), 4 stacks; steel-plate from (73,-26) into (73,-24), 4 stacks; stone-brick from (24,-46) into (24,-48), 4 stacks; iron-gear-wheel from (-30,-101) into (-32,-101), 2 stacks; electronic-circuit from (-6,-69) into (-6,-71), 2 stacks; coal: no depot chest with stock inside the network's coverage. agent/robots.py feed()",
+ "entities": [
+  {"item": "inserter", "x": -11.5, "y": -89.5, "drop": "east"},
+  {"item": "passive-provider-chest", "x": -10.5, "y": -89.5, "bar": 4, "role": "feed"},
+  {"item": "inserter", "x": 22.5, "y": -37.5, "drop": "east"},
+  {"item": "passive-provider-chest", "x": 23.5, "y": -37.5, "bar": 4, "role": "feed"},
+  {"item": "inserter", "x": 73.5, "y": -24.5, "drop": "south"},
+  {"item": "passive-provider-chest", "x": 73.5, "y": -23.5, "bar": 4, "role": "feed"},
+  {"item": "inserter", "x": 24.5, "y": -46.5, "drop": "north"},
+  {"item": "passive-provider-chest", "x": 24.5, "y": -47.5, "bar": 4, "role": "feed"},
+  {"item": "inserter", "x": -30.5, "y": -100.5, "drop": "west"},
+  {"item": "passive-provider-chest", "x": -31.5, "y": -100.5, "bar": 2, "role": "feed"},
+  {"item": "inserter", "x": -5.5, "y": -69.5, "drop": "north"},
+  {"item": "passive-provider-chest", "x": -5.5, "y": -70.5, "bar": 2, "role": "feed"}
+ ]
+}

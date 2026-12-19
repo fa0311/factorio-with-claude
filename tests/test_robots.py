@@ -111,3 +111,29 @@ class Deconstruct(unittest.TestCase):
         robots_, walkers, gone = r.split_deconstruct([(batch, got)])
         self.assertEqual((robots_, gone), ([batch[0]], [batch[2]]))
         self.assertEqual(walkers, [batch[1], batch[3]])
+
+
+class SplitByStock(unittest.TestCase):
+    """robots.split_by_stock: robots only for what the network holds; the rest walks."""
+
+    plan = {"entities": [{"item": "fast-transport-belt"}, {"item": "fast-transport-belt"},
+                         {"item": "steel-furnace", "put": {"coal": 5}}, {"item": "medium-electric-pole"},
+                         {"item": "inserter"}]}
+
+    def test_stock_limits_robots_and_ghosts_without_items_walk(self):
+        r = {"stock": {"fast-transport-belt": 1, "steel-furnace": 1, "coal": 2},
+             "ghost": [0, 1], "place": [2, 3], "exists": [4], "adjust": []}
+        robot, waiting, walk = r_split(self.plan, r)
+        self.assertEqual(waiting, {0})            # one belt in the network: the first ghost keeps it
+        self.assertEqual(robot, [])               # the furnace's coal is short, no poles in the network
+        self.assertEqual(walk, [1, 2, 3])         # the second ghost, the furnace and the pole walk; 4 stands
+
+    def test_everything_in_stock_goes_to_robots(self):
+        r = {"stock": {"fast-transport-belt": 5, "steel-furnace": 1, "coal": 5, "medium-electric-pole": 1},
+             "ghost": [], "place": [0, 1, 2, 3], "exists": [4], "adjust": [], "clearing": []}
+        robot, waiting, walk = r_split(self.plan, r)
+        self.assertEqual((robot, walk), ([0, 1, 2, 3], []))
+
+
+def r_split(plan, rep):
+    return r.split_by_stock(plan, rep)
