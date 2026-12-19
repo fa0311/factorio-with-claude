@@ -1,0 +1,9 @@
+{
+ "name": "iron-first",
+ "description": "Emergency: inserters that fill the builders' old iron chests at the lane start, before the rows take the plates.",
+ "entities": [
+  {"item": "inserter", "x": 7.5, "y": -34.5, "drop": "west"},
+  {"item": "inserter", "x": 7.5, "y": -35.5, "drop": "west"},
+  {"item": "inserter", "x": 7.5, "y": -37.5, "drop": "west"}
+ ]
+}
