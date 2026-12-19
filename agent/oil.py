@@ -388,6 +388,7 @@ def check(names, verbose=True, exclude=()):
     ents_mine = load(names)
     ents_other = load(others)
     ents = [e for _, e in ents_mine] + [e for _, e in ents_other]
+    owner = [n for n, _ in ents_mine] + [n for n, _ in ents_other]
     mine = range(len(ents_mine))
     problems = []
     # Overlaps among the checked plans, and with the others.
@@ -397,9 +398,15 @@ def check(names, verbose=True, exclude=()):
             if t in seen:
                 m = seen[t]
                 same = ents[m]["item"] == e["item"] and len(footprint(e)) == 1
-                same = same or e.get("replace") or ents[m].get("replace")  # built over the other on purpose
+                turned = same and ((ents[m].get("dir", "north"), ents[m].get("ug"))
+                                   != (e.get("dir", "north"), e.get("ug")))   # one belt laid two ways
+                same = (same and not turned) or e.get("replace") or ents[m].get("replace")  # built over the other on purpose
                 if (n in mine or m in mine) and not same:
-                    problems.append(f"overlap at {t}: {ents[m]['item']} and {e['item']}")
+                    if turned:
+                        problems.append(f"direction at {t}: {e['item']} faces {ents[m].get('dir', 'north')} in "
+                                        f"{owner[m]}, {e.get('dir', 'north')} in {owner[n]}")
+                    else:
+                        problems.append(f"overlap at {t}: {ents[m]['item']} and {e['item']}")
             else:
                 seen[t] = n
     world = World()
@@ -701,15 +708,10 @@ class FluidPlan(Plan):
             cands += [t for t, (plan, item) in self.reserved.items() if item == "small-electric-pole"]
         return min(cands, key=lambda t: abs(t[0] - x) + abs(t[1] - y))
 
-    def save(self):
-        path = super().save()
+    def save(self, **meta):
         if self.replaces:
-            data = json.loads(path.read_text(encoding="utf-8"))
-            text = path.read_text(encoding="utf-8").replace(
-                ' "description": ', ' "replaces": %s,\n "description": ' % json.dumps(self.replaces), 1)
-            path.write_text(text, encoding="utf-8")
-            assert json.loads(text)["entities"] == data["entities"]
-        return path
+            meta = {"replaces": self.replaces, **meta}
+        return super().save(**meta)   # one atomic write, "replaces" included
 
     def check(self):
         """Run the checker on this plan (unsaved) against every plan file."""

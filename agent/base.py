@@ -188,7 +188,8 @@ def factory():
     # last listed) go on using the chest that stands until it is scrapped.
     from .mining import DEPOTS as mine_depots
     from .smelting import depots as smelting_depots
-    write_depots(returns + bus.depots + smelting_depots() + mine_depots + old)
+    if not p.problems:   # a layout that failed leaves the depot list as it is
+        write_depots(returns + bus.depots + smelting_depots() + mine_depots + old)
     return p
 
 
@@ -218,9 +219,9 @@ HQ = [{"chest": [-33.5, -17.5], "stand": [-33, -15.5]}, {"chest": [-32.5, -17.5]
 def write_depots(depots):
     """config/depots.json: where builders fetch materials and hand in leftovers."""
     import json
-    from .paths import ROOT
+    from .paths import ROOT, write_atomic
     lines = ",\n".join(" " + json.dumps(d, ensure_ascii=False) for d in depots + HQ)
-    (ROOT / "config" / "depots.json").write_text("[\n" + lines + "\n]\n", encoding="utf-8")
+    write_atomic(ROOT / "config" / "depots.json", "[\n" + lines + "\n]\n")
 
 
 STAGES = {"iron-1": iron_1, "coal-1": coal_1, "power-2": power_2, "copper-1": copper_1,

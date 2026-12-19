@@ -16,6 +16,8 @@ then cuts to the best one. A moving subject is followed with gentle glides, whic
   a plan just finished (slow flyover)      70      its length
   a plan rebuilt / extended                60      12 s
   the aftermath of a fight                 45      12 s (a minute after it)
+  damage alerts (runtime/alerts.json)      50-95   15 s
+  the rescue pair repairing                65      15 s
   a machine row that just started working  55      12 s
   the busiest construction site            40+4/builder  15 s
   the assault team or a scout far away     35-50   15 s
@@ -52,6 +54,7 @@ FOLLOW = 12          # tiles a subject must move before the camera follows it
 BASE = (0.0, -60.0)
 FAR = 130            # tiles from the base where a party counts as "far away"
 BUILDERS = ["つむぎ", "いろは", "ここな", "めい", "りこ", "さくら", "ほのか", "あかり"]  # agent/build.py NAMES
+RESCUE = ["まもり", "たすけ"]  # agent/sentinel.py
 ASSAULT = ["たける", "はやと", "りく", "げん"] + [f"隊員{i}" for i in range(1, 21)]  # agent/assault.py
 
 
@@ -175,10 +178,16 @@ class Cameraman:
 
         # A scout or anyone else far from the base (not the builders, not the streamer).
         for n, w in status.items():
-            if n in ASSAULT or n in BUILDERS or n == STREAMER:
+            if n in ASSAULT or n in BUILDERS or n in RESCUE or n == STREAMER:
                 continue
             if math.dist((w["x"], w["y"]), BASE) > FAR + 70 and w.get("doing"):
                 shots.append(Shot("scout", f"scout:{n}", f"偵察中: {where(w['x'], w['y'])}", w["x"], w["y"], 30, 20, 35, 15))
+
+        # The rapid-response pair (agent/sentinel.py) rebuilding what was just destroyed.
+        rescue = [(w["x"], w["y"]) for n, w in status.items() if n in RESCUE and w.get("doing") not in (None, "walk")]
+        if rescue:
+            x, y, w, h = _spread(cluster(rescue, 40))
+            shots.append(Shot("repair", "repair", f"修理中: {where(x, y)}", x, y, w + 30, h + 20, 65, 15))
 
         # Construction: the biggest group of builders at work.
         crewed = [(w["x"], w["y"]) for n, w in status.items() if n in BUILDERS and w.get("doing")]

@@ -25,6 +25,7 @@ from collections import Counter, defaultdict
 
 from . import layout, oil
 from .layout import OPPOSITE, PLANS, STEP
+from .paths import write_atomic
 from .oil import FluidPlan, PROTOS, check, footprint, register_sizes
 
 ITEMS = oil.OIL_ITEMS + ["assembling-machine-2", "electric-furnace", "rocket-silo", "cargo-landing-pad",
@@ -478,8 +479,8 @@ def write(p, name, description, keep):
     picked = sorted((i for i in range(len(p.entities)) if keep(p.order[i])), key=lambda i: p.order[i])
     lines = ",\n".join("  " + json.dumps(p.entities[i], ensure_ascii=False) for i in picked)
     path = PLANS / f"{name}.json"
-    path.write_text('{\n "name": %s,\n "description": %s,\n "entities": [\n%s\n ]\n}\n' % (
-        json.dumps(name), json.dumps(description, ensure_ascii=False), lines), encoding="utf-8")
+    write_atomic(path, '{\n "name": %s,\n "description": %s,\n "entities": [\n%s\n ]\n}\n' % (
+        json.dumps(name), json.dumps(description, ensure_ascii=False), lines))
     return path, len(picked)
 
 

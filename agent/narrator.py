@@ -682,7 +682,7 @@ def selftest():
     assert found["enemies_near"].data["count"] == 5 and len(found) == 2
     causes = [e.data["cause"] for e in waiting(dict(
         base, round_age=300, research=None, queue=[], power={"used": 8800, "cap": 9000},
-        status={"lab": {"missing_science_packs": 6, "no_power": 2},
+        status={"lab": {"missing_science_packs": 6, "no_power": 4},
                 "assembling-machine-1": {"item_ingredient_shortage": 22, "full_output": 3},
                 "electric-mining-drill": {"working": 10, "waiting_for_space_in_destination": 17}}))]
     assert causes == ["low_power", "labs_starved", "build_waiting", "research_idle", "no_power", "shortage",
@@ -718,7 +718,7 @@ def selftest():
         Event("attack", "k", 1, {"kills": 0, "buildings": 0, "workers": 2}),
         Event("enemies_near", "k", 0, {"count": 5}), Event("hour", "k", 3, {"hours": 2, "researched": 12}),
     ] + waiting(dict(base, round_age=300, research=None, queue=[], power={"used": 8800, "cap": 9000},
-                     status={"lab": {"missing_science_packs": 6, "no_power": 2},
+                     status={"lab": {"missing_science_packs": 6, "no_power": 4},
                              "assembling-machine-1": {"item_ingredient_shortage": 22},
                              "electric-mining-drill": {"waiting_for_space_in_destination": 17}}))
     count = 0

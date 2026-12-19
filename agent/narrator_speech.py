@@ -183,8 +183,9 @@ def selftest():
     """The queue order and the shelf life, on a scratch directory."""
     import tempfile
     from pathlib import Path
-    global DIR, NOW
-    saved = DIR, NOW
+    global DIR, NOW, _log
+    saved = DIR, NOW, _log
+    _log = lambda message: None
     with tempfile.TemporaryDirectory() as scratch:
         DIR, NOW = Path(scratch), Path(scratch) / "now.json"
         try:
@@ -208,7 +209,7 @@ def selftest():
             next_ticket(now=100 + SHELF[ROUTINE] + 1)[1].unlink()
             assert next_ticket(now=200) is None, "the stale routine line was dropped"
         finally:
-            DIR, NOW = saved
+            DIR, NOW, _log = saved
     print("ok: speech queue order, replacement, shelf life")
 
 

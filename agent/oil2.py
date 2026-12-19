@@ -290,8 +290,8 @@ CRACK2 = [103, 110]           # light-oil crackers
 CY = oil.CHEM_Y               # -149
 GAS_ROW, HEAVY_ROW, LIGHT_ROW = oil.GAS_ROW, oil.GAS_ROW - 2, oil.GAS_ROW - 4   # -138, -140, -142
 CRUDE_ROW = oil.CRUDE_ROW     # -130
-PL_Y = -124                   # oil2-plastic: top row of the plastic plants (gas header on PL_Y - 1)
-PLASTIC2 = [67, 71, 75]       # their top-left x
+PL_Y = -123                   # oil2-plastic: top row of the plastic plants (gas header on PL_Y - 2)
+PLASTIC2 = [66, 70, 74]       # their top-left x
 BUS_PLASTIC_TAIL = (35, -138) # the belt that feeds the bus's plastic lane (35, -139) from behind
 COAL_BOX = (42, -52, 58, -38) # oil2-coal: where its drills may stand (free coal of the home patch)
 NE_WELL_BOX = (200, -166, 210, -156)
@@ -511,10 +511,13 @@ def oil2_plastic():
     p.wire(p.nearest_pole(PLASTIC2[-1] + 3, y + 3, built=False), (PLASTIC2[-1] + 3, y + 3))
     # Gas: a header over the plants' gas inlets, one pipe to the gas network.
     p.phase = 1
+    # (one row above the inlets: a header on the inlet row would touch the unused second inlets)
     inlets = [p.port_tile(n, "petroleum-gas")[0] for n in plants]
-    p.header(inlets[0], inlets[-1], "petroleum-gas")
+    for t in inlets:
+        p.lay_pipe(t, "petroleum-gas")
+    p.header((inlets[0][0], inlets[0][1] - 1), (inlets[-1][0], inlets[-1][1] - 1), "petroleum-gas")
     goals = p.network_goals("petroleum-gas", foreign="only", box=(oil.REFINERIES[0], GAS_ROW, 10 ** 6, GAS_ROW))
-    p.connect(((inlets[-1][0] + 1, inlets[-1][1]), "west"), goals, "petroleum-gas", margin=25)
+    p.connect(((inlets[-1][0] + 1, inlets[-1][1] - 1), "west"), goals, "petroleum-gas", margin=25)
     # Items: coal in by long-handed inserters from the far belt, plastic out by fast inserters onto the near belt.
     p.phase = 2
     for x in PLASTIC2:
@@ -528,25 +531,11 @@ def oil2_plastic():
     return p
 
 
-def coal_drills(p):
-    """Drills on the free coal in COAL_BOX: every spot whose 5x5 area has at least 8 coal tiles and
-    no other ore, footprint free; greedily the richest first, at most 4 (1.85 coal/s is needed)."""
-    x1, y1, x2, y2 = COAL_BOX
-    spots = []
-    for x in range(x1, x2 - 2):
-        for y in range(y1, y2 - 2):
-            area = [p.world.ore.get((x + i, y + j)) for i in range(-1, 4) for j in range(-1, 4)]
-            coal = sum(a[1] for a in area if a and a[0] == "coal")
-            if any(a and a[0] != "coal" for a in area) or sum(1 for a in area if a and a[0] == "coal") < 8:
-                continue
-            if all(p._can(x + i, y + j) for i in range(3) for j in range(3)):
-                spots.append((coal, x, y))
-    return sorted(spots, reverse=True)
-
-
 def oil2_coal():
+    """Drills facing north on the free coal band of the home patch (rows -43..-41, between the
+    drill rows of coal-1 and power-4), their outputs on one belt along y = -44 running east, then a
+    route to oil2-plastic's coal inlet. Only spots whose 5x5 area holds coal and nothing else."""
     p = O2Plan("oil2-coal")
-    target = None
     q = json.loads((PLANS / "oil2-plastic.json").read_text(encoding="utf-8"))
     belts = [e for e in q["entities"] if e["item"] == "transport-belt" and e.get("dir") == "east"]
     if not belts:
@@ -554,49 +543,57 @@ def oil2_coal():
         return p
     head = min(belts, key=lambda e: e["x"])
     target = (math.floor(head["x"]) - 1, math.floor(head["y"]))
-    # Drills two by two on both sides of a belt running north: try every column in the box.
-    best = None
-    for bx in range(COAL_BOX[0] + 3, COAL_BOX[2] - 3):
-        cand = []
-        for y in range(COAL_BOX[1], COAL_BOX[3] - 2, 3):
-            for x, facing in ((bx - 3, "east"), (bx + 1, "west")):
-                area = [p.world.ore.get((x + i, y + j)) for i in range(-1, 4) for j in range(-1, 4)]
-                n = sum(1 for a in area if a and a[0] == "coal")
-                if n >= 8 and not any(a and a[0] != "coal" for a in area) and \
-                        all(p._can(x + i, y + j) for i in range(3) for j in range(3)):
-                    cand.append((sum(a[1] for a in area if a and a[0] == "coal"), x, y, facing))
-        ys = [c[2] for c in cand]
-        if cand and all(p._can(bx, yy) for yy in range(min(ys), max(ys) + 3)):
-            score = (len(cand), sum(c[0] for c in cand))
-            if best is None or score > best[0]:
-                best = (score, bx, cand)
-    if best is None:
+    x1, y1, x2, y2 = COAL_BOX
+    spots = []
+    for x in range(x1, x2 - 2):
+        y = -43
+        area = [p.world.ore.get((x + i, y + j)) for i in range(-1, 4) for j in range(-1, 4)]
+        n = sum(1 for a in area if a and a[0] == "coal")
+        if n < 12 or any(a and a[0] != "coal" for a in area):
+            continue
+        if all(p._can(x + i, y + j) for i in range(3) for j in range(3)) and p._can(x + 1, y - 1):
+            spots.append((sum(a[1] for a in area if a and a[0] == "coal"), x))
+    chosen = []
+    for coal, x in sorted(spots, reverse=True):
+        if all(abs(x - c) >= 3 for _, c in chosen):
+            chosen.append((coal, x))
+    # Only drills whose outputs can share one belt along y = -44 (free tiles between them).
+    chosen = sorted(chosen, key=lambda c: c[1])
+    run = []
+    for coal, x in chosen:
+        if run and not all(p._can(xx, -44) for xx in range(run[-1][1] + 1, x + 2)):
+            run = []
+        run.append((coal, x))
+    if not run:
         p.problems.append(f"no room for coal drills in {COAL_BOX}")
         return p
-    _, bx, cand = best
-    cand = sorted(cand, key=lambda c: -c[0])[:4]
     p.phase = 0
-    for _, x, y, facing in cand:
-        p.add("electric-mining-drill", x, y, dir=facing)
-    ys = [c[2] for c in cand]
-    top, bottom = min(ys), max(ys) + 2
-    p.belt([(bx, bottom), (bx, top)])                                     # north between the drills
-    for yy in range(top, bottom + 1, 5):
-        p.add("small-electric-pole", bx - 4 if p._can(bx - 4, yy) else bx + 4, yy, optional=True)
+    for _, x in run:
+        p.add("electric-mining-drill", x, -43, dir="north")
+    first, last = run[0][1] + 1, run[-1][1] + 1
+    for xx in range(first - 1, last + 3, 3):
+        if p.add("small-electric-pole", xx, -45, optional=True):
+            pass
     poles = [(round(e["x"] - 0.5), round(e["y"] - 0.5)) for e in p.entities if e["item"] == "small-electric-pole"]
     for a, b in zip(poles, poles[1:]):
         p.wire(a, b)
     if poles:
         p.wire(p.nearest_pole(*poles[0]), poles[0])
     p.phase = 1
-    p.route((bx, top - 1), target, last="east")
-    p.description += f" ({len(cand)} drills = {0.5 * len(cand):.1f} coal/s)"
+    p.belt([(first, -44), (last, -44)])
+    p.route((last + 1, -44), target, last="east")
+    p.drills = len(run)
+    p.coal = sum(c for c, _ in run)
+    p.description += f" ({len(run)} drills = {0.5 * len(run):.1f} coal/s; about {p.coal // 1000}k coal in their areas)"
     return p
 
 
 def oil2_ne_well():
     p = O2Plan("oil2-ne-well")
     goals = p.network_goals("crude-oil", foreign=True, box=(REFS2[0], CRUDE_ROW - 4, 10 ** 6, CRUDE_ROW + 4))
+    # Power from oil-refinery-2's last chemical-row pole (the nearest built pole is far south).
+    feed = (CRACK2[-1] + 3, CY + 1)
+    p.nearest_pole = lambda x, y, built=True: feed
     n, total = oil.pumpjack_field(p, NE_WELL_BOX, goals)
     p.description += f" ({n} pumpjack, {total}% = {total / 10:.1f} crude/s when planned)"
     return p

@@ -272,6 +272,157 @@ def print_numbers(d, spm, only=None):
         print()
 
 
+# ---------------------------------------------------------------- the site (docs/scale.md)
+
+FE, CU, GEAR, CABLE, CHIP = "iron-plate", "copper-plate", "iron-gear-wheel", "copper-cable", "electronic-circuit"
+RED, GREEN, INS, BELT = "automation-science-pack", "logistic-science-pack", "inserter", "transport-belt"
+AM2, LAB = "assembling-machine-2", "lab"
+
+GATE_Y = -36                 # first belt of every raw lane (north-facing); the supplier delivers onto it from (x, -35)
+TRUNK_POLE_Y = -29           # the pole row of the plate trunk (east-iron-1): where a slot gets its power
+# The pack street: one west-flowing belt per pack, three rows apart so that a lane going north
+# can dive under each row it has to cross. The southmost row goes to the westmost riser.
+STREET = {RED: -172, GREEN: -175, "chemical-science-pack": -178, "military-science-pack": -181,
+          "production-science-pack": -184, "utility-science-pack": -187, "space-science-pack": -190}
+# The lab bus: four lanes, two packs on each (one on each side of the belt).
+LAB_X, LAB_START, LAB_TOP, LAB_ROW_EAST = 164, -194, -210, 160
+LAB_LANES = [("red|green", RED, GREEN), ("blue|military", "chemical-science-pack", "military-science-pack"),
+             ("purple|yellow", "production-science-pack", "utility-science-pack"), ("space", "space-science-pack", None)]
+LABS_PER_ROW = 15
+# Slots: where a block's own bus starts (x of its first raw lane) and how far west its rows may go.
+SLOTS = {"A": {"x": 222, "west": 176, "gates": [(FE, 675), (CU, 225)]},
+         "B": {"x": 290, "west": 252}, "C": {"x": 352, "west": 314}, "D": {"x": 414, "west": 376}}
+
+
+def others(*mine):
+    """Plans whose ground is kept: every plan that is not a v2 plan, and the v2 plans in `mine`
+    (the ones generated before this one in the same run)."""
+    from .layout import PLANS
+    return [f.stem for f in PLANS.glob("*.json") if f.stem not in NAMES or f.stem in mine]
+
+
+def riser(pack):
+    """(column, side) of the riser that carries `pack` from its street row into its lab lane."""
+    for k, (_, a, b) in enumerate(LAB_LANES):
+        x = LAB_X + 3 * k
+        if pack == a:
+            return x - 1, "east"
+        if pack == b:
+            return x + 1, "west"
+    raise KeyError(pack)
+
+
+def to_street(p, x, head, pack):
+    """Carry `pack` from the lane at column x (next free tile `head`, going north) to its street
+    row, along the row west to its riser and up into the lab lane's first tile. Rows of other
+    packs on the way are crossed below ground whether they are built yet or not."""
+    row = STREET[pack]
+    y = head
+    for other in sorted((r for r in STREET.values() if r > row), reverse=True):   # the rows south of ours
+        if y > other + 1:
+            p.belt([(x, y), (x, other + 2)], last="north")
+        p.add("underground-belt", x, other + 1, dir="north", ug="input")
+        p.add("underground-belt", x, other - 1, dir="north", ug="output")
+        y = other - 2
+    if y > row:
+        p.belt([(x, y), (x, row + 1)], last="north")
+    col, side = riser(pack)
+    p.belt([(x, row), (col, row), (col, LAB_START)], last=side)
+
+
+def power_tie(p, a, b):
+    """Small poles from tile a to tile b (b is a pole of another plan or one that stands)."""
+    p.wire(a, b)
+
+
+def slot_a():
+    """Slot A: the red block and the green block on one small bus. Returns the two plans."""
+    from .layout import Bus, Plan
+    slot = SLOTS["A"]
+    x0 = slot["x"]
+    p = Plan("v2-red", "v2 slot A, red science 90/min: 3 gear + 10 pack assembler 2 on their own bus "
+             f"(iron lane x={x0}, copper x={x0 + 3}, gates at y={GATE_Y}); packs go to the pack street row "
+             f"y={STREET[RED]} and the lab bus.", reserve=others())
+    bus = Bus(p, x0, top=GATE_Y - 16, row_east=x0 - 4)
+    bus.lane(FE, GATE_Y)
+    bus.lane(CU, GATE_Y)
+    bus.row(GEAR, 3, {"N1": FE}, GEAR, AM2, stock=0, double=("N1",))
+    bus.row(RED, 10, {"N1": CU, "N2": GEAR}, RED, AM2, stock=0)
+    rx, head = bus.lanes[RED]
+    to_street(p, rx, head, RED)
+    p.phase = 0
+    power_tie(p, (x0 - 1, GATE_Y - 12), (x0, TRUNK_POLE_Y))
+    p.save()
+
+    q = Plan("v2-green", "v2 slot A, green science 90/min on the same bus, north of the red block: 4 gear, "
+             "4 cable>circuit pairs (direct insertion), 2 inserter, 3 belt, 12 pack assembler 2; packs go to "
+             f"the pack street row y={STREET[GREEN]}.", reserve=others("v2-red"))
+    q.held |= p.held
+    bus.p = q
+    bus.row(GEAR, 4, {"N1": FE}, GEAR, AM2, stock=0, double=("N1",))
+    bus.row(CHIP, 4, {"S1": FE}, CHIP, AM2, stock=0, feeder={"recipe": CABLE, "inputs": {"N1": CU}})
+    bus.row(INS, 2, {"N1": GEAR, "N2": CHIP, "S2": FE}, INS, AM2, stock=0)
+    bus.row(BELT, 3, {"N1": FE, "N2": GEAR}, BELT, AM2, stock=0)
+    bus.row(GREEN, 12, {"N1": INS, "N2": BELT}, GREEN, AM2, stock=0)
+    gx, head = bus.lanes[GREEN]
+    to_street(q, gx, head, GREEN)
+    q.save()
+    return [p, q]
+
+
+def labs(name="v2-labs", first=0, rows=4):
+    """`rows` rows of LABS_PER_ROW labs on the lab bus, starting at band `first` (0 = the
+    southmost). The first plan also lays the four lanes and ties the bus to the grid."""
+    from .layout import PLANS, Bus, Plan
+    n = rows * LABS_PER_ROW
+    p = Plan(name, f"v2 lab bus, bands {first + 1}..{first + rows}: {n} labs taking seven packs from four belts "
+             "(red|green, blue|military, purple|yellow, space), each pack on one side of its belt. "
+             f"Lanes x={LAB_X}..{LAB_X + 9}, first tiles at y={LAB_START}.",
+             reserve=others(*NAMES[:NAMES.index(name)]))
+    bus = Bus(p, LAB_X, top=LAB_TOP, row_east=LAB_ROW_EAST)
+    for lane, _, _ in LAB_LANES:
+        bus.lane(lane, LAB_START)
+    if first:
+        # The lanes stand up to the last tap of the earlier plan: go on from there.
+        bus.bands = first
+        top = LAB_TOP - 12 * (first - 1)
+        for k, (lane, _, _) in enumerate(LAB_LANES):
+            bus.lanes[lane][1] = top + (1, 0, 8, 7)[k]
+    for _ in range(rows):
+        bus.row(None, LABS_PER_ROW, {"N1": LAB_LANES[0][0], "N2": LAB_LANES[1][0],
+                                     "S1": LAB_LANES[3][0], "S2": LAB_LANES[2][0]}, None, LAB, stock=0)
+    if not first:
+        p.phase = 0
+        # The nearest pole of slot A (its plans are saved before this one is generated).
+        poles = [(int(e["x"]), int(e["y"] // 1)) for f in ("v2-red", "v2-green")
+                 for e in json.loads((PLANS / f"{f}.json").read_text(encoding="utf-8"))["entities"]
+                 if e["item"] == "small-electric-pole"]
+        a = (LAB_X - 1, LAB_START - 4)
+        power_tie(p, a, min(poles, key=lambda t: abs(t[0] - a[0]) + abs(t[1] - a[1])))
+    p.save()
+    return p
+
+
+GENERATORS = {"v2-red": slot_a, "v2-green": slot_a, "v2-labs": labs,
+              "v2-labs-2": lambda: labs("v2-labs-2", first=4, rows=2)}
+NAMES = ["v2-red", "v2-green", "v2-labs", "v2-labs-2"]
+
+
+def generate(quiet=False):
+    plans = slot_a() + [labs(), labs("v2-labs-2", first=4, rows=2)]
+    for p in plans:
+        bill = ", ".join(f"{k} {v}" for k, v in sorted(p.bill().items(), key=lambda kv: -kv[1]))
+        if not quiet:
+            print(p.draw())
+        print(f"{p.name}: {len(p.entities)} entities: {bill}")
+    return plans
+
+
+def check():
+    from . import oil
+    return oil.check(NAMES)
+
+
 def main():
     args = sys.argv[1:]
     cmd = args[0] if args else "numbers"
@@ -279,5 +430,10 @@ def main():
     if cmd == "numbers":
         spm = float(args[1]) if len(args) > 1 and args[1][0].isdigit() else 90
         print_numbers(d, spm, [a for a in args[1:] if a in LEVELS])
+    elif cmd == "plans":
+        generate(quiet="-q" in args)
+        check()
+    elif cmd == "check":
+        check()
     else:
         raise SystemExit(__doc__)

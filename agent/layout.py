@@ -13,15 +13,43 @@ Building blocks:
 """
 import json
 
-from .paths import ROOT
+from .paths import ROOT, write_atomic
 from .world import World
 
 PLANS = ROOT / "plans"
+# Footprint (width, height) facing north of every item a plan may place, from the game's
+# prototypes (tile_width, tile_height of each item's place_result, Factorio 2.1, base game).
+# Vehicles, robots and rails are left out. An item not listed raises: a 1x1 default once let
+# plans reserve a single tile for a 5x5 refinery.
 SIZE = {
-    "electric-mining-drill": (3, 3), "stone-furnace": (2, 2), "steel-furnace": (2, 2),
-    "assembling-machine-1": (3, 3), "assembling-machine-2": (3, 3), "lab": (3, 3),
-    "steam-engine": (3, 5), "boiler": (3, 2), "splitter": (2, 1), "gun-turret": (2, 2), "radar": (3, 3),
+    "storage-tank": (3, 3), "splitter": (2, 1), "fast-splitter": (2, 1), "express-splitter": (2, 1),
+    "loader": (1, 2), "fast-loader": (1, 2), "express-loader": (1, 2), "big-electric-pole": (2, 2),
+    "substation": (2, 2), "pump": (1, 2), "train-stop": (2, 2), "roboport": (4, 4),
+    "arithmetic-combinator": (1, 2), "decider-combinator": (1, 2), "selector-combinator": (1, 2),
+    "power-switch": (2, 2), "boiler": (3, 2), "steam-engine": (3, 5), "solar-panel": (3, 3),
+    "accumulator": (2, 2), "nuclear-reactor": (5, 5), "heat-exchanger": (3, 2),
+    "steam-turbine": (3, 5), "burner-mining-drill": (2, 2), "electric-mining-drill": (3, 3),
+    "pumpjack": (3, 3), "stone-furnace": (2, 2), "steel-furnace": (2, 2),
+    "electric-furnace": (3, 3), "assembling-machine-1": (3, 3), "assembling-machine-2": (3, 3),
+    "assembling-machine-3": (3, 3), "oil-refinery": (5, 5), "chemical-plant": (3, 3),
+    "centrifuge": (3, 3), "lab": (3, 3), "beacon": (3, 3), "rocket-silo": (9, 9),
+    "cargo-landing-pad": (8, 8), "radar": (3, 3), "gun-turret": (2, 2), "laser-turret": (2, 2),
+    "flamethrower-turret": (2, 3), "artillery-turret": (3, 3), "electric-energy-interface": (2, 2),
+    "burner-generator": (3, 5),
 }
+SIZE.update({item: (1, 1) for item in (
+    "wooden-chest", "iron-chest", "steel-chest", "transport-belt", "fast-transport-belt",
+    "express-transport-belt", "underground-belt", "fast-underground-belt",
+    "express-underground-belt", "burner-inserter", "inserter", "long-handed-inserter",
+    "fast-inserter", "bulk-inserter", "small-electric-pole", "medium-electric-pole", "pipe",
+    "pipe-to-ground", "rail-signal", "rail-chain-signal", "active-provider-chest",
+    "passive-provider-chest", "storage-chest", "buffer-chest", "requester-chest", "small-lamp",
+    "constant-combinator", "programmable-speaker", "display-panel", "heat-pipe", "offshore-pump",
+    "stone-wall", "gate", "land-mine", "linked-chest", "proxy-container", "bottomless-chest",
+    "heat-interface", "lane-splitter", "linked-belt", "one-way-valve", "overflow-valve",
+    "top-up-valve", "infinity-chest", "infinity-pipe", "simple-entity-with-force",
+    "simple-entity-with-owner",
+)})
 BELTS = {"transport-belt", "underground-belt", "splitter"}
 STEP = {"north": (0, -1), "south": (0, 1), "east": (1, 0), "west": (-1, 0)}
 OPPOSITE = {"north": "south", "south": "north", "east": "west", "west": "east"}
@@ -64,6 +92,7 @@ class Plan:
                                if x1 <= c[0] < x2 and y1 <= c[1] < y2 and c not in self.world.wild)
         # Other plans that are not (completely) built yet keep their ground.
         self.reserved = {}
+        self.reserved_dir = {}   # tile -> (dir, ug) of another plan's belt there
         for path in sorted(PLANS.glob("*.json")):
             if path.stem == name or (reserve is not None and path.stem not in reserve):
                 continue
@@ -73,9 +102,13 @@ class Plan:
                 for i in range(w):
                     for j in range(h):
                         self.reserved[(x + i, y + j)] = (path.stem, e["item"])
+                        if e["item"] in BELTS:
+                            self.reserved_dir[(x + i, y + j)] = (e.get("dir", "north"), e.get("ug"))
 
     def size(self, item, direction="north"):
-        w, h = SIZE.get(item, (1, 1))
+        if item not in SIZE:
+            raise ValueError(f"unknown item {item!r}: add its footprint to layout.SIZE")
+        w, h = SIZE[item]
         return (h, w) if direction in ("east", "west") and w != h else (w, h)
 
     def add(self, item, x, y, optional=False, **extra):
@@ -95,8 +128,13 @@ class Plan:
         for c in cells:
             if c in self.tiles:
                 other = self.entities[self.tiles[c]]
+                if other["item"] == item and w == h == 1 and (item not in BELTS or (
+                        (other.get("dir", "north"), other.get("ug")) == (extra.get("dir", "north"), extra.get("ug")))):
+                    return True  # the same pole, or the same belt the same way, twice: keep the first
                 if other["item"] == item and w == h == 1:
-                    return True  # the same belt or pole twice: keep the first
+                    self.problems.append(f"{item} at {x},{y} faces {extra.get('dir', 'north')}, "
+                                         f"the plan lays it {other.get('dir', 'north')} already")
+                    return False
                 self.problems.append(f"{item} at {x},{y} overlaps {other['item']} in the plan")
                 return False
             if not self.world.buildable(*c) and c not in self.ignore:
@@ -107,8 +145,13 @@ class Plan:
                 return False
             if c in self.reserved and not extra.get("replace"):
                 plan, other = self.reserved[c]
+                if other == item and w == h == 1 and (
+                        item not in BELTS or self.reserved_dir.get(c) == (extra.get("dir", "north"), extra.get("ug"))):
+                    continue  # two plans lay the same pole, or the same belt the same way: fine
                 if other == item and w == h == 1:
-                    continue  # two plans lay the same belt or pole: fine
+                    self.problems.append(f"{item} at {x},{y} faces {extra.get('dir', 'north')}, "
+                                         f"plan {plan} lays it {self.reserved_dir.get(c, ('north',))[0]}")
+                    return False
                 self.problems.append(f"{item} at {x},{y} is on the {other} of plan {plan}")
                 return False
         for c in cells:
@@ -357,7 +400,7 @@ class Plan:
         """
         lanes = lanes or {}
         width = n * 3
-        h = SIZE.get(machine, (1, 1))[1]  # furnaces are two tall: the south rows move up
+        h = self.size(machine)[1]  # furnaces are two tall: the south rows move up
         south = y + 3 + h
         rows = {"N2": y, "N1": y + 1, "S1": south + 1, "S2": south + 2}
         for lane in double:
@@ -391,16 +434,18 @@ class Plan:
             out[e["item"]] = out.get(e["item"], 0) + 1
         return out
 
-    def save(self):
+    def save(self, **meta):
+        """Write plans/NAME.json in one step (readers never see half a file). `meta` adds
+        top-level keys (for example replaces=[...], defense={...}) after the description."""
         if self.problems:
             raise SystemExit(f"{self.name}: cannot lay this out:\n  " + "\n  ".join(self.problems))
         PLANS.mkdir(exist_ok=True)
         path = PLANS / f"{self.name}.json"
         ranked = sorted(range(len(self.entities)), key=lambda i: self.order[i])
         lines = ",\n".join("  " + json.dumps(self.entities[i], ensure_ascii=False) for i in ranked)
-        path.write_text('{\n "name": %s,\n "description": %s,\n "entities": [\n%s\n ]\n}\n' % (
-            json.dumps(self.name), json.dumps(self.description, ensure_ascii=False), lines), encoding="utf-8")
-        return path
+        extra = "".join(' %s: %s,\n' % (json.dumps(k), json.dumps(v, ensure_ascii=False)) for k, v in meta.items())
+        return write_atomic(path, '{\n "name": %s,\n "description": %s,\n%s "entities": [\n%s\n ]\n}\n' % (
+            json.dumps(self.name), json.dumps(self.description, ensure_ascii=False), extra, lines))
 
     def draw(self, margin=2):
         glyph = {"transport-belt": {"north": "^", "south": "v", "east": ">", "west": "<"},

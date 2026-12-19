@@ -136,6 +136,37 @@ class PlanAdd(unittest.TestCase):
             ents = json.loads((box.plans / "t.json").read_text())["entities"]
             self.assertEqual([e["item"] for e in ents], ["wooden-chest", "inserter"])
 
+    def test_save_writes_meta_keys_in_one_atomic_write(self):
+        import json
+        import os
+        from unittest import mock
+        with Sandbox() as box:
+            p = Plan("t")
+            p.add("inserter", 0, 0)
+            real, calls = os.replace, []
+            with mock.patch.object(os, "replace", lambda a, b: calls.append((a, b)) or real(a, b)):
+                p.save(replaces=["old"], defense={"kind": "line"})
+            self.assertEqual(len(calls), 1)
+            data = json.loads((box.plans / "t.json").read_text())
+            self.assertEqual(data["replaces"], ["old"])
+            self.assertEqual(data["defense"], {"kind": "line"})
+            self.assertEqual([q.name for q in box.plans.iterdir()], ["t.json"])   # no temporary file left
+
+    def test_fluid_plan_saves_replaces_once(self):
+        import json
+        from pathlib import Path as P
+        from unittest import mock
+        from agent import oil
+        with Sandbox() as box:
+            p = oil.FluidPlan("t", replaces=["old"])
+            p.add("inserter", 0, 0)
+            writes = []
+            real = P.write_text
+            with mock.patch.object(P, "write_text", lambda self, *a, **k: writes.append(self.name) or real(self, *a, **k)):
+                p.save()
+            self.assertEqual(len(writes), 1)
+            self.assertEqual(json.loads((box.plans / "t.json").read_text())["replaces"], ["old"])
+
 
 class Router(unittest.TestCase):
     def check_chain(self, p, a, b):

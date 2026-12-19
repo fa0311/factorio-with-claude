@@ -611,10 +611,7 @@ def save_depot():
     if p.problems:
         print("ammo-depot: cannot lay this out:\n  " + "\n  ".join(p.problems))
         return None
-    path = p.save()
-    text = path.read_text(encoding="utf-8")
-    text = text.replace('\n "entities": [', '\n "depots": %s,\n "entities": [' % json.dumps(depots), 1)
-    path.write_text(text, encoding="utf-8")
+    path = p.save(depots=depots)   # one atomic write
     print(path, len(p.entities), "entities:", p.bill())
     for item, d in depots.items():
         print(f"  {item}: chest {tuple(d['chest'])}, haulers stand at {tuple(d['stand'])}")
