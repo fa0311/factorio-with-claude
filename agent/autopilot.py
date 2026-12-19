@@ -34,6 +34,7 @@ HEAL_LOG = RUNTIME / "logs" / "heal.log"
 ASSAULT_LOG = RUNTIME / "logs" / "assault.log"
 ASSAULT_OUT = RUNTIME / "logs" / "assault-campaign.out"
 NESTS = RUNTIME / "threat-nests.json"
+ASSAULT_STATE = RUNTIME / "assault-manager.json"
 
 EVERY = 180          # seconds between two scheduler passes without an event
 SOONEST = 20         # and never two passes closer than this
@@ -438,7 +439,7 @@ def heal(state, log):
 def assault_pids():
     """Pids of running `bin/assault campaign|run` processes (ours or started by hand)."""
     try:
-        out = subprocess.run(["pgrep", "-f", r"bin/assault (campaign|run)"], capture_output=True, text=True, timeout=5).stdout
+        out = subprocess.run(["pgrep", "-f", r"^\S*python\S* \S*bin/assault (campaign|run)"], capture_output=True, text=True, timeout=5).stdout
     except (OSError, subprocess.SubprocessError):
         return []
     return [int(p) for p in out.split() if p.isdigit() and int(p) != os.getpid()]
@@ -462,7 +463,9 @@ def assault(state, log, start=None):
     while repairs need the iron. `start`: for tests, replaces the process launch."""
     from . import schedule
     now = time.time()
-    a = state.setdefault("assault", {})
+    a = state.get("assault")
+    if a is None:   # the rest after the last campaign outlives a restart of the director
+        a = state["assault"] = {k: v for k, v in _json(ASSAULT_STATE, {}).items() if k in ("not_before", "ended", "cleared")}
     if now < a.get("check", 0):
         return
     a["check"] = now + 30
@@ -500,8 +503,9 @@ def assault(state, log, start=None):
         cleared = text.count("IS DEAD")
         left = re.findall(r"left alone after two failures: (\[[^\]]+\])", text)
         a.update(ended=now, cleared=cleared, not_before=now + (ASSAULT_REST if cleared else ASSAULT_REST_BAD))
+        write_atomic(ASSAULT_STATE, json.dumps({k: a.get(k) for k in ("not_before", "ended", "cleared")}) + "\n")
         log(f"assault: campaign ended, {cleared} nests cleared" + (f", left alone: {left[-1]}" if left else ""))
-        if left or not cleared and not a.get("stopped", 0) > a.get("since", 0):
+        if left or (not cleared and not a.get("adopted") and not a.get("stopped", 0) > a.get("since", 0)):
             attention.note("director", "assault", f"the assault campaign ended with {cleared} nests cleared"
                            + (f" and left {left[-1]} alone after two failures" if left else "")
                            + "; the director tries again in an hour", "tail -40 runtime/logs/assault.log; bin/assault next")

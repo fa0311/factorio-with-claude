@@ -508,7 +508,13 @@ def oil2_plastic():
         return p
     for x in [PLASTIC2[0] - 1] + [px + 3 for px in PLASTIC2]:
         p.add("small-electric-pole", x, y + 3)
-    p.wire(p.nearest_pole(PLASTIC2[-1] + 3, y + 3, built=False), (PLASTIC2[-1] + 3, y + 3))
+    # From a pole of the refinery block itself (the nearest pole of any plan was one of a
+    # turret group that reached no standing pole: bin/integrate power).
+    block = [(round(e["x"] - 0.5), round(e["y"] - 0.5)) for n in ("oil-advanced",)
+             for e in json.loads((PLANS / f"{n}.json").read_text(encoding="utf-8"))["entities"]
+             if e["item"] == "small-electric-pole"]
+    near = min(block, key=lambda t: abs(t[0] - PLASTIC2[-1] - 3) + abs(t[1] - y - 3))
+    p.wire(near, (PLASTIC2[-1] + 3, y + 3))
     # Gas: a header over the plants' gas inlets, one pipe to the gas network.
     p.phase = 1
     # (one row above the inlets: a header on the inlet row would touch the unused second inlets)

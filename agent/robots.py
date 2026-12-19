@@ -18,6 +18,11 @@
                                       plans/mall-1.json: the builder-supply mall (stage 1, today's research),
                                       the demand table from every plan, the depot entries for its chests
   bin/robots cover PLAN... [--save=NAME] [--bots=N] [--hub=X,Y]   cover(): a network over any plans
+  bin/robots frontier [--save] [--max=N]
+                                      queued plans inside coverage (robots now / with planned ports), and the
+                                      ring of roboports that brings the first uncovered one in (--save writes
+                                      plans/robots-ring-NN.json)
+  bin/robots extend PLAN... [--save=NAME] [--max=N]   rings toward any plans
   bin/robots grid I J ...             roboport sites of v2 grid cells (docs/scale.md lattice)
   bin/robots status                   roboports, robots (free, charging), ghosts and missing materials
 
@@ -237,7 +242,9 @@ def network(name, names, bots=50, hub_near=None, extra_points=(), description=No
     nodes = grid_nodes(points)
     p = Plan(name, description or f"roboport network over {', '.join(names)}")
     world = p.world
-    world_poles = [t for t, n in world.solid.items() if n in POLES]
+    # Wire to a pole that stands, or to one of the covered plans (they are built before robots
+    # matter there; a network over unbuilt plans would otherwise run long wires back to the base).
+    world_poles = [t for t, n in world.solid.items() if n in POLES] + sorted(plan_poles(names))
     ore = world.ore
     size = ROBOPORT["size"]
     if hub_near is None:
@@ -299,8 +306,6 @@ def network(name, names, bots=50, hub_near=None, extra_points=(), description=No
         return made
 
     # Row by row, so that every roboport can check its link to the ones placed before it.
-    # Saved order: the other roboports with their poles, their storage chests, then the hub's
-    # pole and chests, the hub roboport with the robots, last the repair packs.
     for key in sorted(nodes, key=lambda k: (k[1], k[0])):
         cx, cy = nodes[key]
         best = site(key, cx, cy)
@@ -311,9 +316,13 @@ def network(name, names, bots=50, hub_near=None, extra_points=(), description=No
         hub = key == hub_key
         # The roboport first: a partial build stops at it until construction-robotics is done,
         # instead of laying poles to nowhere. The hub's own roboport comes after its chests.
-        p.phase = 3 if hub else 0
+        # Saved order: the hub first (walkers bootstrap it: pole, chests, roboport with the robots,
+        # repair packs), then the others by grid steps from the hub, so that each one is inside the
+        # construction area of one before it and robots can build it.
+        ring_no = 10 * max(abs(key[0] - hub_key[0]), abs(key[1] - hub_key[1]))
+        p.phase = 2 if hub else ring_no + 10
         p.add("roboport", x, y, **({"put": {"construction-robot": bots}} if hub and bots else {}))
-        p.phase = 2 if hub else 0
+        p.phase = 2 if hub else ring_no + 10
         if pole:
             q = nearest_pole(pole)
             before = len(p.entities)
@@ -325,10 +334,10 @@ def network(name, names, bots=50, hub_near=None, extra_points=(), description=No
         report["roboports"].append((x + 2, y + 2))
         if hub:
             report["hub"] = (x + 2, y + 2)
-            got = chests(x, y, 3, lambda k: (4, {"put": {"repair-pack": 100}}) if k == 2 else (2, {}))
+            got = chests(x, y, 3, lambda k: (3, {"put": {"repair-pack": 100}}) if k == 2 else (1, {}))
             if got < 3:
                 problems.append(f"hub at ({x + 2}, {y + 2}): room for only {got} storage chests")
-        elif not chests(x, y, 1, lambda k: (1, {})):
+        elif not chests(x, y, 1, lambda k: (ring_no + 11, {})):
             problems.append(f"roboport at ({x + 2}, {y + 2}): no room for a storage chest")
     report["chests"] = [(e["x"], e["y"]) for e in p.entities if e["item"] == "storage-chest"]
     p.problems += problems
@@ -355,6 +364,199 @@ def _connected(centres):
                 seen.add(b)
                 stack.append(b)
     return len(seen) == len(centres)
+
+
+# --- growing the network: rings and the frontier ----------------------------------------------
+#
+# After the first roboport (walkers bootstrap it, with its robots), the network only grows by
+# rings: every new roboport stands at most LINK (50) from one that is already there or planned,
+# so it is inside that one's construction area (55): robots build the next ring themselves.
+# The pole of each new roboport is wired to the nearest pole (world or robots plans), and the
+# wire is checked to stay inside the coverage too.
+
+STEP = SPACING              # how far a ring roboport stands from its parent (46: links at 50)
+DIRS8 = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)]
+
+
+def plan_poles(names):
+    out = set()
+    for n in names:
+        path = Path(n) if str(n).endswith(".json") else PLANS / f"{n}.json"
+        for e in json.loads(path.read_text(encoding="utf-8"))["entities"]:
+            if e["item"] == "small-electric-pole":
+                out.add((math.floor(e["x"]), math.floor(e["y"])))
+    return out
+
+
+def planned_poles():
+    out = set()
+    for path in PLANS.glob("robots-*.json"):
+        try:
+            for e in json.loads(path.read_text(encoding="utf-8"))["entities"]:
+                if e["item"] in POLES:
+                    out.add((math.floor(e["x"]), math.floor(e["y"])))
+        except (OSError, ValueError, KeyError):
+            pass
+    return out
+
+
+def extend(names, name, sites=None, limit=40, extra_points=(), chests=1):
+    """Roboports to add so that the plans `names` come inside coverage, grown ring by ring from
+    `sites` (default: every roboport standing or planned). Each new port links to one placed
+    before it. Returns (layout.Plan, report); report["added"] in build order (nearest first)."""
+    from .layout import Plan
+    sites = list(roboport_sites() if sites is None else sites)
+    points = {pt for pt in plan_points(names) | set(extra_points) if not covered(pt[0], pt[1], sites)}
+    p = Plan(name, f"roboport ring(s) toward {', '.join(names)}: every port within {LINK} of one standing or "
+                   "planned, so robots build it; each with a pole wired to the grid")
+    world = p.world
+    poles = [t for t, n in world.solid.items() if n in POLES] + sorted(planned_poles() | plan_poles(names))
+    size = ROBOPORT["size"]
+    ring = lambda x, y: ([(x - 1, y + k) for k in range(size)] + [(x + size, y + k) for k in range(size)]
+                         + [(x + k, y - 1) for k in range(size)] + [(x + k, y + size) for k in range(size)])
+    report = {"added": [], "left": 0, "walk_poles": 0, "start": len(points)}
+    if not sites:
+        report["left"] = len(points)
+        p.problems.append("no roboport stands or is planned: walkers build the first one (bin/robots plan)")
+        return p, report
+
+    def gain(c):
+        return sum(1 for q in points if abs(q[0] - c[0]) <= REACH and abs(q[1] - c[1]) <= REACH)
+
+    def free_site(cx, cy, parent):
+        best = None
+        for dx in range(-SNAP, SNAP + 1):
+            for dy in range(-SNAP, SNAP + 1):
+                x, y = cx - 2 + dx, cy - 2 + dy
+                c = (x + 2, y + 2)
+                if abs(c[0] - parent[0]) > LINK or abs(c[1] - parent[1]) > LINK:
+                    continue
+                if not all(p._can(x + i, y + j) for i in range(size) for j in range(size)):
+                    continue
+                pole = None if any(world.solid.get(t) in POLES for t in ring(x, y)) else \
+                    next((t for t in ring(x, y) if p._can(*t)), "none")
+                if pole == "none":
+                    continue
+                score = math.hypot(dx, dy) + 0.5 * sum(1 for i in range(size) for j in range(size)
+                                                       if (x + i, y + j) in world.ore)
+                if best is None or score < best[0]:
+                    best = (score, x, y, pole)
+        return best
+
+    tried = set()
+    while points and len(report["added"]) < limit:
+        best = None
+        for parent in sites:
+            for dx, dy in DIRS8:
+                c = (parent[0] + dx * STEP, parent[1] + dy * STEP)
+                if any(abs(c[0] - s[0]) < STEP / 2 and abs(c[1] - s[1]) < STEP / 2 for s in sites) or c in tried:
+                    continue        # a port stands about there already, or there is no ground
+                g = gain(c)
+                # Toward the target when nothing is in reach yet: the nearest step to the points.
+                near = min(math.dist(c, q) for q in points)
+                score = (g, -near)
+                if best is None or score > best[0]:
+                    best = (score, c, parent)
+        if best is None:
+            break
+        _, c, parent = best
+        spot = free_site(c[0], c[1], parent)
+        if spot is None:
+            tried.add(c)
+            report.setdefault("no_ground", []).append(c)
+            if len(report["no_ground"]) > 20:
+                break
+            continue
+        _, x, y, pole = spot
+        centre = (x + 2, y + 2)
+        p.add("roboport", x, y)
+        if pole:
+            p.add("small-electric-pole", *pole)
+            q = min(poles, key=lambda t: abs(t[0] - pole[0]) + abs(t[1] - pole[1])) if poles else None
+            if q:
+                before = len(p.entities)
+                p.wire(pole, q)
+                for e in p.entities[before:]:
+                    if not covered(e["x"], e["y"], sites + [centre]):
+                        report["walk_poles"] += 1
+            poles.append(pole)
+        for t in ring(x, y)[::-1]:
+            if chests and p._can(*t):
+                stand = next((u for u in ((t[0] + 1, t[1]), (t[0] - 1, t[1]), (t[0], t[1] + 1), (t[0], t[1] - 1))
+                              if p._can(*u) and not (x <= u[0] < x + size and y <= u[1] < y + size)), None)
+                if stand:
+                    p.add("storage-chest", *t, role="hub", stand=[stand[0] + 0.5, stand[1] + 0.5])
+                    p.held.add(stand)
+                    break
+        sites.append(centre)
+        report["added"].append(centre)
+        points = {q for q in points if not (abs(q[0] - centre[0]) <= REACH and abs(q[1] - centre[1]) <= REACH)}
+    report["left"] = len(points)
+    if points:
+        p.problems.append(f"{len(points)} plan tiles still outside coverage after {len(report['added'])} roboports")
+    return p, report
+
+
+def queue_coverage():
+    """Every plan of config/build-queue.json: share of its entity tiles inside the coverage of the
+    roboports that stand (world.db) and of those standing or planned (plans/robots-*.json)."""
+    queue = json.loads((ROOT / "config" / "build-queue.json").read_text(encoding="utf-8"))
+    db = _db()
+    built = [(x, y) for x, y in db.execute("select x, y from entity where name = 'roboport' and force = 'player'")]
+    db.close()
+    planned = roboport_sites()
+    rows = []
+    for n in queue:
+        path = PLANS / f"{n}.json"
+        if not path.exists():
+            continue
+        pts = plan_points([n])
+        if not pts:
+            continue
+        now = sum(1 for q in pts if covered(q[0], q[1], built))
+        later = sum(1 for q in pts if covered(q[0], q[1], planned))
+        rows.append((n, len(pts), now, later))
+    return rows
+
+
+RING = "robots-ring"
+
+
+def next_ring_name():
+    k = 1
+    while (PLANS / f"{RING}-{k:02d}.json").exists():
+        k += 1
+    return f"{RING}-{k:02d}"
+
+
+def frontier(save=False, limit=12, quiet=False):
+    """Which queued plans robots reach, and the ring that brings the next one in. With `save`
+    the ring is written as plans/robots-ring-NN.json (the scheduler puts robots-* rings first:
+    robots build them, and then the plan behind them)."""
+    rows = queue_coverage()
+    target = None
+    if not quiet:
+        print(f"{'plan':28} {'tiles':>6} {'robots now':>11} {'+ planned':>10}")
+    for n, total, now, later in rows:
+        if not quiet:
+            print(f"  {n:26} {total:6} {100 * now / total:10.0f}% {100 * later / total:9.0f}%")
+        if target is None and later < total and not n.startswith("robots-"):
+            target = n
+    if target is None:
+        print("every queued plan is inside the planned coverage")
+        return None
+    name = next_ring_name()
+    p, rep = extend([target], name, limit=limit)
+    print(f"next: {target}: {rep['start']} tiles outside; {name} adds {len(rep['added'])} roboports "
+          f"{rep['added']}" + (f", {rep['left']} tiles still outside" if rep["left"] else "")
+          + (f", {rep['walk_poles']} poles outside coverage (walkers)" if rep["walk_poles"] else "")
+          + (f"; no ground at {rep['no_ground']}" if rep.get("no_ground") else ""))
+    if save and rep["added"]:
+        p.problems = [q for q in p.problems if "still outside" not in q]
+        print(p.save())
+        from . import oil
+        oil.check([p.name])
+    return p, rep
 
 
 # --- robots-1: the first network ----------------------------------------------------------
@@ -1197,6 +1399,15 @@ def main():
         print(f"lattice joins: {ok} (gaps {sorted(set(gaps))})")
         for i, j in zip(map(int, args[1::2]), map(int, args[2::2])):
             print(f"cell ({i},{j}): roboports at {grid_sites(i, j)}")
+    elif cmd == "frontier":
+        frontier(save="--save" in flags, limit=int(opt.get("--max", 12)))
+    elif cmd == "extend":
+        p, rep = extend(args[1:], opt.get("--save", next_ring_name()), limit=int(opt.get("--max", 40)))
+        if "-q" not in flags and p.entities:
+            print(p.draw(margin=1))
+        print({k: v for k, v in rep.items()})
+        if "--save" in opt and rep["added"]:
+            print(p.save())
     elif cmd == "verify":
         print_verify(args[1])
     else:

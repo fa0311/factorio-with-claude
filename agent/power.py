@@ -207,7 +207,7 @@ def build_order(plans):
 
 
 def is_power(name):
-    return name.startswith("power-")
+    return name.startswith(("power-", "power2-", "coal-nw-"))
 
 
 def forecast():

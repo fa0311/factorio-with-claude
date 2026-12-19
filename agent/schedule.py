@@ -431,7 +431,7 @@ def propose(world, graph, plans, inc=None, all_tech=False):
         if p.optional and not p.built:
             later[name] = "optional" + (f" ({p.note})" if p.note else "")
             continue
-        if not p.known and not p.built and name not in current:
+        if not p.known and not p.built and name not in current and not name.startswith("robots-ring"):
             later[name] = "not in config/plan-graph.json and not in the queue: add it to either"
             continue
         state = f"{p.total - len(p.missing)}/{p.total}"
@@ -452,7 +452,10 @@ def propose(world, graph, plans, inc=None, all_tech=False):
         k, stop = afford(world, rich, p.missing)
         if stop:
             cost += f"; with all the plates it still stops after {k}: {stop[1]:.0f} {stop[0]} not in the depots"
-        if name in stuck:
+        if name.startswith("robots-") and not waits:
+            rank[name] = (1.5, 0, position[name])
+            reasons[name] = f"robots [{p.cls}] {state}: the next roboport ring; robots build it, then the plans inside it"
+        elif name in stuck:
             rank[name] = (9, 0, position[name])
             reasons[name] = f"last [{p.cls}] {state}: builders keep failing ({stuck[name]}); look at it by hand"
         elif p.built:
@@ -839,8 +842,18 @@ def main():
         unknown = [n for n in plans if not plans[n].known]
         if unknown:
             print("\nnot in config/plan-graph.json (class guessed from the name): " + ", ".join(unknown))
+        # The operator's pins and what defence forced apply here as they do in the director.
+        from . import autopilot
+        forced, dropped = autopilot._forced()
+        pins = autopilot.read_pins()
+        merged = autopilot.merge(order, pins, [n for n in forced if n in plans and plans[n].missing], list(dropped), set(plans))
+        if merged != order:
+            print("\nwith config/queue-pins.json and the forced plans applied:")
+        order = merged
         text = json.dumps(order, ensure_ascii=False)
         print("\n" + text)
+        if pins.get("manual"):
+            print("config/queue-pins.json says manual: the director does not write the queue")
         if "--write" in flags:
             from .paths import write_atomic
             write_atomic(QUEUE, text + "\n")

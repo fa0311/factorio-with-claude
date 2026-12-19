@@ -985,7 +985,7 @@ def check(names, dry=False):
     bad = 0
     for n in names:
         path = DRY / f"{n}.json" if dry else PLANS / f"{n}.json"
-        problems = oil_check([str(path)] if dry else [n])
+        problems = oil_check([str(path)], exclude=[n]) if dry else oil_check([n])
         ents = json.loads(path.read_text(encoding="utf-8"))["entities"]
         hp, info = heat_check(ents)
         if info["reactors"] or info["exchangers"]:

@@ -73,7 +73,8 @@ def pole_for(p, x, y, near):
 
 def stone_link():
     """Stone from mine-stone-1's belt (splitter at (-78,15..16)) north along x = -78 to brick-1's first belt (-70,-42); coal by one inserter from mine-iron-3's coal column to the coal belt of mine-stone-1's brick furnaces."""
-    p = Plan("stone-link", stone_link.__doc__)
+    # stone-north swaps one of this plan's belts for a splitter: its ground is not in the way.
+    p = Plan("stone-link", stone_link.__doc__, reserve=[q.stem for q in PLANS.glob("*.json") if q.stem != "stone-north"])
     p.phase = 0
     p.add("splitter", *STONE_TAP, dir="east", replace=True)
     # North, clear of the ammo line x = -73 and the turrets on it, then east into brick-1.
@@ -148,13 +149,56 @@ def rocket_feed():
     p.phase = 3
     n_d, end_d = p.mine_band("iron-ore", op.BAND_Y["D"], op.PATCH[0], op.PATCH[2], flow="west")
     p.route((end_d[0] - 1, end_d[1]), (join[0], join[1] + 1), last="north")
-    p.wire((end_d[0] - 1, end_d[1] - 1), (op.PATCH[0] - 1, op.BAND_Y["B"] - 1))
+    p.wire((end_d[0] - 1, end_d[1] - 1), (op.PATCH[0] - 1, op.BAND_Y["A"] - 1))   # to band A's poles (east-iron-1), not B's
     p.drills = n_c + n_d
     p.description += f" ({n_c} + {n_d} drills when planned.)"
     return p
 
 
-STAGES = {"stone-link": stone_link, "stone-north": stone_north, "rocket-feed": rocket_feed}
+def tie(p, name, through, reach=7.5):
+    """Wire every group of `name`'s poles that has no power by itself to the nearest pole that
+    has: by itself = through the poles that stand and those of the plans in `through` and of
+    p. (rocket-smelt's copper furnaces and drills reached the network only over the poles of
+    rocket-rows, a plan that waits for three more technologies.) Returns the wires laid."""
+    import math
+    tile = lambda e: (round(e["x"] - 0.5), round(e["y"] - 0.5))
+    is_pole = lambda e: e["item"] in ("small-electric-pole", "medium-electric-pole")
+    load = lambda n: [tile(e) for e in json.loads((PLANS / f"{n}.json").read_text(encoding="utf-8"))["entities"] if is_pole(e)]
+    mine = load(name)
+    live = {t for t, item in p.world.solid.items() if item in ("small-electric-pole", "medium-electric-pole")}
+    for n in through:
+        live.update(load(n))
+    laid = 0
+    for _ in range(12):
+        live.update(tile(e) for e in p.entities if is_pole(e))
+        lit, todo = set(live), list(live)
+        while todo:
+            a = todo.pop()
+            for b in mine:
+                if b not in lit and math.dist(a, b) <= reach:
+                    lit.add(b)
+                    todo.append(b)
+        dark = [t for t in mine if t not in lit]
+        if not dark:
+            return laid
+        d, a, b = min((abs(a[0] - b[0]) + abs(a[1] - b[1]), a, b) for a in dark for b in lit)
+        p.wire(b, a)
+        live.add(a)
+        laid += 1
+    p.problems.append(f"{name}: {len(dark)} poles still without power")
+    return laid
+
+
+def rocket_feed_tied():
+    p = rocket_feed()
+    p.phase = 0
+    n = tie(p, "rocket-smelt", ["oil-east", "east-iron-1"])
+    p.description += f" {n} pole links so that all of rocket-smelt has power without rocket-rows."
+    return p
+
+
+rocket_feed_tied.__doc__ = rocket_feed.__doc__
+STAGES = {"stone-link": stone_link, "stone-north": stone_north, "rocket-feed": rocket_feed_tied}
 
 
 def main():

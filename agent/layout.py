@@ -307,7 +307,10 @@ class Plan:
             at = prev[at][0]
             chain.append(at)
         for t in reversed(chain):
-            if self._can(*t) or self.world.solid.get(t) == item:
+            # A pole another plan lays on the way is laid by this plan too (the same pole in two
+            # plans is one pole): the line then carries power whichever of the two is built first
+            # (bin/integrate power found plans that hung on a pole line nobody had built yet).
+            if self._can(*t) or self.world.solid.get(t) == item or self.reserved.get(t, ("", ""))[1] == item:
                 self.add(item, *t)
 
     def _can(self, x, y):

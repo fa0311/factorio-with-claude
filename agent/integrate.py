@@ -488,7 +488,9 @@ class Model:
                         seen.add(j)
                         todo.append(j)
             for plan, ps in mine.items():
-                if plan != q and any(i in reach0 for i in ps) and not any(i in seen for i in ps):
+                # More than half of its poles dark: a pole or two shared at an edge is not a need.
+                dark = sum(i in reach0 and i not in seen for i in ps)
+                if plan != q and dark * 2 > sum(i in reach0 for i in ps):
                     need[plan].add(q)
         return islands, need
 
@@ -718,8 +720,8 @@ def check_graph(m, graph):
         if h["from"] in m.names and h["to"] in m.names:
             wanted[h["to"]].setdefault(h["from"], f"{h.get('item') or h.get('fluid')} (declared)")
     for b, froms in sorted(wanted.items()):
-        if b not in plans or b in upgrades:
-            continue
+        if b not in plans or b in upgrades or plans[b].get("class") == "defence" or b in led.get("standing", []):
+            continue   # (the ammo lines of the defence plans feed each other both ways)
         have = closure(b)
         have |= {x for h in list(have) for x in alias[h]}
         for a, what in sorted(froms.items()):

@@ -10,6 +10,7 @@ bin/rocket stage1     # 段階 1 だけ
 bin/rocket stage2     # 段階 2 だけ(段階 1 のファイルが要る)
 bin/rocket check      # 重なり・液体・電力(bin/oil check)とベルトの流れ
 bin/rocket numbers    # この文書の数値の部分
+bin/rocket status     # 打ち上げまでの今の段階(下の「打ち上げまでの手順」)
 ```
 
 ## ゲームから読んだ値
@@ -23,8 +24,18 @@ bin/rocket numbers    # この文書の数値の部分
 | 衛星 | 処理ユニット 100、低密度 100、ロケット燃料 50、ソーラー 100、蓄電池 100、レーダー 5。打ち上げで宇宙サイエンス 1000 |
 | cargo-landing-pad | 8x8、電力なし。鋼材 25、処理ユニット 10、コンクリート 200 |
 
-宇宙サイエンスの届き先: `defines.inventory` にサイロの結果用の枠は無く、`cargo_landing_pad_main` だけがある。
-だから **着陸パッドに届く** と判断した(実際の打ち上げでは未確認)。
+宇宙サイエンスの届き先は **着陸パッド**(サイロではない)。根拠はゲームのデータ:
+
+- サイロのインベントリは `crafter_input`、`crafter_modules`、`rocket_silo_rocket`(積荷 1 枠)、`rocket_silo_trash` だけで、結果を受ける枠が無い。
+- 着陸パッドの説明文(base.cfg): "After a rocket is launched any products from launched items will land here."
+- サイロの画面の文言(core.cfg): "No cargo landing pad to collect the launch results nor space platform in orbit to send this cargo to."
+  つまり **着陸パッドが無いと衛星は打ち上げられない**(と読める)。`bin/rocket launch` も着陸パッドが無ければ衛星つきを断る。
+- 着陸パッドは地表に 1 つだけ(core.cfg: too-many-cargo-landing-pads)。80 枠。インサータで取り出せる。
+- 着陸パッドは 2 タイルの格子にしか置けない(`build_grid_size = 2`)。テスト地でゴーストを置いて確かめた:
+  中心 (-82,73) を頼むと (-82,74) に置かれる。前の rocket-pad は中心 (110,-209) で 1 タイルずれるはずだったので、
+  左上を偶数の (106,-216) に直した(中心 (110,-212))。
+
+実際の打ち上げでは未確認(サイロがまだ無い)。
 
 ## 場所
 
@@ -115,7 +126,8 @@ advanced-material-processing-2(電気炉)、electric-energy-distribution-1(中�
 | 計画 | 中身 |
 |---|---|
 | rocket-satellite | 電池プラント 2 + 蓄電池の組立機 1、ソーラーの組立機 2、衛星の組立機 1(サイロのチェストの横)。銅・回路・鋼材はスプリッタで分ける。レーダーは手でチェストへ(1 回 5 個)。+1.0 MW |
-| rocket-pad | 着陸パッド (106,-213) と (101,-209) までのベルト。そこから late2-military のレーン x = 101 が北のラボへ運ぶ |
+| rocket-crack | 軽油分解 1 台(タンクの東 (193,52))。軽油タンク (187,52) と赤い線でつないだポンプが、タンクが 20,000 を超えた時だけ軽油を送る。線と条件は `bin/rocket fit rocket-crack` が置く(研究 circuit-network が要る) |
+| rocket-pad | 着陸パッド (106..113,-216..-209) と (101,-209) までのベルト。そこから late2-military のレーン x = 101 が北のラボへ運ぶ |
 
 速さの決め方:
 
@@ -126,23 +138,128 @@ advanced-material-processing-2(電気炉)、electric-energy-distribution-1(中�
 - 1 回の原料: 銅 約 52,500、鉄 約 32,900、原油 約 155,000(軽油分解を制御した場合。なしで 173,000)。
 - 東の銅鉱 117 万は約 22 回分。鉄のベルトは 15/秒で上限になる。
 - 電力: サイロはモジュール 3 を 4 枚で稼働中 16.8 MW(動くのは 4 分の 1 ほど)。区画全体でピーク 約 44 MW。
-- 油: 電池の硫酸でガスが足りなくなる。軽油分解を 1 台、ポンプの後ろに置き「軽油タンクが 20,000 を超えたら動く」と回路でつなぐのがよい。
-  ビルダーが回路の線と条件を置けないので、計画には入れていない。
+- 油: 電池の硫酸でガスが足りなくなる。rocket-crack の軽油分解 1 台(軽油 15/秒 → ガス 10/秒)が、軽油タンクが 20,000 を
+  超えている間だけ動く。回路なしの案(ポンプで区切って溢れた分だけ流す)は調べたが、2.x の液体は区画ごとに一様に
+  満ちるので「タンクが 8 割を超えたら」を回路なしで作れない。分解機を直結すると軽油の 4 割を常に取ってロケット燃料が
+  減る。だから回路にした。線 1 本と条件 1 つだけ。
 - 硫酸プラントの鉄板チェストは 1 時間に約 475 枚減る。鋼チェストにして時々足す。
+
+## 打ち上げまでの手順(オペレーター用)
+
+読むだけのコマンドは `bin/rocket status`。まずこれを打つ。1 行目の `stage:` が今の段階、最後の行が「打ち上げてよいか」。
+どのコマンドもゲームを読んでから動き、できない時は理由を言って何もしない。`--dry` を付けると何をするかだけ言う。
+動くのはロケット係の作業者 `すばる`(と `ほくと`)。建設要員ではないので、現場監督は待たない。終わると director が帰らせる。
+
+### 段階と、その時に打つコマンド
+
+| `stage:` | 意味 | すること |
+|---|---|---|
+| `research` | rocket-silo が未研究 | 待つ。その間に rocket-water → rocket-smelt → rocket-oil → rocket-crude → rocket-rows が建つ(キューは director が書く。入らない時は `config/queue-pins.json` の `first` に足す) |
+| `kit-build` | 研究は済んだ。rocket-kit の機械がそろっていない | 待つ(現場監督が plans/rocket-kit.json を建てる)。5 分動かなければ `bin/build check plans/rocket-kit.json --partial` |
+| `kit` | キットがサイロの材料を作っている | `bin/rocket kit`(足りない分だけ運ぶ。何度打ってもよい) |
+| `place` | サイロのアイテムができた | `bin/rocket silo`(キットのチェストから取って (114,33) に置く) |
+| `parts` | サイロが rocket-part を作っている(n / 100) | `bin/rocket fit`(生産性モジュール 4 枚を入れる。無ければ理由を言う。入れなくても打ち上がる) |
+| `rising` | 100 個できてロケットを立てている(約 30 秒) | 待つ |
+| `ready` | **ロケットが立った** | `bin/rocket launch` |
+| `launching` | 上昇中 | 待つ(約 30 秒で `rockets launched: 1`) |
+| `won` | 1 回以上打ち上げた | 段階 2(下) |
+
+director に下のパッチが入っていれば、`kit`、`silo`、`fit`、`launch` は 1 分ごとに自動で行われる(`rocket.tick`)。
+自動の打ち上げを止めたい時(配信で合図してから打ちたい時)は `bin/rocket hold`、戻すのは `bin/rocket release`。
+手で同じ 1 回分を回すのは `bin/rocket tick`。
+
+### 「準備ができた」の見え方
+
+```
+stage: ready - the rocket stands ready: launch
+silo: rocket_ready, ... parts, ...
+READY TO LAUNCH: bin/rocket launch
+```
+
+`status` が `rocket_ready` なら部品の数は見なくてよい(0 に戻るのか 100 のままかは未確認)。`bin/rocket launch` は
+`launch: ordered` のあと 2 分まで待って `launch: the game counts 1 rocket(s) launched; the game is finished (victory)` と言う。
+
+打ち上げに使う呼び出しは **`LuaEntity.launch_rocket()`(引数なし)** だけ。サイロの `rocket_silo_status` が `rocket_ready` の時だけ呼ぶ
+(lua/modules/endgame.lua の `launch`)。これはサイロの画面の発射ボタンと同じ動作で、成功すると `on_rocket_launch_ordered` が起きる。
+部品を足したり状態を書き換えたりはしない。勝利はゲーム付属の silo-script が `on_rocket_launched` で決める(積荷は見ない)。
+
+### キットの数え方
+
+`bin/rocket status` の `kit still needs:` が、サイロ 1 基にあと運ぶ量。上から引き算している: サイロ 1 基 → 電動機 200・パイプ 100・
+コンクリート 1000 → エンジン → 歯車。キットの中に既にある中間品(機械の中、作りかけも)はその分だけ原料を減らす。
+原料は機械ごと(鉄板は歯車用とパイプ用で別のチェスト)に、チェストと機械の中の分を引く。全部で鉄板 900、鋼材 1200、
+電子回路 400、処理ユニット 200、石レンガ 500、鉄鉱石 100。
+運ぶ元は資材チェスト(config/depots.json)。処理ユニットはサイロ前の鋼チェスト (124.5,40.5) からも取る。
+1 回に持てる分(持ち物の枠 - 5)だけ運び、残りは次の回。`still short of ...` は「どのチェストにも無い」という意味。
+
+### 失敗した時
+
+| 見えるもの | 原因 | すること |
+|---|---|---|
+| `kit: ... still short of N steel-plate (not in the depots)` | 資材チェストに無い | 待つ。その品が資材チェスト(config/depots.json のどれか)に入れば、次の `bin/rocket kit` が運ぶ |
+| `runner すばる: ... ERROR put: too far` など | 作業者が途中で止まった | 何もしなくてよい(director が帰らせる)。もう一度同じコマンドを打つ。director が動いていない時は `bin/rocket home` |
+| `ERROR take: not enough rocket-silo` | サイロのアイテムを誰かが先に取った | `bin/rocket status`。`silo:` が placed でなければ資材チェストを探し、あれば `bin/build run plans/rocket-silo.json --partial` |
+| `silo: cannot place rocket-silo at ... (...)` | 予定地に何かある | かっこの中の名前を見て `bin/build scrap 113 32 124 43 --dry` → 良ければ `--dry` を外す |
+| `fit: ... short of 4 productivity-module` | モジュールが資材チェストに無い | 無しで進める(100 個で打ち上がる。87 個で済むだけの差) |
+| `ERROR endgame: ...` | endgame.lua が断った。理由がそのまま書いてある(`too far`、`no productivity-module`、`circuit-network is not researched` など) | 理由を直して同じコマンド |
+| `ERROR endgame: modules timed out` | 600 tick 待っても終わらなかった | 同じコマンドをもう一度 |
+| `silo: some readings FAILED` | サイロの読み取りの一部がゲームに無かった(サイロが無い時に書いたコード) | その行を報告する。他の値は使える。打ち上げは `bin/rocket launch` がそのまま試す |
+| `stage: parts` のまま数が増えない | 部品が来ていない | `parts stock` の行で 0 の品を見る → `bin/doctor`。`silo: ... machine no_power` なら電力 |
+| `launch: the rocket is not ready (...)` | まだ立っていない | 待つ。`rising` は 30 秒ほど |
+| `launch: the silo answered 'refused'` や `'error: ...'` | launch_rocket() が断った(初めての打ち上げまで未確認の所) | 配信の画面でサイロを開いて発射ボタンを押す(人の手)。または `bin/rocket auto` のあと衛星を入れる |
+| `launch: ordered, but not counted yet` | 2 分で数が増えなかった | `bin/rocket status`。`launching` なら待つ |
+| 勝利の画面が出て止まる | 勝利のダイアログ | 配信用クライアントで「続ける」を押す(サーバーは動き続ける設定 `can_continue`) |
+| `endgame module: not loaded` | まだ読み込んでいない | 何もしなくてよい(使う時に自分で読み込む)。手でやるなら `bin/rocket load` |
+
+### 段階 2(1 回目の後。衛星)
+
+1. `plans/rocket-pad.json` を先に建てる(着陸パッドが無いと衛星は打ち上がらない)。次に rocket-satellite、rocket-crack。
+2. `bin/rocket fit rocket-crack`(赤い線とポンプの条件。circuit-network が未研究なら理由を言う。先に研究に入れる)。
+3. `bin/rocket auto`(サイロの「自動で軌道へ送る」を入れる)。衛星はチェストからインサータでサイロに入り、入ると自分で打ち上がる。
+4. ロケットが立って 3 分たっても空なら `bin/rocket satellite`(作業者がチェスト (124.5,37.5) の衛星を 1 個ロケットに入れる)。
+   director のパッチが入っていれば 3 と 4 は自動。
+5. 空のまま打ち上げたい時だけ `bin/rocket launch --empty`。着陸パッドなしで衛星を打つのは `--force`(サイエンスは失われるはず)。
+6. レーダー 5 個/回は衛星の組立機の東のチェストへ手で(`bin/crew`)。まだコマンドは無い。
 
 ## 確かめたこと、確かめていないこと
 
-確かめた:
+ゲームの中で確かめた(2026-12-19、テスト地 x -85..-79、y 70..78、終わって片付けた):
 
-- `bin/rocket check`: 9 計画 2792 個、重なり・液体・電力 ok。ベルトの流れ ok(段階 1 だけ、段階 1 + 衛星の両方)。
-- `bin/oil check`(全計画と一緒に): ロケットの計画に問題なし。
-- `bin/build check --partial`: rocket-water、rocket-crude、rocket-smelt、rocket-silo、rocket-pad は置ける(材料待ち)。
-  rocket-oil、rocket-rows、rocket-kit、rocket-satellite は未研究のレシピだけで止まる。
+- endgame.lua を読み込んで動かした。作業者の `wait` に乗せた行動が 1 回だけ行われて次へ進むこと、断った時に作業者が
+  `endgame: 理由` で止まること(5 通り: 対象なし、モジュールでない、モジュールを持っていない、circuit-network 未研究、サイロなし)。
+- 採掘機(モジュール 3 枠)を置いて `modules` を当てた: 対象を探す、届くか、枠を読む、モジュールの効果と機械の許可を比べる、
+  までは本物の API で通った。この時に 1 つ直した(採掘機に `get_recipe()` を呼ぶと例外になる)。
+- **モジュールを実際に枠へ入れる所は未確認**(モジュールがまだ 1 枚も無い。研究前)。
+- `bin/rocket status / kit --dry / silo --dry / fit --dry / launch --dry / satellite --dry / tick`: 今のゲームに対して動く。
+  `silo --dry` でサイロ(9x9)が (114,33) に置けること、立つ場所 (113,37.5) を確かめた。
+- `launch`、`auto` はサイロが無いので `no silo` と答える所まで。
+- 着陸パッドの 2 タイル格子(上)。ポンプは向いている側が出口(プロトタイプの flow_direction)。
+- `bin/build check --partial`: rocket-pad(8 個)、rocket-silo(12 個)、rocket-crack(30 個、レシピを外した写し)は置ける(材料待ち)。
 
-確かめていない:
+テストだけで確かめた(`bin/test tests.test_rocket`、32 個):
+
+- 段階の移り変わり(research → kit-build → kit → place → parts → rising → ready → launching → won)、サイロの 15 の状態すべて。
+- キットの引き算(何も無い時は上の合計と同じ、途中まで作った時、作りかけ、サイロができたら 0)。運ぶ命令(資材チェスト → 予備 → 持てる分まで)。
+- 打ち上げの条件(立っていなければ断る、1 回目は空でよい、2 回目からは衛星、衛星には着陸パッド、hold で自動は止まる)。
+- director の 1 分ごとの動き(何も無い所から勝利まで、同じ行動を続けて出さない、1 つ失敗しても続く)。
+- `sites()` の座標が plans/ のファイルと同じこと。
+
+サイロが立つまで分からない:
+
+- `launch_rocket()` が積荷なしで true を返すか(API の説明は「準備ができていなければ false」だけ)。
+- `rocket_ready` の時の部品数、状態の順番、打ち上げにかかる秒数、勝利の画面がサーバーを止めないか。
+- 衛星: インサータが積荷の枠に入れるか、`rocket_silo_rocket` に `insert` できるか、着陸パッドなしで本当に断られるか、
+  1000 個が着陸パッドに届くか。
+- サイロの読み取り(`rocket_parts`、`send_to_orbit_automatically` など)は API の文書の名前どおりに書いたが、呼んだことは無い。
+  1 つずつ守ってあるので、違っていても他は読める。
+- 生産性モジュールをサイロに入れた時の実際の個数(計算では 100 → 87)。
+- 回路: `connect_to`、`circuit_condition` の書き込み(circuit-network 未研究)。
+
+前から確かめていないまま:
 
 - ゲームの中でのベルトのレーンと流量。計算と流れの検査だけ。
-- 宇宙サイエンスが着陸パッドに届くこと、空のロケットを打ち上げられること、衛星を入れたら自動で打ち上がること。
-- モジュールをビルダーが入れられるか。
-- 鉄鉱石と石炭を入口まで運ぶベルト(未設計)。
-- 着陸パッドの周りの防衛。
+- 鉄鉱石と石炭を入口まで運ぶベルト(rocket-feed は別の担当)。着陸パッドの周りの防衛。
+
+いま止まっている所: `bin/rocket check` は rocket-smelt の電気炉 (157,-11) に **defense-ring-out-p12-m9 のガンタレットが重なる**と言う
+(あとから作られた防衛の計画)。そのため `bin/rocket stage1` は作り直せない(既存のファイルはそのまま使える)。
+防衛の側を動かす必要がある。

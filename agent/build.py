@@ -221,7 +221,7 @@ for _, t in pairs(x1 <= x2 and s.find_tiles_filtered{area = around, collision_ma
   table.insert(out.obstacles, {t.position.x, t.position.y, t.position.x + 1, t.position.y + 1})
 end
 for i, c in ipairs(p.chests) do
-  local chest = s.find_entities_filtered{position = c, type = "container"}[1]
+  local chest = s.find_entities_filtered{position = c, type = {"container", "logistic-container"}}[1]
   local items = {}
   if chest then
     for _, st in pairs(chest.get_inventory(defines.inventory.chest).get_contents()) do
@@ -568,6 +568,15 @@ def arrange(plan, info, stock, workers=1, partial=False):
     Returns (jobs, left).
     """
     errors = [r["error"] for r in info["entities"] if r.get("error")]
+    if errors and partial and all(e.startswith("recipe not available") for e in errors):
+        # Build up to the first machine whose recipe is not researched yet; the rest waits.
+        first = next(i for i, r in enumerate(info["entities"]) if r.get("error"))
+        for r in info["entities"][first:]:
+            r.pop("error", None)
+            r["exists"] = True
+            r.pop("rotate", None)
+            r.pop("recipe", None)
+        errors = []
     if errors:
         raise SystemExit("cannot build:\n  " + "\n  ".join(errors))
     todo = [i for i, r in enumerate(info["entities"]) if not r.get("exists") or r.get("rotate") or r.get("recipe")]
@@ -805,6 +814,10 @@ rcon.print(helpers.table_to_json(out))""") or []
     free = helpers_free()
     if free <= 0:
         raise SystemExit(f"scrap: {HELPERS_OUT} helpers are out already; wait for them")
+    from . import robots
+    doomed = robots.deconstruct(doomed)   # robots take down what their network covers
+    if not doomed:
+        return []
     return start(scrap_jobs(doomed, min(workers, free)), HELPERS)
 
 

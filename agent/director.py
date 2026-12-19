@@ -371,6 +371,8 @@ def foreman(status, state):
                 log(f"build {name}: {' '.join(str(problem).split())[:300]}")
             continue  # the plans behind it are not held up
         placing = sum(len(part) for part, _, _ in jobs)
+        if not placing and not left and isinstance(plan, dict) and plan.get("_pending"):
+            continue  # robots are building it
         if not placing and not left:
             if name in state.setdefault("unfinished", set()):
                 state["unfinished"].discard(name)
@@ -448,6 +450,24 @@ def research(state):
     added, state["research_queue"] = techplan.fill_queue(techplan.fetch_tree())
     if added:
         log("research queued: " + ", ".join(added))
+
+
+def robot_frontier(state):
+    """Every 5 minutes, once construction robots are researched and the robots pipeline is on:
+    when no roboport ring is waiting to be built, lay the next one (agent/robots.py frontier)."""
+    now = time.time()
+    if now < state.get("ring_next", 0):
+        return
+    state["ring_next"] = now + 300
+    if pipeline() != "robots":
+        return
+    from . import robots
+    if not robots.techs().get("construction-robotics", {}).get("done"):
+        return
+    pending = [q for q in (ROOT / "plans").glob("robots-ring-*.json") if q.stem not in state.get("stands", {})]
+    if not pending:
+        robots.frontier(save=True, quiet=True)
+        log("robots: the next roboport ring is laid out")
 
 
 def power(state):
@@ -718,6 +738,7 @@ def main():
         if ok:
             part("foreman", foreman, status, building)
         part("research", research, building)
+        part("frontier", robot_frontier, building)
         part("power", power, building)
         part("perimeter", perimeter, building)
         if ok:

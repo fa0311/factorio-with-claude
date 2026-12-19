@@ -337,10 +337,9 @@ class RailPlan(Plan):
     def lay(self, what, optional=False):
         """Add rail-family entities: one dict, a list of them, or a Track. Laying the same piece
         twice (two routes sharing a stretch) keeps one."""
-        if isinstance(what, Track):
-            what = what.entities()
-        if isinstance(what, dict):
+        if isinstance(what, (Track, dict)):
             what = [what]
+        what = [e for w in what for e in (w.entities() if isinstance(w, Track) else [w])]
         ok = True
         for ent in what:
             key = (ent["item"], ent.get("entity"), ent["x"], ent["y"], ent.get("dir"))
@@ -680,31 +679,41 @@ def station_block(p, west, east, c, station, consist="LCCCC", mode="unload", ins
     return out
 
 
-def free_site(p, width, height, far=160, step=16):
-    """Top-left corner (even x, even y) of charted ground with nothing on it, no water, no ore
-    and no plan, at least `far` tiles from every building, nearest first. For test plans."""
+def free_site(p, width, height, far=160, step=16, danger=150):
+    """Top-left corner (a multiple of `step`) of charted ground with nothing on it, no water, no
+    ore and no plan, at least `far` tiles from every building and `danger` from every enemy
+    building the map knows, nearest first; ground with trees
+    is taken only when there is no bare ground. For test plans."""
     w = p.world
     charted = {(cx, cy) for cx, cy in w.db.execute("select cx, cy from charted")}
-    busy, ours = set(), set()
-    for src in (w.solid, w.water, w.ore, p.reserved):
-        for x, y in src:
-            busy.add((x // step, y // step))
-    for x, y in w.db.execute("select x, y from entity where force = 'player'"):
-        ours.add((int(x) // 32, int(y) // 32))
-    best = None
-    for cx, cy in charted:
-        x, y = cx * 32, cy * 32
-        gx, gy = range(x // step, (x + width - 1) // step + 1), range(y // step, (y + height - 1) // step + 1)
-        if any((i, j) in busy for i in gx for j in gy):
-            continue
-        if any((i, j) not in charted for i in range(cx, (x + width - 1) // 32 + 1) for j in range(cy, (y + height - 1) // 32 + 1)):
-            continue
-        near = min((math.hypot(cx - ox, cy - oy) * 32 for ox, oy in ours), default=1e9)
-        if near >= far and (best is None or near < best[0]):
-            best = (near, x, y)
-    if not best:
-        raise SystemExit(f"no free charted ground of {width}x{height} at least {far} tiles from the base")
-    return best[1], best[2]
+    ours = {(int(x) // 32, int(y) // 32) for x, y in w.db.execute("select x, y from entity where force = 'player'")}
+    nests = [(x, y) for x, y in w.db.execute("select x, y from entity where force = 'enemy'")]
+    for trees in (False, True):
+        busy = set()
+        for src in (w.solid, w.water, w.ore, p.reserved):
+            for t in src:
+                if not (trees and src is w.solid and t in w.wild):
+                    busy.add((t[0] // step, t[1] // step))
+        best = None
+        for cx, cy in charted:
+            for x in range(cx * 32, cx * 32 + 32, step):
+                for y in range(cy * 32, cy * 32 + 32, step):
+                    near = min((math.hypot((x + width / 2) / 32 - ox - 0.5, (y + height / 2) / 32 - oy - 0.5) * 32
+                                for ox, oy in ours), default=1e9)
+                    if near < far + max(width, height) / 2 or (best and near >= best[0]):
+                        continue
+                    if any((i, j) not in charted for i in range(x // 32, (x + width - 1) // 32 + 1)
+                           for j in range(y // 32, (y + height - 1) // 32 + 1)):
+                        continue
+                    if any((i, j) in busy for i in range(x // step, (x + width - 1) // step + 1)
+                           for j in range(y // step, (y + height - 1) // step + 1)):
+                        continue
+                    if any(x - danger < nx < x + width + danger and y - danger < ny < y + height + danger for nx, ny in nests):
+                        continue
+                    best = (near, x, y)
+        if best:
+            return best[1], best[2]
+    raise SystemExit(f"no free charted ground of {width}x{height} at least {far} tiles from the base")
 
 
 def test_plans(quiet=False, at=None):

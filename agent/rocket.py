@@ -1236,10 +1236,10 @@ def kit_orders(need, snap, stock, feeds=None, extra=None):
     kit = build.Kit(stock)
     slots = max(10, snap.get("slots", 80) - 5)
     carried, short, others, drops = Counter(), Counter(), [], []
-    for feed in feeds:
+    for k, feed in enumerate(feeds):
         want = need.get((feed["recipe"], feed["item"]), 0)
-        if want <= 0:
-            continue
+        if want <= 0 or (k < len(snap["feeds"]) and snap["feeds"][k] is False):
+            continue   # nothing needed there, or the chest is not built yet
         size = snap["stack"].get(feed["item"]) or 50
         room = (slots - sum(math.ceil(n / (snap["stack"].get(i) or 50)) for i, n in carried.items())) * size
         take = min(want, max(0, room))
@@ -1271,11 +1271,13 @@ def do_kit(snap, dry=False):
     if not need:
         return "kit: nothing to carry"
     cmds, carried, short = kit_orders(need, snap, depot_stock({item for _, item in need}))
-    text = ("carrying " + ", ".join(f"{n} {i}" for i, n in carried.items()) if carried else "nothing to carry yet")
+    text = ("carries " + ", ".join(f"{n} {i}" for i, n in carried.items()) if carried else "nothing to carry yet")
     if short:
         text += "; still short of " + ", ".join(f"{n} {i}" for i, n in short.items()) + " (not in the depots)"
+    if any(held is False for held in snap["feeds"]):
+        text += "; some kit chests are not built yet"
     if not cmds or dry:
-        return "kit: " + text
+        return "kit: " + ("a runner would carry" + text[7:] if carried else text)
     return f"kit: {send(cmds)} " + text
 
 
@@ -1481,7 +1483,7 @@ def tick(state, now=None):
     import time
     from . import crew
     now = time.time() if now is None else now
-    mine = state.setdefault("rocket", {})
+    mine = state.setdefault("endgame", {})   # ("rocket" is agent/autopilot.py's)
     snap = snapshot()
     lines = []
     name, text = stage(snap)
@@ -1600,6 +1602,8 @@ def endgame_main(args, flags):
     elif cmd == "kit":
         print(do_kit(snap, dry=dry))
     elif cmd == "silo":
+        if not snap.get("silo") and not _dict(snap.get("kit_out")).get("rocket-silo") and not dry:
+            raise SystemExit("silo: no silo item in the kit's output chest yet (bin/rocket status shows what the kit needs)")
         print(do_silo(dry=dry))
     elif cmd == "satellite":
         print(do_satellite(snap, dry=dry))

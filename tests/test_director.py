@@ -19,7 +19,7 @@ def sandbox_autopilot(root):
         ("PLANS", root / "plans"), ("STATE", rt / "autopilot.json"), ("FORCED", rt / "queue-forced.json"),
         ("MILESTONES", rt / "milestones.json"), ("HEARTBEAT", rt / "director-heartbeat"),
         ("HEAL_DIR", rt / "heal"), ("HEAL_LOG", rt / "logs" / "heal.log"), ("NESTS", rt / "threat-nests.json"),
-        ("ASSAULT_LOG", rt / "logs" / "assault.log"), ("ASSAULT_OUT", rt / "logs" / "assault-campaign.out"))] + [
+        ("ASSAULT_LOG", rt / "logs" / "assault.log"), ("ASSAULT_STATE", rt / "assault-manager.json"), ("ASSAULT_OUT", rt / "logs" / "assault-campaign.out"))] + [
         mock.patch.object(attention, "FILE", rt / "attention.json"), mock.patch.object(attention, "LOCK", rt / "attention.lock")]
 
 
@@ -184,7 +184,7 @@ class Loop(QueueTest):
     """director.main() with `once`: every part runs even when another fails."""
 
     def run_once(self, **parts):
-        names = ["step", "watch", "guard", "defence", "ammo", "foreman", "research", "power", "perimeter", "camera",
+        names = ["step", "watch", "guard", "defence", "ammo", "foreman", "research", "robot_frontier", "power", "perimeter", "camera",
                  "database", "autopilot_pass"]
         mocks = {n: mock.Mock(return_value=({}, [])) if n == "step" else mock.Mock() for n in names}
         mocks.update(parts)
