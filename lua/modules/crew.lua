@@ -8,6 +8,9 @@
 --   put   {x, y, item, count}        move items into the entity at x,y
 --   take  {x, y}                     empty the entity at x,y into the inventory
 --   wait  {ticks}
+--   loot  {}                         pick up everything from fallen workers within reach
+--   arm   {}                         move guns and ammo from the inventory into the weapon slots
+-- Armed workers shoot at any enemy that comes close, whatever else they are doing.
 --   take  {x, y, item, count}        take only that much of one item
 --   store {x, y}                     put the whole inventory into the entity at x,y
 --   give  {to, item, count}          hand items to another worker within reach
@@ -321,6 +324,75 @@ handlers.refuel = function(w, cmd)
   end
 end
 
+handlers.loot = function(w)
+  local e = w.entity
+  for _, corpse in pairs(e.surface.find_entities_filtered{
+    type = "character-corpse", position = e.position, radius = e.reach_distance - 1,
+  }) do
+    e.mine_entity(corpse, true)
+  end
+  done(w)
+end
+
+handlers.arm = function(w)
+  local e = w.entity
+  local main = e.get_main_inventory()
+  local slots = {
+    gun = e.get_inventory(defines.inventory.character_guns),
+    ammo = e.get_inventory(defines.inventory.character_ammo),
+  }
+  for _, stack in pairs(main.get_contents()) do
+    local slot = slots[prototypes.item[stack.name].type]
+    if slot then
+      local moved = slot.insert{name = stack.name, count = stack.count}
+      if moved > 0 then main.remove{name = stack.name, count = moved} end
+    end
+  end
+  done(w)
+end
+
+local function defend(w)
+  local e = w.entity
+  if game.tick % 10 == 0 then
+    w.enemy = nil
+    local ammo = e.get_inventory(defines.inventory.character_ammo)
+    if ammo and not ammo.is_empty() then
+      w.enemy = e.surface.find_nearest_enemy{position = e.position, max_distance = 16, force = e.force}
+    end
+  end
+  local enemy = w.enemy
+  if enemy and enemy.valid then
+    e.shooting_state = {state = defines.shooting.shooting_enemies, position = enemy.position}
+  end
+end
+
+-- An unarmed worker that sees an enemy drops what it is doing and runs to the nearest
+-- gun turret (or straight away from the enemy), then picks the job back up.
+local function flee(w)
+  local e = w.entity
+  if e.player or game.tick % 20 ~= 0 then return end
+  if w.cmd and w.cmd.fleeing then return end
+  local ammo = e.get_inventory(defines.inventory.character_ammo)
+  if ammo and not ammo.is_empty() then return end
+  local enemy = e.surface.find_nearest_enemy{position = e.position, max_distance = 18, force = e.force}
+  if not enemy then return end
+  local goal
+  local turrets = e.surface.find_entities_filtered{name = "gun-turret", force = e.force, position = e.position, radius = 150}
+  if #turrets > 0 then
+    goal = e.surface.get_closest(e.position, turrets).position
+  else
+    local dx, dy = e.position.x - enemy.position.x, e.position.y - enemy.position.y
+    local length = math.max(0.1, math.sqrt(dx * dx + dy * dy))
+    goal = {x = e.position.x + dx / length * 30, y = e.position.y + dy / length * 30}
+  end
+  if w.cmd then
+    w.cmd.path_id, w.cmd.waypoints, w.cmd.requests, w.cmd.target = nil, nil, nil, nil
+    table.insert(w.queue, 1, w.cmd)
+  end
+  w.cmd = {type = "walk", x = goal.x, y = goal.y, radius = 3, fleeing = true}
+  w.fled = (w.fled or 0) + 1
+end
+
 handlers.wait = function(w, cmd)
   cmd.left = (cmd.left or cmd.ticks) - 1
   if cmd.left <= 0 then done(w) end
@@ -331,6 +403,8 @@ M.on_tick = function()
     if not (w.entity and w.entity.valid) then
       state().workers[name] = nil
     else
+      defend(w)
+      flee(w)
       if not w.cmd and #w.queue == 0 and w.loop then w.queue = helpers.json_to_table(w.loop) end
       if not w.cmd and #w.queue > 0 then w.cmd = table.remove(w.queue, 1) end
       if w.cmd then
@@ -435,6 +509,25 @@ end
 M.follow = function(name, leader)
   state().workers[name].follow = leader
   return "ok"
+end
+
+-- Enemy units close to anything we own, as {x, y, count} clusters on a 32-tile grid.
+M.threats = function()
+  local surface = game.surfaces[1]
+  local cells = {}
+  for _, unit in pairs(surface.find_entities_filtered{force = "enemy", type = "unit"}) do
+    if surface.count_entities_filtered{force = "player", position = unit.position, radius = 40, limit = 1} > 0 then
+      local key = math.floor(unit.position.x / 32) .. ":" .. math.floor(unit.position.y / 32)
+      local cell = cells[key] or {x = 0, y = 0, count = 0}
+      cell.x, cell.y, cell.count = cell.x + unit.position.x, cell.y + unit.position.y, cell.count + 1
+      cells[key] = cell
+    end
+  end
+  local out = {}
+  for _, cell in pairs(cells) do
+    table.insert(out, {x = math.floor(cell.x / cell.count), y = math.floor(cell.y / cell.count), count = cell.count})
+  end
+  return helpers.table_to_json(out)
 end
 
 M.status = function()
