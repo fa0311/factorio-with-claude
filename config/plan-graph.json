@@ -36,6 +36,7 @@
   "robots-mall": {"class": "expansion", "needs": ["mall-1", "robots-1"], "tech": ["construction-robotics"], "gives": {}},
   "power2-nw-3": {"class": "power", "needs": ["coal-nw-2"], "gives": {"mw": 23.4}, "by": "steam-engine", "note": "13 boilers / 26 engines on the coal-nw surplus, own pump (docs/power2.md)"},
   "power2-nw-line": {"class": "power", "needs": ["power2-nw-3"], "optional": true, "note": "second line to the NW plant, 25 big poles"},
+  "builder-iron": {"class": "supply", "gives": {}, "note": "iron intake of the builders' depots (agent/supply.py)"},
   "radar-1": {"class": "defence", "gives": {"covers": []}},
   "defense-1-ne": {"class": "defence", "needs": ["copper-1"], "gives": {"covers": ["copper-1", "mine-copper-2", "coal-1"]}},
   "defense-3-west": {"class": "defence", "needs": ["defense-1-ne"], "gives": {"covers": ["iron-1", "iron-2", "mine-iron-3", "mine-iron-4"]}},

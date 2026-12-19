@@ -3,11 +3,18 @@
  "manual": false,
  "builder": "walk",
  "first": [
-  "stone-link",
+  "builder-iron",
   "mine-stone-1",
   "oil-refinery",
   "oil-chemistry",
-  "blue-labs"
+  "blue-labs",
+  "mall-1",
+  "power-4",
+  "east-iron-1",
+  "mine-copper-2",
+  "steel-2",
+  "coal-nw-guard",
+  "coal-nw-1"
  ],
  "after": {
   "steel-1": [

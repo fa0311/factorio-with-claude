@@ -28,7 +28,7 @@ import json
 import math
 import sys
 
-from . import crew, rcon
+from . import crew
 from .layout import PLANS, SIZE, Plan
 from .paths import ROOT
 
@@ -150,6 +150,13 @@ def cells(ent):
     if item == "train-stop":
         return [(round(x) - 1 + i, round(y) - 1 + j) for i in (0, 1) for j in (0, 1)]
     return [(math.floor(x), math.floor(y))]
+
+
+def shares(a, b):
+    """May these two plan entities stand on the same tile? Rails cross and join rails; a
+    signal's tile is shared with the curve beside it; rolling stock stands on its rails."""
+    items = {a["item"], b["item"]}
+    return "rail" in items and items <= ITEMS and "train-stop" not in items
 
 
 def cost(ent):
