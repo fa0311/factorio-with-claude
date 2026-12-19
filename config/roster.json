@@ -1,68 +1,4 @@
 {
- "ちとせ": {
-  "role": "石掘り",
-  "spawn": [
-   -36,
-   -18
-  ],
-  "job": [
-   {
-    "type": "walk",
-    "x": -78.5,
-    "y": 17.5,
-    "radius": 0.5
-   },
-   {
-    "type": "mine",
-    "name": "stone",
-    "count": 25
-   },
-   {
-    "type": "walk",
-    "x": -33,
-    "y": -15.5,
-    "radius": 1
-   },
-   {
-    "type": "store",
-    "x": -33.5,
-    "y": -17.5,
-    "item": "stone"
-   }
-  ]
- },
- "のどか": {
-  "role": "石掘り",
-  "spawn": [
-   -36,
-   -18
-  ],
-  "job": [
-   {
-    "type": "walk",
-    "x": -80.5,
-    "y": 19.5,
-    "radius": 0.5
-   },
-   {
-    "type": "mine",
-    "name": "stone",
-    "count": 25
-   },
-   {
-    "type": "walk",
-    "x": -33,
-    "y": -15.5,
-    "radius": 1
-   },
-   {
-    "type": "store",
-    "x": -33.5,
-    "y": -17.5,
-    "item": "stone"
-   }
-  ]
- },
  "こはる": {
   "role": "鉄板の運搬",
   "spawn": [
@@ -78,9 +14,9 @@
    },
    {
     "type": "collect",
-    "x": -39,
-    "y": -13,
-    "radius": 8,
+    "x": -35,
+    "y": -19,
+    "radius": 14,
     "entity": "stone-furnace",
     "min": 10
    },
@@ -135,9 +71,9 @@
    },
    {
     "type": "refuel",
-    "x": 45,
+    "x": 44,
     "y": -56,
-    "radius": 8,
+    "radius": 10,
     "min": 8,
     "give": 8
    },
@@ -191,9 +127,9 @@
    },
    {
     "type": "feed",
-    "x": 45,
+    "x": 44,
     "y": -56,
-    "radius": 8,
+    "radius": 10,
     "entity": "stone-furnace",
     "item": "copper-ore",
     "give": 12,
@@ -221,9 +157,9 @@
    },
    {
     "type": "feed",
-    "x": 45,
+    "x": 44,
     "y": -56,
-    "radius": 8,
+    "radius": 10,
     "entity": "stone-furnace",
     "item": "copper-ore",
     "give": 12,
@@ -251,9 +187,9 @@
    },
    {
     "type": "feed",
-    "x": 45,
+    "x": 44,
     "y": -56,
-    "radius": 8,
+    "radius": 10,
     "entity": "stone-furnace",
     "item": "copper-ore",
     "give": 12,
@@ -276,9 +212,9 @@
    },
    {
     "type": "collect",
-    "x": 45,
+    "x": 44,
     "y": -56,
-    "radius": 8,
+    "radius": 10,
     "entity": "stone-furnace",
     "min": 10
    },
@@ -420,6 +356,114 @@
    {
     "type": "wait",
     "ticks": 3600
+   }
+  ]
+ },
+ "すみれ": {
+  "role": "鉄掘り",
+  "spawn": [
+   -34,
+   -20
+  ],
+  "job": [
+   {
+    "type": "walk",
+    "x": -44.5,
+    "y": -12.5,
+    "radius": 0.5
+   },
+   {
+    "type": "mine",
+    "name": "iron-ore",
+    "count": 12
+   },
+   {
+    "type": "walk",
+    "x": -31.5,
+    "y": -22.5,
+    "radius": 1.5
+   },
+   {
+    "type": "feed",
+    "x": -31.5,
+    "y": -25,
+    "radius": 7,
+    "entity": "stone-furnace",
+    "item": "iron-ore",
+    "give": 12,
+    "max": 30
+   }
+  ]
+ },
+ "ことり": {
+  "role": "鉄掘り",
+  "spawn": [
+   -34,
+   -20
+  ],
+  "job": [
+   {
+    "type": "walk",
+    "x": -43.5,
+    "y": -17.5,
+    "radius": 0.5
+   },
+   {
+    "type": "mine",
+    "name": "iron-ore",
+    "count": 12
+   },
+   {
+    "type": "walk",
+    "x": -31.5,
+    "y": -22.5,
+    "radius": 1.5
+   },
+   {
+    "type": "feed",
+    "x": -31.5,
+    "y": -25,
+    "radius": 7,
+    "entity": "stone-furnace",
+    "item": "iron-ore",
+    "give": 12,
+    "max": 30
+   }
+  ]
+ },
+ "ひなの": {
+  "role": "鉄掘り",
+  "spawn": [
+   -34,
+   -20
+  ],
+  "job": [
+   {
+    "type": "walk",
+    "x": -45.5,
+    "y": -15.5,
+    "radius": 0.5
+   },
+   {
+    "type": "mine",
+    "name": "iron-ore",
+    "count": 12
+   },
+   {
+    "type": "walk",
+    "x": -31.5,
+    "y": -22.5,
+    "radius": 1.5
+   },
+   {
+    "type": "feed",
+    "x": -31.5,
+    "y": -25,
+    "radius": 7,
+    "entity": "stone-furnace",
+    "item": "iron-ore",
+    "give": 12,
+    "max": 30
    }
   ]
  }

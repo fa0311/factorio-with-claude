@@ -1,9 +1,10 @@
 """Keep the crew staffed and working without anyone watching.
 
 Runs as a long-lived process (a tmux window started by bin/up). Every second it:
-  - re-reads config/roster.json when it changes, so jobs can be edited live;
+  - re-reads config/roster.json when it changes and hands out any edited job;
   - respawns any rostered worker that is missing and hands it its standing job;
   - re-issues a job that stopped on an error;
+  - sends home any worker that is off the roster and idle, after it stores its items;
   - logs deaths and enemy sightings to runtime/logs/director.log.
 
 Per-tick reactions (shooting back, running from enemies) live in lua/modules/crew.lua;
@@ -23,6 +24,8 @@ ROSTER = ROOT / "config" / "roster.json"
 LOG = RUNTIME / "logs" / "director.log"
 RESPAWN_DELAY = 20  # seconds a worker stays gone before being replaced
 SAFE_DISTANCE = 45  # do not respawn into a fight
+PLAYERS = {"Claude"}  # the streamed player is never dismissed
+HOME = {"stand": (-33, -15.5), "chest": (-33.5, -17.5)}  # where idle workers hand in items
 
 
 def log(message):
@@ -38,6 +41,9 @@ def load_roster():
 
 def near(threats, x, y):
     return any((t["x"] - x) ** 2 + (t["y"] - y) ** 2 < SAFE_DISTANCE ** 2 for t in threats)
+
+
+issued = {}  # the job each worker was last given, to spot roster edits
 
 
 def step(roster, missing_since, known):
@@ -63,13 +69,32 @@ def step(roster, missing_since, known):
                 continue
             crew.spawn(name, x, y)
             crew.order(name, spec["job"], loop=True)
+            issued[name] = spec["job"]
             missing_since.pop(name, None)
             missing_since.setdefault("_seen", set()).add(name)
             log(f"{name} joined: {spec.get('role', 'worker')}")
+        elif issued.get(name) != spec["job"]:
+            if name in issued:
+                log(f"{name}: job updated")
+            crew.order(name, spec["job"], loop=True)
+            issued[name] = spec["job"]
         elif worker.get("error") or (not worker.get("job") and not worker.get("doing") and not worker["queued"]):
             if worker.get("error"):
                 log(f"{name} stopped ({worker['error']}); restarting the job")
             crew.order(name, spec["job"], loop=True)
+
+    # Anyone not on the roster with nothing left to do hands in their items and leaves.
+    for name, worker in status.items():
+        if name in roster or name in PLAYERS or worker.get("doing") or worker["queued"]:
+            continue
+        x, y = HOME["stand"]
+        cx, cy = HOME["chest"]
+        crew.order(name, [
+            {"type": "walk", "x": x, "y": y, "radius": 1},
+            {"type": "store", "x": cx, "y": cy},
+            {"type": "leave"},
+        ])
+        log(f"{name} has nothing to do: storing items and leaving")
 
     if threats:
         log("enemies near: " + ", ".join(f"{t['count']} at {t['x']},{t['y']}" for t in threats))

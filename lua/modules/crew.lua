@@ -9,6 +9,7 @@
 --   take  {x, y}                     empty the entity at x,y into the inventory
 --   wait  {ticks}
 --   loot  {}                         pick up everything from fallen workers within reach
+--   leave {}                         go home: the worker is removed (store items first)
 --   arm   {}                         move guns and ammo from the inventory into the weapon slots
 -- Armed workers shoot at any enemy that comes close, whatever else they are doing.
 --   take  {x, y, item, count}        take only that much of one item
@@ -332,6 +333,15 @@ handlers.loot = function(w)
     e.mine_entity(corpse, true)
   end
   done(w)
+end
+
+handlers.leave = function(w)
+  local e = w.entity
+  if e.player then return done(w) end
+  e.surface.spill_inventory{position = e.position, inventory = e.get_main_inventory()}
+  if w.label then w.label.destroy() end
+  e.destroy()
+  state().workers[w.name] = nil
 end
 
 handlers.arm = function(w)
