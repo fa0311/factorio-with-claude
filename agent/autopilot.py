@@ -436,6 +436,11 @@ def heal(state, log):
         proc.kill()
         code = "timeout"
     state["heal"] = None
+    try:   # a generator that writes a whole family (bin/blue all) must not bring retired plans back
+        from . import retire
+        retire.check(fix=True)
+    except Exception as error:
+        log(f"heal {plan}: retire check failed: {error}")
     problem = None
     if code != 0:
         problem = f"the generator ended with {code} (runtime/logs/heal.log)"
