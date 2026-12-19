@@ -1,0 +1,286 @@
+"""Defence plans: turret clusters on a belt of magazines, radars, walls.
+
+  bin/defense                  list the plans
+  bin/defense NAME [-q]        generate plans/NAME.json, print a picture and the bill
+  bin/defense all              generate every defence plan in order
+  bin/defense --walls ...      also wall the clusters (needs stone bricks in the depots)
+
+The threat (see agent/threat.py, docs/defense.md): attacks come from the nests that the
+pollution cloud reaches, toward the polluting buildings nearest them. So the clusters sit on
+the side of each exposed asset that faces its nest, a few tiles out.
+
+Ammunition is automatic and needs no worker: one assembler makes firearm magazines from the
+iron plate belt south of the furnaces (one inserter takes plates, so at most ~0.8 plate/s);
+an output inserter on each side puts them onto a one-lane "ammo line", a plain belt that runs
+past the clusters and ends. Every turret has an inserter from the line; the line fills up and
+stops, and refills whatever the turrets use. Turrets are placed with 10 magazines each so they
+work before the line arrives. Only the inserters need power: one pole per cluster, wired to
+the nearest pole of the base.
+
+Upgrades: piercing rounds need copper and steel, so the source then becomes a bus row
+(see docs/defense.md); the lines and clusters stay. Laser turrets need no line, only poles
+(and 1.2 MW per firing turret): `cluster(..., kind="laser-turret")` lays them along a pole line.
+"""
+import math
+import sys
+
+from . import layout
+from .layout import OPPOSITE, STEP, Plan
+
+layout.SIZE.update({"gun-turret": (2, 2), "laser-turret": (2, 2), "radar": (3, 3), "stone-wall": (1, 1)})
+
+AMMO = "firearm-magazine"
+FILL = 10            # magazines put into each turret when it is built
+POLE = "small-electric-pole"
+WALLS = "--walls" in sys.argv
+
+# The magazine assembler under the iron plate belt (tile row -24, moving east, powered by the
+# furnace-row pole at (1,-25)). Its two output inserters start the two ammo lines.
+SOURCE = (0, -22)                     # top-left of the assembler
+SOURCE_IN = (1, -23)                  # takes plates from the belt at (1,-24)
+SOURCE_POLE = (1, -19)
+EAST_OUT, EAST_START = (2, -19), (2, -18)
+WEST_OUT, WEST_START = (0, -19), (0, -18)
+# Where a line of one plan goes on in a later plan: the tile after the earlier plan's last belt.
+NE_JUNCTION = (78, -67)
+W_JUNCTION = (-73, 3)
+# Builders stand here to use the depot chests and spawn at (5,-16): keep belts off.
+KEEP_OFF = {(x, y) for x in range(3, 13) for y in range(-23, -14)} | \
+           {(x, y) for x in range(-36, -30) for y in range(-19, -14)}
+
+LEFT = {"north": "west", "south": "east", "east": "north", "west": "south"}
+RIGHT = {"north": "east", "south": "west", "east": "south", "west": "north"}
+
+
+def move(t, d, n=1):
+    dx, dy = STEP[d]
+    return (t[0] + dx * n, t[1] + dy * n)
+
+
+class Line:
+    """A belt of ammunition being laid tile by tile: `go` routes it on, `cluster` lays a
+    straight stretch with turrets on its sides. `head` is the next tile to lay."""
+
+    def __init__(self, plan, start, avoid=()):
+        self.p, self.head, self.avoid = plan, tuple(start), set(avoid)
+        self.length = 0
+
+    def go(self, to, last=None, clear=0):
+        """Route the line to tile `to`, its belt there pointing `last`. `clear` keeps that
+        many tiles on from `to` (and three to each side) free for a cluster that follows,
+        so the route cannot arrive from that side."""
+        keep = set()
+        if clear:
+            side = LEFT[last]
+            for i in range(1, clear + 1):
+                for j in range(-3, 4):
+                    keep.add(move(move(to, last, i), side, j))
+        before = len(self.p.entities)
+        self.p.route(self.head, to, last=last, avoid=self.avoid | keep)
+        self.length += sum(1 for e in self.p.entities[before:] if "belt" in e["item"])
+        # the next tile is one step on from the last belt laid
+        d = last or self.p.entities[-1].get("dir", "north")
+        self.head = move(to, d)
+
+    def cluster(self, heading, pairs=2, sides=("left", "right"), kind="gun-turret", walls=WALLS):
+        """A straight stretch of 2*pairs belts from the head toward `heading`, a turret and
+        an inserter on each chosen side every second tile, and one pole that powers all
+        the inserters of a 2-pair block. Returns the turret tiles."""
+        p = self.p
+        start = self.head
+        tiles = [move(start, heading, i) for i in range(2 * pairs)]
+        for t in tiles:
+            p.add("transport-belt", *t, dir=heading)
+        self.length += len(tiles)
+        self.head = move(tiles[-1], heading)
+        placed = []
+        for side_name in sides:
+            side = (LEFT if side_name == "left" else RIGHT)[heading]
+            for i in range(0, 2 * pairs, 2):
+                belt = tiles[i]
+                ins = move(belt, side)
+                # the turret's 2x2 top-left: one step past the inserter, aligned with the pair
+                tx, ty = move(belt, side, 2)
+                if side == "west":
+                    tx -= 1
+                if side == "north":
+                    ty -= 1
+                if heading in ("north",):
+                    ty -= 1          # pair runs upward: (belt i, belt i+1) are y and y-1
+                if heading in ("west",):
+                    tx -= 1
+                p.add("inserter", *ins, drop=side)
+                if kind == "gun-turret":
+                    p.add(kind, tx, ty, put={AMMO: FILL})
+                else:
+                    p.add(kind, tx, ty)
+                placed.append((tx, ty))
+        # poles: between the two inserters of each 2-pair block, on the first side used
+        side = (LEFT if sides[0] == "left" else RIGHT)[heading]
+        poles = []
+        for i in range(1, 2 * pairs, 4):
+            at = move(tiles[i], side)
+            p.add(POLE, *at)
+            poles.append(at)
+        for a, b in zip(poles, poles[1:]):
+            p.wire(a, b)
+        if walls:
+            wall_ring(p, placed, margin=3)
+        return placed, poles[0]
+
+
+def wall_ring(p, turrets, margin=3):
+    """Stone walls on the ring `margin` tiles outside the turrets' box; tiles that are taken
+    (the belt, poles) stay open."""
+    xs = [t[0] for t in turrets] + [t[0] + 1 for t in turrets]
+    ys = [t[1] for t in turrets] + [t[1] + 1 for t in turrets]
+    x1, y1, x2, y2 = min(xs) - margin, min(ys) - margin, max(xs) + margin, max(ys) + margin
+    for x in range(x1, x2 + 1):
+        for y in range(y1, y2 + 1):
+            if x in (x1, x2) or y in (y1, y2):
+                p.add("stone-wall", x, y, optional=True)
+
+
+def nearest_pole(p, near, exclude=()):
+    """The closest pole that stands or is planned (in another plan or this one)."""
+    poles = [t for t, n in p.world.solid.items() if n == POLE]
+    poles += [t for t, (plan, item) in p.reserved.items() if item == POLE]
+    poles += [t for t, i in p.tiles.items() if p.entities[i]["item"] == POLE]
+    poles = [t for t in poles if t not in exclude]
+    return min(poles, key=lambda t: math.dist(t, near))
+
+
+def power(p, pole):
+    """Wire a pole of this plan to the base's network."""
+    other = nearest_pole(p, pole, exclude={pole} | {t for t, i in p.tiles.items() if p.entities[i]["item"] == POLE})
+    p.wire(pole, other)
+
+
+def radar(p, near, pole_from):
+    """A radar on the first free 3x3 spot around `near`, powered from `pole_from`."""
+    x0, y0 = near
+    for r in range(0, 12):
+        for dx in range(-r, r + 1):
+            for dy in range(-r, r + 1):
+                if max(abs(dx), abs(dy)) != r:
+                    continue
+                x, y = x0 + dx, y0 + dy
+                ring = [(x + i, y + j) for i in range(-1, 4) for j in range(-1, 4)]  # keep a walkway
+                if all(p._can(*c) for c in ring):
+                    p.add("radar", x, y)
+                    p.add(POLE, x + 3, y + 1)
+                    p.wire((x + 3, y + 1), pole_from)
+                    return (x, y)
+    p.problems.append(f"no room for a radar near {near}")
+
+
+# --- the plans ---------------------------------------------------------------------------
+
+def source(p):
+    """The magazine assembler and the east output (plan 1); the west output comes with the
+    west line."""
+    p.add("assembling-machine-1", *SOURCE, recipe=AMMO)
+    p.add("inserter", *SOURCE_IN, drop="south")
+    p.add(POLE, *SOURCE_POLE)
+    p.add("inserter", *EAST_OUT, drop="south")
+
+
+def defense_1_ne():
+    """Magazine assembler at the furnaces, ammo line east and north, 4 turrets + radar at the
+    copper field's north-east corner (the NE nest at (108,-148) already absorbs pollution)."""
+    p = Plan("defense-1-ne", defense_1_ne.__doc__)
+    source(p)
+    line = Line(p, EAST_START, avoid=KEEP_OFF | {WEST_START, WEST_OUT})
+    line.go((78, -16), last="north")
+    line.go((78, -62), last="north", clear=4)
+    turrets, pole = line.cluster("north", pairs=2)
+    power(p, pole)
+    radar(p, (82, -76), pole)
+    assert line.head == NE_JUNCTION, line.head
+    p.line_length = line.length
+    return p
+
+
+def defense_2_factory():
+    """The ammo line on toward the NE nest's side of the factory: 4 turrets east of the
+    middle rows and 4 off the north-east corner, on the diagonal the biters come down.
+    Kept east of x=48 so the bus can still grow lanes eastward."""
+    p = Plan("defense-2-factory", defense_2_factory.__doc__)
+    line = Line(p, NE_JUNCTION)
+    line.go((78, -72), last="north")
+    line.go((66, -104), last="north", clear=4)
+    _, pole1 = line.cluster("north", pairs=2)
+    power(p, pole1)
+    line.go((54, -134), last="north", clear=4)
+    _, pole2 = line.cluster("north", pairs=2)
+    power(p, pole2)
+    p.line_length = line.length
+    return p
+
+
+def defense_3_west():
+    """The west output of the magazine assembler and a line to the iron field's west edge:
+    two clusters of 4 facing the W and SW nests, a radar toward the west oil field."""
+    p = Plan("defense-3-west", defense_3_west.__doc__)
+    p.add("inserter", *WEST_OUT, drop="south")
+    line = Line(p, WEST_START, avoid=KEEP_OFF)
+    # Round the north of the iron patch, not across it: the rest of the patch is for drills.
+    line.go((-28, -18), last="north")
+    line.go((-28, -32), last="west")
+    line.go((-73, -32), last="south")
+    line.go((-73, -22), last="south", clear=4)
+    _, pole1 = line.cluster("south", pairs=2)
+    power(p, pole1)
+    line.go((-73, -2), last="south", clear=4)
+    _, pole2 = line.cluster("south", pairs=2)
+    power(p, pole2)
+    radar(p, (-80, -40), pole1)
+    assert line.head == W_JUNCTION, line.head
+    p.line_length = line.length
+    return p
+
+
+def defense_4_south():
+    """The west line on to the power plants by the lake: 4 turrets west of the old plant,
+    against the SW and S nests."""
+    p = Plan("defense-4-south", defense_4_south.__doc__)
+    line = Line(p, W_JUNCTION)
+    line.go((-24, 30), last="south", clear=4)
+    _, pole = line.cluster("south", pairs=2)
+    power(p, pole)
+    p.line_length = line.length
+    return p
+
+
+PLANS = {"defense-1-ne": defense_1_ne, "defense-2-factory": defense_2_factory,
+         "defense-3-west": defense_3_west, "defense-4-south": defense_4_south}
+
+GLYPH = {"gun-turret": "G", "laser-turret": "L", "radar": "R", "stone-wall": "W"}
+
+
+def draw(p, margin=2):
+    """Plan.draw with turrets (G), radars (R), walls (W) and the magazine assembler (M)."""
+    marks = {}
+    base = {"transport-belt": {"north": "^", "south": "v", "east": ">", "west": "<"},
+            "underground-belt": "u", "inserter": "i", POLE: "+", "assembling-machine-1": "M", **GLYPH}
+    for cell, i in p.tiles.items():
+        e = p.entities[i]
+        g = base.get(e["item"], "?")
+        marks[cell] = g[e.get("dir", "north")] if isinstance(g, dict) else g
+    xs, ys = [c[0] for c in marks], [c[1] for c in marks]
+    return p.world.draw(min(xs) - margin, min(ys) - margin, max(xs) + margin + 1, max(ys) + margin + 1, marks)
+
+
+def main():
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    if not args:
+        for name, fn in PLANS.items():
+            print(f"{name:18} {fn.__doc__}")
+        return
+    for name in (PLANS if args[0] == "all" else [args[0]]):
+        plan = PLANS[name]()
+        if plan.problems or ("-q" not in args and args[0] != "all"):
+            print(draw(plan))
+        path = plan.save()
+        extra = f", ammo line {plan.line_length} belts" if hasattr(plan, "line_length") else ""
+        print(path, len(plan.entities), "entities:", plan.bill(), extra)

@@ -1,81 +1,4 @@
 {
- "みお": {
-  "role": "研究ラインへの板の運搬",
-  "spawn": [
-   -32,
-   -13
-  ],
-  "job": [
-   {
-    "type": "walk",
-    "x": -33,
-    "y": -15.5,
-    "radius": 1
-   },
-   {
-    "type": "store",
-    "x": -33.5,
-    "y": -17.5,
-    "item": "iron-plate"
-   },
-   {
-    "type": "store",
-    "x": -33.5,
-    "y": -17.5,
-    "item": "automation-science-pack"
-   },
-   {
-    "type": "store",
-    "x": -32.5,
-    "y": -17.5,
-    "item": "copper-plate"
-   },
-   {
-    "type": "take",
-    "x": -33.5,
-    "y": -17.5,
-    "item": "iron-plate",
-    "count": 40
-   },
-   {
-    "type": "take",
-    "x": -32.5,
-    "y": -17.5,
-    "item": "copper-plate",
-    "count": 20
-   },
-   {
-    "type": "walk",
-    "x": -18.5,
-    "y": 32.5,
-    "radius": 1
-   },
-   {
-    "type": "feed",
-    "x": -21.5,
-    "y": 35.5,
-    "radius": 1,
-    "entity": "wooden-chest",
-    "item": "iron-plate",
-    "give": 20,
-    "max": 40
-   },
-   {
-    "type": "feed",
-    "x": -14.5,
-    "y": 36,
-    "radius": 5,
-    "entity": "wooden-chest",
-    "item": "copper-plate",
-    "give": 10,
-    "max": 30
-   },
-   {
-    "type": "wait",
-    "ticks": 1200
-   }
-  ]
- },
  "あやめ": {
   "role": "弾の補給",
   "spawn": [
@@ -90,9 +13,15 @@
     "radius": 1
    },
    {
+    "type": "walk",
+    "x": 6.5,
+    "y": -30.5,
+    "radius": 1
+   },
+   {
     "type": "take",
-    "x": -33.5,
-    "y": -17.5,
+    "x": 6.5,
+    "y": -35.5,
     "item": "iron-plate",
     "count": 40
    },

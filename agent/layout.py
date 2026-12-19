@@ -43,6 +43,17 @@ class Plan:
         self.tiles = {}  # tile -> index of the entity standing on it
         self.problems = []
         self.held = set()  # tiles kept free for a belt that a Net lays later
+        # What already stands from the last version of this same plan is not in the way: a
+        # plan can be generated again (and extended) while it is being built.
+        self.ignore = set()
+        mine = PLANS / f"{name}.json"
+        if mine.exists():
+            for e in json.loads(mine.read_text(encoding="utf-8"))["entities"]:
+                w, h = self.size(e["item"], e.get("dir", "north"))
+                x, y = round(e["x"] - w / 2), round(e["y"] - h / 2)
+                cells = [(x + i, y + j) for i in range(w) for j in range(h)]
+                if all(self.world.solid.get(c) == e["item"] for c in cells):
+                    self.ignore.update(cells)
         # Other plans that are not (completely) built yet keep their ground.
         self.reserved = {}
         for path in sorted(PLANS.glob("*.json")):
@@ -64,7 +75,7 @@ class Plan:
         which is a problem for the plan unless the entity was `optional`."""
         w, h = self.size(item, extra.get("dir", "north"))
         cells = [(x + i, y + j) for i in range(w) for j in range(h)]
-        if all(self.world.solid.get(c) == item and c not in self.tiles for c in cells):
+        if all(self.world.solid.get(c) == item and c not in self.tiles and c not in self.ignore for c in cells):
             # Already built (a stage regenerated after the fact): keep it in the plan.
             for c in cells:
                 self.tiles[c] = len(self.entities)
@@ -80,7 +91,7 @@ class Plan:
                     return True  # the same belt or pole twice: keep the first
                 self.problems.append(f"{item} at {x},{y} overlaps {other['item']} in the plan")
                 return False
-            if not self.world.buildable(*c):
+            if not self.world.buildable(*c) and c not in self.ignore:
                 standing = self.world.solid.get(c, "water")
                 if extra.get("replace") and standing not in ("water",):
                     continue
@@ -233,7 +244,7 @@ class Plan:
 
     def _can(self, x, y):
         return ((x, y) not in self.tiles and (x, y) not in self.reserved and (x, y) not in self.held
-                and self.world.buildable(x, y))
+                and (self.world.buildable(x, y) or (x, y) in self.ignore))
 
     # --- mining ---------------------------------------------------------------------------
 
@@ -315,7 +326,7 @@ class Plan:
             y      N2  far north belt    (reached by long-handed inserters)
             y+1    N1  near north belt
             y+2    inserters and one pole per machine
-            y+3..5 machines
+            y+3..5 machines (three tall; with two-tall furnaces the rows below move up by one)
             y+6    inserters and poles
             y+7    S1  near south belt
             y+8    S2  far south belt
@@ -326,12 +337,14 @@ class Plan:
         """
         lanes = lanes or {}
         width = n * 3
-        rows = {"N2": y, "N1": y + 1, "S1": y + 7, "S2": y + 8}
+        h = SIZE.get(machine, (1, 1))[1]  # furnaces are two tall: the south rows move up
+        south = y + 3 + h
+        rows = {"N2": y, "N1": y + 1, "S1": south + 1, "S2": south + 2}
         for i in range(n):
             mx = x + i * 3
-            extra = {"recipe": recipe} if recipe else {}
+            extra = {"recipe": recipe} if recipe and machine.startswith("assembling") else {}
             self.add(machine, mx, y + 3, **extra)
-            for side, slot_y, toward in (("N", y + 2, "south"), ("S", y + 6, "north")):
+            for side, slot_y, toward in (("N", y + 2, "south"), ("S", south, "north")):
                 used = False
                 for k, (lane, item) in enumerate(((side + "1", "inserter"), (side + "2", "long-handed-inserter"))):
                     if lane in lanes:

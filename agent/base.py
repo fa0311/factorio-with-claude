@@ -27,20 +27,15 @@ def stage(name, fn):
 
 
 def iron_1():
-    """Electric drills on the iron patch, a belt to 12 furnaces, plates into three chests."""
+    """Electric drills on the iron patch and a belt to 12 furnaces west of the bus."""
     p = stage("iron-1", iron_1)
-    # Power first: a second engine on the boiler we have, and a line of poles north.
-    p.add("steam-engine", -6, 29)
+    # A line of poles from the power plant north to the furnaces.
     # Phases put the ore before the furnaces: iron income is what everything waits for.
     p.phase = 3
     ends = p.furnace_row(IRON_X, ROW_Y, 6)
     px, py = ends["plates"]
-    p.belt([(px + 1, py), (BUS_IRON, py + 2)] if px + 1 == BUS_IRON else [(px + 1, py), (BUS_IRON, py), (BUS_IRON, py + 2)])
-    for dx, dy, side in ((-1, 0, "west"), (0, 1, "south"), (1, 0, "east")):
-        p.add("inserter", BUS_IRON + dx, py + 2 + dy, drop=side)
-        p.add("iron-chest", BUS_IRON + 2 * dx, py + 2 + 2 * dy)
+    p.add("transport-belt", BUS_IRON, py, dir="north")  # the iron lane of the bus starts here
     p.phase = 1
-    p.add("small-electric-pole", BUS_IRON - 1, py + 3)
     p.wire(PLANT_POLE, (BUS_IRON - 1, py + 3))
     p.wire((BUS_IRON - 1, py + 3), (BUS_IRON - 2, py - 1))
     p.phase = 2
@@ -142,6 +137,24 @@ def factory():
     return p
 
 
+def iron_2():
+    """Twelve more iron furnaces west of the first row: all the ore the drills dig gets smelted."""
+    p = stage("iron-2", iron_2)
+    west = IRON_X - 33   # 30 tiles of furnaces, then the pole column, the branch and the ore trunk
+    p.furnace_row(west, ROW_Y, 6, ore_from="east", coal_from="east", plates_to="east")
+    trunk = IRON_X - 2
+    # Half of the ore leaves the trunk two rows below its turn.
+    p.add("splitter", trunk - 1, ROW_Y + 3, dir="north", replace=True)
+    p.add("transport-belt", trunk - 1, ROW_Y + 2, dir="north")
+    p.add("transport-belt", trunk - 1, ROW_Y + 1, dir="west")
+    # Coal: the belt of the first row simply goes on west.
+    p.belt([(IRON_X - 1, ROW_Y), (west + 30, ROW_Y)])
+    # Plates dive under the trunk and join the first row's plate belt from behind.
+    p.add("underground-belt", trunk - 1, ROW_Y + 6, dir="east", ug="input")
+    p.add("underground-belt", trunk + 1, ROW_Y + 6, dir="east", ug="output")
+    return p
+
+
 HQ = [{"chest": [-33.5, -17.5], "stand": [-33, -15.5]}, {"chest": [-32.5, -17.5], "stand": [-33, -15.5]},
       {"chest": [8.5, -19.5], "stand": [7.5, -17.5]}, {"chest": [10.5, -21.5], "stand": [11.5, -19.5]},
       {"chest": [6.5, -21.5], "stand": [5.5, -19.5]}]  # the early chests, until they are scrapped
@@ -156,7 +169,7 @@ def write_depots(depots):
 
 
 STAGES = {"iron-1": iron_1, "coal-1": coal_1, "power-2": power_2, "copper-1": copper_1,
-          "factory": factory}
+          "factory": factory, "iron-2": iron_2}
 
 
 BUILT = {"iron-1", "coal-1", "power-2"}  # standing: `bin/plan all` leaves these files alone

@@ -488,7 +488,7 @@ rcon.print(helpers.table_to_json(out))''') or []
             cmds.append({"type": "walk", "x": e["x"], "y": e["y"], "radius": 4})
             cmds.append({"type": "unbuild", "x": e["x"], "y": e["y"], "name": e["name"]})
         jobs.append((part, None, cmds))
-    return start(jobs)
+    return start(jobs, HELPERS)
 
 
 def lumber(count=30, near=(40, -20)):

@@ -34,6 +34,7 @@ PLAYERS = {"Claude"}  # the streamed player is never dismissed
 STREAMER = "Claude"   # whose screen is on the stream: its camera follows the work
 DEPOTS = ROOT / "config" / "depots.json"  # where builders fetch and idle workers hand in items
 stuck = {}
+retiring = set()  # off-roster workers already told to hand in and leave
 
 
 def returns():
@@ -100,8 +101,13 @@ def step(roster, missing_since, known):
 
     # Anyone not on the roster with nothing left to do hands in their items and leaves.
     for name, worker in status.items():
-        if name in roster or name in PLAYERS or worker.get("doing") or worker["queued"]:
+        if name in roster or name in PLAYERS:
             continue
+        # A standing job whose worker was taken off the roster ends here.
+        retired = worker.get("job") and name not in retiring
+        if not retired and (worker.get("doing") or worker["queued"]):
+            continue
+        retiring.add(name)
         if worker.get("error") == "leave: still carrying items":
             if name not in stuck:
                 log(f"{name} cannot hand in {worker.get('items')}: every return chest is full")
