@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Start the headless Factorio server (game: UDP 34197, RCON: 127.0.0.1:27015).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+server=runtime/server
+save="${SAVE:-$server/saves/coop.zip}"
+
+# The tracked settings hold no secrets; the game password is merged in at start.
+python3 - "$server/server-settings.json" <<'EOF'
+import json, os, sys
+settings = json.load(open("config/server-settings.json"))
+settings["game_password"] = open("secrets/game-password").read().strip()
+fd = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+with os.fdopen(fd, "w") as f:
+    json.dump(settings, f, indent=2)
+EOF
+mkdir -p "$server/mods"
+cp config/mod-list.json "$server/mods/mod-list.json"
+
+exec "$server/bin/x64/factorio" \
+  --start-server "$save" \
+  --server-settings "$server/server-settings.json" \
+  --server-adminlist config/server-adminlist.json \
+  --port 34197 \
+  --rcon-bind 127.0.0.1:27015 \
+  --rcon-password "$(cat secrets/rcon-password)"

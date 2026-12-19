@@ -1,18 +1,20 @@
-#!/usr/bin/env python3
-"""Minimal Factorio RCON client.
+"""Minimal Factorio RCON client (Source RCON protocol, stdlib only).
 
-  ./rcon.py '/players'                 run a console command
-  ./rcon.py -l 'rcon.print(game.tick)' run Lua (wrapped in /sc)
-  ./rcon.py -f script.lua              run a Lua file
+  bin/rcon '/players online'              run a console command
+  bin/rcon -l 'rcon.print(game.tick)'     run Lua (wrapped in /sc)
+  bin/rcon -f lua/observe/resources.lua   run a Lua file
 """
 import os
 import socket
 import struct
 import sys
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+from .paths import SECRETS
+
 HOST = os.environ.get("RCON_HOST", "127.0.0.1")
 PORT = int(os.environ.get("RCON_PORT", "27015"))
+
+_AUTH, _EXEC = 3, 2
 
 
 def _send(sock, req_id, kind, body):
@@ -37,15 +39,20 @@ def _recv(sock):
 
 
 def run(command, timeout=30):
-    with open(os.path.join(HERE, ".rcon-password")) as f:
-        password = f.read().strip()
+    """Send one console command and return the server's reply."""
+    password = (SECRETS / "rcon-password").read_text().strip()
     with socket.create_connection((HOST, PORT), timeout=timeout) as sock:
-        _send(sock, 1, 3, password)
+        _send(sock, 1, _AUTH, password)
         req_id, _, _ = _recv(sock)
         if req_id == -1:
             raise PermissionError("RCON authentication failed")
-        _send(sock, 2, 2, command)
+        _send(sock, 2, _EXEC, command)
         return _recv(sock)[2]
+
+
+def lua(code, timeout=30):
+    """Run Lua on the server. Use rcon.print(...) in the code to return a value."""
+    return run("/sc " + code, timeout=timeout)
 
 
 def main():
@@ -53,16 +60,11 @@ def main():
     if not args:
         sys.exit(__doc__)
     if args[0] == "-l":
-        command = "/sc " + " ".join(args[1:])
+        out = lua(" ".join(args[1:]))
     elif args[0] == "-f":
-        with open(args[1]) as f:
-            command = "/sc " + f.read()
+        with open(args[1], encoding="utf-8") as f:
+            out = lua(f.read())
     else:
-        command = " ".join(args)
-    out = run(command)
+        out = run(" ".join(args))
     if out:
         print(out.rstrip("\n"))
-
-
-if __name__ == "__main__":
-    main()

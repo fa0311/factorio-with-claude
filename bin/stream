@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Stream the Factorio window (video + game audio) to YouTube Live at 1080p,
+# with Claude's current thought (written by bin/say) drawn on top.
+#
+#   bin/stream              stream to YouTube (key from secrets/youtube-key)
+#   bin/stream test.mp4     record 10 seconds to a local file instead (no stream)
+#
+# Tunables: FPS (60), BITRATE (9000k), AUDIO_SOURCE (monitor of the default sink).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export DISPLAY="${DISPLAY:-:1}"
+
+fps="${FPS:-60}"
+bitrate="${BITRATE:-9000k}"
+font=/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc
+overlay=runtime/overlay
+
+win="$(xdotool search --onlyvisible --class factorio | head -n1)"
+[ -n "$win" ] || { echo "Factorio window not found" >&2; exit 1; }
+eval "$(xdotool getwindowgeometry --shell "$win")"
+# x11grab needs even dimensions for yuv420p.
+WIDTH=$((WIDTH / 2 * 2))
+HEIGHT=$((HEIGHT / 2 * 2))
+
+audio_source="${AUDIO_SOURCE:-$(pactl get-default-sink).monitor}"
+
+# Fit the capture into a 1920x1080 frame, then draw the thought panel at the top centre,
+# clear of the minimap (top right) and the hotbar (bottom). ffmpeg's drawtext renders a
+# newline as a missing glyph, so each line is its own fixed-size box stacked into a panel.
+# A box is drawn even for an empty line, so the panel is always three lines tall.
+filter="scale=1920:1080:force_original_aspect_ratio=decrease:flags=lanczos"
+filter+=",pad=1920:1080:(ow-iw)/2:(oh-ih)/2"
+mkdir -p "$overlay"
+for n in 1 2 3; do
+  [ -e "$overlay/line$n.txt" ] || : > "$overlay/line$n.txt"
+  filter+=",drawtext=fontfile=${font}:textfile=${overlay}/line${n}.txt:reload=1"
+  filter+=":fontsize=32:fontcolor=white:box=1:boxcolor=black@0.7:boxw=1300:boxh=52"
+  filter+=":text_align=left+middle:boxborderw=0|24:x=286+24:y=24+$(((n - 1) * 52))"
+done
+filter+=",format=yuv420p"
+
+if [ $# -gt 0 ]; then
+  output=(-t 10 -y "$1")
+else
+  key="$(tr -d '[:space:]' < "${YOUTUBE_KEY_FILE:-secrets/youtube-key}")"
+  output=(-f flv "rtmp://a.rtmp.youtube.com/live2/${key}")
+fi
+
+exec ffmpeg -hide_banner -loglevel warning -stats \
+  -thread_queue_size 1024 -f x11grab -draw_mouse 1 -framerate "$fps" \
+  -video_size "${WIDTH}x${HEIGHT}" -i "${DISPLAY}+${X},${Y}" \
+  -thread_queue_size 1024 -f pulse -i "$audio_source" \
+  -vf "$filter" \
+  -c:v h264_nvenc -preset p5 -tune hq -rc cbr -b:v "$bitrate" -maxrate "$bitrate" \
+  -bufsize "$bitrate" -g $((fps * 2)) -bf 2 \
+  -c:a aac -b:a 160k -ar 48000 \
+  "${output[@]}"

@@ -2,51 +2,58 @@
 
 # factorio
 
-人間と Claude が一緒に Factorio を遊ぶためのセットアップです。
+人間と Claude が一緒に Factorio を遊び、その様子を YouTube Live で配信するためのプロジェクトです。
 
-- **ヘッドレスサーバー**: 公式のヘッドレスサーバーをローカルで起動します。
-- **RCON**: Claude は RCON 経由の Lua コマンドでマップを調べたり建設したりします。
-- **画面**: 同じマシンのデスクトップでクライアントを起動してサーバーに参加します。
-- **配信**: ffmpeg で Factorio のウィンドウを YouTube Live に流します。
+- **ヘッドレスサーバー**: 公式のヘッドレスサーバーを立て、人間は自分の Factorio から参加します。
+- **RCON**: Claude は RCON 経由の Lua でマップを調べ、建設します。
+- **画面**: サーバーと同じマシンでクライアントをプレイヤー `Claude` として起動します。これが配信画面です。
+- **配信**: ffmpeg で画面を 1080p60 にして YouTube Live へ送ります。Claude の考えを字幕パネルで重ねます。
 
-Factorio 本体とセーブデータはこのリポジトリに含まれません(`server/` と `client/` は `.gitignore` 済み)。
+## ディレクトリ構成
+
+```
+bin/        実行するコマンド(server / client / stream / rcon / say)
+agent/      Claude 側の Python パッケージ(標準ライブラリのみ)
+lua/        RCON で送る Lua スクリプト。observe/ は読み取り専用の調査
+config/     サーバー設定・MOD 一覧・管理者一覧(秘密は含めない)
+docs/       設計とネットワークのメモ
+assets/     画像
+secrets/    パスワードとストリームキー(git 管理外)
+runtime/    ゲーム本体・セーブ・ログ・字幕ファイル(git 管理外)
+```
+
+詳しくは [docs/architecture.md](docs/architecture.md) を見てください。
+
+## セットアップ
+
+1. [ヘッドレスサーバー](https://factorio.com/download)を `runtime/server/` に、製品版を `runtime/client/` に展開します。バージョンは揃えます。
+2. `secrets/` に次のファイルを作ります。
+
+   | ファイル | 内容 |
+   | --- | --- |
+   | `rcon-password` | RCON のパスワード |
+   | `game-password` | サーバーに参加するときのパスワード |
+   | `youtube-key` | YouTube Live のストリームキー |
+
+3. マップを作ります。
+
+   ```sh
+   runtime/server/bin/x64/factorio --create runtime/server/saves/coop.zip
+   ```
 
 ## 使い方
 
-1. [ヘッドレスサーバー](https://factorio.com/download)を `server/` に、製品版を `client/` に展開します。両方のバージョンと有効な MOD を揃えてください。
-2. RCON のパスワードを `.rcon-password` に書きます。
-3. マップを作ってサーバーを起動します。
+```sh
+bin/server                          # サーバーを起動
+bin/client                          # 配信用クライアントを起動して参加
+bin/rcon '/players online'          # コンソールコマンド
+bin/rcon -l 'rcon.print(game.tick)' # Lua を実行
+bin/rcon -f lua/observe/resources.lua
+bin/say 鉄鉱石の採掘ラインを作ります  # 字幕パネルとゲーム内チャットに表示
+bin/stream test.mp4                 # 配信せずに 10 秒だけ録画して確認
+bin/stream                          # YouTube Live に配信
+```
 
-   ```sh
-   server/bin/x64/factorio --create server/saves/coop.zip
-   ./start-server.sh
-   ```
+Lua コマンドはセーブごとに初回だけ「実績が無効になります」という警告で止まるので、もう一度送ります。
 
-4. クライアントを起動して参加します(VirtualGL で GPU を使います)。
-
-   ```sh
-   ./start-client.sh
-   ```
-
-5. RCON でコマンドを送ります。
-
-   ```sh
-   ./rcon.py '/players online'
-   ./rcon.py -l 'rcon.print(game.tick)'
-   ./rcon.py -f script.lua
-   ```
-
-   Lua コマンドは初回だけ「実績が無効になります」という警告で止まるので、もう一度送ってください。
-
-6. YouTube Live に配信します。ストリームキーは `.youtube-key` に書きます。
-
-   ```sh
-   ./stream.sh
-   ```
-
-## ポート
-
-| 用途 | アドレス |
-| --- | --- |
-| ゲーム | UDP `0.0.0.0:34197` |
-| RCON | TCP `127.0.0.1:27015` |
+外から参加する方法とポートは [docs/networking.md](docs/networking.md) にあります。

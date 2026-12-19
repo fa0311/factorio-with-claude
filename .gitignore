@@ -1,5 +1,6 @@
-dl/
-server/
-.rcon-password
-client/
-.youtube-key
+# Game binaries, saves, logs and other runtime state
+runtime/
+# RCON / game passwords and the YouTube stream key
+secrets/
+__pycache__/
+*.mp4
