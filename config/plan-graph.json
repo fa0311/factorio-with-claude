@@ -1626,6 +1626,154 @@
    },
    "by": "electric-mining-drill",
    "note": "bin/power2 feed: 15 drills, 540/min into power2-steam-north-2's feed tile"
+  },
+  "v2-feed-p-stone-1": {
+   "class": "supply",
+   "needs": [
+    "mine-stone-1",
+    "v2-purple-1"
+   ],
+   "gives": {
+    "stone": 288
+   },
+   "by": "transport-belt",
+   "note": "bin/pyfeed: mine-stone-1 overflow to v2-purple-1's stone gate; 296 entities"
+  },
+  "v2-feed-p-brick-1": {
+   "class": "supply",
+   "needs": [
+    "brick-west",
+    "v2-purple-1"
+   ],
+   "gives": {
+    "stone-brick": 300
+   },
+   "by": "transport-belt",
+   "note": "bin/pyfeed: brick-west overflow to v2-purple-1; 245 entities"
+  },
+  "v2-feed-p-copper-0": {
+   "class": "supply",
+   "needs": [
+    "v2-feed-copper-1",
+    "v2-purple-1"
+   ],
+   "gives": {
+    "copper-plate": 468
+   },
+   "by": "transport-belt",
+   "note": "bin/pyfeed: 1a copper overflow to v2-purple-1; 186 entities"
+  },
+  "v2-feed-p-iron-0": {
+   "class": "supply",
+   "needs": [
+    "v2-feed-iron-3",
+    "v2-purple-1"
+   ],
+   "tech": [
+    "advanced-material-processing-2"
+   ],
+   "gives": {
+    "iron-plate": 325,
+    "steel-plate": 110
+   },
+   "by": "electric-furnace",
+   "note": "bin/pyfeed: 1a iron overflow, 34 steel furnaces, to v2-purple-1; 674 entities, 7.3 MW"
+  },
+  "v2-feed-y-copper-1": {
+   "class": "supply",
+   "needs": [
+    "rocket-smelt",
+    "v2-yellow-1"
+   ],
+   "gives": {
+    "copper-plate": 750
+   },
+   "by": "transport-belt",
+   "note": "bin/pyfeed: rocket-smelt copper rows to v2-yellow-1; 512 entities"
+  },
+  "v2-feed-y-iron-0": {
+   "class": "supply",
+   "needs": [
+    "v2-feed-iron-2",
+    "v2-yellow-1"
+   ],
+   "tech": [
+    "advanced-material-processing-2"
+   ],
+   "gives": {
+    "iron-plate": 157.5,
+    "steel-plate": 31.5
+   },
+   "by": "electric-furnace",
+   "note": "bin/pyfeed: 1a iron overflow, 12 steel furnaces, to v2-yellow-1; 968 entities, 2.6 MW"
+  },
+  "v2-feed-p-copper-1": {
+   "class": "supply",
+   "needs": [
+    "power2-steam-north-1",
+    "v2-purple-1"
+   ],
+   "tech": [
+    "advanced-material-processing-2"
+   ],
+   "gives": {
+    "copper-plate": 1224
+   },
+   "by": "electric-mining-drill",
+   "note": "bin/pyfeed: patch #66, 34 drills, 34 furnaces, to v2-purple-1; 1695 entities, 10.4 MW"
+  },
+  "v2-feed-y-copper-2": {
+   "class": "supply",
+   "needs": [
+    "power2-steam-north-1",
+    "v2-feed-y-copper-1"
+   ],
+   "tech": [
+    "advanced-material-processing-2"
+   ],
+   "gives": {
+    "copper-plate": 792
+   },
+   "by": "electric-mining-drill",
+   "note": "bin/pyfeed: patch #66, 22 drills, onto y-copper-1's free lane; 980 entities, 6.7 MW"
+  },
+  "v2-feed-y-battery-1": {
+   "class": "supply",
+   "needs": [
+    "v2-feed-y-iron-0",
+    "v2-feed-y-copper-1",
+    "oil-block-1"
+   ],
+   "gives": {
+    "iron-plate": 30,
+    "copper-plate": 20
+   },
+   "by": "transport-belt",
+   "note": "bin/pyfeed: iron|copper lanes to oil-block-1's battery gate (-135,56); 23 entities"
+  },
+  "v2-feed-y-coal-1": {
+   "class": "supply",
+   "needs": [
+    "coal-nw-export",
+    "oil-block-1"
+   ],
+   "gives": {
+    "coal": 115
+   },
+   "by": "transport-belt",
+   "note": "bin/pyfeed: coal to oil-block-1 (-168,84); 450 entities"
+  },
+  "v2-feed-p-coal-1": {
+   "class": "supply",
+   "needs": [
+    "coal-nw-export",
+    "oil-block-2"
+   ],
+   "gives": {
+    "coal": 216.7
+   },
+   "by": "transport-belt",
+   "note": "bin/pyfeed: coal to oil-block-2 (-14,312); 642 entities"
   }
  }
 }

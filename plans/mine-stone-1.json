@@ -1,6 +1,7 @@
 {
  "name": "mine-stone-1",
  "description": "8 drills on the stone patch, a stone depot chest for builders (furnaces, walls) and\n4 brick furnaces with a brick depot chest; their coal comes by belt (stone-link).",
+ "x": {},
  "entities": [
   {"item": "electric-mining-drill", "x": -94.5, "y": 14.5, "dir": "south"},
   {"item": "electric-mining-drill", "x": -94.5, "y": 18.5, "dir": "north"},
@@ -37,7 +38,7 @@
   {"item": "splitter", "x": -77.5, "y": 16.0, "dir": "east"},
   {"item": "transport-belt", "x": -76.5, "y": 16.5, "dir": "east"},
   {"item": "transport-belt", "x": -75.5, "y": 16.5, "dir": "east"},
-  {"item": "transport-belt", "x": -74.5, "y": 16.5, "dir": "east"},
+  {"item": "splitter", "x": -74.5, "y": 16.0, "dir": "east", "priority": "right"},
   {"item": "underground-belt", "x": -73.5, "y": 16.5, "dir": "east", "ug": "input"},
   {"item": "underground-belt", "x": -71.5, "y": 16.5, "dir": "east", "ug": "output"},
   {"item": "transport-belt", "x": -70.5, "y": 16.5, "dir": "east"},

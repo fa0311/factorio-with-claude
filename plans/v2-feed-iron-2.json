@@ -298,7 +298,7 @@
   {"item": "transport-belt", "x": 138.5, "y": 319.5, "dir": "west"},
   {"item": "transport-belt", "x": 137.5, "y": 319.5, "dir": "west"},
   {"item": "transport-belt", "x": 136.5, "y": 319.5, "dir": "west"},
-  {"item": "transport-belt", "x": 135.5, "y": 319.5, "dir": "west"},
+  {"item": "splitter", "x": 135.5, "y": 319.0, "dir": "west", "priority": "left"},
   {"item": "transport-belt", "x": 134.5, "y": 319.5, "dir": "west"},
   {"item": "transport-belt", "x": 133.5, "y": 319.5, "dir": "west"},
   {"item": "transport-belt", "x": 132.5, "y": 319.5, "dir": "west"},

@@ -53,9 +53,22 @@ CELL = "v2-cell-1a"
 
 
 def gates(cell=CELL):
-    """{key: (x, y, item, per_min)} of a saved cell."""
+    """{key: (x, y, item, per_min)} of a saved cell. A science2 cell names its gate's items in
+    `items` ({item: per_min}); a gate of two items (battery|steel-plate) gets them joined by |."""
     x = json.loads((PLANS / f"{cell}.json").read_text(encoding="utf-8"))["x"]
-    return {k: (g["at"][0], g["at"][1], g["item"], g["per_min"]) for k, g in x["gates"].items()}
+    return {k: (g["at"][0], g["at"][1], g.get("item") or "|".join(g["items"]), g["per_min"]) for k, g in x["gates"].items()}
+
+
+def gate_items(cell=CELL):
+    """[(key, item, per_min)]: every item a gate of `cell` takes (one row per item of a mixed gate)."""
+    out = []
+    for k, (_, _, item, rate) in gates(cell).items():
+        if "|" not in item:
+            out.append((k, item, rate))
+            continue
+        g = json.loads((PLANS / f"{cell}.json").read_text(encoding="utf-8"))["x"]["gates"][k]
+        out += [(k, i, r) for i, r in g["items"].items()]
+    return out
 
 
 def nests():
@@ -133,6 +146,11 @@ def feed_plan(name):
     standing pieces by family, but robots build from ghosts ("entity-ghost" in world.db), and
     those would otherwise block the plan they belong to."""
     p = Plan(name, "")
+    # another plan's ghost (a piece the enemy destroyed, the director rebuilds it) counts as that
+    # plan's piece: a pole of it is shared as if it stood (v2-purple-1's pole at (-38.5,229.5))
+    for t, n in list(p.world.solid.items()):
+        if n == "entity-ghost" and t in p.reserved and p.reserved[t][0] != name:
+            p.world.solid[t] = p.reserved[t][1]
     mine = PLANS / f"{name}.json"
     if mine.exists():
         for e in json.loads(mine.read_text(encoding="utf-8"))["entities"]:
@@ -142,11 +160,29 @@ def feed_plan(name):
     return p
 
 
+CLIFF_MARGIN = 1     # tiles round a cliff's stored box: world.db keeps an axis-aligned box of the cliff's
+                     # rotated collision, and the game refused belts one tile outside it (570.5,-113.5, 2026-12-20)
+
+
+def cliff_tiles(box, margin=CLIFF_MARGIN):
+    """Tiles within `margin` of a cliff's box (world.db) inside `box`."""
+    from .world import connect
+    x1, y1, x2, y2 = box
+    out = set()
+    rows = connect().execute("select x1, y1, x2, y2 from entity where type = 'cliff' and x2 >= ? and x1 <= ? "
+                             "and y2 >= ? and y1 <= ?", (x1 - margin, x2 + margin, y1 - margin, y2 + margin))
+    for a, b, c, d in rows:
+        for x in range(math.floor(a) - margin, math.ceil(c) + margin):
+            for y in range(math.floor(b) - margin, math.ceil(d) + margin):
+                out.add((x, y))
+    return out
+
+
 def route(p, a, b, last=None, ns=(), avoid=()):
-    """Plan.route kept off the nests, off tiles something else feeds (fed_tiles) and `avoid`;
-    tiered() decides the belt tier later."""
+    """Plan.route kept off the nests, off tiles something else feeds (fed_tiles), off cliffs with
+    a margin (cliff_tiles) and `avoid`; tiered() decides the belt tier later."""
     box = (min(a[0], b[0]) - 41, min(a[1], b[1]) - 41, max(a[0], b[0]) + 41, max(a[1], b[1]) + 41)
-    keep_off = (nest_tiles(box, ns) | fed_tiles(p, box) | set(avoid)) - {tuple(a), tuple(b)}
+    keep_off = (nest_tiles(box, ns) | fed_tiles(p, box) | cliff_tiles(box) | set(avoid)) - {tuple(a), tuple(b)}
     p.route(a, b, last=last, avoid=keep_off)
 
 
@@ -758,9 +794,11 @@ def _game():
 
 # ---------------------------------------------------------------- checks
 
-def lane_loads(entities):
+def lane_loads(entities, rate=None):
     """[(belt tile, lane, furnaces, per_min)] of every belt lane furnaces' output inserters load,
-    followed inside the plan to where the run ends (the 3x3 electric furnace included)."""
+    followed inside the plan to where the run ends (the 3x3 electric furnace included). `rate`:
+    what one furnace makes a minute (FURNACE_RATE; STEEL_RATE for a steel block)."""
+    rate = FURNACE_RATE if rate is None else rate
     belts, furn = {}, {}
     from .layout import SIZE
     for e in entities:
@@ -809,18 +847,18 @@ def lane_loads(entities):
                 if behind in belts and belts[behind][0] == nd and behind != t:
                     break                 # side-load onto another run: counted there by its own lane
             t = nxt
-        n, rate = load.get((t, lane), (0, 0.0))
-        load[(t, lane)] = (n + 1, rate + FURNACE_RATE)
+        n, r = load.get((t, lane), (0, 0.0))
+        load[(t, lane)] = (n + 1, r + rate)
     return [(t, lane, n, rate) for (t, lane), (n, rate) in sorted(load.items())]
 
 
 LANE_CAP = {"transport-belt": 450, "fast-transport-belt": 900, "express-transport-belt": 1350}
 
 
-def lane_problems(name, entities):
+def lane_problems(name, entities, rate=None):
     out = []
     belts = {(math.floor(e["x"]), math.floor(e["y"])): e["item"] for e in entities if "belt" in e["item"]}
-    for t, lane, n, rate in lane_loads(entities):
+    for t, lane, n, rate in lane_loads(entities, rate):
         cap = LANE_CAP.get(belts.get(t, "").replace("underground-belt", "transport-belt"), 450)
         if rate > cap:
             out.append(f"{name}: {n} furnaces put {rate:g}/min on the {lane} lane ending at {t} (carries {cap})")
@@ -847,7 +885,7 @@ def balance(cell=CELL, feeds=None):
     feeds = feeds if feeds is not None else [json.loads((PLANS / f"{n}.json").read_text(encoding="utf-8")).get("x", {})
                                              for n in saved()]
     out = {}
-    for key, (_, _, item, rate) in gates(cell).items():
+    for key, item, rate in gate_items(cell):
         o = out.setdefault(item, {"need": 0.0, "gates": 0.0, "takes": 0.0, "gives": 0.0, "after": 0.0})
         o["need"] += rate
         o["gates"] += rate
@@ -895,8 +933,9 @@ def check(names=None):
     ns = nests()
     problems = []
     for n in names:
-        ents = json.loads((PLANS / f"{n}.json").read_text(encoding="utf-8"))["entities"]
-        problems += lane_problems(n, ents) + nest_problems(n, ents, ns)
+        d = json.loads((PLANS / f"{n}.json").read_text(encoding="utf-8"))
+        ents = d["entities"]
+        problems += lane_problems(n, ents, (d.get("x") or {}).get("furnace_rate")) + nest_problems(n, ents, ns)
     for line in problems:
         print("  " + line)
     problems += list(oil.check(names) or [])
@@ -923,6 +962,13 @@ def generate(names=None, quiet=False):
         from .expand import cost
         info.update(cost(_game(), p))
         info["tiering"] = getattr(p, "tiering", None)
+        # the purple and yellow cells' overflow taps in this plan's belts (agent/pyfeed.py SPLICES)
+        from .pyfeed import taps_into
+        from .expand import splice
+        for tl, d, prio in taps_into(name):
+            p.entities, msgs = splice(p.entities, tl, d, prio, tiles=p.tiles)
+            if msgs:
+                raise SystemExit(f"{name}: the tap at {tl} for agent/pyfeed.py no longer fits: " + "; ".join(msgs))
         if not quiet:
             print(p.draw())
         p.save(x=info, **({"depots": p.depots} if getattr(p, "depots", None) else {}))

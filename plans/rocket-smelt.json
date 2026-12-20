@@ -1,6 +1,7 @@
 {
  "name": "rocket-smelt",
  "description": "Rocket block 1/5: copper mine on the east patch (4 bands), 40 electric furnaces for copper, 24 for iron, 8 for steel, the iron ore inlet belt from (108,-16).",
+ "x": {},
  "entities": [
   {"item": "medium-electric-pole", "x": 163.5, "y": -8.5},
   {"item": "medium-electric-pole", "x": 177.5, "y": 29.5},
@@ -142,7 +143,7 @@
   {"item": "transport-belt", "x": 196.5, "y": 4.5, "dir": "west"},
   {"item": "transport-belt", "x": 195.5, "y": 4.5, "dir": "west"},
   {"item": "transport-belt", "x": 194.5, "y": 4.5, "dir": "west"},
-  {"item": "transport-belt", "x": 193.5, "y": 4.5, "dir": "west"},
+  {"item": "splitter", "x": 193.5, "y": 5.0, "dir": "west", "priority": "right"},
   {"item": "electric-mining-drill", "x": 226.5, "y": 3.5, "dir": "south"},
   {"item": "electric-mining-drill", "x": 226.5, "y": 7.5, "dir": "north"},
   {"item": "electric-mining-drill", "x": 229.5, "y": 3.5, "dir": "south"},
@@ -279,7 +280,7 @@
   {"item": "transport-belt", "x": 196.5, "y": 11.5, "dir": "west"},
   {"item": "transport-belt", "x": 195.5, "y": 11.5, "dir": "west"},
   {"item": "transport-belt", "x": 194.5, "y": 11.5, "dir": "west"},
-  {"item": "transport-belt", "x": 193.5, "y": 11.5, "dir": "west"},
+  {"item": "splitter", "x": 193.5, "y": 11.0, "dir": "west", "priority": "left"},
   {"item": "electric-mining-drill", "x": 226.5, "y": 10.5, "dir": "south"},
   {"item": "electric-mining-drill", "x": 229.5, "y": 10.5, "dir": "south"},
   {"item": "electric-mining-drill", "x": 229.5, "y": 14.5, "dir": "north"},

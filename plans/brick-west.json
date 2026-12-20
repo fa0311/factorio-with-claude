@@ -1,6 +1,7 @@
 {
  "name": "brick-west",
  "description": "Coal by belt from the tail of mine-stone-1's coal belt (-61,17) west to the coal feeder chests of x-patch-01 (an inserter into one chest of each lane), and the cell's bricks (both lanes' outlets) home into the side of brick-1's brick belt at (-60,-36), which runs to the bus lane x = 44 and brick-1's depot.",
+ "x": {},
  "entities": [
   {"item": "transport-belt", "x": -265.5, "y": 132.5, "dir": "east"},
   {"item": "transport-belt", "x": -264.5, "y": 132.5, "dir": "east"},
@@ -154,7 +155,7 @@
   {"item": "transport-belt", "x": -132.5, "y": 132.5, "dir": "east"},
   {"item": "transport-belt", "x": -131.5, "y": 132.5, "dir": "east"},
   {"item": "transport-belt", "x": -130.5, "y": 132.5, "dir": "east"},
-  {"item": "transport-belt", "x": -129.5, "y": 132.5, "dir": "east"},
+  {"item": "splitter", "x": -129.5, "y": 133.0, "dir": "east", "priority": "left"},
   {"item": "transport-belt", "x": -128.5, "y": 132.5, "dir": "east"},
   {"item": "transport-belt", "x": -127.5, "y": 132.5, "dir": "east"},
   {"item": "transport-belt", "x": -126.5, "y": 132.5, "dir": "east"},

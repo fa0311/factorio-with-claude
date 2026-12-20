@@ -81,11 +81,20 @@
   "v2-purple-1": [
    "v2-yellow-1",
    "oil-block-2",
-   "oil-f-m325-1263"
+   "oil-f-m325-1263",
+   "v2-feed-p-stone-1",
+   "v2-feed-p-brick-1",
+   "v2-feed-p-copper-0",
+   "v2-feed-p-iron-0",
+   "v2-feed-p-coal-1"
   ],
   "v2-yellow-1": [
    "oil-block-1",
-   "oil-f-m166-m1380"
+   "oil-f-m166-m1380",
+   "v2-feed-y-copper-1",
+   "v2-feed-y-iron-0",
+   "v2-feed-y-battery-1",
+   "v2-feed-y-coal-1"
   ]
  },
  "hold": [
