@@ -273,6 +273,12 @@ def hint(x, y, label, now=None, seconds=HINT_SECONDS, memory=None, move=None):
     from .say import redact
     from .cameraman import zoom_for
     zoom = zoom_for(40, 24)
+    from .cameraman import fit
+    framed = fit(x, y, zoom)
+    if framed is None:
+        return False  # out of radar range: the stream would show only the map's old picture
+    if framed[3] in ("zoom", "shift"):
+        x, y, zoom = framed[0], framed[1], framed[2]
     record = {"x": x, "y": y, "zoom": zoom, "until": now + seconds, "label": redact(label), "by": "narrator"}
     try:
         tmp = look.HOLD.with_suffix(".tmp")

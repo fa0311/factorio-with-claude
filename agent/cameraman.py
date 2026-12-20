@@ -2,8 +2,8 @@
 
 The director calls shoot(status, state, threats) every loop; it reuses what the director already
 has (the crew status and the enemy sightings) plus a few cheap local reads (plans/, the world
-database, the narrator's facts file, the assault log's size). The only game call is the camera
-move itself (lua/modules/camera.lua, which eases every move).
+database, the narrator's facts file, the assault log's size). The game calls are the camera
+move itself (lua/modules/camera.lua, which eases every move) and camera.sight (what is visible).
 
 Each loop every possible subject gets a score; the camera stays on its subject at least
 MIN_CUT seconds (and the subject's own hold time unless something clearly better comes up),
@@ -24,6 +24,13 @@ then cuts to the best one. A moving subject is followed with gentle glides, whic
   a tour of the factory                    10      14 s
 
 What is on screen goes to runtime/camera-subject.json; the narrator shows it on the HUD.
+
+Only live ground is shown. In remote view a chunk out of radar range shows the map's old picture
+and an uncharted one is black, so every cut, glide and flyover step goes through frame(): the
+view rectangle at its zoom must lie mostly on visible chunks (Sight, one bounded call to
+camera.sight per 4x4-chunk cell, cached SIGHT_TTL s). Otherwise the camera zooms in, slides up to
+SHIFT tiles toward the nearest visible ground (the subject stays on screen), or drops the subject
+for BLIND seconds and takes the next one. bin/look does the same and warns.
 
   python -m agent.cameraman --dry [SEC]   print what it would show, every few seconds (moves nothing)
   python -m agent.cameraman test          offline checks
@@ -53,6 +60,9 @@ LINGER = 10          # seconds a subject may vanish before the camera gives up o
 FOLLOW = 12          # tiles a subject must move before the camera follows it
 BASE = (0.0, -60.0)
 FAR = 130            # tiles from the base where a party counts as "far away"
+LOOK_TIMEOUT = 3     # seconds a camera call may take: a stalled server must not hold the director
+BLIND = 30           # seconds a subject on unseen ground is left out
+TRIES = 4            # subjects tried per decision before the camera stays where it is
 from .build import NAMES as BUILDERS  # noqa: E402  the foreman's builders
 RESCUE = ["まもり", "たすけ"]  # agent/sentinel.py
 ASSAULT = ["たける", "はやと", "りく", "げん"] + [f"隊員{i}" for i in range(1, 21)]  # agent/assault.py
@@ -74,6 +84,173 @@ def _nests():
         return [(n["x"], n["y"]) for n in json.loads((RUNTIME / "threat-nests.json").read_text())]
     except (OSError, ValueError, KeyError, TypeError):
         return []
+
+
+# --- what the stream can see -------------------------------------------------------------
+
+SIGHT_R = 6          # chunks around a cell's centre read by one camera.sight call (13 x 13)
+SIGHT_CELL = 4       # chunks a side of the cells the reads are cached by
+SIGHT_TTL = 10       # seconds a read stays good (radar coverage changes slowly)
+VIS_MIN = 0.75       # share of the view that must be on visible (live) chunks
+CHART_MIN = 0.97     # share of the view that must be charted (not black)
+ZOOM_MAX = 1.0       # the closest the camera zooms in to fit visible ground
+SHIFT = 48           # tiles the camera may slide off its subject toward visible ground
+READS = 2            # camera.sight reads one camera decision may make (cache misses)
+
+
+def view(x, y, zoom):
+    """The tiles a 1920x1080 screen shows at this zoom: (x1, y1, x2, y2)."""
+    hw, hh = 30 / zoom, 16.875 / zoom
+    return x - hw, y - hh, x + hw, y + hh
+
+
+class Sight:
+    """Which chunks the streamer's force sees, read around the asked point and cached.
+    state(cx, cy): 0 uncharted, 1 charted but out of sight, 2 visible, None unknown (no answer)."""
+
+    def __init__(self, query=None, now=time.time):
+        self.query = query or _sight_query
+        self.clock = now
+        self.grids = {}      # cell -> (time, cx0, cy0, r, digits or None)
+        self.calls = 0
+        self.budget = None   # reads still allowed in this decision (None: no limit)
+        self.short = False   # a read was refused for the budget (the answer is "later")
+
+    def _grid(self, cx, cy):
+        now = self.clock()
+        cell = (cx // SIGHT_CELL, cy // SIGHT_CELL)
+        for key, (t, x0, y0, r, digits) in self.grids.items():
+            if digits is None:  # no answer: only its own cell waits, and not long
+                if key == cell and now - t < SIGHT_TTL / 2:
+                    return x0, y0, r, digits
+            elif now - t < SIGHT_TTL and abs(cx - x0) <= r and abs(cy - y0) <= r:
+                return x0, y0, r, digits
+        x0, y0 = cell[0] * SIGHT_CELL + SIGHT_CELL // 2, cell[1] * SIGHT_CELL + SIGHT_CELL // 2
+        if self.budget is not None and self.budget <= 0:
+            self.short = True
+            return x0, y0, SIGHT_R, None  # unknown: this decision has read enough
+        self.calls += 1
+        try:
+            digits = self.query(x0, y0, SIGHT_R)
+        except Exception:
+            digits = None
+        if digits is not None and len(digits) != (2 * SIGHT_R + 1) ** 2:
+            digits = None
+        if self.budget is not None:
+            # A stalled server (no answer) is not asked again in this decision.
+            self.budget = self.budget - 1 if digits is not None else 0
+        self.grids = {k: v for k, v in self.grids.items() if now - v[0] < SIGHT_TTL}
+        # An unanswered read is kept a little too: a stalled server is not asked every loop.
+        self.grids[cell] = (now, x0, y0, SIGHT_R, digits)
+        return x0, y0, SIGHT_R, digits
+
+    def state(self, cx, cy):
+        x0, y0, r, digits = self._grid(cx, cy)
+        if digits is None:
+            return None
+        return int(digits[(cy - y0 + r) * (2 * r + 1) + (cx - x0 + r)])
+
+    def cover(self, x1, y1, x2, y2):
+        """(visible share, charted share) of a box, by area; None when the game did not answer."""
+        vis = chart = total = 0.0
+        for cx in range(math.floor(x1 / 32), math.floor((x2 - 1e-6) / 32) + 1):
+            w = min(x2, cx * 32 + 32) - max(x1, cx * 32)
+            for cy in range(math.floor(y1 / 32), math.floor((y2 - 1e-6) / 32) + 1):
+                a = w * (min(y2, cy * 32 + 32) - max(y1, cy * 32))
+                st = self.state(cx, cy)
+                if st is None:
+                    return None
+                total += a
+                vis += a if st == 2 else 0
+                chart += a if st >= 1 else 0
+        return (vis / total, chart / total) if total else (0.0, 0.0)
+
+    def good(self, x, y, zoom):
+        """The view at (x, y, zoom) shows live ground (None: unknown)."""
+        here = self.state(math.floor(x / 32), math.floor(y / 32))
+        if here is None:
+            return None
+        if here != 2:
+            return False
+        c = self.cover(*view(x, y, zoom))
+        if c is None:
+            return None
+        return c[0] >= VIS_MIN and c[1] >= CHART_MIN
+
+    def frame(self, x, y, zoom, subject=None):
+        """The view to use for a look at (x, y, zoom): (x, y, zoom, note) or None when no view
+        near it shows live ground. `subject` (x, y) must stay on screen (default the point).
+        note: "" as asked, "zoom" zoomed in, "shift" slid toward visible ground, "unknown" the
+        game did not answer (the look goes ahead as asked), "later" this decision may read no
+        more (the caller waits for the next one)."""
+        sx, sy = subject or (x, y)
+        self.short = False
+        zooms = [zoom] + [z for z in (round(zoom * 1.3, 2), round(zoom * 1.7, 2), ZOOM_MAX) if zoom < z <= ZOOM_MAX]
+        ok = self.good(x, y, zoom)
+        if ok is None:
+            return x, y, zoom, "later" if self.short else "unknown"
+        if ok:
+            return x, y, zoom, ""
+        if self.state(math.floor(x / 32), math.floor(y / 32)) == 2:
+            for z in zooms[1:]:
+                if self.good(x, y, z):
+                    return x, y, z, "zoom"
+        # Slide toward live ground, as far as keeps the subject on screen (and SHIFT at most):
+        # eight directions, half and full way, the nearest view that fits wins.
+        tried = []
+        for z in zooms:
+            hw, hh = min(SHIFT, 30 / z - 6), min(SHIFT, 16.875 / z - 4)
+            for ux, uy in ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)):
+                for k in (0.5, 1.0):
+                    px, py = sx + ux * hw * k, sy + uy * hh * k
+                    d = math.dist((px, py), (x, y))
+                    if 0 < d <= SHIFT:
+                        tried.append((d, -z, px, py, z))
+        for _, _, px, py, z in sorted(tried):
+            if self.good(px, py, z):
+                return round(px, 1), round(py, 1), z, "shift"
+        if self.short:
+            return x, y, zoom, "later"
+        return None
+
+
+_sight_missing = [0.0]   # until when the loaded camera module counts as lacking sight
+
+
+def _sight_query(cx, cy, r):
+    """camera.sight for the streamer: digits, or None. Until the game has the new module
+    (bin/crew load camera) the function alone goes inline (about 600 bytes, read from
+    lua/modules/camera.lua), retried in the module every 5 minutes."""
+    from . import rcon
+    from .crew import _lua_value
+    name = _lua_value(STREAMER)
+    out = ""
+    if time.time() >= _sight_missing[0]:
+        out = rcon.lua(f'rcon.print(remote.call("claude", "call", "camera", "sight", {name}, {cx}, {cy}, {r}))',
+                       timeout=LOOK_TIMEOUT).strip()
+        if not out.startswith("ok"):
+            _sight_missing[0] = time.time() + 300
+    if not out.startswith("ok"):
+        out = rcon.lua(f"local M = {{}}\n{_sight_source()}\nrcon.print(M.sight({name}, {cx}, {cy}, {r}))",
+                       timeout=LOOK_TIMEOUT).strip()
+    return out[3:].strip() if out.startswith("ok") else None
+
+
+def _sight_source():
+    """M.sight's text in lua/modules/camera.lua (from its first line to the first unindented end)."""
+    text = (ROOT / "lua" / "modules" / "camera.lua").read_text(encoding="utf-8")
+    start = text.index("M.sight = function")
+    return text[start:text.index("\nend\n", start) + 4]
+
+
+_sight = None
+
+
+def fit(x, y, zoom, subject=None):
+    """frame() with this process's own Sight (for bin/look and the narrator's hints)."""
+    global _sight
+    _sight = _sight or Sight()
+    return _sight.frame(x, y, zoom, subject)
 
 
 class Shot:
@@ -141,7 +318,7 @@ class Plans:
 
 
 class Cameraman:
-    def __init__(self, move=None, now=time.time):
+    def __init__(self, move=None, now=time.time, sight=None):
         self.move = move or _look
         self.clock = now
         self.plans = Plans()
@@ -156,6 +333,8 @@ class Cameraman:
         self.last_eval = 0.0
         self.missing = None      # since when the current subject has not been seen
         self.written = (None, 0.0)
+        self.sight = sight or Sight(now=now)
+        self.blind = {}          # shot key -> until when it is left out (its ground is not seen live)
 
     # --- signals ------------------------------------------------------------------------
 
@@ -327,43 +506,99 @@ class Cameraman:
             self._write(hold.get("label") or "Claudeが選んだ場所", "manual", hold.get("x", 0), hold.get("y", 0), now)
             return
         if self.subject and self.subject.path and self._path_due(now):
+            self.sight.budget = READS
             self._path_step(now)
             return
-        shot, cut = self.choose(self.candidates(status or {}, threats or [], now), now)
+        self.sight.budget = READS
+        shots = [s for s in self.candidates(status or {}, threats or [], now) if self.blind.get(s.key, 0) <= now]
+        if self.subject and self.blind.get(self.subject.key, 0) > now:
+            self.subject = None  # its ground went out of sight: cut to the next subject
+        for _ in range(TRIES):
+            if not shots:
+                break
+            shot, cut = self.choose(shots, now)
+            took = self._take(shot, cut, now)
+            if took or took is None:  # shown, or no more reads now: the next loop goes on
+                break
+            # Nothing near it can be seen live: leave it out for a while and take the next one.
+            self.blind[shot.key] = now + BLIND
+            self.blind = {k: t for k, t in self.blind.items() if t > now}
+            shots = [s for s in shots if s.key != shot.key]
+            if self.subject is not None and self.subject.key == shot.key:
+                self.subject = None
+            if shot.kind == "tour":
+                self.tour_at += 1  # skip this stop
+                shots.append(self._tour_stop(self.plans.boxes, now))
+        if self.subject is None:
+            # Everything is out of sight (or tried): the base, which radars always cover.
+            home = Shot("tour", "home", "見回り: 拠点", BASE[0], BASE[1], 75, 42, 10, 14)
+            self.subject, self.since, self.path_at, self.missing = home, now, 0, None
+            self._point(home.x, home.y, zoom_for(home.w, home.h), 150 if self.aim else 60, now, check=False)
+        self._write(self.subject.label, self.subject.kind, self.subject.x, self.subject.y, now)
+
+    def _take(self, shot, cut, now):
+        """Show the chosen shot (cut or follow). False when its ground cannot be seen live,
+        None when that is not known yet (no more reads in this decision)."""
         if cut:
-            self.subject, self.since, self.path_at, self.missing = shot, now, 0, None
+            if shot.path:
+                prev = self.subject, self.since, self.path_at, self.missing
+                self.subject, self.since, self.path_at, self.missing = shot, now, 0, None
+                took = self._path_step(now)
+                if not took:
+                    self.subject, self.since, self.path_at, self.missing = prev
+                    return took
+                self.flown[shot.key[5:]] = now
+            else:
+                took = self._point(shot.x, shot.y, zoom_for(shot.w, shot.h), 150 if self.aim else 60, now)
+                if not took:
+                    return took
+                self.subject, self.since, self.path_at, self.missing = shot, now, 0, None
             if shot.kind == "tour":
                 self.tour_at += 1
                 if self.tour_at % max(1, len(self.tour)) == 0:
                     self.tour = []  # a round is over: look again at what works
-            if shot.path:
-                self.flown[shot.key[5:]] = now
-                self._path_step(now)
-            else:
-                self._point(shot.x, shot.y, zoom_for(shot.w, shot.h), 150 if self.aim else 60, now)
-        else:
-            if shot is not self.subject and shot.key == self.subject.key:
-                shot.path, shot.hold = self.subject.path, self.subject.hold
-                self.subject = shot  # fresh numbers for the same subject
-            if not shot.path and self.aim and math.dist((shot.x, shot.y), self.aim) > FOLLOW and now - self.last_move >= MIN_CUT:
-                self._point(shot.x, shot.y, zoom_for(shot.w, shot.h), 180, now)
-        self._write(self.subject.label, self.subject.kind, self.subject.x, self.subject.y, now)
+            return True
+        if shot is not self.subject and shot.key == self.subject.key:
+            shot.path, shot.hold = self.subject.path, self.subject.hold
+            self.subject = shot  # fresh numbers for the same subject
+        if not shot.path and self.aim and math.dist((shot.x, shot.y), self.aim) > FOLLOW and now - self.last_move >= MIN_CUT:
+            return self._point(shot.x, shot.y, zoom_for(shot.w, shot.h), 180, now)
+        return True
 
     def _path_due(self, now):
         s = self.subject
         return bool(s and s.path and self.path_at < len(s.path) and now - self.since >= s.path[self.path_at][0])
 
     def _path_step(self, now):
+        """The next leg of a flyover. A leg over unseen ground ends the flyover."""
         _, x, y, zoom, glide = self.subject.path[self.path_at]
         self.path_at += 1
-        self._point(x, y, zoom, glide, now)
+        took = self._point(x, y, zoom, glide, now)
+        if took:
+            return True
+        if took is None:
+            self.path_at -= 1  # the same leg on the next loop
+            return None
+        self.blind[self.subject.key] = now + BLIND
+        self.subject.path = None  # held where it is; the next decision cuts away
+        return False
 
-    def _point(self, x, y, zoom, glide, now):
+    def _point(self, x, y, zoom, glide, now, check=True):
+        """Move the camera, framed on live ground. False (no move) when nothing near shows,
+        None (no move) when this decision may read no more."""
+        if check:
+            framed = self.sight.frame(x, y, zoom)
+            if framed is None:
+                return False
+            if framed[3] == "later":
+                return None
+            x, y, zoom, _ = framed
         self.aim, self.last_move = (x, y), now
         try:
             self.move(round(x, 1), round(y, 1), zoom, glide)
         except Exception:
             pass  # the server is busy; the next loop tries again
+        return True
 
     def _write(self, label, kind, x, y, now):
         if self.written[0] == label and now - self.written[1] < 30:
@@ -398,8 +633,10 @@ def flyover(x1, y1, x2, y2):
 
 
 def _look(x, y, zoom, glide):
-    from . import crew
-    crew.call("look", STREAMER, x, y, zoom, glide, module="camera")
+    from . import rcon
+    from .crew import _lua_value
+    rcon.lua(f'rcon.print(remote.call("claude", "call", "camera", "look", {_lua_value(STREAMER)}, {x}, {y}, {zoom}, {glide}))',
+             timeout=LOOK_TIMEOUT)
 
 
 def _manual(now):
@@ -529,7 +766,8 @@ def selftest():
     g["_fighting"] = lambda now: False
     clock = [1000.0]
     moves = []
-    man = Cameraman(move=lambda *a: moves.append(a), now=lambda: clock[0])
+    seen = fake_sight(lambda cx, cy: 2)  # everything live
+    man = Cameraman(move=lambda *a: moves.append(a), now=lambda: clock[0], sight=Sight(seen, now=lambda: clock[0]))
     man._write = lambda *a: None
     man.plans.boxes = {"factory": (-30, -140, 40, -25, 1400), "iron-2": (-56, -30, -24, -24, 160)}
     man.plans.refresh = lambda: man.plans.boxes
@@ -575,7 +813,106 @@ def selftest():
     assert zoom_for(10, 10) > zoom_for(120, 60) >= 0.3
     path = flyover(-30, -140, 40, -25)
     assert path[0][0] == 0 and len(path) == 3 and path[1][4] >= 360, path
-    print("ok: scores, hold times, manual hold, no cut under", MIN_CUT, "s, zoom, flyover")
+    sight_test()
+    print("ok: scores, hold times, manual hold, no cut under", MIN_CUT, "s, zoom, flyover, live ground only")
+
+
+def fake_sight(state):
+    """A camera.sight stand-in: state(cx, cy) -> 0, 1 or 2 for each chunk."""
+    def query(cx, cy, r):
+        return "".join(str(state(x, y)) for y in range(cy - r, cy + r + 1) for x in range(cx - r, cx + r + 1))
+    return query
+
+
+def sight_test():
+    clock = [5000.0]
+    # Live ground: the base box x -320..320, y -480..160 (radars); charted further out; black past 640.
+    def land(cx, cy):
+        if -10 <= cx < 10 and -15 <= cy < 5:
+            return 2
+        return 1 if abs(cx) < 20 and abs(cy) < 40 else 0
+    calls = []
+    query = fake_sight(land)
+    sight = Sight(lambda *a: calls.append(a) or query(*a), now=lambda: clock[0])
+    assert sight.frame(0, -60, 0.5) == (0, -60, 0.5, ""), "inside the radars: as asked"
+    n = len(calls)
+    for _ in range(20):
+        sight.frame(10, -70, 0.5)
+    assert len(calls) == n, "reads are cached"
+    clock[0] += SIGHT_TTL + 1
+    sight.frame(0, -60, 0.5)
+    assert len(calls) == n + 1, "and read again after SIGHT_TTL"
+    # At the edge of the live ground: a wide view hangs out, a closer one fits.
+    x, y, z, note = sight.frame(290, -60, 0.3)
+    v = view(x, y, z)
+    assert note in ("zoom", "shift") and sight.cover(*v)[0] >= VIS_MIN, (x, y, z, note)
+    # Just outside it: slid back onto live ground, the subject still on screen.
+    x, y, z, note = sight.frame(330, -60, 0.7)
+    assert note == "shift" and x < 320 and abs(x - 330) <= 30 / z - 5, (x, y, z, note)
+    # Far out (charted, out of radar range) and black ground: no view.
+    assert sight.frame(-243, -937, 0.7) is None
+    assert sight.frame(900, 900, 0.5) is None
+    # No answer from the game: the look goes ahead as asked.
+    blind_sight = Sight(lambda *a: None, now=lambda: clock[0])
+    assert blind_sight.frame(-243, -937, 0.7)[3] == "unknown"
+    broken = Sight(lambda *a: 1 / 0, now=lambda: clock[0])
+    assert broken.frame(1, 2, 0.5)[3] == "unknown"
+    # A decision reads at most READS cells; a read without answer ends the reading.
+    counted = []
+    capped = Sight(lambda *a: counted.append(a) or query(*a), now=lambda: clock[0])
+    capped.budget = READS
+    answers = [capped.frame(x, -60, 0.5) for x in range(0, 2000, 200)]
+    assert len(counted) == READS and answers[-1][3] == "later", (counted, answers)
+    stalled = []
+    capped = Sight(lambda *a: stalled.append(a) and None, now=lambda: clock[0])
+    capped.budget = READS
+    for x in range(0, 2000, 200):
+        capped.frame(x, -60, 0.5)
+    assert len(stalled) == 1, stalled
+
+    # The cameraman leaves out a fight on unseen ground and shows the builders instead.
+    g = globals()
+    moves = []
+    man = Cameraman(move=lambda *a: moves.append(a), now=lambda: clock[0], sight=Sight(query, now=lambda: clock[0]))
+    man._write = lambda *a: None
+    man.plans.boxes = {"iron-2": (-56, -30, -24, -24, 160)}
+    man.plans.refresh = lambda: man.plans.boxes
+    man._count_rows = lambda boxes, now: None
+    builders = {"つむぎ": {"x": -40, "y": -27, "doing": "place"}}
+    far = [{"x": -243, "y": -937, "count": 9}]
+    g["_nests"] = lambda: []
+    clock[0] += 2
+    man.shoot(builders, far)
+    assert man.subject.kind == "build", man.subject
+    assert all(math.dist(m[:2], (-243, -937)) > 100 for m in moves), moves
+    assert any(k.startswith("fight:") for k in man.blind), man.blind
+    # A followed subject that walks out of sight is dropped (no glide into the dark).
+    man2 = Cameraman(move=lambda *a: moves.append(a), now=lambda: clock[0], sight=Sight(query, now=lambda: clock[0]))
+    man2._write = lambda *a: None
+    man2.plans.boxes, man2.plans.refresh, man2._count_rows = {}, (lambda: {}), (lambda boxes, now: None)
+    scout = {"ゆき": {"x": 250, "y": -60, "doing": "walk"}}
+    clock[0] += 2
+    man2.shoot(scout)
+    assert man2.subject.kind == "scout", man2.subject
+    moves.clear()
+    for step in range(12):
+        clock[0] += MIN_CUT
+        scout["ゆき"]["x"] += 40
+        man2.shoot(scout)
+    assert all(abs(m[0]) <= 330 for m in moves), moves
+    assert man2.subject.kind != "scout", man2.subject
+    # Every subject out of sight: the camera goes home, never into the dark.
+    man3 = Cameraman(move=lambda *a: moves.append(a), now=lambda: clock[0],
+                     sight=Sight(fake_sight(lambda cx, cy: 2 if (cx, cy) == (0, -2) or abs(cx) < 3 and -4 <= cy < 1 else 1),
+                                 now=lambda: clock[0]))
+    man3._write = lambda *a: None
+    man3.plans.boxes = {"far": (500, 500, 560, 540, 100)}
+    man3.plans.refresh = lambda: man3.plans.boxes
+    man3._count_rows = lambda boxes, now: None
+    moves.clear()
+    clock[0] += 2
+    man3.shoot({"つむぎ": {"x": 520, "y": 520, "doing": "place"}}, [{"x": 900, "y": 0, "count": 3}])
+    assert man3.subject.key == "home" and moves and moves[-1][:2] == BASE, (man3.subject, moves)
 
 
 def main():

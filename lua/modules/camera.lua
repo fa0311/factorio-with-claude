@@ -3,6 +3,14 @@
 --
 --   look {player, x, y, zoom, ticks}   glide there over `ticks` (default 120)
 --   release {player}                   back to the character
+--   sight {player, cx, cy, r}          what the player's force sees of the (2r+1)^2 chunks
+--                                      around chunk (cx, cy), r <= 8: "ok " then one digit per
+--                                      chunk, row by row from the north-west: 0 uncharted,
+--                                      1 charted (the map's old picture), 2 visible (live)
+--
+-- In remote view a charted chunk out of radar range shows only the map's old picture, and an
+-- uncharted one is black: agent/cameraman.py asks `sight` before each move and keeps the view
+-- on visible ground (bin/look too). One call reads at most 289 chunks: microseconds.
 local M = {}
 
 local function state()
@@ -36,6 +44,22 @@ M.release = function(player_name)
     player.set_controller{type = defines.controllers.character, character = player.character}
   end
   return "ok"
+end
+
+M.sight = function(player_name, cx, cy, r)
+  local player = game.get_player(player_name)
+  if not player then return "no player" end
+  local force, surface = player.force, game.surfaces[1]
+  cx, cy = math.floor(cx), math.floor(cy)
+  r = math.max(0, math.min(8, math.floor(r or 6)))
+  local out = {}
+  for y = cy - r, cy + r do
+    for x = cx - r, cx + r do
+      local c = {x, y}
+      out[#out + 1] = force.is_chunk_visible(surface, c) and "2" or force.is_chunk_charted(surface, c) and "1" or "0"
+    end
+  end
+  return "ok " .. table.concat(out)
 end
 
 M.on_tick = function()
