@@ -26,7 +26,7 @@
  "sources": [],
  "crew": {
   "start": 8,
-  "max": 24,
+  "max": 8,
   "trip_seconds": 180,
   "idle_seconds": 45,
   "spawn_per_pass": 12
