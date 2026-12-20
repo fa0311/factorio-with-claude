@@ -124,3 +124,49 @@ class Scan(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Journal(unittest.TestCase):
+    """world.apply_journal: the game's journal lines applied to the entity and resource tables."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix="factorio-journal-"))
+        self.db_patch = mock.patch.object(world, "DB", self.dir / "world.db")
+        self.db_patch.start()
+        self.db = world.connect()
+
+    def tearDown(self):
+        self.db.close()
+        self.db_patch.stop()
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def rows(self):
+        return self.db.execute("select name, x, y, dir from entity order by name, x, y").fetchall()
+
+    def test_built_turned_replaced_and_removed(self):
+        belt = "+ transport-belt transport-belt 10.50 -3.50 0 player 10.10 -3.90 10.90 -3.10"
+        self.assertEqual(world.apply_journal(self.db, [belt, belt.replace(" 0 player", " 4 player")]), (2, 0))
+        self.assertEqual(self.rows(), [("transport-belt", 10.5, -3.5, 4)])            # turned: one row
+        fast = "+ fast-transport-belt transport-belt 10.50 -3.50 4 player 10.10 -3.90 10.90 -3.10"
+        world.apply_journal(self.db, [fast, "- transport-belt 10.50 -3.50"])            # upgraded on the spot
+        self.assertEqual(self.rows(), [("fast-transport-belt", 10.5, -3.5, 4)])
+        world.apply_journal(self.db, ["- fast-transport-belt 10.50 -3.50", "- stone-furnace 1.00 1.00", "nonsense", ""])
+        self.assertEqual(self.rows(), [])
+
+    def test_ore_tile_used_up(self):
+        self.db.execute("insert into resource values (5, 6, 'coal', 10)")
+        self.db.commit()
+        world.apply_journal(self.db, ["o 5 6"])
+        self.assertEqual(self.db.execute("select count(*) from resource").fetchone()[0], 0)
+
+    def test_drain_takes_every_waiting_line_and_reports_a_lost_journal(self):
+        replies = iter(["ok\nlost 100 1 7\n+ pipe pipe 1.50 1.50 0 player 1.10 1.10 1.90 1.90",
+                        "ok\nfine 101 0 7\n- pipe 1.50 1.50"])
+        with mock.patch.object(rcon, "lua", lambda code, timeout=30: next(replies)):
+            out = world.drain_journal(self.db)
+        self.assertEqual((out["lost"], out["stood"], out["went"], out["tracked"]), (True, 1, 1, 7))
+        self.assertEqual(self.rows(), [])
+
+    def test_no_journal_in_the_loaded_module(self):
+        with mock.patch.object(rcon, "lua", lambda code, timeout=30: ""):
+            self.assertIsNone(world.drain_journal(self.db))

@@ -329,6 +329,65 @@ def scan_area(db, x1, y1, x2, y2):
         rebuild_water_chunks(db, (x1, y1, x2, y2))
 
 
+JOURNAL_LINES = 4000         # journal lines one drain takes
+NEAR = 0.006                 # two positions printed with two decimals are the same spot within this
+
+
+def apply_journal(db, lines):
+    """Apply journal lines (lua/modules/world.lua: "+ row", "- name x y", "o x y") to the entity
+    and resource tables, in order, in one transaction. Returns (stood, went)."""
+    stood = went = 0
+    with db:
+        for line in lines:
+            p = line.split(" ")
+            try:
+                if p[0] == "+" and len(p) == 11:
+                    x, y = float(p[3]), float(p[4])
+                    db.execute("delete from entity indexed by entity_xy where name = ? and x between ? and ? and y between ? and ?",
+                               (p[1], x - NEAR, x + NEAR, y - NEAR, y + NEAR))
+                    db.execute("insert into entity values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                               (p[1], p[2], x, y, int(p[5]), p[6], *map(float, p[7:11])))
+                    stood += 1
+                elif p[0] == "-" and len(p) == 4:
+                    x, y = float(p[2]), float(p[3])
+                    db.execute("delete from entity indexed by entity_xy where name = ? and x between ? and ? and y between ? and ?",
+                               (p[1], x - NEAR, x + NEAR, y - NEAR, y + NEAR))
+                    went += 1
+                elif p[0] == "o" and len(p) == 3:
+                    db.execute("delete from resource where x = ? and y = ?", (int(p[1]), int(p[2])))
+            except ValueError:
+                continue
+    return stood, went
+
+
+def drain_journal(db):
+    """Take what was built, removed or turned since the last call out of the game's journal and
+    apply it to world.db (one small call; nothing is searched). Returns {"lost", "tick",
+    "waiting", "tracked", "stood", "went"}, or None when the loaded world module keeps no
+    journal (an old module or a fresh map: bin/crew load world): then the scans are all there is.
+    "lost": the journal overflowed in the game and was dropped; the caller scans the base."""
+    out = {"lost": False, "stood": 0, "went": 0}
+    while True:
+        try:
+            reply = rcon.lua(f'rcon.print(remote.call("claude", "call", "world", "drain", {JOURNAL_LINES}))', timeout=20)
+        except OSError:
+            return None
+        lines = reply.split("\n")
+        if lines[0] != "ok" or len(lines) < 2:
+            return None
+        head = lines[1].split(" ")
+        if len(head) != 4:
+            return None
+        out["lost"] = out["lost"] or head[0] == "lost"
+        out["tick"], out["waiting"], out["tracked"] = int(head[1]), int(head[2]), int(head[3])
+        body = [line for line in lines[2:] if line]
+        stood, went = apply_journal(db, body)
+        out["stood"] += stood
+        out["went"] += went
+        if not out["waiting"] or not body:
+            return out
+
+
 COLUMN, BLOCK = 32, 256      # the largest area one SCAN call covers
 MARGIN = 64                  # tiles around our entities that count as base area
 FULL_EVERY = 30 * 60         # seconds between scans of the whole charted map

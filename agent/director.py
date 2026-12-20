@@ -677,8 +677,9 @@ def camera(status, state, threats=()):
 
 
 def database(state):
-    """Keep runtime/world.db fresh: one strip of the live tables every LIVE_EVERY s, the map every 2 minutes,
-    recipes and technologies whenever the research changes."""
+    """Keep runtime/world.db fresh: one strip of the live tables and the world journal every
+    LIVE_EVERY s, the map scan every MAP_EVERY s (2 minutes without a journal), recipes and
+    technologies whenever the research changes."""
     from . import world
     now = time.time()
     if now < state.get("db", 0):
@@ -693,8 +694,22 @@ def database(state):
             state.setdefault("sched_why", f"research is now {current[0]}")
         state["db_research"] = current[0]
         world.sync_static(db)
+    # The journal (lua/modules/world.lua) tells what was built, removed and turned as it happens.
+    # While it runs, the block-by-block scan of the base is only the check behind it (ore
+    # amounts, trees, anything an event missed), every MAP_EVERY s; without it, every 2 minutes
+    # as before. A journal that overflowed in the game is made good by a scan at once.
+    journal = world.drain_journal(db)
+    if journal and (journal["stood"] or journal["went"]):
+        world.update_base_box(db)
+        db.commit()
+    if journal and journal["lost"]:
+        log("world journal lost lines: scanning the base")
+        state["db_map"] = 0
+    if journal is None and not state.get("journal_missing"):
+        log("world journal not available (bin/crew load world): the base is scanned every 2 minutes")
+    state["journal_missing"] = journal is None
     if now >= state.get("db_map", 0):
-        state["db_map"] = now + 120
+        state["db_map"] = now + (MAP_EVERY if journal else 120)
         world.scan()
     if now >= state.get("db_outposts", 0):
         state["db_outposts"] = now + 15
@@ -1156,6 +1171,7 @@ def part(name, fn, *args):
 
 PARTS = {}
 OUTPOST_ROUNDS = 8   # outpost passes (15 s each) in which every plan outside the base box is scanned once
+MAP_EVERY = 1800     # seconds between two scans of the base while the world journal runs
 LIVE_EVERY = 5       # seconds between two live syncs (world.sync_live: one strip of the base box each)
 _threads = {}
 

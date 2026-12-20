@@ -770,7 +770,11 @@ handlers.rotate = function(w, cmd)
     if missing then return fail(w, missing) end
     return done(w)
   end
-  if cmd.dir then target.direction = defines.direction[cmd.dir] end
+  if cmd.dir then
+    target.direction = defines.direction[cmd.dir]
+    -- No event tells of a script's turn: the world journal is told (world.db's dir column).
+    pcall(remote.call, "claude", "call", "world", "touch", target)
+  end
   if cmd.recipe then set_recipe(w, target, cmd.recipe) end
   if cmd.priority and target.type == "splitter" then target.splitter_output_priority = cmd.priority end
   done(w)
