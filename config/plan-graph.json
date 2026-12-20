@@ -1356,7 +1356,7 @@
     "copper-plate": 20,
     "steel-plate": 10
    },
-   "note": "18 packs/min onto blue-pack's north lane + turret piercing depot; bin/military"
+   "note": "18 packs/min to the labs by military-labs + turret piercing depot"
   },
   "robots-depot": {
    "class": "supply",
@@ -1613,6 +1613,30 @@
    },
    "by": "x-east-plant",
    "note": "bin/cellfeed: x-east-plant's belt A overflow (splitter (399,-22), priority to the old route) to v2-cell-1a's iron gates a and b; 632 entities, iron 1122, 3.3 min"
+  },
+  "military-labs": {
+   "class": "science",
+   "needs": [
+    "military-pack",
+    "factory"
+   ],
+   "gives": {},
+   "note": "military packs to the 32 labs of factory (free south lane of their north belts); bin/military labs"
+  },
+  "military-ammo": {
+   "class": "defence",
+   "needs": [
+    "military-pack"
+   ],
+   "gives": {
+    "covers": []
+   },
+   "uses": {
+    "iron-plate": 180,
+    "copper-plate": 45,
+    "steel-plate": 23
+   },
+   "note": "45 piercing/min into 3 chests (y=-168) for assault, quartermaster, robots; bin/military ammo"
   }
  }
 }
