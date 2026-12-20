@@ -260,5 +260,7 @@
  {"item": "piercing-rounds-magazine", "chest": [-35.5, -178.5], "stand": [-36.5, -178.5]},
  {"item": "piercing-rounds-magazine", "chest": [-42.5, -167.5], "stand": [-42.5, -166.5]},
  {"item": "piercing-rounds-magazine", "chest": [-34.5, -167.5], "stand": [-34.5, -166.5]},
- {"item": "piercing-rounds-magazine", "chest": [-31.5, -167.5], "stand": [-31.5, -166.5]}
+ {"item": "piercing-rounds-magazine", "chest": [-31.5, -167.5], "stand": [-31.5, -166.5]},
+ {"item": "coal", "chest": [25.5, -65.5], "stand": [26.5, -65.5]},
+ {"item": "coal", "chest": [25.5, -64.5], "stand": [26.5, -64.5]}
 ]

@@ -1,0 +1,15 @@
+{
+ "name": "coal-depot",
+ "description": "Builders' depot on the standing coal belt at (23, -66) going south: 2 iron chests (4 stacks each) filled by fast inserters, 288/min at most; poles wired to the standing pole at (22, -61). The belt itself is not touched: what the chests do not take runs on. agent/expand.py",
+ "x": {"kind": "tap", "item": "coal", "at": [23, -66], "depot_intake": 288, "chests": 2, "bar": 4, "pole_from": [22, -61], "needs": [], "entities": 7, "iron": 32, "copper": 10, "kw": 118},
+ "depots": [{"item": "coal", "chest": [25.5, -65.5], "stand": [26.5, -65.5]}, {"item": "coal", "chest": [25.5, -64.5], "stand": [26.5, -64.5]}],
+ "entities": [
+  {"item": "fast-inserter", "x": 24.5, "y": -65.5, "drop": "east"},
+  {"item": "iron-chest", "x": 25.5, "y": -65.5, "bar": 4},
+  {"item": "fast-inserter", "x": 24.5, "y": -64.5, "drop": "east"},
+  {"item": "iron-chest", "x": 25.5, "y": -64.5, "bar": 4},
+  {"item": "small-electric-pole", "x": 22.5, "y": -63.5},
+  {"item": "small-electric-pole", "x": 24.5, "y": -63.5},
+  {"item": "small-electric-pole", "x": 22.5, "y": -60.5}
+ ]
+}

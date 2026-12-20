@@ -1845,6 +1845,10 @@
    },
    "by": "steel-furnace",
    "note": "bin/pyfeed: rail-iron-e ore -> x-chain-01's idle 36 steel furnaces -> steel-3 tap (priority) -> p-iron-0's even splitter; 820 entities, 0 MW"
+  },
+  "coal-depot": {
+   "class": "expansion",
+   "note": "bin/expand tap: 7 entities, iron 32, 118 kW"
   }
  }
 }
