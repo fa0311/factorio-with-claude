@@ -891,7 +891,7 @@ def salvage(state):
         log(f"{out.getvalue().strip()}: {', '.join(names)}")
 
 
-WATCH_EVERY = 300   # seconds between two early-nest watches
+WATCH_EVERY = 1800  # seconds between two early-nest watches (each plans assaults: 50-90 s of RCON reads, game stalls; 2026-12-20)
 # Off after the east strike of 2026-12-20 12:36 (all four workers died within 16 s of the first
 # worm strike, before a turret stood): the watch only reports until the worker-damage model of
 # agent/assault.py matches what happened.
