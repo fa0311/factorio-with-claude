@@ -394,3 +394,34 @@ Wiki の「敵」「タレット」を読み、今の設計と突き合わせた
   直したら `bin/casualty clear PLAN`。`bin/casualty` が作動中の計画と理由、`bin/casualty deaths [分]` が死の内訳。
 - 数字は config/plan-graph.json の `budget.casualty`(例 `{"trip": 4, "bar": 3600}`)で変えられる。
 - director の foreman が毎パス `casualty.tick` を呼ぶ(60 秒ごとにログの末尾 2.5 MB を読む。RCON なし)。
+
+## 9. 噛まれ続ける計画の拠点(`bin/defense3 guard`、`agent/defense3.py` guard)
+
+2026-12-20 21:00-22:00、紫の工場(v2-purple-1、2681 → 2551/2693)とその鉄の供給(v2-feed-p-iron-0、472/674)が
+数分おきに中型・大型スピッターの攻撃隊にかじられ、建て直しに行った作業者が 3 人死んだ。巣は西に約 280 タイル。
+スケジューラーは「どの巣からも 200 タイル以上 = 内側(`schedule.NEST_SAFE`)」として砲塔を求めなかった。
+攻撃隊は距離に関係なく汚染に向かう。**損失のほうを信じる**のが決まり。
+
+- 読むもの: director.log の末尾 4 MB(約 2 時間)の sentinel 行。「lost ... near X,Y to <敵>; rebuilding from <計画>」
+  (作業者名つきの同じ行は 1 回)、「attack group of N set off from X,Y」、「enemies near: N at X,Y, ...」。RCON なし。
+- **噛まれ続ける** = `LOSS_WINDOW`(120 分)に `LOSS_MIN`(6)行以上。はぐれた群れ 1 つは 1〜4 回、紫は 1 時間に 70 回以上。
+- 現場: その計画たちの損失点を `LOSS_LINK`(24)タイルでつないだ塊(40 だと紫・50 タイル南の供給・その間のベルトが
+  1 つになり、向きを誤った)。6 行未満の塊は捨てる。
+- 向き: 現場から 25〜160 タイル(`TRAIL`)で、ほかの現場より近く、損失点の上でない敵の目撃 = **来る途中の群れ**。
+  その方向の重み付き平均(合計 `TRAIL_MIN` = 20 匹以上、揃っていること)。無ければ 700 タイル以内でいちばん近い巣
+  (threat-nests.json と explore-danger.json、スポナーあり)か攻撃隊の出発点。どれも無ければ置かない(方向不明と出す)。
+  2026-12-20 の実測: 紫は西から(目撃 48 匹、巣 (-337,184))、供給は南西から(82 匹、(-222,434) 方面)。
+- 置き場: 来る方向にいちばん出ている損失点から 14 タイル外(`STANDOFF`)、損失の横幅 + 両側 8 タイルを 45 タイルごとに 1 拠点。
+  形は §3 の bastion(砲塔 12、二重の壁、ロボポート)。入らなければ中心を 12 タイルずらし、それでも駄目なら敵の側へ
+  10 タイルずつ 40 まで押し出す(`LOSS_PUSH`)。
+- 重複: 既存の bastion-* 計画の砲塔の中心から 35 タイル以内なら「held by」と出して作らない
+  (噛まれ続けているのに拠点がある = 建っていない・弾が無い・小さい。オペレーターの仕事)。
+- `--save` で `plans/bastion-hit-N.json`。`"defense": {"covers": [噛まれた計画], "source", "bites", "lost"}` を持ち、
+  スケジューラーはこの covers を graph の `gives.covers` と同じに読む(その計画の守り手になる)。
+  キューに入るには config/plan-graph.json の families に `"bastion-hit-": {"class": "defence"}` が要る。
+- スケジューラー: `schedule.Cover` の内側の例外は、噛まれ続けている計画(`defense3.repeated_plans`)には効かない。
+  その計画の機械は露出として数えられ、守り手(上の bastion)が同じ重みで求められる。
+- director: `endgame`(毎分)の中で `GUARD_EVERY`(20 分)ごとに `defense3.guard_tick`。探索は別スレッド
+  (新しい拠点を置くときに 8〜15 秒、何も作らないときは 0.3 秒)。ログは「defense3 guard: ...」。
+- 2026-12-20 22:00 に作ったもの: bastion-hit-1 (-83,206) 西向き、bastion-hit-2 (-115,168) 西向き(紫の正面 2 つ)、
+  bastion-hit-3 (-113,270) 西向き(供給)。どれも `bin/build check --partial` と `bin/oil check` を通った。

@@ -20,6 +20,7 @@ that do not stand (the broken links).
   bin/powercrit chains         which plans each group of boilers hangs on
   bin/powercrit guard [--save] bastions between the nests within 200 tiles and the power-critical
                                sites (agent/defense3.py); --save writes plans/bastion-pc-N.json
+                               (plans bitten again and again anywhere: bin/defense3 guard)
 """
 import heapq
 import json
@@ -623,12 +624,7 @@ def guard(save=False, log=print):
     if not points:
         log("no power-critical site (run bin/powercrit first)")
         return []
-    have = []
-    for n, ents in plans.items():
-        if n.startswith("bastion-"):
-            ts = [(e["x"], e["y"]) for e in ents if e.get("item") == "gun-turret"]
-            if ts:
-                have.append((sum(t[0] for t in ts) / len(ts), sum(t[1] for t in ts) / len(ts)))
+    have = list(defense3.bastion_centres(plans).values())   # the loss guard's bastion-hit-N count too
     db = defense3._db()
     try:
         nests = guard_nests(points)

@@ -228,6 +228,9 @@ class Plan:
         self.needs, self.tech = list(g.get("needs", [])), list(g.get("tech", []))
         self.gives, self.uses = dict(g.get("gives", {})), dict(g.get("uses", {}))
         self.by, self.optional, self.note = g.get("by"), bool(g.get("optional")), g.get("note", "")
+        dfn = field(data, "defense")   # a generated bastion names the plans it holds (bin/defense3 guard)
+        if self.cls == "defence" and isinstance(dfn, dict) and isinstance(dfn.get("covers"), list):
+            self.gives["covers"] = list(dict.fromkeys(list(self.gives.get("covers") or []) + dfn["covers"]))
         self.ents = data["entities"]
         self.total = len(self.ents)
         self.missing = [e for e in self.ents if not world.stands(e)]
@@ -431,7 +434,7 @@ def read_losses(minutes=ATTACKED):
         if not m:
             continue
         lost = sum(int(n) for n in re.findall(r"(\d+) \S+", m[1]))
-        for name in (n.strip() for n in m[4].split(",")):
+        for name in (n.strip() for n in m[4].split(":")[0].split(",")):  # "…from A, B: worker names"
             o = out.setdefault(name, {"lost": 0, "at": []})
             o["lost"] += lost
             o["at"].append((int(m[2]), int(m[3])))
@@ -502,7 +505,7 @@ NEST_SAFE = 200   # tiles from every known nest: the interior (Cover.interior)
 class Cover:
     """Turret coverage: standing turrets, the base ring's inside, the turrets of defence plans."""
 
-    def __init__(self, world, plans, perimeter=None, nests=None):
+    def __init__(self, world, plans, perimeter=None, nests=None, attacked=()):
         # Defence v3 (docs/defense-v3.md): turrets stand where the nests are; a machine farther
         # than NEST_SAFE from every known nest is the interior and needs no turret of its own
         # (2026-12-20: v2-purple-1 and v2-yellow-1, 250+ tiles from any nest, were held for
@@ -513,6 +516,9 @@ class Cover:
             except (OSError, ValueError, NameError):
                 nests = []
         self.nests = [(n["x"], n["y"]) for n in nests if isinstance(n, dict) and "x" in n]
+        # ...unless the losses say otherwise: attack groups go to the pollution, however far
+        # (v2-purple-1, 290 tiles from the nests, lost 497 entities in 2 hours; defense3.repeated_plans)
+        self.attacked = set(attacked)
         self.grid = {}
         for t in world.turret_xy:
             self.grid.setdefault((math.floor(t[0] / COVER), math.floor(t[1] / COVER)), []).append(t)
@@ -545,7 +551,8 @@ class Cover:
         return bool(self.nests) and all(math.dist(pt, n) > NEST_SAFE for n in self.nests)
 
     def exposed(self, p):
-        return [pt for pt in p.polluters if not self.inside(pt) and not self.standing(pt) and not self.interior(pt)]
+        return [pt for pt in p.polluters if not self.inside(pt) and not self.standing(pt)
+                and (p.name in self.attacked or not self.interior(pt))]
 
     def defenders(self, p, pts, plans):
         """(defence plans that cover the points, the points none covers). The site plan named
@@ -834,7 +841,8 @@ def assess(world, graph, plans, inc=None, all_tech=False, pins=None):
 
     # Gate 2: machines outside turret coverage need a defence plan, wanted with them (same
     # weight); a new plan with none is held. Attacked plans and their defenders go first.
-    cover = Cover(world, plans)
+    from .defense3 import repeated_plans
+    cover = Cover(world, plans, attacked=repeated_plans(path=LOG))
     exposed, guards = {}, {}
     for name in [n for n in tier if is_open(n) and plans[n].cls != "defence"]:
         p = plans[name]

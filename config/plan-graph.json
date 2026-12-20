@@ -29,6 +29,10 @@
   "bastion-pc-": {
    "class": "defence",
    "note": "bastions of power-critical sites (bin/powercrit guard)"
+  },
+  "bastion-hit-": {
+   "class": "defence",
+   "note": "bastions where plans are bitten again and again (bin/defense3 guard)"
   }
  },
  "depots": {

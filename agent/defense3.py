@@ -5,6 +5,9 @@ robots or a belt, inside a roboport network wider than the pollution cloud (docs
   python3 -m agent.defense3 sites       bastion positions and facings from runtime/threat-nests.json + world.db
   python3 -m agent.defense3 research    damage per second per turret against each biter, research step by step
   python3 -m agent.defense3 layout X Y FACING [TURRETS]   one bastion's entities (text)
+  bin/defense3 guard [--save] [--minutes 120] [--min 6]
+                                        bastions for plans bitten again and again (director.log sentinel
+                                        lines); --save writes plans/bastion-hit-N.json (the director runs it)
 
 Prototype: reads only (world.db, plans/, runtime/threat-nests.json); writes nothing. The
 generator entry points the operator wires in are `bastion_layout`/`place` (a plan), `fronts`
@@ -14,8 +17,10 @@ import glob
 import json
 import math
 import os
+import re
 import sqlite3
 import sys
+import time
 
 from .paths import ROOT, RUNTIME
 
@@ -176,6 +181,19 @@ def _settle(b, ground, reach=16):
     return None
 
 
+def _line(lead, u, site, front=FRONT, standoff=STANDOFF, margin=0):
+    """Bastion centres holding `site` (points) against what comes from direction `u` (unit):
+    the points' spread across u (plus `margin` each side), ceil(width / front) of them, standing
+    `standoff` out from `lead` (the site's point nearest the enemy) along u."""
+    (px, py), (ux, uy) = lead, u
+    vx, vy = -uy, ux                           # across the front
+    across = [(p[0] - px) * vx + (p[1] - py) * vy for p in site] or [0.0]
+    lo, hi = min(across) - margin, max(across) + margin
+    k = max(1, math.ceil((hi - lo) / front))
+    return [(px + vx * (lo + (hi - lo) * (i + 0.5) / k) + ux * standoff,
+             py + vy * (lo + (hi - lo) * (i + 0.5) / k) + uy * standoff) for i in range(k)]
+
+
 def fronts(nests, polluters, front=FRONT, standoff=STANDOFF, ground=None):
     """Bastions: [{x, y, facing, nests: [(x, y)], site: (x, y)}]. For each hot nest the polluter
     nearest it marks the site; the site's polluters near it that face the nest (their
@@ -193,14 +211,8 @@ def fronts(nests, polluters, front=FRONT, standoff=STANDOFF, ground=None):
         if d < 1:
             continue
         ux, uy = (nx - px) / d, (ny - py) / d      # toward the nest
-        vx, vy = -uy, ux                           # across the front
         site = [p for p in polluters if math.dist(p, (px, py)) <= SITE_R]
-        across = [(p[0] - px) * vx + (p[1] - py) * vy for p in site]
-        lo, hi = min(across), max(across)
-        k = max(1, math.ceil((hi - lo) / front))
-        for i in range(k):
-            off = lo + (hi - lo) * (i + 0.5) / k
-            bx, by = px + vx * off + ux * standoff, py + vy * off + uy * standoff
+        for bx, by in _line((px, py), (ux, uy), site, front, standoff):
             if math.dist((bx, by), (nx, ny)) < WORM_SAFE:
                 continue   # the nest is on our doorstep: bin/assault, not a bastion
             b = {"x": round(bx), "y": round(by), "facing": cardinal(ux, uy),
@@ -313,14 +325,28 @@ def bastion_plan(name, b, turrets=TURRETS, belt=False, shift=12, world=None, cle
     from .world import World
     world = world or World()
     last = "no spot"
+    ground = None   # the other plans' reserved ground, read once (169 spots x every plan file took 80 s)
     for r in range(0, shift + 1, 2):
         for dx in range(-r, r + 1, 2):
             for dy in range(-r, r + 1, 2):
                 if max(abs(dx), abs(dy)) != r:
                     continue
                 x, y = b["x"] + dx, b["y"] + dy
-                p = Plan(name, f"Bastion facing {b['facing']} at ({x},{y}): {turrets} gun turrets, two wall rings, "
-                         f"a roboport (docs/defense-v3.md). Nests {b.get('nests')}.", world=world, reserve=reserve)
+                desc = (f"Bastion facing {b['facing']} at ({x},{y}): {turrets} gun turrets, two wall rings, "
+                        f"a roboport (docs/defense-v3.md). Nests {b.get('nests')}.")
+                if ground is None:
+                    p = Plan(name, desc, world=world, reserve=reserve)
+                    ground = (p.reserved, p.reserved_dir, set(p.ignore))
+                else:
+                    # quick refusal: a turret, roboport or pole on another plan's or a standing thing's tile
+                    ents = bastion_layout(x, y, b["facing"], turrets, belt=belt)
+                    if any((t in ground[0] or (t in world.solid and world.solid[t] not in cleared)) and t not in ground[2]
+                           for e in ents if e["item"] != "stone-wall"
+                           for t in ((e["x"] + i, e["y"] + j) for i in range(e["w"]) for j in range(e["h"]))):
+                        last = "blocked"
+                        continue   # the same ground without reading the plan files again (Plan never changes it)
+                    p = Plan(name, desc, world=world, reserve=())
+                    p.reserved, p.reserved_dir, p.ignore = ground[0], ground[1], set(ground[2])
                 ents = bastion_layout(x, y, b["facing"], turrets, belt=belt)
                 foot = {(e["x"] + i, e["y"] + j) for e in ents for i in range(e["w"]) for j in range(e["h"])}
                 p.clear = sorted(t for t in foot if world.solid.get(t) in cleared)
@@ -501,6 +527,274 @@ def sites():
               + ("  NO DRY GROUND within 16" if b.get("no_ground") else ""))
 
 
+# --- bastions where the losses are (bin/defense3 guard) -------------------------------------
+# 2026-12-20: the purple cell (v2-purple-1, 2681 -> 2551 of 2693) and its iron feed
+# (v2-feed-p-iron-0, 472/674) were bitten every few minutes by spitter attack groups from the
+# nests 280 tiles west, and 3 workers died rebuilding them. The scheduler counted them as the
+# interior (schedule.NEST_SAFE: 200+ tiles from every nest) and wanted no turret there; attack
+# groups go where the pollution is, however far. What the losses say wins: a plan bitten
+# LOSS_MIN times in LOSS_WINDOW minutes gets a bastion on the side the attacks come from.
+
+LOSS_WINDOW = 120    # minutes of director.log the guard reads
+LOSS_MIN = 6         # sentinel loss lines (each one attack's bite, seconds apart) on a plan in the window:
+                     # one stray group bites 1-4 times; the purple cell took 70+ in an hour
+LOSS_LINK = 24       # tiles: losses this close are one site (40 chained the purple cell, a feed 50 tiles
+                     # south and the belt between into one site facing the wrong way)
+TRAIL = (25, 160)    # tiles: enemies seen this far from a site (and nearer it than any other) are on their way
+                     # to it; they give the side the attacks come from
+TRAIL_MIN = 20       # enemies summed over the sightings: fewer is a stray group, the nearest source decides
+LOSS_REACH = 700     # tiles: nests and attack-group starts this close to a site are where its attacks come from
+LOSS_MARGIN = 8      # tiles added each side of the bitten spread: the front a bastion holds
+LOSS_PUSH = (0, 10, 20, 30, 40)   # extra tiles out toward the enemy when the first spot does not fit
+GUARD_DEDUPE = 35    # tiles: a bastion this close to an existing bastion plan's turrets is already there
+GUARD_EVERY = 1200   # seconds between the director's guard passes
+GUARD_PREFIX = "bastion-hit-"
+
+LOSS_LINE = re.compile(r"(\d\d):(\d\d):(\d\d) sentinel: lost (.+?) near (-?\d+),(-?\d+) to ([^;]*); rebuilding from (.+)$")
+SET_OFF = re.compile(r"(\d\d):(\d\d):(\d\d) sentinel: attack group of (\d+) set off from (-?\d+),(-?\d+)")
+SEEN = re.compile(r"(\d\d):(\d\d):(\d\d) enemies near: (.*)$")
+
+
+def log_tail(path=None, max_bytes=4_000_000):
+    """The last lines of director.log (about two hours at 2,000 lines an hour, bounded in bytes)."""
+    path = path or RUNTIME / "logs" / "director.log"
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, 2)
+            size = f.tell()
+            f.seek(max(0, size - max_bytes))
+            data = f.read()
+    except OSError:
+        return []
+    lines = data.decode("utf-8", errors="replace").splitlines()
+    return lines[1:] if size > max_bytes else lines
+
+
+def _age(m, now_s):
+    return (now_s - (int(m[1]) * 3600 + int(m[2]) * 60 + int(m[3]))) % 86400
+
+
+def read_hits(lines, minutes=LOSS_WINDOW, now=None):
+    """(losses, set_offs, seen) of the last `minutes`: losses = [{x, y, plans, lost, by, age}] (one
+    per sentinel line; a line repeated with the builders' names after the plans counts once),
+    set_offs = [(x, y, size)] of the attack groups seen leaving their nest, seen = {(x, y): enemies
+    summed over the "enemies near" lines}."""
+    t = time.localtime(now) if now is not None else time.localtime()
+    now_s = t.tm_hour * 3600 + t.tm_min * 60 + t.tm_sec
+    losses, seen, offs, near = [], set(), [], {}
+    for line in lines:
+        m = LOSS_LINE.search(line)
+        if m:
+            age = _age(m, now_s)
+            key = (m[1], m[2], m[3], m[5], m[6])
+            if age > minutes * 60 or key in seen:
+                continue
+            seen.add(key)
+            names = [n.strip() for n in m[8].split(":")[0].split(",") if n.strip()]
+            losses.append({"x": int(m[5]), "y": int(m[6]), "plans": names, "age": age,
+                           "lost": sum(int(n) for n in re.findall(r"(\d+) \S+", m[4])),
+                           "by": [b.strip() for b in m[7].split(",")]})
+            continue
+        m = SET_OFF.search(line)
+        if m:
+            if _age(m, now_s) <= minutes * 60:
+                offs.append((int(m[5]), int(m[6]), int(m[4])))
+            continue
+        m = SEEN.search(line)
+        if m and _age(m, now_s) <= minutes * 60:
+            for k, x, y in re.findall(r"(\d+) at (-?\d+),(-?\d+)", m[4]):
+                near[(int(x), int(y))] = near.get((int(x), int(y)), 0) + int(k)
+    return losses, offs, near
+
+
+def repeated(losses, n=LOSS_MIN):
+    """{plan: {"lines", "lost", "at"}} for the plans bitten at least n times."""
+    out = {}
+    for h in losses:
+        for name in h["plans"]:
+            o = out.setdefault(name, {"lines": 0, "lost": 0, "at": []})
+            o["lines"] += 1
+            o["lost"] += h["lost"]
+            o["at"].append((h["x"], h["y"]))
+    return {k: v for k, v in out.items() if v["lines"] >= n}
+
+
+def repeated_plans(minutes=LOSS_WINDOW, n=LOSS_MIN, lines=None, now=None, path=None):
+    """Names of the plans with repeated losses to enemies (what schedule.Cover must not call interior)."""
+    try:
+        losses = read_hits(log_tail(path) if lines is None else lines, minutes, now)[0]
+    except Exception:
+        return set()
+    return set(repeated(losses, n))
+
+
+def hit_sites(losses, nests, set_offs, seen=None, n=LOSS_MIN, link=LOSS_LINK, reach=LOSS_REACH, trail=TRAIL):
+    """Sites bitten again and again: [{centre, points, plans, lines, lost, by, u, source, kind, trail}].
+    u (unit vector toward the enemy) comes from the trail: enemies `seen` between trail[0] and
+    trail[1] tiles from the site, nearer it than any other site and not on a bitten spot, are the
+    groups on their way in (2026-12-20: the purple cell's came from the west, its feed's 90 tiles
+    south from the south-west). Without a trail, from the nearest nest (with spawners) or
+    attack-group start within `reach`. source: that nest or start, or the one nearest the trail's
+    ray. u is None when nothing says where they come from."""
+    rep = repeated(losses, n)
+    mine = [h for h in losses if any(p in rep for p in h["plans"])]
+    pts = [(h["x"], h["y"]) for h in mine]
+    every = [(h["x"], h["y"]) for h in losses]
+    raw = []
+    for g in groups(pts, link):
+        if len(g) < n:
+            continue
+        hs = [mine[i] for i in g]
+        raw.append((hs, (sum(h["x"] for h in hs) / len(hs), sum(h["y"] for h in hs) / len(hs))))
+    cands = [((float(q["x"]), float(q["y"])), "nest") for q in nests] + [((float(x), float(y)), "group") for x, y, _ in set_offs]
+    out = []
+    for hs, (cx, cy) in raw:
+        tx = ty = w = 0.0
+        for (x, y), k in (seen or {}).items():
+            d = math.dist((x, y), (cx, cy))
+            if not trail[0] <= d <= trail[1] or any(math.dist((x, y), c) < d for _, c in raw if c != (cx, cy)):
+                continue
+            if any(abs(x - a) <= 15 and abs(y - b) <= 15 for a, b in every):
+                continue   # biting something of ours: where they are, not where they come from
+            tx, ty, w = tx + k * (x - cx) / d, ty + k * (y - cy) / d, w + k
+        near = [c for c in cands if math.dist(c[0], (cx, cy)) <= reach]
+        u = src = kind = None
+        if w >= TRAIL_MIN and math.hypot(tx, ty) > 0.3 * w:     # the trail agrees on a side
+            u = (tx / math.hypot(tx, ty), ty / math.hypot(tx, ty))
+
+            def off_ray(c):
+                d = math.dist(c[0], (cx, cy))
+                return d * (2 - ((c[0][0] - cx) * u[0] + (c[0][1] - cy) * u[1]) / d)
+            if near:
+                src, kind = min(near, key=off_ray)
+        elif near:
+            src, kind = min(near, key=lambda c: math.dist(c[0], (cx, cy)))
+            d = math.dist(src, (cx, cy))
+            u = ((src[0] - cx) / d, (src[1] - cy) / d) if d >= 1 else None
+        plans = sorted({p for h in hs for p in h["plans"] if p in rep})
+        out.append({"centre": (round(cx), round(cy)), "points": [(h["x"], h["y"]) for h in hs], "plans": plans,
+                    "lines": len(hs), "lost": sum(h["lost"] for h in hs), "by": sorted({b for h in hs for b in h["by"]}),
+                    "source": (round(src[0]), round(src[1])) if src else None, "kind": kind, "u": u, "trail": round(w)})
+    return sorted(out, key=lambda s: -s["lines"])
+
+
+def site_bastions(site, front=FRONT, standoff=STANDOFF, margin=LOSS_MARGIN):
+    """Bastion stand-points for a hit site: [{x, y, facing, nests, site, u}], on the line `standoff`
+    out from the bitten point nearest the source, across the bitten spread."""
+    if not site["u"]:
+        return []
+    ux, uy = site["u"]
+    lead = max(site["points"], key=lambda p: p[0] * ux + p[1] * uy)
+    return [{"x": round(x), "y": round(y), "facing": cardinal(ux, uy), "nests": [site["source"]],
+             "site": site["centre"], "u": site["u"]}
+            for x, y in _line(lead, site["u"], site["points"], front, standoff, margin)]
+
+
+def bastion_centres(plans):
+    """{plan: (x, y)}: the turret centre of every bastion plan ({name: entities})."""
+    out = {}
+    for n, ents in plans.items():
+        if n.startswith("bastion-"):
+            ts = [(e["x"], e["y"]) for e in ents if e.get("item") == "gun-turret"]
+            if ts:
+                out[n] = (sum(t[0] for t in ts) / len(ts), sum(t[1] for t in ts) / len(ts))
+    return out
+
+
+def next_name(plans, prefix):
+    return f"{prefix}{1 + max((int(n[len(prefix):]) for n in plans if n.startswith(prefix) and n[len(prefix):].isdigit()), default=0)}"
+
+
+def place_pushed(name, b, world=None, push=LOSS_PUSH, **kw):
+    """bastion_plan at b, or pushed further toward the enemy (b["u"]) until it fits: (plan, at) or (None, why)."""
+    ux, uy = b.get("u") or DIRS[b["facing"]]
+    why = "no spot"
+    for extra in push:
+        p, at = bastion_plan(name, {**b, "x": round(b["x"] + ux * extra), "y": round(b["y"] + uy * extra)}, world=world, **kw)
+        if p is not None:
+            return p, at
+        why = at
+    return None, why
+
+
+def guard(save=False, log=print, minutes=LOSS_WINDOW, n=LOSS_MIN, lines=None, now=None, world=None):
+    """Bastions for the plans with repeated losses to enemies. Reads director.log's sentinel lines
+    (losses, attack-group starts) of the last `minutes`, groups the bitten spots into sites, finds
+    the side the attacks come from (the nearest nest or attack-group start) and puts a bastion
+    there unless a bastion plan stands or is planned within GUARD_DEDUPE. save writes
+    plans/bastion-hit-N.json with defense.covers = the bitten plans (schedule: the bastion vouches
+    for them). Returns [{site, bastion, plan|held_by|why}]."""
+    from .powercrit import guard_nests, load
+    losses, offs, seen = read_hits(log_tail() if lines is None else lines, minutes, now)
+    rep = repeated(losses, n)
+    if not rep:
+        log(f"guard: no plan lost entities to enemies {n}+ times in {minutes} min")
+        return []
+    plans = load()
+    have, fresh = bastion_centres(plans), set()
+    sites = hit_sites(losses, guard_nests([p for v in rep.values() for p in v["at"]], r=LOSS_REACH), offs, seen, n)
+    out = []
+    for s in sites:
+        head = (f"site {s['centre']} ({', '.join(s['plans'])}): {s['lines']} bites, {s['lost']} entities lost to "
+                f"{', '.join(s['by'][:3])}")
+        if not s["u"]:
+            log(head + f"; no nest or attack-group start within {LOSS_REACH} tiles: direction unknown")
+            out.append({"site": s, "why": "no source"})
+            continue
+        for b in site_bastions(s):
+            way = f"trail of {s['trail']} enemies" if s["trail"] >= TRAIL_MIN else "nearest source"
+            line = head + f"; from {cardinal(*s['u'])} ({way}; {s['kind']} {s['source']}): bastion ({b['x']},{b['y']}) facing {b['facing']}"
+            # a bastion planned in this pass is a neighbour on the same line, not a stand-in (one 31 tiles
+            # away after its shift held the other half of the purple front)
+            near = [k for k, c in have.items() if math.dist(c, (b["x"], b["y"])) < (GUARD_DEDUPE if k not in fresh else 20)]
+            if near:
+                log(line + f"; held by {', '.join(near)} (bites go on: is it built, fed, big enough?)")
+                out.append({"site": s, "bastion": b, "held_by": near})
+                continue
+            rec = {"site": s, "bastion": b}
+            if save:
+                name = next_name(plans, GUARD_PREFIX)
+                p, at = place_pushed(name, b, world=world)
+                if p is None:
+                    line += f"  -> {name}: {at}"
+                    rec["why"] = at
+                else:
+                    p.description += f" Guards {', '.join(s['plans'])}: {s['lines']} bites in {minutes} min (bin/defense3 guard)."
+                    p.save(defense={"kind": "bastion", "covers": s["plans"], "source": list(s["source"]),
+                                    "bites": s["lines"], "lost": s["lost"]})
+                    plans[name] = p.entities
+                    have[name] = at
+                    fresh.add(name)
+                    rec["plan"] = name
+                    line += f"  -> plans/{name}.json at {at}, {len(p.entities)} entities"
+            log(line)
+            out.append(rec)
+    return out
+
+
+_GUARD = {"thread": None}
+
+
+def guard_tick(log=print):
+    """The director's call (every GUARD_EVERY s): guard(save=True) in a background thread, so a
+    placement search (up to ~15 s when a new bastion is laid out) never holds the director's pass.
+    Reads files only (director.log, plans/, world.db, runtime/*.json) and writes plans/bastion-hit-N.json.
+    Returns False while the last pass still runs."""
+    import threading
+    t = _GUARD["thread"]
+    if t is not None and t.is_alive():
+        return False
+
+    def run():
+        try:
+            guard(save=True, log=log)
+        except Exception as error:   # the director goes on; the next pass tries again
+            log(f"error {error!r}"[:300])
+    _GUARD["thread"] = threading.Thread(target=run, name="defense3-guard", daemon=True)
+    _GUARD["thread"].start()
+    return True
+
+
 def main(argv):
     cmd = argv[1] if len(argv) > 1 else "audit"
     if cmd == "audit":
@@ -524,6 +818,11 @@ def main(argv):
         if p is None:
             raise SystemExit(f"{name}: {at}")
         print(p.save(), len(p.entities), "entities at", at, bill(p.entities))
+    elif cmd == "guard":
+        # guard [--save] [--minutes M] [--min N]: bastions where the losses are
+        mins = int(argv[argv.index("--minutes") + 1]) if "--minutes" in argv else LOSS_WINDOW
+        k = int(argv[argv.index("--min") + 1]) if "--min" in argv else LOSS_MIN
+        guard(save="--save" in argv, minutes=mins, n=k)
     else:
         print(__doc__)
 

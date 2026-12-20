@@ -1123,6 +1123,11 @@ def endgame(state):
         line = oil2.fit()
         if not line.startswith("fit: nothing"):
             log("oil2: " + line)
+    # Plans bitten again and again get a bastion on the side the attacks come from (bin/defense3 guard).
+    if now >= state.get("guard_next", 0):
+        from . import defense3
+        state["guard_next"] = now + defense3.GUARD_EVERY
+        defense3.guard_tick(lambda line: log("defense3 guard: " + line))
 
 
 def part(name, fn, *args):
