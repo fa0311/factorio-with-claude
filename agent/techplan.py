@@ -380,7 +380,20 @@ def fetch_stock():
     return max(0, int(float(made)) - int(float(used)))
 
 
-def plan_queue(plan, live, stock, progress=0.0, size=QUEUE_SIZE):
+PACKS_LUA = ("local s=game.forces.player.get_item_production_statistics(game.surfaces[1]) local o={} "
+             "for _,n in ipairs(helpers.json_to_table('%s')) do o[#o+1]=n..'='..(s.get_input_count(n)-s.get_output_count(n)) end "
+             "rcon.print(table.concat(o,' '))")
+
+
+def fetch_packs():
+    """The science packs made and not yet used (on belts, in chests, in labs), military aside:
+    one O(1) read of the production statistics."""
+    names = [p for p in PACKS if p != MIL]
+    out = rcon.lua(PACKS_LUA % json.dumps(names))
+    return {k for k, v in (kv.split("=") for kv in out.split()) if float(v) > 0}
+
+
+def plan_queue(plan, live, stock, progress=0.0, size=QUEUE_SIZE, packs=None):
     """The research queue we want, from the live one (head = current research) and the military
     packs in stock. Pure: returns (queue, added).
 
@@ -389,7 +402,19 @@ def plan_queue(plan, live, stock, progress=0.0, size=QUEUE_SIZE):
     - the current research stays first otherwise (switching loses nothing, but we do not churn);
       a current tech that needs military packs and has none left moves behind the next one;
     - everything else in plan order; techs in the live queue that the plan does not know
-      (queued by hand or by another tool) keep their place after ours."""
+      (queued by hand or by another tool) keep their place after ours;
+    - packs (a set, when given): the packs other than military that exist. A tech that needs
+      another one is left out, the current research too: one tech whose packs no lab holds stops
+      all research (2026-12-20: worker-robots-storage-2 wanted purple, none was made, 112 labs
+      stood for 30 min)."""
+    if packs is not None:
+        def lacks(n):
+            t = plan.techs.get(n)
+            return bool(t) and any(p != MIL and p not in packs for p in t["ingredients"])
+        live = [n for n in live if not lacks(n)]
+    else:
+        def lacks(n):
+            return False
     cur = live[0] if live else None
     left = stock
     chosen = []
@@ -402,7 +427,7 @@ def plan_queue(plan, live, stock, progress=0.0, size=QUEUE_SIZE):
             left -= plan.military_cost(cur, progress)
     blocked = False                                 # military techs are taken strictly in order
     for n in plan.order:
-        if n in chosen or n == demote:
+        if n in chosen or n == demote or lacks(n):
             continue
         need = plan.military_cost(n)
         if not need and plan.tier.get(n) == "survival":
@@ -446,7 +471,11 @@ def fill_queue(tree, stock=None):
     if stock is None:
         stock = fetch_stock()
     live = list(tree["queue"])
-    queue, added = plan_queue(plan, live, stock, tree.get("progress") or 0.0)
+    try:
+        packs = fetch_packs()
+    except Exception:          # noqa: BLE001 - without the read the queue is planned as before
+        packs = None
+    queue, added = plan_queue(plan, live, stock, tree.get("progress") or 0.0, packs=packs)
     if queue == live:
         return [], live
     names = ",".join(json.dumps(n) for n in queue)

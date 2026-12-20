@@ -106,6 +106,14 @@ class Queue(unittest.TestCase):
         self.assertEqual(q, q2)
         self.assertEqual(added, [])
 
+    def test_a_tech_whose_packs_are_not_made_is_left_out(self):
+        purple = "production-science-pack"
+        plan = Plan(tree(current="worker-robots-storage-2", queue=["worker-robots-storage-2", "laser"],
+                         **{"worker-robots-storage-2": tech(300, (RED, GREEN, BLUE, purple), ["chemical-science-pack"])}))
+        q, _ = plan_queue(plan, ["worker-robots-storage-2", "laser"], stock=0, packs={RED, GREEN, BLUE})
+        self.assertNotIn("worker-robots-storage-2", q)
+        self.assertTrue(q)   # research goes on with what is made
+
 
 class Forecast(unittest.TestCase):
     def test_hours_to_an_evolution_value(self):
