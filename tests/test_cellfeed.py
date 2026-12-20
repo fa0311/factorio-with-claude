@@ -152,3 +152,18 @@ class StandingLine(unittest.TestCase):
         p.ignore.add((10, 0))
         self.assertIsNone(cellfeed.standing_line(p, (3, 0)))
         self.assertIsNone(cellfeed.nearest_pole(p, (3, 0)))
+
+
+class Balance(unittest.TestCase):
+    def test_what_one_feed_takes_from_another_counts_as_need(self):
+        import unittest.mock as m
+        g = {"iron-plate@a": (0, 0, "iron-plate", 892.5), "iron-plate@b": (3, 0, "iron-plate", 630.0),
+             "steel-plate": (12, 0, "steel-plate", 105.0)}
+        feeds = [{"cell": "c", "gives": {"iron-plate": 840}},
+                 {"cell": "c", "gives": {"steel-plate": 105.0}, "takes": {"iron-plate": 525.0}},
+                 {"cell": "other", "gives": {"iron-plate": 9999}}]
+        with m.patch.object(cellfeed, "gates", lambda cell: g):
+            b = cellfeed.balance("c", feeds)
+        self.assertEqual(b["iron-plate"]["need"], 1522.5 + 525)
+        self.assertEqual(b["iron-plate"]["short"], 1522.5 + 525 - 840)
+        self.assertEqual(b["steel-plate"]["short"], 0)

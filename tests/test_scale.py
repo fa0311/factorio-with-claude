@@ -100,3 +100,26 @@ class Ground(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BuilderDepots(unittest.TestCase):
+    """A builders' chest stands at a lane's head only while its inserter takes a small share of
+    the lane; else past the lane's last row (2026-12-20: the inserter and belt chests took every
+    inserter and belt the cell made and the green row got none)."""
+
+    class G:
+        stack = 1
+        data = {"inserters": {"inserter": {"rotation": 0.014}, "fast-inserter": {"rotation": 0.04}}}
+
+    def test_small_share_stays_at_the_head(self):
+        self.assertEqual(scale.depot_where(self.G, 892.5, "fast-inserter"), "start")    # 144 of 892
+        self.assertEqual(scale.depot_where(self.G, 367.5, "inserter"), "start")         # 50 of 368
+
+    def test_a_chest_that_could_empty_the_lane_goes_to_its_end(self):
+        self.assertEqual(scale.depot_where(self.G, 105, "inserter"), "end")             # 50 of 105
+        self.assertEqual(scale.depot_where(self.G, 105, "fast-inserter"), "end")        # steel: all of it
+
+    def test_every_pack_input_lane_with_a_depot_is_checked(self):
+        # the rows' products that only one pack row eats must not keep a head depot by default
+        for k in (scale.INS, scale.BELT, scale.STEEL):
+            self.assertIn(k, scale.CELL_DEPOTS)

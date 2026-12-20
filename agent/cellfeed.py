@@ -2,7 +2,8 @@
 
   bin/cellfeed                  the feed plans, what each delivers, and what is still missing per gate
   bin/cellfeed gen [NAME] [-q]  generate plans/v2-feed-*.json (all, or one) and check them
-  bin/cellfeed check            lanes (furnaces per output lane), nests, bin/oil check of the saved feeds
+  bin/cellfeed check            lanes (furnaces per output lane), nests, bin/oil check of the saved feeds,
+                                and the cell's balance (an item no feed covers is reported, not an error)
   bin/cellfeed budget           entities, iron, copper, kW and build minutes of each feed plan
 
 A cell takes plates at its gates (bin/scale gates): north-facing belt tiles in a row at the
@@ -761,6 +762,56 @@ def saved():
     return sorted(p.stem for p in PLANS.glob("v2-feed-*.json"))
 
 
+def balance(cell=CELL, feeds=None):
+    """What each raw item of `cell` needs against what the feed plans give, a minute:
+    {item: {"need", "gates", "takes", "gives", "after", "short"}}. `need` = the cell's gates plus
+    what feeds take from other feeds (steel takes 5 iron a plate from v2-feed-iron-2: that iron
+    never reaches the iron gates). `after` is the part of `gives` that only arrives once some
+    builders' chests ahead of it are full (a feed whose source sits behind fill-first depots).
+    `short` = need - gives: what no feed brings even when everything runs."""
+    feeds = feeds if feeds is not None else [json.loads((PLANS / f"{n}.json").read_text(encoding="utf-8")).get("x", {})
+                                             for n in saved()]
+    out = {}
+    for key, (_, _, item, rate) in gates(cell).items():
+        o = out.setdefault(item, {"need": 0.0, "gates": 0.0, "takes": 0.0, "gives": 0.0, "after": 0.0})
+        o["need"] += rate
+        o["gates"] += rate
+    for x in feeds:
+        if x.get("cell") != cell:
+            continue
+        for item, v in (x.get("takes") or {}).items():
+            o = out.setdefault(item, {"need": 0.0, "gates": 0.0, "takes": 0.0, "gives": 0.0, "after": 0.0})
+            o["need"] += v
+            o["takes"] += v
+        for item, v in (x.get("gives") or {}).items():
+            o = out.setdefault(item, {"need": 0.0, "gates": 0.0, "takes": 0.0, "gives": 0.0, "after": 0.0})
+            o["gives"] += v
+            if behind_depots(x):
+                o["after"] += v
+    for o in out.values():
+        o["short"] = max(0.0, o["need"] - o["gives"])
+    return out
+
+
+def behind_depots(x):
+    """Builders' chests that fill before this feed gets anything: those of its source plan when
+    the feed starts where that plan's plates leave its depot row (x-iron-01's plates_next)."""
+    src = PLANS / f"{x.get('from', '')}.json"
+    if not x.get("start") or not src.exists():
+        return 0
+    d = json.loads(src.read_text(encoding="utf-8"))
+    return len(d.get("depots") or []) if d.get("x", {}).get("plates_next") == x["start"] else 0
+
+
+def print_balance(cell=CELL):
+    print(f"\n{cell}: need (gates + what feeds take) against what the feeds give, a minute")
+    for item, o in sorted(balance(cell).items()):
+        extra = f" + {o['takes']:g} taken by other feeds" if o["takes"] else ""
+        after = f", {o['after']:g} of it only once builders' chests ahead of it are full" if o["after"] else ""
+        mark = f"  SHORT {o['short']:g} ({o['gives'] / o['need']:.0%} covered)" if o["short"] > 1e-6 else "  ok"
+        print(f"  {item:14} need {o['need']:7g} (gates {o['gates']:g}{extra})  gives {o['gives']:7g}{after}{mark}")
+
+
 def check(names=None):
     from . import oil
     names = names or saved()
@@ -810,13 +861,16 @@ def main(argv=None):
         for n, c, gives in budget():
             print(f"  {n:20} {c['entities']:5} entities  iron {c['iron']:6}  copper {c['copper']:5}  {c['kw']:6} kW  "
                   f"{c['entities'] / BUILD_RATE:5.1f} min  gives {gives}")
+        print_balance()
         return
     if args[0] == "gen":
         names = [a for a in args[1:] if not a.startswith("-")] or None
         done = generate(names, quiet="-q" in args)
         sys.exit(1 if check(done) else 0)
     if args[0] == "check":
-        sys.exit(1 if check() else 0)
+        bad = check()
+        print_balance()
+        sys.exit(1 if bad else 0)
     if args[0] == "budget":
         tot = {"entities": 0, "iron": 0, "copper": 0, "kw": 0}
         for n, c, gives in budget():

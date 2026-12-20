@@ -829,6 +829,21 @@ CELL = {"packs": [RED, GREEN, BLUE],
             (GREEN, {"N1": INS, "N2": BELT}, {}),
             (LAB_ROW, {"N1": RED, "N2": GREEN, "S1": BLUE}, {})]}
 CELL_DEPOTS = {FE_A: 16, CU_A: 16, STEEL: 8, GEAR: 8, CHIP: 8, INS: 8, BELT: 8, PIPE: 4}   # stacks for the builders
+# A builders' chest at the head of a lane fills before any row is served. That is the builders'
+# first share only while its inserter moves a small part of the lane; where it could take a
+# third or more of the lane's design flow it stands at the lane's end instead (Bus depot="end",
+# plain splitter: the rows are served first, the chest gets up to half of what reaches the last
+# tap, and everything once the rows back up). 2026-12-20: the inserter and belt chests at the
+# heads of their lanes took every inserter and belt the cell made (40 and 30 a minute, builders
+# drawing them as fast), the green row got none and all 70 labs stood still.
+BUILDER_SHARE = 1 / 3
+
+
+def depot_where(g, lane_rate, inserter):
+    """"start" if a chest filled by `inserter` takes at most BUILDER_SHARE of a lane carrying
+    `lane_rate` a minute, else "end"."""
+    rate = 3600 * g.data["inserters"][inserter]["rotation"] * g.stack   # items a minute (rotation is per tick)
+    return "start" if rate <= BUILDER_SHARE * lane_rate + 1e-9 else "end"
 
 
 def item_of(key):
@@ -853,8 +868,27 @@ def hook_power(p, item="small-electric-pole"):
     mine = [c for c, i in p.tiles.items() if p.entities[i]["item"] == item]
     if not mine:
         return
+    # Regenerating keeps the hook line of the saved version: the poles it has beyond the new
+    # layout's are that line. Without this the cell's own standing poles were "the nearest
+    # standing pole" and the line was dropped (2026-12-20, v2-cell-1a's three link poles).
+    from .layout import PLANS
+    path = PLANS / f"{p.name}.json"
+    own = set(p.tiles)
+    if path.exists():
+        old = [e for e in json.loads(path.read_text(encoding="utf-8"))["entities"] if "electric-pole" in e["item"]]
+        xs, ys = [t[0] for t in p.tiles], [t[1] for t in p.tiles]
+        inside = lambda t: min(xs) <= t[0] <= max(xs) and min(ys) <= t[1] <= max(ys)
+        line = [e for e in old if (math.floor(e["x"]), math.floor(e["y"])) not in p.tiles
+                and not inside((math.floor(e["x"]), math.floor(e["y"])))]
+        if line:
+            for e in line:
+                p.add(e["item"], math.floor(e["x"]), math.floor(e["y"]))
+            return
+        own |= {(math.floor(e["x"]), math.floor(e["y"])) for e in old}
     best = None
     for name, sx, sy in p.world.db.execute("select name, x, y from entity where type = 'electric-pole'"):
+        if (math.floor(sx), math.floor(sy)) in own:     # its own poles are not the grid
+            continue
         for c in mine:
             dd = math.dist((c[0] + 0.5, c[1] + 0.5), (sx, sy))
             if best is None or dd < best[0]:
@@ -984,19 +1018,29 @@ def science_cell(name, x0, gate_y, d, spm=None, level=None, reserve=None, save=T
     p.problems += des["problems"]
     bus = _cell_bus()(p, x0, top=gate_y - GATE_ROWS, row_east=x0 - 4)
     gates = {k: bus.lane(k, gate_y) for k in CELL["raw"]}
+    g = _game(level)
+    # where each builders' chest stands (depot_where): Bus.depot fills by a plain inserter, the
+    # gate depots below by the level's near inserter
+    where = {k: depot_where(g, des["lanes"].get(k, 0), level["near"] if k in gates else "inserter") for k in CELL_DEPOTS}
     for r in des["rows"]:
         lab = r["recipe"] == LAB_ROW
         for k, n in enumerate(r["parts"]):
             bus.merge = k > 0
             stock = CELL_DEPOTS.get(r["recipe"], 0) if k == 0 else 0
             bus.row(None if lab else r["recipe"], n, r["inputs"], None if lab else r["recipe"],
-                    "lab" if lab else level["assembler"], stock=stock, near=level["near"], **r["opt"])
+                    "lab" if lab else level["assembler"], stock=stock, near=level["near"],
+                    depot=where.get(r["recipe"], "start"), **r["opt"])
     bus.merge = False
     # The builders' depot row: a chest beside each plate lane five rows north of its gate,
-    # filled before the rows get anything (16 stacks, then its inserter stops at the bar).
+    # filled before the rows get anything (16 stacks, then its inserter stops at the bar);
+    # a lane that chest could empty gets its chest past its last row instead.
+    for k in gates:
+        if CELL_DEPOTS.get(k) and where[k] == "end":
+            bus.depot_late(k, CELL_DEPOTS[k], where="end")
+    bus.finish(priority=False)
     p.phase = 0
     for k, x in gates.items():
-        if CELL_DEPOTS.get(k):
+        if CELL_DEPOTS.get(k) and where[k] == "start":
             p.add("small-electric-pole", x - 1, gate_y - 5)
             p.add(level["near"], x - 1, gate_y - 3, drop="west")
             p.add("iron-chest", x - 2, gate_y - 3, bar=CELL_DEPOTS[k])
