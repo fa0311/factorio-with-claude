@@ -421,7 +421,15 @@ def extend(names, name, sites=None, limit=40, extra_points=(), chests=1):
     `sites` (default: every roboport standing or planned). Each new port links to one placed
     before it. Returns (layout.Plan, report); report["added"] in build order (nearest first)."""
     from .layout import Plan
-    sites = list(roboport_sites() if sites is None else sites)
+    # Only ports joined to the fab's network (logistic areas within LINK, port by port) count:
+    # the robots live there. A port of another group covers nothing until the chain reaches
+    # it; then its whole group joins. (2026-12-20: robots-ring-north was grown from every port
+    # standing or planned, whatever its network; it stood complete in four pieces with gaps of
+    # 91, 96 and 285 tiles, no robot could enter and 1,634 robots idled at home.)
+    others = []
+    if sites is None:
+        sites, others = joined_sites()
+    sites = list(sites)
     points = {pt for pt in plan_points(names) | set(extra_points) if not covered(pt[0], pt[1], sites)}
     p = Plan(name, f"roboport ring(s) toward {', '.join(names)}: every port within {LINK} of one standing or "
                    "planned, so robots build it; each with a pole wired to the grid")
@@ -465,7 +473,7 @@ def extend(names, name, sites=None, limit=40, extra_points=(), chests=1):
         for parent in sites:
             for dx, dy in DIRS8:
                 c = (parent[0] + dx * STEP, parent[1] + dy * STEP)
-                if any(abs(c[0] - s[0]) < STEP / 2 and abs(c[1] - s[1]) < STEP / 2 for s in sites) or c in tried:
+                if any(abs(c[0] - s[0]) < STEP / 2 and abs(c[1] - s[1]) < STEP / 2 for s in sites + others) or c in tried:
                     continue        # a port stands about there already, or there is no ground
                 g = gain(c)
                 # Toward the target when nothing is in reach yet: the nearest step to the points.
@@ -506,11 +514,38 @@ def extend(names, name, sites=None, limit=40, extra_points=(), chests=1):
                     break
         sites.append(centre)
         report["added"].append(centre)
-        points = {q for q in points if not (abs(q[0] - centre[0]) <= REACH and abs(q[1] - centre[1]) <= REACH)}
+        reached, grew = [centre], True
+        while grew:   # groups the chain has reached join the network, with all they cover
+            near = [o for o in others if any(abs(o[0] - a[0]) <= LINK and abs(o[1] - a[1]) <= LINK for a in sites)]
+            grew = bool(near)
+            for o in near:
+                others.remove(o)
+                sites.append(o)
+                reached.append(o)
+        points = {q for q in points if not any(abs(q[0] - c[0]) <= REACH and abs(q[1] - c[1]) <= REACH for c in reached)}
     report["left"] = len(points)
     if points:
         p.problems.append(f"{len(points)} plan tiles still outside coverage after {len(report['added'])} roboports")
     return p, report
+
+
+def joined_sites(root=None):
+    """(ports joined to the network at `root`, the other ports): every roboport standing or
+    planned (roboport_sites), split by groups_of. `root` defaults to the robot fab's roboport,
+    else the largest group counts as the network."""
+    sites = roboport_sites()
+    if not sites:
+        return [], []
+    if root is None:
+        fabp = PLANS / f"{FAB_NAME}.json"
+        try:
+            root = next(((e["x"], e["y"]) for e in json.loads(fabp.read_text(encoding="utf-8"))["entities"]
+                         if e["item"] == "roboport"), None)
+        except (OSError, ValueError, KeyError):
+            root = None
+    groups = groups_of(sites)
+    main = next((g for g in groups if root in g), None) or max(groups, key=len)
+    return list(main), [s for g in groups if g is not main for s in g]
 
 
 def groups_of(centres):

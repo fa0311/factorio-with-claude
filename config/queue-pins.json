@@ -3,8 +3,9 @@
  "manual": false,
  "builder": "robots",
  "first": [
-  "oil2-coal",
   "robots-ring-north",
+  "robots-ring-north-2",
+  "oil2-coal",
   "coal-nw-2",
   "coal-nw-blackstart",
   "coal-nw-mine",
