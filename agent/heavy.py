@@ -56,6 +56,7 @@ EXTRA = ["tank", "engine-unit", "piercing-rounds-magazine", "solid-fuel", "rocke
          "advanced-circuit", "poison-capsule", "iron-gear-wheel", "steel-plate", "submachine-gun"]
 EXTRA_SHARE = 0.5       # of a chest that only world.db knows (somebody else's buffer): what may be taken
 EXTRA_MIN = 20
+EXTRA_NEAR = 200        # tiles from the spawn: farther chests are not the base's
 STATE = RUNTIME / "heavy.json"
 LOG = RUNTIME / "logs" / "heavy.log"
 VEHICLE_VERSION = 1     # lua/modules/crew.lua VEHICLE_VERSION
@@ -524,7 +525,11 @@ def extra_chests(known):
         return []
     out, per, seen = [], Counter(), {tuple(k) for k in known}
     for x, y, item, _ in rows:
-        if (x, y) in seen or per[item] >= 6:
+        # Only chests in the base, and no magazines: a far chest with magazines is a turret
+        # post's own supply (2026-12-21: a driver walked 430 tiles to the north-west plant's
+        # guard chest for them and was killed on the way).
+        if (x, y) in seen or per[item] >= 6 or item == "piercing-rounds-magazine" \
+                or math.dist((x, y), A.SPAWN) > EXTRA_NEAR:
             continue
         per[item] += 1
         seen.add((x, y))
