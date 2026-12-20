@@ -839,6 +839,32 @@ def wood(state):
         log(f"wood: depots hold {have}; {why}")
 
 
+SALVAGE_EVERY = 180   # seconds between two salvage dispatches
+
+
+def salvage(state):
+    """Every 3 minutes: helpers loot the corpses of fallen workers away from the nests
+    (build.salvage); their loot goes to the depots when they finish. Leaves helpers for
+    scraps and lumber (at most half of the free ones)."""
+    from . import build
+    now = time.time()
+    if now < state.get("salvage_next", 0):
+        return
+    state["salvage_next"] = now + SALVAGE_EVERY
+    free = build.helpers_free()
+    if free < 2 or not build.salvage_targets():
+        return
+    import contextlib, io
+    with contextlib.redirect_stdout(io.StringIO()) as out:
+        try:
+            names = build.salvage(min(3, free // 2))
+        except SystemExit as why:
+            names = []
+            print(why)
+    if names:
+        log(f"{out.getvalue().strip()}: {', '.join(names)}")
+
+
 def ammo(state):
     """Every minute: the quartermaster samples the turrets, warns about those running low, and
     rewrites the ammo haulers' loops in the roster when the turrets changed (quartermaster.py)."""
@@ -1092,7 +1118,8 @@ def main():
         part("guard", guard, threats, building)
         part("defence", defence, building)
         aside("ammo", ammo, building)
-        aside("wood", wood, building)   # 50 s with ~1000 turrets: never holds up the foreman
+        aside("wood", wood, building)
+        aside("salvage", salvage, building)   # 50 s with ~1000 turrets: never holds up the foreman
         if ok:
             part("foreman", foreman, status, building)
             part("returns", returns_room, status, building)

@@ -8,6 +8,7 @@
   bin/build sweep [X1 Y1 X2 Y2]   send a worker to pick up everything lying on the ground around
                                   our buildings, or in that area (--dry counts only)
   bin/build lumber [N]            send a worker to cut the N nearest trees
+  bin/build salvage [N]           send N helpers (default 3) to loot fallen workers' corpses away from nests
   bin/build scrap X1 Y1 X2 Y2 [N] take down what stands in the area on no plan's spot
                                   (--dry lists only; --keep=name,name spares those; defences, big poles,
                                   depot chests and roster chests always stay; --turrets takes gun turrets too)
@@ -819,6 +820,56 @@ def sweep(area=None, dry=False):
     return start([(None, None, cmds)], HELPERS)
 
 
+SALVAGE_PER_TRIP = 6     # corpses one helper visits before it comes home (a corpse can hold a whole inventory)
+SALVAGE_NEST_GAP = 90    # tiles: corpses this near a nest wait until the nest is gone (worms 25-38, biters aggro)
+
+
+def salvage_targets(nests=None):
+    """Character corpses (world.db) not near a nest, nearest to home first: [(x, y)]."""
+    from .world import World
+    if nests is None:
+        try:
+            nests = json.loads((ROOT / "runtime" / "threat-nests.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            nests = []
+    db = World().db
+    corpses = [(x, y) for x, y in db.execute("select x, y from entity where name = 'character-corpse'")]
+    far = [c for c in corpses if all(math.dist(c, (n["x"], n["y"])) > SALVAGE_NEST_GAP for n in nests)]
+    return sorted(far, key=lambda c: math.dist(c, SPAWN))
+
+
+def salvage(helpers=3, dry=False, nests=None):
+    """Send helpers to the corpses of fallen workers: each corpse holds what its worker carried
+    (2026-12-20: 53 corpses north-west held 4,019 iron, 4,095 coal, 2,413 wood and 55 turrets
+    while the depots had 80 iron). A helper loots up to SALVAGE_PER_TRIP corpses (crew.lua `loot`
+    takes only what fits) and hands everything in when it finishes, like every helper."""
+    spots = salvage_targets(nests)
+    if not spots:
+        print("salvage: no corpse away from the nests")
+        return []
+    trips = []
+    rest = list(spots)
+    while rest and len(trips) < helpers:
+        at, cmds = rest.pop(0), []
+        for _ in range(SALVAGE_PER_TRIP):
+            cmds += [{"type": "walk", "x": at[0], "y": at[1], "radius": 1.5}, {"type": "loot"}]
+            if not rest:
+                break
+            rest.sort(key=lambda c: math.dist(c, at))
+            if math.dist(rest[0], at) > 60:
+                break
+            at = rest.pop(0)
+        trips.append((None, None, cmds))
+    print(f"salvage: {len(spots)} corpses away from the nests; {len(trips)} trips, "
+          f"{sum(len(t[2]) // 2 for t in trips)} corpses this time")
+    if dry:
+        return []
+    free = helpers_free()
+    if free <= 0:
+        raise SystemExit(f"salvage: {HELPERS_OUT} helpers are out already; wait for them")
+    return start(trips[:free], HELPERS)
+
+
 # Never scrapped by area: defences, and what joins or powers things a plan cannot know about.
 KEEP = {"gun-turret", "laser-turret", "flamethrower-turret", "radar", "stone-wall", "rocket-silo",
         "big-electric-pole", "medium-electric-pole", "substation"}
@@ -1141,6 +1192,9 @@ def main():
     args = [a for a in args if a not in flags]
     if args[:1] == ["sweep"]:
         print(sweep(tuple(map(float, args[1:5])) if len(args) >= 5 else None, dry="--dry" in flags))
+        return
+    if args[:1] == ["salvage"]:
+        print(salvage(int(args[1]) if len(args) > 1 else 3, dry="--dry" in flags))
         return
     if args[:1] == ["lumber"]:
         print(lumber(int(args[1]) if len(args) > 1 else 30))

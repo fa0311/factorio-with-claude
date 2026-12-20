@@ -1017,9 +1017,14 @@ end
 
 handlers.loot = function(w)
   local e = w.entity
+  local main = e.get_main_inventory()
   for _, corpse in pairs(e.surface.find_entities_filtered{
     type = "character-corpse", position = e.position, radius = e.reach_distance - 1,
   }) do
+    -- Only what fits: a corpse mined into a full inventory spills on the ground.
+    local inv = corpse.get_inventory(defines.inventory.character_corpse)
+    local used = inv and (#inv - inv.count_empty_stacks()) or 0
+    if main and used >= main.count_empty_stacks() then return fail(w, "loot: inventory full") end
     e.mine_entity(corpse, true)
   end
   done(w)

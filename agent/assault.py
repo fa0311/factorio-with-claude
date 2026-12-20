@@ -70,7 +70,15 @@ WAVE_NAMES = WAVE_NAMES + HORDE_NAMES
 WAVE_MAGAZINES = 40             # game: magazines per wave worker (its kit: 2 stacks of 20 in the ammo slots and inventory)
 GUN_RANGE, GUN_DPS = 18, 50     # submachine gun: 10 bullets a second (read from the game)
 WORM_DPS = 27                   # a small worm on one target, measured on a turret in the first run
-MAX_TURRETS, MAX_MAGAZINES = 12, 400       # what one assault may take from the depot
+MAX_TURRETS, MAX_MAGAZINES = 16, 400       # what one assault may take: turrets; magazines hand-made from plates (wave)
+CREEP_MAGAZINES = 1200          # made magazines one turret assault may take from the chests (none is crafted)
+AMMOS = ["piercing-rounds-magazine", "firearm-magazine"]   # turret ammunition, the better first
+MADE = ("gun-turret", "piercing-rounds-magazine", "firearm-magazine", "repair-pack")   # never hand-crafted by creep
+REPAIR = 10                     # repair packs per creep worker (mends turrets between steps)
+SALVO = 4                       # turrets one worker sets at once when it has to step inside a worm's range
+SAFETY = 2.0                    # ratio: least HP / expected damage for a worker and for a turret in a worm step
+PATH_SLACK = 1.5                # seconds a worker inside a worm's range may lose to path requests and turning
+TURRET_SETUP = 1.0              # seconds from placing a turret to its first shot (turning, loading)
 FLOORS = {(6.5, -34.5): {"iron-plate": 400}}  # a chest keeps this much for the builders (the base is being rebuilt)
 LOAD, RESERVE, OWN = 12, 15, 15            # magazines per turret (a firing turret empties one a second; the
                                            # worker reloads it from its spare), least spare per worker, for its gun
@@ -146,14 +154,31 @@ def placeable(points):
     return json.loads(call("sites", [list(p) for p in points]))
 
 
+SOURCES = []   # the chests of the last depot_stock(): DEPOTS, then the armoury's (kit_orders indexes this)
+
+
+def armoury_chests():
+    """The armoury's placed chests (bin/arsenal, runtime/arsenal.json) as depot-like rows."""
+    try:
+        ars = json.loads((RUNTIME / "arsenal.json").read_text(encoding="utf-8")).get("chests") or []
+    except (OSError, ValueError, AttributeError):
+        return []
+    return [{"chest": [c["x"], c["y"]], "stand": [c["x"], c["y"]], "armoury": True}
+            for c in ars if isinstance(c, dict) and c.get("placed") and c.get("item") != "spare"]
+
+
 def depot_stock():
-    """Depot chests and the recipes of the kit, in the form agent.build.Stock takes."""
+    """Depot and armoury chests and the recipes of the kit, in the form agent.build.Stock takes."""
     # config/depots.json grows while a campaign runs (gang chests, expansion units). A process
     # that kept the list of its start saw only the old, empty chests and waited for ever
     # ("short of 649 iron-plate" beside 23,000 plates): reload it on every read.
     refresh_depots()
-    payload = json.dumps({"chests": [d["chest"] for d in DEPOTS],
-                          "items": ["gun-turret", "firearm-magazine", "submachine-gun", "light-armor"]})
+    # Kit takes in chest order: the depots first, then the armoury's chests (made turrets,
+    # magazines, repair packs) for what the depots lack.
+    SOURCES[:] = list(DEPOTS) + armoury_chests()
+    payload = json.dumps({"chests": [d["chest"] for d in SOURCES],
+                          "items": ["gun-turret", "firearm-magazine", "piercing-rounds-magazine", "submachine-gun",
+                                    "light-armor", "repair-pack"]})
     info = build_json(r'''
 local p = helpers.json_to_table([==[
 ''' + payload + r''']==])
@@ -341,8 +366,9 @@ def kit_for(workers, spare=RESERVE + OWN):
 
 def kit_orders(kit):
     cmds, at = [], None
+    chests = SOURCES or DEPOTS
     for (i, item), n in sorted(kit.takes.items()):
-        (cx, cy), stand = DEPOTS[i]["chest"], DEPOTS[i]["stand"]
+        (cx, cy), stand = chests[i]["chest"], chests[i]["stand"]
         if stand != at:
             at = stand
             cmds.append({"type": "walk", "x": stand[0], "y": stand[1], "radius": 1})
