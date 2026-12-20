@@ -147,6 +147,76 @@ class OrdersTest(unittest.TestCase):
         walk = [c for c in cmds if c["type"] == "walk"][-1]
         self.assertGreaterEqual(build._gap(walk["x"], walk["y"], (20.1, 10.1, 20.9, 10.9)), build.CLEARANCE)
 
+    def dense_block(self):
+        """rocket-oil's refinery (2026-12-20): 5x5 machines in a row with one-tile alleys, belts
+        on every free row around them. No spot keeps CLEARANCE from everything there."""
+        ents, boxes = [], []
+        for k in range(-3, 4):                       # refineries 6 tiles apart: one-tile alleys
+            ents.append({"item": "oil-refinery", "x": 170.5 + 6 * k, "y": 63.5})
+            boxes.append([-2.2, -2.2, 2.2, 2.2])
+        for y in (60.5, 66.5):                       # pipes (solid) one tile off the machines
+            for x in range(150, 192):
+                ents.append({"item": "pipe", "x": x + 0.5, "y": y})
+                boxes.append([-0.3, -0.3, 0.3, 0.3])
+        for y in (59.5, 67.5):                       # belts (walked over) beyond the pipes
+            for x in range(150, 192):
+                ents.append({"item": "transport-belt", "x": x + 0.5, "y": y})
+                boxes.append([-0.4, -0.4, 0.4, 0.4])
+        for y in [58.5 - k for k in range(9)] + [68.5 + k for k in range(9)]:   # walls of pipes beyond
+            for x in range(150, 192):
+                ents.append({"item": "pipe", "x": x + 0.5, "y": y})
+                boxes.append([-0.3, -0.3, 0.3, 0.3])
+        plan = {"entities": ents}
+        info = {"entities": [{"box": b, "solid": e["item"] != "transport-belt"} for e, b in zip(ents, boxes)],
+                "obstacles": []}
+        return plan, info
+
+    def test_a_dense_block_still_has_a_stand(self):
+        plan, info = self.dense_block()
+        todo = [3]                                   # the middle refinery at 170.5,63.5
+        spots = build.stands(plan, info, todo)
+        spot, ent = spots[3], plan["entities"][3]
+        self.assertLessEqual(math.dist(spot, (ent["x"], ent["y"])) + 0.7, 10)   # walk tolerance inside reach
+        for e, r in zip(plan["entities"], info["entities"]):
+            b = (e["x"] + r["box"][0], e["y"] + r["box"][1], e["x"] + r["box"][2], e["y"] + r["box"][3])
+            if r["solid"]:
+                self.assertGreaterEqual(build._gap(*spot, b), build.NARROW_CLEARANCE, e)
+
+    def test_the_old_rule_finds_no_stand_there(self):
+        # The failure itself: belts counted as walls and the roomy rule only.
+        plan, info = self.dense_block()
+        for r in info["entities"]:
+            r["solid"] = True
+        with mock.patch.object(build, "NARROW_CLEARANCE", build.CLEARANCE), mock.patch.object(build, "STRETCH", build.REACH):
+            with self.assertRaises(SystemExit):
+                build.stands(plan, info, [3])
+
+    def test_belts_to_come_are_stood_on(self):
+        # A belt is walked over: a spot on a planned belt is free, a spot on a planned pipe is not.
+        plan = {"entities": [{"item": "transport-belt", "x": 0.5, "y": 0.5}]}
+        info = {"entities": [{"box": [-0.4, -0.4, 0.4, 0.4], "solid": False}], "obstacles": []}
+        self.assertEqual(build.stands(plan, info, [0])[0], (0.5, 0.5))
+
+    def test_a_far_entity_gets_a_walk_into_reach(self):
+        # coal-nw-export's splitters (2026-12-20): the walk to the stand stopped 7 tiles short
+        # (crew.lua BOXED) and the place failed "too far". Each entity further than BOXED_SAFE
+        # from its stand is walked into build reach first; a near one is not.
+        ents = [{"item": "inserter", "x": 20.5, "y": 10.5, "drop": "north"},
+                {"item": "inserter", "x": 26.5, "y": 10.5, "drop": "north"}]
+        plan, info, jobs, left = self.job(ents, [{"iron-plate": 50}, {"copper-plate": 50}, {}])
+        (part, kit, cmds), = jobs
+        stand = None
+        for k, c in enumerate(cmds):
+            if c["type"] == "walk" and c["radius"] == 0.3:
+                stand = (c["x"], c["y"])
+            if c["type"] == "place":
+                d = math.dist(stand, (c["x"], c["y"]))
+                before = cmds[k - 1]
+                reach_walk = before["type"] == "walk" and (before["x"], before["y"]) == (c["x"], c["y"])
+                self.assertEqual(reach_walk, d > build.BOXED_SAFE, (c, stand))
+                if reach_walk:
+                    self.assertLessEqual(before["radius"] + 0.4, 10)
+
     def test_split_keeps_order_and_covers_everything(self):
         todo = list(range(20))
         parts = build.split(todo, [1] * 20, 3)

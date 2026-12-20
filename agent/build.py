@@ -74,6 +74,18 @@ REACH = 7.5  # place everything within this distance of where the worker stops (
 NEAR = 8  # a chest this close to a depot stand is emptied from there (reach is 10)
 PACK = 300  # health one repair pack mends
 CLEARANCE = 1.0  # how far a standing spot keeps from any footprint
+# Where nothing is that free (a dense block: furnace rows, refineries side by side, one-tile
+# alleys), a spot is looked for again with the narrow rule: the character's own body (0.4 tiles
+# wide) plus a margin keeps clear, anywhere within STRETCH of the entity. STRETCH + the walk's
+# arrival tolerance (radius 0.3 + 0.4) stays inside the build distance (10).
+NARROW_CLEARANCE = 0.45
+STRETCH = 9.0
+# A walk that finds its stand boxed in stops up to 7 tiles short of it (crew.lua BOXED): from
+# there an entity more than BOXED_SAFE from the stand can be out of build reach ("place: too
+# far", 2026-12-20: coal-nw-export's splitters). Such an entity gets a walk to itself first,
+# with a radius inside the build distance: done at once when the worker is in reach already.
+BOXED_SAFE = 2.5
+IN_REACH = 9.0
 
 
 def lua_json(code):
@@ -220,6 +232,8 @@ for i, ent in ipairs(p.entities) do
     end
     local b = result.collision_box
     r.box = {b.left_top.x, b.left_top.y, b.right_bottom.x, b.right_bottom.y}
+    -- solid: a character cannot stand on it (belts, rails, landfill are walked over)
+    r.solid = result.collision_mask.layers["player"] and true or false
     if not r.exists or r.rotate or r.recipe then -- obstacles matter only around what is still to do
       x1, y1 = math.min(x1, ent.x), math.min(y1, ent.y)
       x2, y2 = math.max(x2, ent.x), math.max(y2, ent.y)
@@ -382,6 +396,8 @@ def stands(plan, info, todo):
     """Choose where to stand for each entity: few stops, never on a footprint."""
     boxes = list(info["obstacles"] or []) if isinstance(info["obstacles"], list) else []
     for ent, r in zip(plan["entities"], info["entities"]):
+        if r.get("solid") is False:
+            continue   # a belt to come is walked over like one that stands (the game's obstacles skip them too)
         b = r["box"]
         boxes.append((ent["x"] + b[0], ent["y"] + b[1], ent["x"] + b[2], ent["y"] + b[3]))
 
@@ -395,16 +411,35 @@ def stands(plan, info, todo):
             for cy in range(math.floor(b[1] / cell), math.floor(b[3] / cell) + 1):
                 grid.setdefault((cx, cy), []).append(b)
 
-    def free(px, py):
+    def free(px, py, clearance=CLEARANCE):
         seen = set()
-        for cx in range(math.floor((px - CLEARANCE) / cell), math.floor((px + CLEARANCE) / cell) + 1):
-            for cy in range(math.floor((py - CLEARANCE) / cell), math.floor((py + CLEARANCE) / cell) + 1):
+        for cx in range(math.floor((px - clearance) / cell), math.floor((px + clearance) / cell) + 1):
+            for cy in range(math.floor((py - clearance) / cell), math.floor((py + clearance) / cell) + 1):
                 for b in grid.get((cx, cy), ()):
                     if id(b) not in seen:
                         seen.add(id(b))
-                        if _gap(px, py, b) < CLEARANCE:
+                        if _gap(px, py, b) < clearance:
                             return False
         return True
+
+    def search(ent, rest, reach, clearance):
+        best, best_score = None, None
+        n = int(reach * 2)   # half-tile steps over the whole reach
+        for gx in range(-n, n + 1):
+            for gy in range(-n, n + 1):
+                px, py = ent["x"] + gx / 2, ent["y"] + gy / 2
+                if math.dist((px, py), (ent["x"], ent["y"])) > reach or not free(px, py, clearance):
+                    continue
+                # Cover as many of the following entities as possible, in order.
+                covered = 0
+                for other in rest:
+                    if math.dist((px, py), (other["x"], other["y"])) > reach:
+                        break
+                    covered += 1
+                score = (-covered, math.dist((px, py), (ent["x"], ent["y"])))
+                if best_score is None or score < best_score:
+                    best, best_score = (px, py), score
+        return best
 
     spots, current = {}, None
     for k, i in enumerate(todo):
@@ -412,23 +447,9 @@ def stands(plan, info, todo):
         if current and math.dist(current, (ent["x"], ent["y"])) <= REACH:
             spots[i] = current
             continue
-        best, best_score = None, None
         rest = [plan["entities"][j] for j in todo[k:]]
-        n = int(REACH * 2)   # half-tile steps over the whole reach
-        for gx in range(-n, n + 1):
-            for gy in range(-n, n + 1):
-                px, py = ent["x"] + gx / 2, ent["y"] + gy / 2
-                if math.dist((px, py), (ent["x"], ent["y"])) > REACH or not free(px, py):
-                    continue
-                # Cover as many of the following entities as possible, in order.
-                covered = 0
-                for other in rest:
-                    if math.dist((px, py), (other["x"], other["y"])) > REACH:
-                        break
-                    covered += 1
-                score = (-covered, math.dist((px, py), (ent["x"], ent["y"])))
-                if best_score is None or score < best_score:
-                    best, best_score = (px, py), score
+        # The roomy rule first; in a dense block the narrow one, out to the edge of build reach.
+        best = search(ent, rest, REACH, CLEARANCE) or search(ent, rest, STRETCH, NARROW_CLEARANCE)
         if not best:
             raise SystemExit(f"no free spot to stand near {ent['item']} at {ent['x']},{ent['y']}")
         current = spots[i] = best
@@ -475,6 +496,9 @@ def orders(plan, info, kit, todo, spots):
         if spots[i] != current:
             current = spots[i]
             cmds.append({"type": "walk", "x": current[0], "y": current[1], "radius": 0.3})
+        if math.dist(current, (ent["x"], ent["y"])) > BOXED_SAFE:
+            # in reach even when the walk to the stand stopped short of it (see BOXED_SAFE)
+            cmds.append({"type": "walk", "x": ent["x"], "y": ent["y"], "radius": IN_REACH})
         for wild in info["entities"][i].get("clear") or []:
             cmds.append({"type": "fell", "x": wild["x"], "y": wild["y"]})
         for old in info["entities"][i].get("replace") or []:
