@@ -119,6 +119,13 @@ def lua_reply(covered="0", ours="10"):
 
 
 class Guard(QueueTest):
+    """guard_spot is switched off in play (director.SCATTER_GUARDS, defence v3); the code is tested on."""
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch.object(director, "SCATTER_GUARDS", True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def threats(self, x=10, y=10, count=5):
         return [{"x": x, "y": y, "count": count}]
 
@@ -177,7 +184,7 @@ class Loop(QueueTest):
     """director.main() with `once`: every part runs even when another fails."""
 
     def run_once(self, **parts):
-        names = ["step", "watch", "guard", "defence", "ammo", "foreman", "returns_room", "research", "robot_frontier", "power", "perimeter", "camera",
+        names = ["step", "watch", "guard", "defence", "ammo", "foreman", "returns_room", "research", "robot_frontier", "power", "camera",
                  "database", "autopilot_pass", "endgame"]
         mocks = {n: mock.Mock(return_value=({}, [])) if n == "step" else mock.Mock() for n in names}
         mocks.update(parts)

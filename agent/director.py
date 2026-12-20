@@ -485,7 +485,9 @@ def foreman(status, state):
     try:   # agent/perf.py measures the script cost: below its UPS share the builders shrink
         from . import perf
         if not perf.ups_ok():
-            cap = min(cap, perf.allow("builder", len(busy)))
+            # never below the floor crew_size keeps: allow() scales what is out, and with nobody
+            # out it gave 0 for good ("builders 0 of 0 out" for half an hour, 2026-12-20)
+            cap = min(cap, max(math.ceil(crew_max() * LEAST_SHARE), perf.allow("builder", len(busy))))
     except (Exception, SystemExit):
         pass
     active = {out[n]["plan"] for n in busy}
@@ -896,9 +898,18 @@ def ammo(state):
 GUARD_SPACING = 128   # tiles of the factory's outline (a circle of extent radius) per automatic guard pair at most
 
 
+# Defence v3 (docs/defense-v3.md, user 2026-12-20): no more turrets dropped wherever enemies show up,
+# and no perimeter ring that rewrites other plans: concentrated bastions instead. Both kept as code,
+# switched off.
+SCATTER_GUARDS = False
+PERIMETER_RING = False
+
+
 def guard_spot(x, y, why, state, least=4):
     """Two loaded gun turrets at x,y unless turrets cover it already: a plan the scheduler
     takes as urgent (autopilot.force). Returns the plan's path, or None. `least`: how many of our buildings must stand within 20 tiles."""
+    if not SCATTER_GUARDS:
+        return None
     from . import rcon
     from .layout import Plan
     spots = state.get("guarded")
@@ -1127,7 +1138,8 @@ def main():
         part("frontier", robot_frontier, building)
         part("power", power, building)
         aside("ties", power_ties, building)
-        aside("perimeter", perimeter, building)
+        if PERIMETER_RING:
+            aside("perimeter", perimeter, building)
         if ok:
             part("camera", camera, status, building, threats)
         aside("database", database, building)
