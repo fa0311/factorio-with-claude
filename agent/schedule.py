@@ -496,10 +496,23 @@ def inputs_missing(p, plans, available):
     return out
 
 
+NEST_SAFE = 200   # tiles from every known nest: the interior (Cover.interior)
+
+
 class Cover:
     """Turret coverage: standing turrets, the base ring's inside, the turrets of defence plans."""
 
-    def __init__(self, world, plans, perimeter=None):
+    def __init__(self, world, plans, perimeter=None, nests=None):
+        # Defence v3 (docs/defense-v3.md): turrets stand where the nests are; a machine farther
+        # than NEST_SAFE from every known nest is the interior and needs no turret of its own
+        # (2026-12-20: v2-purple-1 and v2-yellow-1, 250+ tiles from any nest, were held for
+        # "no turret within 24 tiles"). Without a nest list the old rule holds.
+        if nests is None:
+            try:
+                nests = json.loads((ROOT / "runtime" / "threat-nests.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError, NameError):
+                nests = []
+        self.nests = [(n["x"], n["y"]) for n in nests if isinstance(n, dict) and "x" in n]
         self.grid = {}
         for t in world.turret_xy:
             self.grid.setdefault((math.floor(t[0] / COVER), math.floor(t[1] / COVER)), []).append(t)
@@ -528,8 +541,11 @@ class Cover:
         gx, gy = math.floor(pt[0] / COVER), math.floor(pt[1] / COVER)
         return any(math.dist(pt, t) <= COVER for dx in (-1, 0, 1) for dy in (-1, 0, 1) for t in self.grid.get((gx + dx, gy + dy), ()))
 
+    def interior(self, pt):
+        return bool(self.nests) and all(math.dist(pt, n) > NEST_SAFE for n in self.nests)
+
     def exposed(self, p):
-        return [pt for pt in p.polluters if not self.inside(pt) and not self.standing(pt)]
+        return [pt for pt in p.polluters if not self.inside(pt) and not self.standing(pt) and not self.interior(pt)]
 
     def defenders(self, p, pts, plans):
         """(defence plans that cover the points, the points none covers). The site plan named
