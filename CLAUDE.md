@@ -75,6 +75,9 @@ that many times the present demand; raise it rather than pinning plans by hand.
 - Map data is in SQLite (`bin/world sql '...'`, `bin/world map X1 Y1 X2 Y2`, `bin/atlas`).
 - Exploring needs a real player's character: `bin/scout go ... --player Claude`.
 - Enemy nests are cleared with `bin/assault` (turret creep or an armed wave).
+- Game knowledge: `bin/wiki read PAGE [--section WORD]`, `bin/wiki toc PAGE`, `bin/wiki search WORD`
+  read the Japanese wiki (wikiwiki.jp/factorio, e.g. 敵, タレット) as text, cached a week in
+  runtime/wiki/. Check a mechanic there before designing around a guess.
 
 ## The stream
 - `bin/say "…"` speaks a line as ずんだもん (short, ends in のだ). Say what you are doing and
