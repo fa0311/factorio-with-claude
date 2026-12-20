@@ -21,8 +21,6 @@
   "coal-nw-1",
   "power2-nw-3",
   "power2-line-north",
-  "power2-steam-north-1",
-  "power2-feed-north-1",
   "power-tie-472-12",
   "builder-copper",
   "steel-tap",
@@ -112,7 +110,9 @@
   "v2-feed-y-copper-2",
   "robots-ring-north-2",
   "power2-steam-north-2",
-  "power2-feed-north-2"
+  "power2-feed-north-2",
+  "power2-steam-north-1",
+  "power2-feed-north-1"
  ],
  "weights": {}
 }
