@@ -1092,13 +1092,16 @@ def allocate(plans, weights, stock, raw=None, builders=TEAMS * 6, first=()):
     return {"plans": {n: dict(+got[n]) for n in served}, "builders": crew, "short": short}
 
 
-def allocation(world=None, graph=None, plans=None, a=None, builders=TEAMS * 6, stock=None):
+def allocation(world=None, graph=None, plans=None, a=None, builders=TEAMS * 6, stock=None, skip=()):
     """For the builders' loop: assess and allocate in one call (about 0.3 s, no RCON).
-    `stock` defaults to the depots as runtime/world.db has them."""
+    `stock` defaults to the depots as runtime/world.db has them. `skip`: plans the foreman
+    found with nothing to place; they get no builders (2026-12-20: 9 free builders all went to
+    9 such plans, nobody built for half an hour)."""
     if plans is None:
         world, graph, plans = load(world)
     a = a or assess(world, graph, plans)
-    out = allocate(plans, a["weights"], stock if stock is not None else dict(world.depot), world.raw, builders, a["urgent"])
+    weights = {n: w for n, w in a["weights"].items() if n not in skip}
+    out = allocate(plans, weights, stock if stock is not None else dict(world.depot), world.raw, builders, [n for n in a["urgent"] if n not in skip])
     out.update(weights=a["weights"], tiers=a["tiers"], held=a["held"], urgent=a["urgent"], supply=a["supply"],
                time=int(time.time()))
     return out

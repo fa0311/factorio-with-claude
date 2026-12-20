@@ -385,7 +385,11 @@ def allocation(state, now, room):
         return got[2]
     try:
         from . import schedule
-        alloc = schedule.allocation(builders=room)
+        # plans seen standing (nothing to place, file unchanged) get no builders of this round
+        sts = state.get("stands", {})
+        mtime = {n: (ROOT / "plans" / f"{n}.json").stat().st_mtime for n in sts if (ROOT / "plans" / f"{n}.json").exists()}
+        skip = {n for n, seen in sts.items() if mtime.get(n) == seen[0] and now - seen[1] < STANDS}
+        alloc = schedule.allocation(builders=room, skip=skip)
     except (Exception, SystemExit) as error:
         if not cache.get("alloc_warned"):
             cache["alloc_warned"] = True
