@@ -148,6 +148,8 @@ def fetch_tree():
         if not isinstance(t["ingredients"], dict):
             t["ingredients"] = {}
     data["queue"] = _list(data["queue"])
+    data.setdefault("current", None)  # nil when nothing is researched
+    data.setdefault("progress", 0.0)
     return data
 
 

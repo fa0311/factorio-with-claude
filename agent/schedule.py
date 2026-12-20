@@ -781,6 +781,11 @@ def assess(world, graph, plans, inc=None, all_tech=False, pins=None):
             payback = (p.iron + p.copper) / p.gain(item)
             put(name, "income", 1.0 / (1.0 + payback / HOUR), f"income {state}: +{p.gain(item):.0f} {item}/min ({short[item]}); "
                 f"{cost}, pays back in {payback:.1f} min")
+        elif p.cls == "supply" and (fed := next((n for n in p.needs if n in plans and plans[n].cls == "science"
+                                                 and plans[n].built and not plans[n].missing), None)):
+            # A feed of a science cell that stands: the cell makes nothing without it (2026-12-20:
+            # v2-purple-1 stood complete, its stone and brick feeds ranked "rest", no purple).
+            put(name, "path", 1.0, f"path {state}: feeds {fed}, which stands and waits for it; {cost}")
         elif p.cls == "science":
             put(name, "path", 1.0 - position[name] / len(names), f"path {state}: science chain to the rocket" + (f" ({p.note})" if p.note else "") + f"; {cost}")
         else:
