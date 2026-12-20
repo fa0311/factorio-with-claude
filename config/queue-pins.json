@@ -1,5 +1,5 @@
 {
- "_doc": "Operator's hand on the build queue (docs/autopilot.md). The director rewrites config/build-queue.json from agent/schedule.py every few minutes; edit THIS file instead of the queue. first: built before everything, in this order. after: {anchor plan: [plans]} placed right behind the anchor. hold: never queued. manual: true stops the director from writing the queue at all (then edit build-queue.json by hand). builder: walk | robots (agent/robots.py ghosts where a roboport network covers the plan).",
+ "_doc": "Operator's hand on the build queue (docs/autopilot.md). The director rewrites config/build-queue.json from agent/schedule.py every few minutes; edit THIS file instead of the queue. first: built before everything, in this order. after: {anchor plan: [plans]} placed right behind the anchor. hold: never queued. manual: true stops the director from writing the queue at all (then edit build-queue.json by hand). builder: walk | robots (agent/robots.py ghosts where a roboport network covers the plan). hold_area: [[x1, y1, x2, y2]] holds every plan that reaches into it (and the defence plans that guard only held plans).",
  "manual": false,
  "builder": "robots",
  "first": [
@@ -114,5 +114,13 @@
   "power2-steam-north-1",
   "power2-feed-north-1"
  ],
- "weights": {}
+ "weights": {},
+ "hold_area": [
+  [
+   -700,
+   -1600,
+   700,
+   -800
+  ]
+ ]
 }

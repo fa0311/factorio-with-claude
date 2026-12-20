@@ -714,6 +714,29 @@ def assess(world, graph, plans, inc=None, all_tech=False, pins=None):
         asked = wanted(pins)
     except Exception:
         asked = {"admit": set(), "urgent": [], "hold": set()}
+    # A defence plan that guards only held plans is held with them: the loss guard wrote ten
+    # bastions for the held north plant and their builders walked 1,100 tiles through nests
+    # (40 workers lost in 10 minutes, 2026-12-21).
+    # hold_area in the pins: [[x1, y1, x2, y2], ...]; a plan that reaches into one is held (ground
+    # walkers cannot reach until the nests on the way are cleared).
+    held_with = {}
+    for n, q in plans.items():
+        box = getattr(q, "box", None)
+        if not box:
+            continue
+        for a in pins.get("hold_area") or []:
+            if box[0] <= a[2] and box[2] >= a[0] and box[1] <= a[3] and box[3] >= a[1]:
+                held_with[n] = "reaches into a held area of config/queue-pins.json (%s)" % ", ".join(f"{v:g}" for v in a)
+    gone = set(asked["hold"]) | set(held_with)
+    more = True
+    while more:
+        more = False
+        for n, q in plans.items():
+            cov = q.gives.get("covers") or []
+            if n not in gone and q.cls == "defence" and cov and all(c in gone for c in cov):
+                held_with[n] = "guards only held plans (" + ", ".join(cov[:3]) + ")"
+                gone.add(n)
+                more = True
     names = list(graph["plans"]) + [n for n in plans if n not in graph["plans"]]
     position = {n: i for i, n in enumerate(names)}
     goal_left = sum(world.tech[t]["units"] for t in needed_techs(world, graph.get("goal", "")) if not world.tech[t]["done"])
@@ -752,6 +775,9 @@ def assess(world, graph, plans, inc=None, all_tech=False, pins=None):
             later[name] = "optional" + (f" ({p.note})" if p.note else "")
         if name in asked["hold"]:
             later[name] = "held by config/queue-pins.json"
+            continue
+        if name in held_with:
+            later[name] = held_with[name]
             continue
         if not p.known and not p.built and name not in asked["admit"] and not name.startswith("robots-ring"):
             later[name] = "not in config/plan-graph.json (plans or families) and not asked for: add it there"

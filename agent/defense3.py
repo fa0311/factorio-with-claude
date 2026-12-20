@@ -734,9 +734,18 @@ def guard(save=False, log=print, minutes=LOSS_WINDOW, n=LOSS_MIN, lines=None, no
     have, fresh = bastion_centres(plans), set()
     sites = hit_sites(losses, guard_nests([p for v in rep.values() for p in v["at"]], r=LOSS_REACH), offs, seen, n)
     out = []
+    try:   # plans the operator holds are not being built: no bastion is laid out for them
+        from .autopilot import read_pins
+        held = set(read_pins().get("hold") or [])
+    except Exception:
+        held = set()
     for s in sites:
         head = (f"site {s['centre']} ({', '.join(s['plans'])}): {s['lines']} bites, {s['lost']} entities lost to "
                 f"{', '.join(s['by'][:3])}")
+        if s["plans"] and all(p in held for p in s["plans"]):
+            log(head + "; every plan there is held (config/queue-pins.json): no bastion")
+            out.append({"site": s, "why": "held"})
+            continue
         if not s["u"]:
             log(head + f"; no nest or attack-group start within {LOSS_REACH} tiles: direction unknown")
             out.append({"site": s, "why": "no source"})
