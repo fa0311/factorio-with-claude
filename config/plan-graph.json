@@ -894,10 +894,11 @@
   "power2-steam-north-1": {
    "class": "power",
    "needs": [
-    "power2-line-north"
+    "power2-line-north",
+    "power2-feed-north-1"
    ],
    "gives": {
-    "mw": 144
+    "mw": 72
    },
    "by": "steam-engine"
   },
@@ -1048,7 +1049,8 @@
   "power2-steam-north-2": {
    "class": "power",
    "needs": [
-    "power2-line-north-2"
+    "power2-line-north-2",
+    "power2-feed-north-2"
    ],
    "gives": {
     "mw": 36
@@ -1602,6 +1604,28 @@
    ],
    "gives": {},
    "note": "bin/science2: purple|yellow T beside v2-cell-1a's labs to their S2 belts"
+  },
+  "power2-feed-north-1": {
+   "class": "power",
+   "needs": [
+    "power2-line-north"
+   ],
+   "gives": {
+    "mw": 0
+   },
+   "by": "electric-mining-drill",
+   "note": "bin/power2 feed: 30 drills on the north coal, 1,080/min into power2-steam-north-1's two feed tiles"
+  },
+  "power2-feed-north-2": {
+   "class": "power",
+   "needs": [
+    "power2-line-north-2"
+   ],
+   "gives": {
+    "mw": 0
+   },
+   "by": "electric-mining-drill",
+   "note": "bin/power2 feed: 15 drills, 540/min into power2-steam-north-2's feed tile"
   }
  }
 }

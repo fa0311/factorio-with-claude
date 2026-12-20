@@ -20,6 +20,10 @@
   "coal-nw-1",
   "power2-nw-3",
   "power2-line-north",
+  "power2-steam-north-1",
+  "power2-feed-north-1",
+  "power2-steam-north-2",
+  "power2-feed-north-2",
   "power-tie-472-12",
   "builder-copper",
   "steel-tap",
@@ -85,8 +89,6 @@
   ]
  },
  "hold": [
-  "power2-steam-north-1",
-  "power2-steam-north-2",
   "power2-steam-west-2",
   "power2-steam-far-east-2",
   "power2-steam-wsw-2",

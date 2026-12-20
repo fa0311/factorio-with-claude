@@ -84,3 +84,39 @@ class BigPath(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FakeBeltPlan:
+    """Records what feed_band lays."""
+
+    def __init__(self):
+        self.adds, self.belts = [], []
+
+    def add(self, item, x, y, **extra):
+        self.adds.append((item, x, y, extra.get("dir")))
+        return True
+
+    def belt(self, points, item="transport-belt", last=None):
+        self.belts.append(list(points))
+
+
+class Feed(unittest.TestCase):
+    band = {"by": 10, "drills": [(0, 7, "south"), (3, 11, "north")], "poles": [(-1, 9)], "belt": (0, 5)}
+
+    def test_name(self):
+        self.assertEqual(power2.feed_name("power2-steam-north-1"), "power2-feed-north-1")
+
+    def test_band_flows_toward_the_feed(self):
+        p = FakeBeltPlan()
+        end, out = power2.feed_band(p, dict(self.band), (-40, 50))
+        self.assertEqual(p.belts, [[(5, 10), (0, 10)]])
+        self.assertEqual((end, out), ((0, 10), (-1, 10)))
+        p = FakeBeltPlan()
+        end, out = power2.feed_band(p, dict(self.band), (40, 50))
+        self.assertEqual(p.belts, [[(0, 10), (5, 10)]])
+        self.assertEqual((end, out), ((5, 10), (6, 10)))
+        self.assertEqual(sum(1 for a in p.adds if a[0] == "electric-mining-drill"), 2)
+
+    def test_wave_lists_the_feed_after_its_site(self):
+        names = [n for n, _ in power2.wave_status(1)]
+        self.assertEqual(names, ["power2-line-north", "power2-steam-north-1", "power2-feed-north-1"])

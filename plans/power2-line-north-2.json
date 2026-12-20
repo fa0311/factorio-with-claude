@@ -1,6 +1,6 @@
 {
  "name": "power2-line-north-2",
- "description": "Backbone: the steam site north (hub pole (-22, -1055)) to the main grid. 31 big poles from (-22, -1055) to the grid near (-31, -139) (855 tiles as the crow flies).",
+ "description": "Backbone: the steam site north (hub pole (-6, -1035)) to the main grid. 31 standing big poles and 0 new ones from the hub (-6, -1035) to the line's pole (-18, -1025).",
  "entities": [
   {"item": "big-electric-pole", "x": -17.0, "y": -1024.0},
   {"item": "big-electric-pole", "x": -17.0, "y": -994.0},

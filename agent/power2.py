@@ -1312,7 +1312,10 @@ BLOCK_W, BLOCK_H = 27, 3 + PAIR_STEP * BLOCK_PAIRS
 # world.db's patch table (ids change when bin/atlas rebuilds). Wave 1 takes the grid to 160 MW,
 # wave 2 to 500 MW (docs/power2.md section 10).
 STEAM_WAVES = {
-    1: [("north", (-128, -1116), 4)],
+    # north: 2 blocks, not 4: only two block sites near the patch stand in the defence interior
+    # (block_nest_r); the other ground is the oil field pipes of oil-f-m166-m1380 or near the
+    # spawners at (-260,-937). Wave 2's north block (east of the patch) makes it 108 MW.
+    1: [("north", (-128, -1116), 2)],
     2: [("north", (-128, -1116), 1), ("west", (-712, -368), 1), ("far-east", (1109, -24), 2), ("wsw", (-1121, 628), 4)],
 }
 LINE_TARGETS = {   # where each site's big-pole line joins the grid: standing poles within 60 tiles of this point
@@ -1402,6 +1405,20 @@ def water_chain(p, goals, near, rect):
     return False
 
 
+def block_nest_r():
+    """Tiles a steam block or a feed drill keeps from every spawner: the defence interior."""
+    from .extent import frac
+    from .schedule import NEST_SAFE
+    return max(frac(NEST_SHARE), NEST_SAFE)
+
+
+def nest_gap(p, pt, box=400):
+    """Distance from `pt` to the nearest known spawner within `box` tiles (world.db), else inf."""
+    rows = p.world.db.execute("select x, y from entity where type = 'unit-spawner' and x between ? and ? "
+                              "and y between ? and ?", (pt[0] - box, pt[0] + box, pt[1] - box, pt[1] + box)).fetchall()
+    return min((math.dist(pt, r) for r in rows), default=math.inf)
+
+
 def coal_patch(point):
     """The coal patch row (world.db patch table) whose box holds `point`, else the nearest."""
     con = db()
@@ -1415,7 +1432,7 @@ def coal_patch(point):
     return dict(zip(keys, best))
 
 
-def steam_site(name, point, blocks, wave, dry=False):
+def steam_site(name, point, blocks, wave, dry=False, shores=None):
     """plans/power2-steam-NAME-W.json: `blocks` steam blocks on free land beside the coal patch at
     `point`, each within reach of a shore (its two offshore pumps), wired together by medium poles,
     with a big hub pole on the side nearest the grid. The coal comes from the patch's drills (the
@@ -1431,6 +1448,10 @@ def steam_site(name, point, blocks, wave, dry=False):
     around = SITE_AROUND * max(patch["x2"] - patch["x1"], patch["y2"] - patch["y1"])
     bounds = (int(patch["x1"] - around), int(patch["y1"] - around), int(patch["x2"] + around), int(patch["y2"] + around))
     feeds = []
+    # A block is a polluter: it stands in the interior (schedule.NEST_SAFE from every known nest),
+    # where the defence rule asks no turret of it. NEST_SHARE alone put north-1's south-west blocks
+    # 136 and 187 tiles from the spawners at (-260,-937) (2026-12-20).
+    nest_r = block_nest_r()
     # Blocks stay where the last version of this plan put them (the expander lays its coal belts
     # to their feed tiles): reuse each old box while its ground is still free.
     old = []
@@ -1440,14 +1461,20 @@ def steam_site(name, point, blocks, wave, dry=False):
             break
     for b in range(blocks):
         site = None
-        if b < len(old):
+        if b < len(old) and any((x, y) in p.ignore for x in range(old[b][0], old[b][2]) for y in range(old[b][1], old[b][3])):
+            # only a block that has begun to stand keeps its box; an unbuilt one is placed afresh
             ox, oy = old[b][0], old[b][1]
-            if all(p._can(x, y) for x in range(ox - 2, ox + BLOCK_W + 2) for y in range(oy - 2, oy + BLOCK_H + 2)):
+            if all(p._can(x, y) for x in range(ox - 2, ox + BLOCK_W + 2) for y in range(oy - 2, oy + BLOCK_H + 2)) \
+                    and nest_gap(p, (ox + BLOCK_W / 2, oy + BLOCK_H / 2)) >= nest_r + max(BLOCK_W, BLOCK_H) / 2 + 2:
                 site = (ox, oy)
-        for shore in (BLOCK_H // 2, BLOCK_H):     # a longer pump pipe before giving up
-            site = site or find_site(p, BLOCK_W, BLOCK_H, margin=2, nest_r=frac(NEST_SHARE), water=True, step=2,
+        for shore in shores or (BLOCK_H // 2, BLOCK_H):     # a longer pump pipe before giving up
+            site = site or find_site(p, BLOCK_W, BLOCK_H, margin=2, nest_r=nest_r, water=True, step=2,
                                      bounds=bounds, centre=(cx, cy), shore=shore)
         if not site:
+            if shores is None:
+                # the first block took the ground the next one needed (nearest the patch with a
+                # short pump pipe): place them all again allowing the longer pipe from the start
+                return steam_site(name, point, blocks, wave, dry, shores=(BLOCK_H,))
             p.problems.append(f"block {b + 1}: no free {BLOCK_W} x {BLOCK_H} site within {around:.0f} tiles of the patch "
                               f"and {BLOCK_H} of a shore")
             return p
@@ -1748,8 +1775,54 @@ def line_for(name, wave, dry=False):
         p = new_plan(line_name(name, wave), "", dry)
         p.problems.append(f"{path.name} has no hub")
         return p
-    return line_plan(line_name(name, wave), tuple(hub), LINE_TARGETS.get(name, BASE_CENTRE), dry,
+    lname = line_name(name, wave)
+    kept = standing_line(lname)
+    if kept:
+        return line_extend(lname, tuple(hub), kept, dry,
+                           doc=f"Backbone: the steam site {name} (hub pole {tuple(hub)}) to the main grid.")
+    return line_plan(lname, tuple(hub), LINE_TARGETS.get(name, BASE_CENTRE), dry,
                      doc=f"Backbone: the steam site {name} (hub pole {tuple(hub)}) to the main grid.")
+
+
+def standing_line(lname):
+    """Top-left spots of the big poles of plans/LNAME.json that stand (world.db), when they all
+    stand: a built line is kept and only extended when its site moves."""
+    path = PLANS / f"{lname}.json"
+    if not path.exists():
+        return []
+    spots = [(math.floor(e["x"] - 1), math.floor(e["y"] - 1)) for e in json.loads(path.read_text(encoding="utf-8"))["entities"]
+             if e["item"] == "big-electric-pole"]
+    con = db()
+    try:
+        have = sum(1 for x, y in spots if con.execute(
+            "select 1 from entity where name = 'big-electric-pole' and x = ? and y = ?", (x + 1, y + 1)).fetchone())
+    finally:
+        con.close()
+    return spots if spots and have == len(spots) else []
+
+
+def line_extend(lname, hub, kept, dry, doc=""):
+    """The standing line `kept` (every pole stays in the plan, so a lost one is rebuilt) plus
+    big-pole hops from the site's hub to its nearest pole. A steam site regenerated away from
+    its old hub (north-1 left the ground near the spawners at (-260,-937), 2026-12-20) costs a
+    few poles, not a second line to the base."""
+    p = new_plan(lname, doc, dry)
+    p.phase = 0
+    for s in kept:
+        p.add("big-electric-pole", *s)
+    reach = N.e("big-electric-pole")["wire"] - 0.5
+    goals = [((x + 1, y + 1), reach + 0.5) for x, y in kept]
+    near = min(kept, key=lambda s: math.dist(s, hub))
+    path = big_path(p, hub, goals, (near[0] + 1, near[1] + 1), cost=line_cost(p))
+    if path is None:
+        p.problems.append(f"no big-pole route from the hub {hub} to the standing line (got as far as {big_path.closest})")
+        return p
+    p.phase = 1
+    for s in path:
+        p.add("big-electric-pole", *s)
+    p.description = (doc + " " if doc else "") + (f"{len(kept)} standing big poles and {len(path)} new ones from the hub "
+                                                   f"{hub} to the line's pole {near}.")
+    return p
 
 
 def backbone_east(dry=False):
@@ -1835,7 +1908,7 @@ def backbone_v2(dry=False):
     return p
 
 
-def steam_wave(wave, save_=False, quiet=False):
+def steam_wave(wave, save_=False, quiet=False, only=None):
     """Generate a wave's site plans and their lines (runtime/power2-dry/, or plans/ with save_).
     Prints the numbers, the coal request for the expander, and the plan-graph lines."""
     dry = not save_
@@ -1844,7 +1917,7 @@ def steam_wave(wave, save_=False, quiet=False):
         raise SystemExit(f"no steam wave {wave}; waves: {', '.join(map(str, STEAM_WAVES))}")
     made, bad = [], 0
     for name, point, blocks in sites:
-        if not blocks:
+        if not blocks or (only and name not in only):
             continue
         p = steam_site(name, point, blocks, wave, dry)
         if p.problems:
@@ -1861,6 +1934,10 @@ def steam_wave(wave, save_=False, quiet=False):
         for f in p.feeds:
             print(f"  expand request: block {f['block']}: {f['coal_min']} coal/min on a yellow belt heading {f['dir']} into "
                   f"({f['feed'][0]},{f['feed'][1]})")
+        if feed_main([p.name], dry, quiet=True):
+            bad += 1
+            continue
+        made.append(feed_name(p.name))
         line = (DRY if dry else PLANS) / f"{line_name(name, wave)}.json"
         q = line_for(name, wave, dry)
         if q.problems:
@@ -1920,13 +1997,209 @@ def print_feeds():
                         for t, by in feeds))
 
 
+FEED_STUB = 3      # tiles of straight north-going belt that end a feed: the site keeps them free
+
+
+def feed_name(site):
+    """power2-steam-north-1 -> power2-feed-north-1."""
+    return "power2-feed-" + site[len("power2-steam-"):]
+
+
+def feed_bands(p, patch_box, spawners, keep):
+    """coalnw.pack's drill bands over the coal in patch_box, without the drills that stand
+    within `keep` of a spawner (a drill pollutes too: the feed stays in the interior)."""
+    from . import coalnw
+    x1, y1, x2, y2 = patch_box
+    patches = coalnw.coal_patches(p.world, box=(x1 - 4, y1 - 4, x2 + 4, y2 + 4))
+    if not patches:
+        return []
+    out = []
+    for tiles in patches[:3]:
+        if len(tiles) < 40:
+            continue
+        for b in coalnw.pack(p, coalnw.bbox(tiles), busy=frozenset(t for o in out for d in o["drills"]
+                                                                    for t in [(d[0] + i, d[1] + j) for i in range(3) for j in range(3)])):
+            far = lambda d: all(math.dist((d[0] + 1.5, d[1] + 1.5), s_) >= keep for s_ in spawners)
+            units = [dict(u, drills=[d for d in u["drills"] if far(d)]) for u in b["unit_list"]]
+            # keep the longest run of units that still has drills (a band's belt is one piece)
+            runs, cur = [], []
+            for u in units:
+                if u["drills"]:
+                    cur.append(u)
+                elif cur:
+                    runs.append(cur)
+                    cur = []
+            if cur:
+                runs.append(cur)
+            if not runs:
+                continue
+            best = max(runs, key=lambda r: sum(len(u["drills"]) for u in r))
+            poles = []
+            for u in best:
+                poles += [t for t in u["poles"] if t not in poles]
+            out.append({**b, "unit_list": best, "drills": [d for u in best for d in u["drills"]], "poles": poles,
+                        "belt": (best[0]["ux"], best[-1]["ux"] + 5), "units": len(best)})
+    return out
+
+
+def feed_band(p, b, target):
+    """coalnw.lay_band, the belt flowing toward `target`'s side (a band is 7 rows of drills and
+    belt: a feeder cannot dive under the next one). Returns (last tile, the tile after it)."""
+    for x, y, facing in b["drills"]:
+        p.add("electric-mining-drill", x, y, dir=facing)
+    for t in b["poles"]:
+        p.add("small-electric-pole", *t)
+    xa, xb = b["belt"]
+    if target[0] < (xa + xb) / 2:
+        p.belt([(xb, b["by"]), (xa, b["by"])])
+        return (xa, b["by"]), (xa - 1, b["by"])
+    p.belt([(xa, b["by"]), (xb, b["by"])])
+    return (xb, b["by"]), (xb + 1, b["by"])
+
+
+def feed_region(p, bands, rate, target, then):
+    """coalnw.region without its NW-island wiring: lay the bands, route a feeder from the band
+    nearest `target` into it (then `then` lays the stub), join the other bands from the side,
+    chain the bands' first poles. Returns {drills, bands, feeder}."""
+    from . import coalnw
+    total = sum(len(b["drills"]) for b in bands) * rate
+    feeder_item = coalnw.belt_item(total / 2) if len(bands) == 1 else coalnw.belt_item(total)
+    feeder = None
+    for b in bands:
+        side = max(sum(1 for d in b["drills"] if d[2] == f_) for f_ in ("south", "north"))
+        n0 = len(p.entities)
+        b["end"], b["out"] = feed_band(p, b, target)
+        coalnw.retier(p, n0, coalnw.belt_item(side * rate))
+    for b in bands:
+        start = b["out"]
+        n1 = len(p.entities)
+        if feeder is None:
+            p.route(start, target, last="north")
+            then(p)
+            feeder = [t for t, i in p.tiles.items() if i >= n1 and layout.base(p.entities[i]["item"]) in
+                      ("transport-belt", "underground-belt")]
+        else:
+            laid = coalnw.join(p, start, feeder)
+            if laid is None:
+                p.problems.append(f"band y={b['by']} found no way into the feeder")
+                continue
+            feeder += laid
+        coalnw.retier(p, n1, feeder_item)
+    firsts = [b["poles"][0] for b in bands]
+    for a, c in zip(firsts, firsts[1:]):
+        p.wire(a, c)
+    return {"drills": sum(len(b["drills"]) for b in bands), "bands": len(bands), "feeder": feeder_item}
+
+
+def steam_feed(site, dry=False):
+    """plans/power2-feed-SITE.json: the coal for a steam site's blocks (steam_site leaves it to
+    "the expander", and nobody made it: every site stood in `hold`, 2026-12-20). For each block:
+    drill bands on the site's coal patch, nearest its feed tile first, as many as the block burns
+    (540/min = 18 drills at 30/min, fewer with mining productivity), their belts joined into one
+    feeder that ends going north on the block's feed tile (the site's own first belt tile: the same
+    belt, the same way). Drills stand in the interior like the blocks (block_nest_r). Power: the
+    bands' small poles, wired to the nearest medium pole of the site's block."""
+    from . import coalnw
+    src = ((DRY if dry else PLANS) / f"{site}.json")
+    if not src.exists():
+        src = PLANS / f"{site}.json"
+    doc = json.loads(src.read_text(encoding="utf-8"))
+    feeds = doc.get("feeds") or []
+    name = feed_name(site)
+    others = [q.stem for q in PLANS.glob("*.json") if q.stem not in (name, site)]
+    p = layout.Plan(name, "", reserve=others)
+    site_ents = doc["entities"]
+    for e in site_ents:     # the site's ground (dry or real) is not ours to build on
+        for c in p.footprint(e):
+            p.reserved.setdefault(c, (site, e["item"]))
+            if layout.base(e["item"]) in layout.BELTS:
+                p.reserved_dir.setdefault(c, (e.get("dir", "north"), e.get("ug")))
+    rate = coalnw.drill_rate(coalnw.productivity_levels(p.world))
+    if not feeds:
+        p.problems.append(f"{site}: no feeds in the plan")
+        return p
+    xs = [f["box"][0] for f in feeds] + [f["box"][2] for f in feeds]
+    ys = [f["box"][1] for f in feeds] + [f["box"][3] for f in feeds]
+    mid = ((min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2)
+    patch = coal_patch(mid)
+    if not patch:
+        p.problems.append("no coal patch in world.db (bin/atlas build)")
+        return p
+    keep = block_nest_r()
+    m = 600
+    spawners = [tuple(r) for r in p.world.db.execute(
+        "select x, y from entity where type = 'unit-spawner' and x between ? and ? and y between ? and ?",
+        (patch["x1"] - m, patch["x2"] + m, patch["y1"] - m, patch["y2"] + m))]
+    stubs = {(f_["feed"][0], f_["feed"][1] + k) for f_ in feeds for k in range(1, FEED_STUB + 1)}
+    p.held |= stubs      # no drill on a feed's last tiles
+    pool = feed_bands(p, (patch["x1"], patch["y1"], patch["x2"], patch["y2"]), spawners, keep)
+    medium = [(math.floor(e["x"]), math.floor(e["y"])) for e in site_ents if e["item"] == "medium-electric-pole"]
+    report = []
+    # The block whose feed is farthest from the coal chooses first (the near ones have more choice).
+    centre = (patch["cx"], patch["cy"])
+    for f in sorted(feeds, key=lambda f_: -math.dist(f_["feed"], centre)):
+        fx, fy = f["feed"]
+        want = math.ceil(f["coal_min"] / rate - 1e-9)
+        chosen = coalnw.choose(pool, (fx, fy), want)
+        got = sum(len(b["drills"]) for b in chosen)
+        if got < want:
+            p.problems.append(f"block {f['block']}: {got} of {want} drills left on the patch in the interior")
+            return p
+        used = {id(b) for b in chosen}
+        # a trimmed band is a copy: drop its original from the pool
+        pool = [b for b in pool if id(b) not in used and not any(b["by"] == c["by"] and b["belt"][0] <= c["belt"][0]
+                                                                 and c["belt"][1] <= b["belt"][1] for c in chosen)]
+        p.phase = 10 * f["block"]
+        n0 = len(p.entities)
+        stub = (fx, fy + FEED_STUB)
+        for t in [(fx, fy + k) for k in range(1, FEED_STUB + 1)]:
+            p.held.discard(t)
+        r = feed_region(p, chosen, rate, stub, lambda p_: p_.belt([(fx, fy + FEED_STUB - 1), (fx, fy)], last="north"))
+        if p.problems:
+            return p
+        # the feed tile is the site's own first belt: the same piece, not a faster one
+        if (fx, fy) in p.tiles and (fx, fy) in p.reserved:
+            p.entities[p.tiles[(fx, fy)]]["item"] = p.reserved[(fx, fy)][1]
+        first = chosen[0]["poles"][0]
+        mine = [t for t in medium if f["box"][0] - 1 <= t[0] <= f["box"][2] + 1 and f["box"][1] - 1 <= t[1] <= f["box"][3] + 1]
+        goal = min(mine or medium, key=lambda t: abs(t[0] - first[0]) + abs(t[1] - first[1]))
+        near = [(goal[0] + dx, goal[1] + dy) for dx in range(-6, 7) for dy in range(-6, 7)
+                if abs(dx) + abs(dy) <= 7 and p._can(goal[0] + dx, goal[1] + dy)]
+        if not near:
+            p.problems.append(f"block {f['block']}: no tile beside its pole {goal} for the feed's last pole")
+            return p
+        end = min(near, key=lambda t: abs(t[0] - first[0]) + abs(t[1] - first[1]))
+        p.wire(first, end)
+        report.append(f"block {f['block']}: {r['drills']} drills ({r['drills'] * rate:.0f}/min) in {r['bands']} bands, "
+                      f"{r['feeder']} into ({fx},{fy})")
+        p.order[n0:] = [p.phase] * (len(p.entities) - n0)
+    p.description = (f"Coal for {site}: " + "; ".join(report) + f". Drills {keep:.0f}+ tiles from every spawner, "
+                     f"{rate:.1f} coal/min each (docs/power2.md).")
+    return p
+
+
+def feed_main(sites, dry, quiet=False):
+    bad = 0
+    for site in sites:
+        p = steam_feed(site, dry)
+        if p.problems:
+            print(f"{p.name}: " + "; ".join(p.problems[:6]))
+            bad += 1
+            continue
+        path = save(p, dry)
+        print(f"{p.name}: {len(p.entities)} entities, {p.bill()} -> {path}")
+        if not quiet:
+            print("  " + p.description)
+    return bad
+
+
 def wave_status(wave, keys=None):
     """[(plan, built share or None)] of a wave's plans in build order (line first, then the site)."""
     out = []
     for name, _, blocks in STEAM_WAVES.get(wave, []):
         if not blocks:
             continue
-        for n in (line_name(name, wave), f"power2-steam-{name}-{wave}"):
+        for n in (line_name(name, wave), f"power2-steam-{name}-{wave}", f"power2-feed-{name}-{wave}"):
             out.append((n, built_share(n, keys) if keys is not None else None))
     return out
 
@@ -2435,10 +2708,12 @@ def main():
         return
     if cmd == "feeds":
         return print_feeds()
+    if cmd == "feed":      # bin/power2 feed power2-steam-north-1 [--dry]: the coal belts for a site
+        sys.exit(1 if feed_main(args[1:] or sorted(q.stem for q in PLANS.glob("power2-steam-*.json")), dry, quiet) else 0)
     if cmd == "steam":
         if len(args) < 2:
             return print_steam()
-        _, bad = steam_wave(int(args[1]), save_="--save" in sys.argv, quiet=quiet)
+        _, bad = steam_wave(int(args[1]), save_="--save" in sys.argv, quiet=quiet, only=args[2:] or None)
         sys.exit(1 if bad else 0)
     if cmd == "backbone":
         bad = 0
