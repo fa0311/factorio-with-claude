@@ -23,8 +23,6 @@
   "power2-line-north",
   "power2-steam-north-1",
   "power2-feed-north-1",
-  "power2-steam-north-2",
-  "power2-feed-north-2",
   "power-tie-472-12",
   "builder-copper",
   "steel-tap",
@@ -112,7 +110,9 @@
   "oil-f-1298-693",
   "v2-feed-p-copper-1",
   "v2-feed-y-copper-2",
-  "robots-ring-north-2"
+  "robots-ring-north-2",
+  "power2-steam-north-2",
+  "power2-feed-north-2"
  ],
  "weights": {}
 }
