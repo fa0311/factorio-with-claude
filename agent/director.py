@@ -699,6 +699,13 @@ def database(state):
     # amounts, trees, anything an event missed), every MAP_EVERY s; without it, every 2 minutes
     # as before. A journal that overflowed in the game is made good by a scan at once.
     journal = world.drain_journal(db)
+    if "db_map" not in state and journal:
+        # A restarted director does not scan the base again at once (94 s, a tenth of the ticks):
+        # the next scan is due MAP_EVERY after the last one world.db remembers.
+        try:
+            state["db_map"] = int(world.meta(db, "base_scanned_at") or 0) + MAP_EVERY
+        except ValueError:
+            pass
     if journal and (journal["stood"] or journal["went"]):
         world.update_base_box(db)
         db.commit()

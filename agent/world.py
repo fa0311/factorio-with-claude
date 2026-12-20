@@ -329,6 +329,7 @@ def scan_area(db, x1, y1, x2, y2):
         rebuild_water_chunks(db, (x1, y1, x2, y2))
 
 
+SCAN_REST = 4                # the base scan rests this many times a block's call time after each block
 JOURNAL_LINES = 4000         # journal lines one drain takes
 NEAR = 0.006                 # two positions printed with two decimals are the same spot within this
 
@@ -466,8 +467,14 @@ def scan(area=None, full=None):
                 scan_area(db, *b)
             db.execute("insert or replace into meta values ('full_scanned', ?)", (str(now),))
         else:
+            # Paced: a block's call holds the server for a part of its time, and 770 blocks back
+            # to back cost a tenth of the game's ticks for a minute and a half (2026-12-20). After
+            # each block the scan rests four times as long as the block took.
             for b in blocks(*box):
+                began = time.monotonic()
                 scan_area(db, *b)
+                time.sleep(min(1.0, (time.monotonic() - began) * SCAN_REST))
+        db.execute("insert or replace into meta values ('base_scanned_at', ?)", (str(now),))
     update_base_box(db)
     db.execute("insert or replace into meta values ('scanned', ?)", (rcon.lua("rcon.print(game.tick)").strip(),))
     db.commit()
