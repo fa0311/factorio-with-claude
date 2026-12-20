@@ -1,0 +1,465 @@
+"""Defence v3: few walled strongpoints (bastions) facing the nests the cloud reaches, fed by
+robots or a belt, inside a roboport network wider than the pollution cloud (docs/defense-v3.md).
+
+  python3 -m agent.defense3 audit       turret groups, ghosts, who owns them, keep or retire (world.db, no RCON)
+  python3 -m agent.defense3 sites       bastion positions and facings from runtime/threat-nests.json + world.db
+  python3 -m agent.defense3 research    damage per second per turret against each biter, research step by step
+  python3 -m agent.defense3 layout X Y FACING [TURRETS]   one bastion's entities (text)
+
+Prototype: reads only (world.db, plans/, runtime/threat-nests.json); writes nothing. The
+generator entry points the operator wires in are `bastion_layout`/`place` (a plan), `fronts`
+(where), `retire_list` (what goes) and `ammo_request_lua` (robots carry magazines to turrets).
+"""
+import glob
+import json
+import math
+import os
+import sqlite3
+import sys
+
+from .paths import ROOT, RUNTIME
+
+# --- game numbers (Factorio 2.1.25 prototypes, read 2026-12-20) ------------------------------
+GUN_RANGE = 18
+GUN_RATE = 10.0          # shots per second (cooldown 6 ticks) before the shooting-speed bonus
+LASER_RANGE = 24
+LASER_DAMAGE = 20        # per shot, cooldown 40 ticks; 800 kJ a shot
+LASER_RATE = 1.5
+ROUNDS = 10              # rounds per magazine
+AMMO_DAMAGE = {"firearm-magazine": 5, "piercing-rounds-magazine": 8}
+ENEMY = {                # hp, flat physical, percent physical, bite damage, bite cooldown (ticks), speed (tiles/tick)
+    "medium-biter": (75, 4, 0.10, 15, 35, 0.24),
+    "big-biter": (375, 8, 0.10, 30, 35, 0.23),
+    "behemoth-biter": (3000, 12, 0.10, 90, 50, 0.30),
+}
+WALL = (350, 3, 0.20)    # stone wall: hp, flat and percent physical resistance
+TURRET_HP = 400
+# Research effects (prototypes): bullet damage and gun-turret attack bonus per level, shooting speed per level.
+DAMAGE_STEP = {1: 0.1, 2: 0.1, 3: 0.2, 4: 0.2, 5: 0.2, 6: 0.4}
+SPEED_STEP = {1: 0.1, 2: 0.2, 3: 0.2, 4: 0.3}
+RESEARCH = [             # (technology, units, seconds per unit, packs)
+    ("physical-projectile-damage-3", 300, 60, "red green military"),
+    ("weapon-shooting-speed-3", 300, 60, "red green military"),
+    ("physical-projectile-damage-4", 400, 60, "red green military"),
+    ("weapon-shooting-speed-4", 400, 60, "red green military"),
+    ("laser", 100, 30, "red green blue"),
+    ("laser-turret", 150, 30, "red green military blue"),
+    ("physical-projectile-damage-5", 500, 60, "red green military blue"),
+]
+
+# --- design ----------------------------------------------------------------------------------
+LINK = 18                # tiles: turrets this close belong to one group (the gun's range)
+HOT_GAP = 2              # chunks: a nest the cloud is this close to will be fed pollution soon
+NEAR = 160               # tiles: ...or a nest this close to a polluter of ours
+FRONT = 45               # tiles of a site's nest-facing front one bastion holds (12-turret block + 2 x range - overlap)
+SITE_R = 60              # tiles: polluters this close to the one nearest the nest make up its front
+STANDOFF = 14            # tiles from the outermost polluter to the bastion's centre, toward the nest
+WORM_SAFE = 55           # tiles: no bastion this close to a nest centre (big worms reach 38 from their own spot)
+KEEP_R = 26              # a standing turret this close to a bastion's centre is part of it (kept)
+TURRETS = 12             # per bastion: kills 30 big biters in 5 s at damage-4 + speed-4 (research())
+RINGS = (3, 4)           # wall rings this many tiles outside the turret block (two layers)
+SPACING = 46             # roboport lattice (agent/robots.py SPACING)
+ANCHOR = (108, -194)     # agent/robots.py CLOUD_ANCHOR
+KEEP_PLANS = ("defense-1-ne", "defense-3-west", "defense-4-south", "defense-5-piercing", "ammo-depot",
+              "ammo-piercing")   # the magazine and piercing lines: ammunition sources, not scattered posts
+TURRET_PLAN_PREFIXES = ("defense-", "coal-nw-guard", "east-iron-guard")
+
+POLLUTERS = ("electric-mining-drill", "burner-mining-drill", "stone-furnace", "steel-furnace", "electric-furnace",
+             "boiler", "assembling-machine-1", "assembling-machine-2", "assembling-machine-3", "oil-refinery",
+             "chemical-plant", "pumpjack", "rocket-silo")
+
+DIRS = {"north": (0, -1), "east": (1, 0), "south": (0, 1), "west": (-1, 0)}
+OPPOSITE = {"north": "south", "south": "north", "east": "west", "west": "east"}
+
+
+# --- arithmetic ------------------------------------------------------------------------------
+
+def hit(damage, flat, percent):
+    """Damage one hit does after resistance (the game's rule: below the flat value a hit does 1 / (2 + flat - damage))."""
+    d = damage - flat if damage > flat else 1.0 / (2.0 + flat - damage)
+    return d * (1.0 - percent)
+
+
+def bonuses(damage_level, speed_level):
+    """(bullet damage bonus, gun-turret attack bonus, shooting speed bonus) after those research levels."""
+    dmg = sum(DAMAGE_STEP[i] for i in range(1, damage_level + 1))
+    spd = sum(SPEED_STEP[i] for i in range(1, speed_level + 1))
+    return dmg, dmg, spd
+
+
+def turret_dps(enemy, ammo="piercing-rounds-magazine", damage_level=2, speed_level=2):
+    """Damage per second one gun turret does to `enemy` (ENEMY key)."""
+    hp, flat, pct = ENEMY[enemy][:3]
+    b, t, s = bonuses(damage_level, speed_level)
+    per = hit(AMMO_DAMAGE[ammo] * (1 + b) * (1 + t), flat, pct)
+    return per * GUN_RATE * (1 + s)
+
+
+def magazines_per_kill(enemy, ammo="piercing-rounds-magazine", damage_level=2):
+    hp, flat, pct = ENEMY[enemy][:3]
+    b, t, _ = bonuses(damage_level, 0)
+    return hp / hit(AMMO_DAMAGE[ammo] * (1 + b) * (1 + t), flat, pct) / ROUNDS
+
+
+def bite_dps(enemy, on_wall=False):
+    _, _, _, dmg, cd, _ = ENEMY[enemy]
+    per = hit(dmg, WALL[1], WALL[2]) if on_wall else dmg
+    return per * 60.0 / cd
+
+
+def seconds_to_kill(n, enemy, turrets, damage_level=2, speed_level=2):
+    return n * ENEMY[enemy][0] / (turrets * turret_dps(enemy, damage_level=damage_level, speed_level=speed_level))
+
+
+def research():
+    """Rows: (step, dps on a big biter, magazines a big biter, 12 turrets vs 30 big biters seconds)."""
+    rows = []
+    for name, d, s in (("now (damage-2, speed-2)", 2, 2), ("+ damage-3", 3, 2), ("+ speed-3", 3, 3),
+                       ("+ damage-4", 4, 3), ("+ speed-4", 4, 4)):
+        rows.append((name, turret_dps("big-biter", damage_level=d, speed_level=s),
+                     magazines_per_kill("big-biter", damage_level=d),
+                     seconds_to_kill(30, "big-biter", TURRETS, d, s)))
+    return rows
+
+
+# --- groups ----------------------------------------------------------------------------------
+
+def groups(points, link=LINK):
+    """Single-linkage groups of points (lists of indices), largest first."""
+    par = list(range(len(points)))
+
+    def find(i):
+        while par[i] != i:
+            par[i] = par[par[i]]
+            i = par[i]
+        return i
+    cells = {}
+    for i, (x, y) in enumerate(points):
+        cells.setdefault((math.floor(x / link), math.floor(y / link)), []).append(i)
+    for (cx, cy), ids in cells.items():
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                for j in cells.get((cx + dx, cy + dy), ()):
+                    for i in ids:
+                        if i < j and math.dist(points[i], points[j]) <= link:
+                            par[find(i)] = find(j)
+    out = {}
+    for i in range(len(points)):
+        out.setdefault(find(i), []).append(i)
+    return sorted(out.values(), key=len, reverse=True)
+
+
+# --- where the bastions go -------------------------------------------------------------------
+
+def cardinal(dx, dy):
+    if abs(dx) >= abs(dy):
+        return "east" if dx > 0 else "west"
+    return "south" if dy > 0 else "north"
+
+
+def hot(nest, polluters):
+    """A nest that is or will soon be fed pollution, or stands near our polluters."""
+    if nest.get("cloud_gap", 99) <= HOT_GAP:
+        return True
+    return any(math.dist((nest["x"], nest["y"]), p) <= NEAR for p in polluters)
+
+
+def _settle(b, ground, reach=16):
+    """Move a bastion to the nearest spot within `reach` where ground(x, y, facing) holds (None: no spot)."""
+    if ground is None or ground(b["x"], b["y"], b["facing"]):
+        return b
+    for r in range(2, reach + 1, 2):
+        for dx in range(-r, r + 1, 2):
+            for dy in range(-r, r + 1, 2):
+                if max(abs(dx), abs(dy)) == r and ground(b["x"] + dx, b["y"] + dy, b["facing"]):
+                    return {**b, "x": b["x"] + dx, "y": b["y"] + dy}
+    return None
+
+
+def fronts(nests, polluters, front=FRONT, standoff=STANDOFF, ground=None):
+    """Bastions: [{x, y, facing, nests: [(x, y)], site: (x, y)}]. For each hot nest the polluter
+    nearest it marks the site; the site's polluters near it that face the nest (their
+    spread across the bearing) are the front (SITE_R), held by ceil(width / front) bastions standing
+    `standoff` out from that front toward the nest. Bastions within 30 tiles of each other merge.
+    `ground(x, y, facing)`: whether a bastion fits there; a bastion moves up to 16 tiles to fit,
+    or is reported with "no_ground"."""
+    out = []
+    for n in nests:
+        if not polluters or not hot(n, polluters):
+            continue
+        nx, ny = n["x"], n["y"]
+        px, py = min(polluters, key=lambda p: math.dist(p, (nx, ny)))
+        d = math.dist((px, py), (nx, ny))
+        if d < 1:
+            continue
+        ux, uy = (nx - px) / d, (ny - py) / d      # toward the nest
+        vx, vy = -uy, ux                           # across the front
+        site = [p for p in polluters if math.dist(p, (px, py)) <= SITE_R]
+        across = [(p[0] - px) * vx + (p[1] - py) * vy for p in site]
+        lo, hi = min(across), max(across)
+        k = max(1, math.ceil((hi - lo) / front))
+        for i in range(k):
+            off = lo + (hi - lo) * (i + 0.5) / k
+            bx, by = px + vx * off + ux * standoff, py + vy * off + uy * standoff
+            if math.dist((bx, by), (nx, ny)) < WORM_SAFE:
+                continue   # the nest is on our doorstep: bin/assault, not a bastion
+            b = {"x": round(bx), "y": round(by), "facing": cardinal(ux, uy),
+                 "nests": [(round(nx), round(ny))], "site": (round(px), round(py))}
+            out.append(_settle(b, ground) or {**b, "no_ground": True})
+    merged = []
+    for b in out:
+        twin = next((m for m in merged if math.dist((m["x"], m["y"]), (b["x"], b["y"])) < 30), None)
+        if twin:
+            twin["nests"] = sorted(set(twin["nests"]) | set(b["nests"]))
+        else:
+            merged.append(b)
+    return merged
+
+
+# --- one bastion -----------------------------------------------------------------------------
+
+def _frame(facing):
+    """(U, V): U runs along the turret block, V points at the enemy."""
+    vx, vy = DIRS[facing]
+    return (-vy, vx) if facing in ("north", "south") else (vy, -vx), (vx, vy)
+
+
+def _cells(o, U, V, u, v, w, h):
+    """World tiles of a w (along U) x h (along V) footprint whose local corner is (u, v)."""
+    return [(o[0] + (u + i) * U[0] + (v + j) * V[0], o[1] + (u + i) * U[1] + (v + j) * V[1])
+            for i in range(w) for j in range(h)]
+
+
+def bastion_layout(cx, cy, facing, turrets=TURRETS, belt=False, rings=RINGS, roboport=True):
+    """Entities of one bastion, each {item, x, y (top-left tile), w, h, ...extra}.
+    Turrets in two rows either side of a spine (belt + inserters when `belt`, else left free for
+    one later), two closed stone-wall rings, a roboport and a medium pole behind. The belt, when
+    laid, enters under the walls by underground belt from the U ends."""
+    if turrets % 2:
+        raise ValueError("turrets come in pairs")
+    U, V = _frame(facing)
+    per = turrets // 2
+    length = 2 * per
+    o = (cx - U[0] * (length // 2), cy - U[1] * (length // 2))   # local (0, 0): the spine's first tile
+    out, taken = [], set()
+
+    def put(item, u, v, w=1, h=1, **extra):
+        cells = _cells(o, U, V, u, v, w, h)
+        if taken & set(cells):
+            raise AssertionError(f"{item} overlaps at {u},{v}")
+        taken.update(cells)
+        out.append({"item": item, "x": min(c[0] for c in cells), "y": min(c[1] for c in cells), "w": w, "h": h, **extra})
+
+    for k in range(per):
+        put("gun-turret", 2 * k, 2, 2, 2, put={"piercing-rounds-magazine": 20})
+        put("gun-turret", 2 * k, -3, 2, 2, put={"piercing-rounds-magazine": 20})
+    spine = [(u, 0) for u in range(length)]
+    along = next(d for d, vec in DIRS.items() if vec == U)
+    if belt:
+        for u, v in spine:
+            put("transport-belt", u, v, dir=along)
+        for k in range(per):
+            put("inserter", 2 * k, 1, drop=facing)
+            put("inserter", 2 * k, -1, drop=OPPOSITE[facing])
+        for u in range(3, length, 6):
+            put("medium-electric-pole", u, 1)
+    # walls: closed rings around the block (u 0..length-1, v -3..3)
+    for m in rings:
+        for u in range(-m, length + m):
+            for v in range(-3 - m, 4 + m):
+                if u in (-m, length - 1 + m) or v in (-3 - m, 3 + m):
+                    put("stone-wall", u, v)
+    if belt:   # the feed: underground pair under both rings at the spine's start
+        m1, m2 = min(rings), max(rings)
+        put("underground-belt", -m2 - 1, 0, dir=along, ug="input")
+        put("underground-belt", -m1 + 1, 0, dir=along, ug="output")
+        for u in range(-m1 + 2, 0):
+            put("transport-belt", u, 0, dir=along)
+    if roboport:   # behind the block, outside the walls, centred on it
+        back = -3 - max(rings) - 2 - 4
+        put("roboport", length // 2 - 2, back, 4, 4)
+        put("medium-electric-pole", length // 2 + 2, back + 3)
+    return out
+
+
+def place(plan, entities, optional_walls=True):
+    """Add a bastion's entities to an agent.layout.Plan (optional walls give way to what stands)."""
+    ok = True
+    for e in entities:
+        extra = {k: v for k, v in e.items() if k not in ("item", "x", "y", "w", "h")}
+        ok &= bool(plan.add(e["item"], e["x"], e["y"], optional=(optional_walls and e["item"] == "stone-wall"), **extra))
+    return ok
+
+
+def bill(entities):
+    out = {}
+    for e in entities:
+        out[e["item"]] = out.get(e["item"], 0) + 1
+    return out
+
+
+# --- robots carry the magazines --------------------------------------------------------------
+
+AMMO_REQUEST_LUA = r'''
+-- Item requests on standing gun turrets that run low, as a player's blueprint with ammunition
+-- pasted over them makes: construction robots bring the magazines from the network's storage.
+local p = helpers.json_to_table([==[%s]==])
+local s, f = game.surfaces[1], game.forces.player
+local out = {asked = 0, full = 0, other = 0, pending = 0, outside = 0}
+for _, b in ipairs(p.boxes) do
+  for _, t in pairs(s.find_entities_filtered{area = {{b[1], b[2]}, {b[3], b[4]}}, name = "gun-turret", force = f, limit = 400}) do
+    local inv = t.get_inventory(defines.inventory.turret_ammo)
+    local stack = inv and inv[1]
+    local have = (stack and stack.valid_for_read) and stack.count or 0
+    local item = (stack and stack.valid_for_read) and stack.name or p.item
+    if t.item_request_proxy then out.pending = out.pending + 1
+    elseif have >= p.low then out.full = out.full + 1
+    elseif not (t.logistic_network or s.find_logistic_network_by_position(t.position, f)) then out.outside = out.outside + 1
+    elseif item ~= p.item and have > 0 then out.other = out.other + 1   -- one slot: the kind inside is topped up below
+      if p.real then s.create_entity{name = "item-request-proxy", position = t.position, force = f, target = t,
+        modules = {{id = {name = item}, items = {in_inventory = {{inventory = defines.inventory.turret_ammo, stack = 0, count = p.fill - have}}}}}} end
+    else out.asked = out.asked + 1
+      if p.real then s.create_entity{name = "item-request-proxy", position = t.position, force = f, target = t,
+        modules = {{id = {name = item}, items = {in_inventory = {{inventory = defines.inventory.turret_ammo, stack = 0, count = p.fill - have}}}}}} end
+    end
+  end
+end
+rcon.print(helpers.table_to_json(out))
+'''
+
+
+def ammo_request_lua(boxes, item="piercing-rounds-magazine", low=10, fill=30, real=False, cell=128):
+    """The Lua that asks robots to top turrets up (bounded: every box at most `cell` a side)."""
+    for b in boxes:
+        if b[2] - b[0] > cell or b[3] - b[1] > cell:
+            raise ValueError(f"box {b} is larger than {cell} tiles")
+    return AMMO_REQUEST_LUA % json.dumps({"boxes": [list(b) for b in boxes], "item": item, "low": low,
+                                          "fill": fill, "real": bool(real)})
+
+
+# --- roboports over the cloud ----------------------------------------------------------------
+
+def lattice_nodes(chunks, margin=32, spacing=SPACING, anchor=ANCHOR, step=8):
+    """Lattice nodes whose cell holds a tile of the polluted chunks grown by `margin`."""
+    ax, ay = anchor
+    nodes = set()
+    for cx, cy in chunks:
+        for i in range(-margin, 32 + margin + 1, step):
+            for j in range(-margin, 32 + margin + 1, step):
+                x, y = cx * 32 + i, cy * 32 + j
+                nodes.add((round((x - ax) / spacing), round((y - ay) / spacing)))
+    return nodes
+
+
+def node_centre(n, spacing=SPACING, anchor=ANCHOR):
+    return anchor[0] + n[0] * spacing, anchor[1] + n[1] * spacing
+
+
+# --- the audit (world.db, plans/) ------------------------------------------------------------
+
+def _db():
+    return sqlite3.connect(f"file:{RUNTIME / 'world.db'}?mode=ro", uri=True)
+
+
+def plan_turrets(plans_dir=ROOT / "plans"):
+    """{(x, y) rounded: plan} and {plan: turret count} for every plan with gun turrets."""
+    own, count = {}, {}
+    for f in glob.glob(str(plans_dir / "*.json")):
+        name = os.path.basename(f)[:-5]
+        try:
+            p = json.load(open(f, encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        for e in p.get("entities", []):
+            if e.get("item") == "gun-turret":
+                own[(round(e["x"]), round(e["y"]))] = name
+                count[name] = count.get(name, 0) + 1
+    return own, count
+
+
+def retire_list(plan_points, bastions, keep_plans=KEEP_PLANS, keep_r=KEEP_R):
+    """(plans to retire whole, {plan: turret spots to drop}) for the turret plans: a plan none of
+    whose turrets stands within keep_r of a bastion goes; one with some there loses the rest
+    (the ammunition lines excepted)."""
+    whole, trim = [], {}
+    for name, pts in sorted(plan_points.items()):
+        if name in keep_plans or not name.startswith(TURRET_PLAN_PREFIXES):
+            continue
+        far = [p for p in pts if not any(math.dist(p, (b["x"], b["y"])) <= keep_r for b in bastions)]
+        if len(far) == len(pts):
+            whole.append(name)
+        elif far:
+            trim[name] = sorted(far)
+    return whole, trim
+
+
+def load_polluters(db):
+    q = "select x, y from entity where force = 'player' and name in (%s)" % ",".join("?" * len(POLLUTERS))
+    return [(x, y) for x, y in db.execute(q, POLLUTERS)]
+
+
+def load_nests(path=RUNTIME / "threat-nests.json"):
+    try:
+        return json.load(open(path, encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+
+
+def audit():
+    db = _db()
+    turrets = [(x, y) for x, y in db.execute("select x, y from entity where name = 'gun-turret' and force = 'player'")]
+    own, count = plan_turrets()
+    bastions = fronts(load_nests(), load_polluters(db), ground=dry_ground(db))
+    pts = {}
+    for k, name in own.items():
+        pts.setdefault(name, []).append(k)
+    retire, trim = retire_list(pts, bastions)
+    print(f"{len(turrets)} gun turrets standing; {sum(count.values())} in {len(count)} plans; "
+          f"{sum(1 for t in turrets if (round(t[0]), round(t[1])) not in own)} on no plan")
+    for g in groups(turrets)[:25]:
+        xs, ys = [turrets[i][0] for i in g], [turrets[i][1] for i in g]
+        keep = sum(1 for i in g if any(math.dist(turrets[i], (b["x"], b["y"])) <= KEEP_R for b in bastions))
+        print(f"  {len(g):4} turrets  ({min(xs):.0f},{min(ys):.0f})..({max(xs):.0f},{max(ys):.0f})  kept by a bastion {keep}")
+    print(f"bastions {len(bastions)}; retire {len(retire)} plans ({sum(count[n] for n in retire)} turrets):")
+    print("  " + " ".join(retire))
+    print("trim (keep only the turrets inside a bastion): " + ", ".join(f"{n} -{len(v)}/{count[n]}" for n, v in trim.items()))
+
+
+def dry_ground(db, wet=0.02):
+    """ground() for fronts: the bastion's box (walls and roboport) holds under `wet` water tiles."""
+    def ground(x, y, facing):
+        hw, hh = (14, 16) if facing in ("north", "south") else (16, 14)
+        n = db.execute("select count(*) from water where x between ? and ? and y between ? and ?",
+                       (x - hw, x + hw, y - hh, y + hh)).fetchone()[0]
+        return n <= wet * (2 * hw + 1) * (2 * hh + 1)
+    return ground
+
+
+def sites():
+    db = _db()
+    for b in fronts(load_nests(), load_polluters(db), ground=dry_ground(db)):
+        print(f"bastion ({b['x']},{b['y']}) facing {b['facing']}, site {b['site']}, nests {b['nests']}"
+              + ("  NO DRY GROUND within 16" if b.get("no_ground") else ""))
+
+
+def main(argv):
+    cmd = argv[1] if len(argv) > 1 else "audit"
+    if cmd == "audit":
+        audit()
+    elif cmd == "sites":
+        sites()
+    elif cmd == "research":
+        for name, dps, mags, secs in research():
+            print(f"{name:26} {dps:6.1f} dps/turret on a big biter  {mags:5.1f} magazines a kill  "
+                  f"12 turrets vs 30 big biters {secs:5.1f} s")
+    elif cmd == "layout":
+        x, y, facing = int(argv[2]), int(argv[3]), argv[4]
+        n = int(argv[5]) if len(argv) > 5 else TURRETS
+        ents = bastion_layout(x, y, facing, n, belt="--belt" in argv)
+        print(bill(ents))
+    else:
+        print(__doc__)
+
+
+if __name__ == "__main__":
+    main(sys.argv)

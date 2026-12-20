@@ -41,6 +41,9 @@ TRIES = 8         # looks before a missing entity is left to the foreman alone
 BATCH = 60        # entities per rescue round
 KEEP = 40         # alerts kept in the file
 LOW, TOP, GIVE = 1, 10, 30   # a boiler at LOW coal or less starts a run; all below TOP get GIVE
+# In a blackout every boiler gets a full fuel slot (one stack of coal): 30 each ran the plant ~70 s
+# per boiler, too short for its drills to put coal back on the belt (user, 2026-12-20).
+BLACK_GIVE = 50
 COAL_EVERY = 90   # seconds between two fuel runs
 POWER_TYPES = {"boiler", "generator", "offshore-pump", "pipe", "pipe-to-ground"}
 ERRORS_EVERY = 60  # seconds between two reads of the Lua modules' caught errors
@@ -686,7 +689,7 @@ def fuel_run(boilers, sources=None, depots=None, desperate=True, _one=False):
     """Commands for one worker to bring fuel to every boiler below TOP: coal from chests,
     else (only when `desperate`) wood from chests, else coal dug by hand next to the plant.
     Returns (commands, note)."""
-    needy = [b for b in boilers if b["fuel"] < TOP]
+    needy = [b for b in boilers if b["fuel"] < (BLACK_GIVE if desperate else TOP)]
     if not needy:
         return None, "nothing to do"
     if desperate and sources is None and not _one:
@@ -718,7 +721,8 @@ def fuel_run(boilers, sources=None, depots=None, desperate=True, _one=False):
     if depots is None:
         depots = json.loads((ROOT / "config" / "depots.json").read_text())
     stands = {tuple(d["chest"]): d["stand"] for d in depots}
-    want = GIVE * len(needy)
+    give = BLACK_GIVE if desperate else GIVE
+    want = give * len(needy)
     cx, cy = sum(b["x"] for b in needy) / len(needy), sum(b["y"] for b in needy) / len(needy)
     cmds, item, note = [], None, ""
     for kind, least in (("coal", 10), ("wood", 20)):
@@ -773,7 +777,7 @@ def fuel_run(boilers, sources=None, depots=None, desperate=True, _one=False):
         gx, gy = sum(b["x"] for b in g) / len(g), sum(b["y"] for b in g) / len(g)
         radius = max(math.dist((b["x"], b["y"]), (gx, gy)) for b in g) + 2
         cmds.append({"type": "refuel", "x": round(gx, 1), "y": round(gy, 1), "radius": round(radius, 1),
-                     "item": item, "min": TOP, "give": GIVE * (2 if item == "wood" else 1)})
+                     "item": item, "min": give if desperate else TOP, "give": give * (2 if item == "wood" else 1)})
     return cmds, note
 
 
