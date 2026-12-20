@@ -652,7 +652,7 @@ class Plan:
             g = glyph.get(e["item"], "?")
             marks[cell] = g[e.get("dir", "north")] if isinstance(g, dict) else g
         xs, ys = [c[0] for c in marks], [c[1] for c in marks]
-        return self.world.draw(min(xs) - margin, min(ys) - margin, max(xs) + margin + 1, max(ys) + margin + 1, marks)
+        return self.world.draw(int(min(xs)) - margin, int(min(ys)) - margin, int(max(xs)) + margin + 1, int(max(ys)) + margin + 1, marks)
 
 
 class Row:
