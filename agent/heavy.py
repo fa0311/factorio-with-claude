@@ -56,6 +56,8 @@ EXTRA = ["tank", "engine-unit", "piercing-rounds-magazine", "solid-fuel", "rocke
          "advanced-circuit", "poison-capsule", "iron-gear-wheel", "steel-plate", "submachine-gun"]
 EXTRA_SHARE = 0.5       # of a chest that only world.db knows (somebody else's buffer): what may be taken
 EXTRA_MIN = 20
+CONTESTED = ("steel-plate",)
+CONTESTED_FULL = 300    # a chest with this many is the one to take from
 EXTRA_NEAR = 200        # tiles from the spawn: farther chests are not the base's
 STATE = RUNTIME / "heavy.json"
 LOG = RUNTIME / "logs" / "heavy.log"
@@ -554,6 +556,14 @@ def stock_info():
                 row[item] = max(0, row[item] - keep)
         if i < len(info["stock"]):
             info["stock"][i] = row
+    # A chest the crafters empty all day (the small steel depot) is not counted when a full one
+    # stands: the plan's steel was gone before the driver reached it, three starts in a row.
+    rows = [r for r in info["stock"] if isinstance(r, dict)]
+    for item in CONTESTED:
+        if any(r.get(item, 0) >= CONTESTED_FULL for r in rows):
+            for r in rows:
+                if 0 < r.get(item, 0) < CONTESTED_FULL:
+                    r[item] = 0
     return info, chests
 
 
@@ -804,11 +814,18 @@ def stop_asked():
 def await_(names, done, timeout, what, lost_ok=0):
     """Poll until done(row) holds for every living driver. Returns the last rows."""
     deadline = time.time() + timeout
+    missing = 0
     while True:
         rows = vehicles(names)
         gone = [n for n in names if n not in rows]
-        if len(gone) > lost_ok:
+        # Three looks in a row: a driver spawned a moment ago is not in the first answer
+        # (2026-12-21: "lost" 0 s after the start, with nobody hurt).
+        missing = missing + 1 if len(gone) > lost_ok else 0
+        if missing >= 3:
             raise Withdraw(f"{what}: lost {', '.join(gone)}")
+        if gone and len(gone) > lost_ok:
+            time.sleep(1.0)
+            continue
         for n, r in rows.items():
             if r.get("error"):
                 raise Withdraw(f"{what}: {n}: {r['error']}")

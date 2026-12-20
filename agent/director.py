@@ -138,6 +138,8 @@ def look_for_threats(now):
     return threats
 
 
+IDLE_GRACE = 10     # seconds a worker off the roster may stand idle before it is taken home
+
 WALK_FAIL = re.compile(r"no path to (-?\d+),(-?\d+)")
 
 
@@ -253,8 +255,14 @@ def step(roster, missing_since, known):
             if name not in leaving:
                 retire.pop(name, None)  # called back to work (the sentinel does that)
             continue
+        # A worker seen idle for the first time may be between its spawn and its first order
+        # (2026-12-21: three tank drivers were sent off in that second and the assault called
+        # them lost): it is taken home only when still idle IDLE_GRACE seconds later.
+        r = retire.setdefault(name, {"since": now, "tries": 0, "next": 0})
+        if not retired and name not in retiring and now - r["since"] < IDLE_GRACE:
+            continue
         retiring.add(name)
-        cmds = way_home(name, worker, retire.setdefault(name, {"since": now, "tries": 0, "next": 0}), now)
+        cmds = way_home(name, worker, r, now)
         if cmds:
             crew.order(name, cmds, True)
             leaving.add(name)
