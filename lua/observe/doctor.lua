@@ -1,10 +1,12 @@
 local A = {mode = "summary"} --ARGS (agent/doctor.py replaces this line)
 -- Read-only snapshot of the factory for bin/doctor. Three modes:
---   summary            counts per 32-tile column (to page the scan), power networks, research,
---                      item flows, losses, enemies near our buildings
+--   summary names      prototypes of the named entity kinds, research, item flows, losses
+--                      (no entity search: see agent/doctor.py fetch)
+--   protos names       prototypes only
 --   scan x1 x2 y1 y2   every entity of ours whose centre lies in the strip, with what the
 --                      diagnosis needs: status, belt links and contents, inserter targets,
---                      machine inventories, electric network ids
+--                      machine inventories, electric network ids; and the flows of every
+--                      electric network met that is not in A.seen
 -- Nothing here changes the game or prints to the chat.
 local s, f = game.surfaces[1], game.forces.player
 local status_name = {}
@@ -23,72 +25,41 @@ local function bag(inv)
   return any and t or nil
 end
 
-if A.mode == "summary" then
-  local out = {tick = game.tick, speed = game.speed, columns = {}, protos = {}}
-  local cells, ncells = {}, 0
-  local bx1, by1, bx2, by2 = 1e9, 1e9, -1e9, -1e9
-  local net_pole, gens = {}, {}
-  -- Bounded like every live search: A.ax1..A.ay2 (agent/doctor.py passes the base box), else
-  -- 2000 tiles around the spawn (the 4000-tile rule of docs/agents.md).
-  local LIMIT = 2000
-  local area = {{A.ax1 or -LIMIT, A.ay1 or -LIMIT}, {A.ax2 or LIMIT, A.ay2 or LIMIT}}
-  for _, e in pairs(s.find_entities_filtered{area = area, force = f}) do
-    if not skip[e.type] then
-      local p = e.position
-      local col = tostring(math.floor(p.x / 32))
-      out.columns[col] = (out.columns[col] or 0) + 1
-      local k = math.floor(p.x / 8) .. ":" .. math.floor(p.y / 8)
-      if not cells[k] then
-        cells[k] = {x = (math.floor(p.x / 8) + 0.5) * 8, y = (math.floor(p.y / 8) + 0.5) * 8}
-        ncells = ncells + 1
-      end
-      if p.x < bx1 then bx1 = p.x end
-      if p.y < by1 then by1 = p.y end
-      if p.x > bx2 then bx2 = p.x end
-      if p.y > by2 then by2 = p.y end
-      if not out.protos[e.name] then
-        local pr = e.prototype
-        local r = {type = e.type}
-        if pr.electric_energy_source_prototype then
-          r.electric = true
-          local ok, w = pcall(function() return pr.get_max_energy_usage() end)
-          if ok and w then r.max_w = w * 60 end
-          local ok2, g = pcall(function() return pr.get_max_power_output() end)
-          if ok2 and g then r.gen_w = g * 60 end
-        end
-        if e.type == "electric-pole" then
-          r.supply = pr.get_supply_area_distance()
-          r.wire = pr.get_max_wire_distance()
-        end
-        local b = pr.collision_box
-        r.w = math.ceil(b.right_bottom.x - b.left_top.x)
-        r.h = math.ceil(b.right_bottom.y - b.left_top.y)
-        out.protos[e.name] = r
-      end
-      if e.type == "electric-pole" then
-        local id = e.electric_network_id
-        if id and not net_pole[id] then net_pole[id] = e end
-      end
-    end
+-- What the diagnosis needs to know of an entity kind, from its prototype alone.
+local function proto_of(name)
+  local pr = prototypes.entity[name]
+  if not pr then return nil end
+  local r = {type = pr.type}
+  if pr.electric_energy_source_prototype then
+    r.electric = true
+    local ok, w = pcall(function() return pr.get_max_energy_usage() end)
+    if ok and w then r.max_w = w * 60 end
+    local ok2, g = pcall(function() return pr.get_max_power_output() end)
+    if ok2 and g then r.gen_w = g * 60 end
   end
-  out.box = {bx1, by1, bx2, by2}
+  if pr.type == "electric-pole" then
+    r.supply = pr.get_supply_area_distance()
+    r.wire = pr.get_max_wire_distance()
+  end
+  local b = pr.collision_box
+  r.w = math.ceil(b.right_bottom.x - b.left_top.x)
+  r.h = math.ceil(b.right_bottom.y - b.left_top.y)
+  return r
+end
 
-  -- Power, one entry per electric network that has a pole of ours.
-  out.networks = {}
-  for id, pole in pairs(net_pole) do
-    local st = pole.electric_network_statistics
-    local n = {id = id, made = {}, used = {}}
-    local five = defines.flow_precision_index.five_seconds
-    for name in pairs(st.output_counts) do
-      local v = st.get_flow_count{name = name, category = "output", precision_index = five}
-      if v > 0 then n.made[name] = v * 60 end
-    end
-    for name in pairs(st.input_counts) do
-      local v = st.get_flow_count{name = name, category = "input", precision_index = five}
-      if v > 0 then n.used[name] = v * 60 end
-    end
-    out.networks[#out.networks + 1] = n
-  end
+if A.mode == "protos" then
+  local out = {}
+  for _, name in pairs(A.names or {}) do out[name] = proto_of(name) end
+  rcon.print(helpers.table_to_json({protos = out}))
+  return
+end
+
+if A.mode == "summary" then
+  -- No entity is looked at here (2026-12-20: one find_entities_filtered over the whole base box
+  -- stopped the server for 15 s, every 3 minutes). Where our entities stand (columns, box,
+  -- nests near them) agent/doctor.py takes from world.db; the networks come with the scan.
+  local out = {tick = game.tick, speed = game.speed, protos = {}, networks = {}}
+  for _, name in pairs(A.names or {}) do out.protos[name] = proto_of(name) end
 
   -- Research.
   local r = f.current_research
@@ -135,36 +106,6 @@ if A.mode == "summary" then
   end
   out.evolution = enemy.get_evolution_factor(s)
 
-  -- Enemies near our buildings (buildings reduced to 8x8 cells).
-  local function nearest(x, y)
-    local best, bd = nil, 1e18
-    for _, c in pairs(cells) do
-      local d = (c.x - x) ^ 2 + (c.y - y) ^ 2
-      if d < bd then best, bd = c, d end
-    end
-    return best, math.sqrt(bd)
-  end
-  out.enemy_units, out.enemy_nests = {}, {}
-  if ncells > 0 then
-    local area = {{bx1 - 48, by1 - 48}, {bx2 + 48, by2 + 48}}
-    local n = 0
-    for _, u in pairs(s.find_entities_filtered{type = "unit", force = enemy, area = area}) do
-      local c, d = nearest(u.position.x, u.position.y)
-      if d < 40 and n < 60 then
-        n = n + 1
-        out.enemy_units[n] = {u.name, math.floor(u.position.x), math.floor(u.position.y), math.floor(d), c.x, c.y}
-      end
-    end
-    local wide = {{bx1 - 160, by1 - 160}, {bx2 + 160, by2 + 160}}
-    n = 0
-    for _, u in pairs(s.find_entities_filtered{type = {"unit-spawner", "turret"}, force = enemy, area = wide}) do
-      local c, d = nearest(u.position.x, u.position.y)
-      if d < 120 and n < 200 then
-        n = n + 1
-        out.enemy_nests[n] = {u.name, math.floor(u.position.x), math.floor(u.position.y), math.floor(d), c.x, c.y}
-      end
-    end
-  end
   rcon.print(helpers.table_to_json(out))
   return
 end
@@ -179,6 +120,8 @@ local area = {{A.x1, A.y1}, {A.x2, A.y2}}
 local out, recipes = {}, {}
 local n = 0
 local electric = {}
+local nets, seen = {}, {}
+for _, id in pairs(A.seen or {}) do seen[id] = true end
 local function is_electric(e)
   local v = electric[e.name]
   if v == nil then
@@ -213,6 +156,21 @@ for _, e in pairs(s.find_entities_filtered{force = f, area = area}) do
       r.conn = e.is_connected_to_electric_network()
     elseif t == "electric-pole" then
       r.en = e.electric_network_id or 0
+      if r.en ~= 0 and not seen[r.en] then
+        seen[r.en] = true
+        local st = e.electric_network_statistics
+        local q = {id = r.en, made = {}, used = {}}
+        local five = defines.flow_precision_index.five_seconds
+        for name in pairs(st.output_counts) do
+          local v = st.get_flow_count{name = name, category = "output", precision_index = five}
+          if v > 0 then q.made[name] = v * 60 end
+        end
+        for name in pairs(st.input_counts) do
+          local v = st.get_flow_count{name = name, category = "input", precision_index = five}
+          if v > 0 then q.used[name] = v * 60 end
+        end
+        nets[#nets + 1] = q
+      end
     end
     if e.supports_direction and e.direction ~= 0 then r.d = e.direction end
     if t == "transport-belt" or t == "underground-belt" or t == "splitter" then
@@ -295,4 +253,4 @@ for _, e in pairs(s.find_entities_filtered{force = f, area = area}) do
     out[n] = r
   end
 end
-rcon.print(helpers.table_to_json({e = out, r = recipes}))
+rcon.print(helpers.table_to_json({e = out, r = recipes, nets = nets}))

@@ -130,6 +130,32 @@ class Collector:
         db = streamfacts._db_facts()
         return {k: db.get(k) for k in ("turrets", "radars", "radars_working", "evolution")}
 
+    def db_progress(self, check):
+        """{plan: {"done", "total"}} for `check` = {plan: {item: [x, y, x, y, ...]}}: what world.db
+        has standing on each planned spot (the scheduler's rule for tiers, agent/schedule.py). No
+        game call. {} when the database cannot be read: the last counts stay."""
+        if not check:
+            return {}
+        from .schedule import HIGHER, key
+        try:
+            db = sqlite3.connect(f"file:{RUNTIME / 'world.db'}?mode=ro", uri=True, timeout=5)
+            try:
+                ent = {key(x, y): n for n, x, y in db.execute("select name, x, y from entity where force = 'player'")}
+            finally:
+                db.close()
+        except sqlite3.Error:
+            return {}
+        out = {}
+        for name, items in check.items():
+            done = total = 0
+            for item, at in items.items():
+                ok = (item,) + tuple(HIGHER.get(item, ()))
+                for i in range(0, len(at) - 1, 2):
+                    total += 1
+                    done += ent.get(key(at[i], at[i + 1])) in ok
+            out[name] = {"done": done, "total": total}
+        return out
+
     def db_power(self):
         """From the world database (the director syncs it every 15 s; no game call): machine statuses
         {name: {status: count}}, generating capacity in kW (generators and solar panels times their
@@ -181,7 +207,10 @@ class Collector:
                 spots = digest.roboport_spots({n: self._plan(n) for n in queue})
                 check.update({f"{ROBOPORT}{x},{y}": {"roboport": [x, y]} for x, y in spots})
         facts = self.db_power()
-        arg = json.dumps({"plans": check, "gens": facts["gens"], "pole": facts["pole"]}, separators=(",", ":"))
+        # Plan progress is counted in world.db, not in the game: the entity lists of every unbuilt
+        # plan (51,000 entities in the queue) went into one Lua call every 30 s, which timed out
+        # after 8 s and held the server for as long (2026-12-20).
+        arg = json.dumps({"plans": {}, "gens": facts["gens"], "pole": facts["pole"]}, separators=(",", ":"))
         code = f"local ARG = helpers.json_to_table([==[{arg}]==])\n" + (LUA / "observe" / "narrator.lua").read_text()
         try:
             raw = json.loads(rcon.lua(code, timeout=8))
@@ -190,7 +219,7 @@ class Collector:
         if not isinstance(raw, dict):
             return None
         standing = []  # planned roboports that stand
-        for name, result in _dict(raw.get("plans")).items():
+        for name, result in self.db_progress(check).items():
             if name.startswith(ROBOPORT):
                 if result["done"]:
                     standing.append(tuple(float(v) for v in name[len(ROBOPORT):].split(",")))

@@ -107,23 +107,78 @@ def _log_slow(command, ms, error=None):
         pass  # the log must never break a call
 
 
-def run(command, timeout=30):
-    """Send one console command and return the server's reply. `timeout` bounds the whole call."""
+_local = threading.local()   # .sock, .next_id: one kept connection per thread
+
+
+def _drop():
+    sock = getattr(_local, "sock", None)
+    _local.sock = None
+    if sock is not None:
+        try:
+            sock.close()
+        except OSError:
+            pass
+
+
+def _usable(sock):
+    """False when the kept connection was closed by the server or has unread bytes on it (a
+    reply that came after its call gave up): such a socket is never used again."""
+    try:
+        sock.setblocking(False)
+        try:
+            return sock.recv(1, socket.MSG_PEEK) is None   # any data, or b"" (closed): not usable
+        except (BlockingIOError, InterruptedError):
+            return True
+    except OSError:
+        return False
+
+
+def _connection(deadline, timeout):
+    """This thread's connection, logged in. A new one is opened when there is none or the kept
+    one is not usable. Until 2026-12-20 every call opened and authenticated its own connection
+    (a million a day, each a line in the server log)."""
+    sock = getattr(_local, "sock", None)
+    if sock is not None:
+        if getattr(_local, "addr", None) == (HOST, PORT) and _usable(sock):
+            return sock
+        _drop()
     password = (SECRETS / "rcon-password").read_text().strip()
+    sock = socket.create_connection((HOST, PORT), timeout=timeout)
+    try:
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        sock.settimeout(max(0.001, deadline - time.monotonic()))
+        _send(sock, 1, _AUTH, password)
+        req_id, _, _ = _recv(sock, deadline)
+        if req_id == -1:
+            raise PermissionError("RCON authentication failed")
+    except BaseException:
+        sock.close()
+        raise
+    _local.sock, _local.next_id, _local.addr = sock, 2, (HOST, PORT)
+    return sock
+
+
+def run(command, timeout=30):
+    """Send one console command and return the server's reply. `timeout` bounds the whole call.
+    The command is sent once: after any failure the connection is dropped and the error raised
+    (a command that may have run is never sent again here)."""
     began = time.monotonic()
     deadline = began + timeout
     error = None
     try:
-        with socket.create_connection((HOST, PORT), timeout=timeout) as sock:
-            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        sock = _connection(deadline, timeout)
+        try:
+            req_id = _local.next_id
+            _local.next_id = req_id + 1 if req_id < 2_000_000_000 else 2
             sock.settimeout(max(0.001, deadline - time.monotonic()))
-            _send(sock, 1, _AUTH, password)
-            req_id, _, _ = _recv(sock, deadline)
-            if req_id == -1:
-                raise PermissionError("RCON authentication failed")
-            sock.settimeout(max(0.001, deadline - time.monotonic()))
-            _send(sock, 2, _EXEC, command)
-            return _recv(sock, deadline)[2]
+            _send(sock, req_id, _EXEC, command)
+            got, _, body = _recv(sock, deadline)
+            if got != req_id:
+                raise ConnectionError(f"RCON reply {got} to request {req_id}: the stream is out of step")
+            return body
+        except BaseException:
+            _drop()
+            raise
     except socket.timeout as e:   # the same class as TimeoutError since 3.10; named for clarity
         error = f"timeout after {timeout} s"
         raise TimeoutError(f"RCON call took more than {timeout} s") from e

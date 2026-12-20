@@ -12,6 +12,7 @@ Read-only on the game. The scan is lua/observe/doctor.lua, paged by 32-tile colu
 Severity: !!! production or safety is stopped, !! something is limiting or wrong, ! worth knowing.
 """
 import json
+import math
 import sys
 import time
 from collections import Counter, defaultdict, deque
@@ -56,6 +57,8 @@ def at(x, y=None):
 def lua_table(v):
     if isinstance(v, dict):
         return "{" + ", ".join(f"{k} = {lua_table(x)}" for k, x in v.items()) + "}"
+    if isinstance(v, (list, tuple, set)):
+        return "{" + ", ".join(lua_table(x) for x in v) + "}"
     if isinstance(v, str):
         return json.dumps(v)
     return repr(v)
@@ -74,27 +77,81 @@ def as_dict(v):
     return v if isinstance(v, dict) else {}
 
 
-def fetch(box=None):
-    """The summary and every entity. `box` = (x1, x2, y1, y2) limits the scan."""
+NOT_OURS = ("character", "character-corpse", "corpse", "item-entity", "entity-ghost", "tile-ghost",
+            "item-request-proxy", "car", "spider-vehicle", "combat-robot", "construction-robot", "logistic-robot")
+NEST_NEAR, NEST_MAX = 120, 200   # spawners and worms this near our buildings are reported, at most this many
+
+
+def standing_map():
+    """Where our entities stand, from world.db (no game call): ({32-tile column: count}, box
+    (x1, y1, x2, y2) or None, entity names, {(8-tile cell x, y)}, nests [(name, x, y)])."""
     from . import world
+    marks = ",".join("?" * len(NOT_OURS))
+    with world.reading() as con:
+        rows = con.execute(f"select name, x, y from entity where force = 'player' and type not in ({marks})",
+                           NOT_OURS).fetchall()
+        nests = con.execute("select name, x, y from entity where force = 'enemy' "
+                            "and type in ('unit-spawner', 'turret')").fetchall()
+    columns, names, cells = Counter(), set(), set()
+    for name, x, y in rows:
+        columns[math.floor(x / 32)] += 1
+        names.add(name)
+        cells.add((math.floor(x / 8), math.floor(y / 8)))
+    box = (min(r[1] for r in rows), min(r[2] for r in rows), max(r[1] for r in rows), max(r[2] for r in rows)) if rows else None
+    return columns, box, names, cells, nests
+
+
+def nests_near(cells, nests):
+    """[[name, x, y, tiles to our nearest building cell, cell x, cell y]] of the nests within
+    NEST_NEAR tiles of a cell of ours (the cell's centre), nearest first, NEST_MAX at most."""
+    size = 128
+    buckets = defaultdict(list)
+    for cx, cy in cells:
+        c = ((cx + 0.5) * 8, (cy + 0.5) * 8)
+        buckets[(math.floor(c[0] / size), math.floor(c[1] / size))].append(c)
+    out = []
+    for name, x, y in nests:
+        bx, by = math.floor(x / size), math.floor(y / size)
+        near = [c for i in (-1, 0, 1) for j in (-1, 0, 1) for c in buckets.get((bx + i, by + j), ())]
+        if not near:
+            continue
+        c = min(near, key=lambda c: (c[0] - x) ** 2 + (c[1] - y) ** 2)
+        d = math.dist(c, (x, y))
+        if d < NEST_NEAR:
+            out.append([name, math.floor(x), math.floor(y), math.floor(d), c[0], c[1]])
+    out.sort(key=lambda n: n[3])
+    return out[:NEST_MAX]
+
+
+def fetch(box=None):
+    """The summary and every entity. `box` = (x1, x2, y1, y2) limits the scan.
+
+    Every game call here is bounded: where our entities stand (the columns that page the scan,
+    their box, the nests near them) comes from world.db, the summary call reads no entity, and
+    the scan goes strip by strip (PAGE entities each). Until 2026-12-20 the summary counted every
+    entity of the base box in one call: 15 s of a stopped server for each census (every 3 min)
+    and each tie scan."""
     try:
-        with world.reading() as con:
-            base = world.base_box(con)
+        columns, base, names, cells, nests = standing_map()
     except Exception:
-        base = None
-    # The summary's census is bounded by the base box (else 2000 tiles around the spawn).
-    summary = call({"mode": "summary", **(dict(zip(("ax1", "ay1", "ax2", "ay2"), base)) if base else {})})
+        columns, base, names, cells, nests = Counter(), None, set(), set(), []
+    summary = call({"mode": "summary", "names": sorted(names)})
+    summary["columns"] = {str(c): n for c, n in columns.items()}
+    summary["box"] = list(base) if base else [1e9, 1e9, -1e9, -1e9]
+    summary["enemy_units"] = []      # live units: bin/threat
+    summary["enemy_nests"] = nests_near(cells, nests)
+    summary["protos"] = as_dict(summary.get("protos"))
+    summary["networks"] = []
     ents, recipes = [], {}
-    # Never ask the game for a huge area: it walks every chunk of it and the server stalls.
-    bx1, by1, bx2, by2 = summary.get("box") or (0, 0, 0, 0)
-    if bx1 > bx2:
+    if not base:
         return summary, ents, recipes
+    bx1, by1, bx2, by2 = base
     lo_x, hi_x, lo_y, hi_y = int(bx1) - 34, int(bx2) + 34, int(by1) - 34, int(by2) + 34
     if box:
         strips = [(max(box[0], lo_x), min(box[1], hi_x))]
         lo_y, hi_y = max(box[2], lo_y), min(box[3], hi_y)
     else:
-        cols = sorted((int(c), n) for c, n in as_dict(summary.get("columns")).items())
+        cols = sorted(columns.items())
         strips, start, count = [], lo_x, 0
         for i, (c, n) in enumerate(cols):
             count += n
@@ -102,13 +159,20 @@ def fetch(box=None):
                 strips.append((start, (c + 1) * 32))
                 start, count = (c + 1) * 32, 0
         strips.append((start, hi_x))
+    seen = []
     for x1, x2 in strips:
         if x1 >= x2 or lo_y >= hi_y:
             continue
-        args = {"mode": "scan", "x1": x1, "x2": x2, "y1": lo_y, "y2": hi_y}
+        args = {"mode": "scan", "x1": x1, "x2": x2, "y1": lo_y, "y2": hi_y, "seen": seen}
         page = call(args)
         ents += page.get("e") or []
         recipes.update(as_dict(page.get("r")))
+        for n in page.get("nets") or []:
+            summary["networks"].append(n)
+            seen.append(n["id"])
+    unknown = sorted({e["n"] for e in ents} - set(summary["protos"]))
+    if unknown:   # built since world.db was scanned
+        summary["protos"].update(as_dict(call({"mode": "protos", "names": unknown}).get("protos")))
     return summary, ents, recipes
 
 
