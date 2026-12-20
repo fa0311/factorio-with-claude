@@ -17,6 +17,7 @@ is from the nest; 0 = the nest is being polluted) is the number to watch. Each r
 """
 import json
 import math
+import sqlite3
 import sys
 
 from . import rcon
@@ -38,8 +39,128 @@ def compass(dx, dy):
     return COMPASS[round(a / (math.pi / 4)) % 8]
 
 
+RANGE = 700          # nests and buildings further than this from spawn are left out (as in threats.lua)
+CELL = 8             # our buildings in 8x8 cells
+BLOCK = 8            # cells a side of the coarse blocks the nearest-building search starts from
+NEAR = 24            # an enemy unit this close to a building is at our buildings
+KEEP = 12            # nests reported, nearest first
+NOT_BUILDINGS = ("character", "character-corpse", "corpse", "item-entity", "entity-ghost", "tile-ghost",
+                 "item-request-proxy")
+
+
+class Ground:
+    """Our buildings and the enemy's spawners as world.db has them (the game's journal keeps it
+    current), so the minute's look does not walk every entity in the game."""
+
+    def __init__(self, buildings, spawners):
+        self.cells, self.blocks = {}, {}
+        for name, x, y in buildings:
+            k = (math.floor(x / CELL), math.floor(y / CELL))
+            self.cells.setdefault(k, []).append((x, y, name))
+        for k in self.cells:
+            self.blocks.setdefault((k[0] // BLOCK, k[1] // BLOCK), []).append(k)
+        xs = [x for _, x, _ in buildings]
+        ys = [y for _, _, y in buildings]
+        self.box = [min(xs), min(ys), max(xs), max(ys)] if buildings else [0, 0, 0, 0]
+        self.spawners = spawners
+
+    def nearest(self, x, y):
+        """(distance, building) of the building nearest (x, y); (None, None) with no buildings."""
+        if not self.cells:
+            return None, None
+        side = BLOCK * CELL
+        mid = lambda b: ((b[0] + 0.5) * side, (b[1] + 0.5) * side)
+        far = min(math.dist((x, y), mid(b)) for b in self.blocks) + side * 1.5   # a block's corner is 0.71 side from its middle
+        best, found = 1e18, None
+        for b, keys in self.blocks.items():
+            if math.dist((x, y), mid(b)) > far:
+                continue
+            for k in keys:
+                if math.dist((x, y), ((k[0] + 0.5) * CELL, (k[1] + 0.5) * CELL)) > best + CELL:
+                    continue
+                for bx, by, name in self.cells[k]:
+                    d = math.dist((x, y), (bx, by))
+                    if d < best:
+                        best, found = d, {"name": name, "x": bx, "y": by}
+        return best, found
+
+    def nests(self):
+        """Spawners grouped into nests (within 24 tiles of a nest's first spawner), nearest our
+        buildings first: [{x, y, spawners, distance, target}]."""
+        groups = []
+        grid = {}
+        for x, y in self.spawners:
+            home = None
+            cx, cy = math.floor(x / 24), math.floor(y / 24)
+            for i in (cx - 1, cx, cx + 1):
+                for j in (cy - 1, cy, cy + 1):
+                    for g in grid.get((i, j), ()):
+                        if abs(g["x0"] - x) < 24 and abs(g["y0"] - y) < 24:
+                            home = g
+                            break
+                    if home:
+                        break
+                if home:
+                    break
+            if home is None:
+                home = {"x0": x, "y0": y, "pts": []}
+                groups.append(home)
+                grid.setdefault((cx, cy), []).append(home)
+            home["pts"].append((x, y))
+        out = []
+        for g in groups:
+            n = len(g["pts"])
+            x, y = sum(p[0] for p in g["pts"]) / n, sum(p[1] for p in g["pts"]) / n
+            d, target = self.nearest(x, y)
+            out.append({"x": x, "y": y, "spawners": n, "distance": d, "target": target})
+        out.sort(key=lambda n: n["distance"] if n["distance"] is not None else 1e9)
+        return out
+
+    def at_buildings(self, units):
+        """Of the game's unit cells [{x, y, name, n}], one entry per unit within NEAR of a building."""
+        out = []
+        for u in units:
+            d, _ = self.nearest(u["x"], u["y"])
+            if d is not None and d < NEAR:
+                out.extend({"x": u["x"], "y": u["y"], "name": u["name"]} for _ in range(int(u.get("n", 1))))
+        return out
+
+
+def ground(path=None):
+    from .world import DB
+    con = sqlite3.connect(f"file:{path or DB}?mode=ro", uri=True, timeout=10)
+    try:
+        box = (-RANGE, RANGE, -RANGE, RANGE)
+        marks = ",".join("?" * len(NOT_BUILDINGS))
+        buildings = con.execute(
+            f"select name, x, y from entity where force = 'player' and x between ? and ? and y between ? and ?"
+            f" and type not in ({marks})", box + NOT_BUILDINGS).fetchall()
+        spawners = con.execute("select x, y from entity where force = 'enemy' and type = 'unit-spawner'"
+                               " and x between ? and ? and y between ? and ?", box).fetchall()
+    finally:
+        con.close()
+    return Ground(buildings, spawners)
+
+
 def observe():
-    obs = json.loads(rcon.lua((LUA / "observe" / "threats.lua").read_text(), timeout=30))
+    g = ground()
+    nests = g.nests()
+    head = nests[:KEEP]
+    given = "local IN = {box = {%s}, nests = {%s}}\n" % (
+        ", ".join(f"{v:.1f}" for v in g.box), ", ".join(f"{{{n['x']:.2f}, {n['y']:.2f}}}" for n in head))
+    obs = json.loads(rcon.lua(given + (LUA / "observe" / "threats.lua").read_text(), timeout=30))
+    seen = {n["i"]: n for n in obs["nests"]}
+    obs["nests"] = []
+    for i, n in enumerate(head, 1):
+        live = seen.get(i)
+        if not live or not live["spawners"]:
+            continue                     # cleared since the map last heard of it
+        live.pop("i", None)
+        live.pop("spawners", None)       # the grouping is the map's; the game only says it still stands
+        obs["nests"].append({**n, **live, "x": n["x"], "y": n["y"]})
+    obs["nest_count"] = len(nests)
+    obs["base"] = {"box": g.box, "cells": len(g.cells)}
+    obs["units_near_base"] = g.at_buildings(obs.pop("units_in_box", None) or [])
     try:  # the nests as last seen, for the plan generators (agent/defense.py)
         NESTS.write_text(json.dumps([{k: n.get(k) for k in ("x", "y", "spawners", "worms", "cloud_gap", "distance")}
                                      for n in obs["nests"]]))

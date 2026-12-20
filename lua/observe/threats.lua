@@ -24,55 +24,18 @@ out.settings = {
   peaceful = s.peaceful_mode,
 }
 
--- Our buildings as cells (characters, belts' items and corpses are not buildings).
-local skip = {character = true, ["character-corpse"] = true, corpse = true, ["item-entity"] = true,
-  ["entity-ghost"] = true, ["tile-ghost"] = true, ["item-request-proxy"] = true}
-local cells, ncells = {}, 0
-local bx1, by1, bx2, by2 = 1e9, 1e9, -1e9, -1e9
+-- Our buildings and the nests come from world.db (agent/threat.py ground()): the caller puts
+-- `local IN = {box = {x1, y1, x2, y2}, nests = {{x, y}, ...}}` in front of this file. Walking
+-- every entity of ours here (60,000 in a 1400x1400 search) and testing every biter against
+-- every cell froze the game for 3-4.5 s a minute on 2026-12-21.
 local AREA = {{-RANGE, -RANGE}, {RANGE, RANGE}}  -- every search is bounded (rule for live RCON)
-for _, e in pairs(s.find_entities_filtered{force = us, area = AREA}) do
-  if not skip[e.type] then
-    local p = e.position
-    local k = math.floor(p.x / CELL) .. ":" .. math.floor(p.y / CELL)
-    if not cells[k] then
-      cells[k] = {x = (math.floor(p.x / CELL) + 0.5) * CELL, y = (math.floor(p.y / CELL) + 0.5) * CELL, name = e.name}
-      ncells = ncells + 1
-    end
-    if p.x < bx1 then bx1 = p.x end
-    if p.y < by1 then by1 = p.y end
-    if p.x > bx2 then bx2 = p.x end
-    if p.y > by2 then by2 = p.y end
-  end
-end
-out.base = {box = {bx1, by1, bx2, by2}, cells = ncells}
+local bx1, by1, bx2, by2 = IN.box[1], IN.box[2], IN.box[3], IN.box[4]
 
-local function nearest_cell(x, y)
-  local best, bd = nil, 1e18
-  for _, c in pairs(cells) do
-    local d = (c.x - x) ^ 2 + (c.y - y) ^ 2
-    if d < bd then best, bd = c, d end
-  end
-  return best, math.sqrt(bd)
-end
-
--- Spawners grouped into nests (spawners within 24 tiles of a nest's first spawner).
+-- The nests nearest our buildings: what only the game knows about each.
 local nests = {}
-for _, e in pairs(s.find_entities_filtered{type = "unit-spawner", force = enemy,
-    area = {{-RANGE, -RANGE}, {RANGE, RANGE}}}) do
-  local p = e.position
-  local home
-  for _, n in pairs(nests) do
-    if math.abs(n.x0 - p.x) < 24 and math.abs(n.y0 - p.y) < 24 then home = n break end
-  end
-  if not home then
-    home = {x0 = p.x, y0 = p.y, sx = 0, sy = 0, spawners = 0, worms = 0}
-    nests[#nests + 1] = home
-  end
-  home.sx, home.sy, home.spawners = home.sx + p.x, home.sy + p.y, home.spawners + 1
-end
-for _, n in pairs(nests) do
-  n.x, n.y = n.sx / n.spawners, n.sy / n.spawners
-  n.sx, n.sy, n.x0, n.y0 = nil, nil, nil, nil
+for i, q in pairs(IN.nests) do
+  local n = {i = i, x = q[1], y = q[2]}
+  n.spawners = s.count_entities_filtered{type = "unit-spawner", force = enemy, position = {n.x, n.y}, radius = 34}
   n.worms = s.count_entities_filtered{type = "turret", force = enemy, position = {n.x, n.y}, radius = 30}
   n.units = s.count_entities_filtered{type = "unit", force = enemy, position = {n.x, n.y}, radius = 40}
   n.pollution = s.get_pollution{n.x, n.y}
@@ -91,30 +54,9 @@ for _, n in pairs(nests) do
     if gap < 99 then break end
   end
   n.cloud_gap = gap
-  local c, d = nearest_cell(n.x, n.y)
-  if c then
-    -- refine to the actual nearest building around that cell
-    local near = s.find_entities_filtered{force = us, position = {c.x, c.y}, radius = CELL}
-    local best, bd = nil, 1e18
-    for _, e in pairs(near) do
-      if not skip[e.type] then
-        local dd = (e.position.x - n.x) ^ 2 + (e.position.y - n.y) ^ 2
-        if dd < bd then best, bd = e, dd end
-      end
-    end
-    if best then
-      n.target = {name = best.name, x = best.position.x, y = best.position.y}
-      n.distance = math.sqrt(bd)
-    else
-      n.distance = d
-    end
-  end
+  nests[#nests + 1] = n
 end
-table.sort(nests, function(a, b) return (a.distance or 1e9) < (b.distance or 1e9) end)
-local keep = {}
-for i = 1, math.min(#nests, 12) do keep[i] = nests[i] end
-out.nests = keep
-out.nest_count = #nests
+out.nests = nests
 
 -- Pollution: production rate, the cloud, what spawners have absorbed (each absorption = attackers).
 local ps = game.get_pollution_statistics(s)
@@ -166,17 +108,23 @@ for _, t in pairs(s.find_entities_filtered{force = us, type = {"ammo-turret", "e
     health = t.health / t.max_health}
 end
 out.turrets = turrets
--- Enemy units within 24 tiles of one of our cells: an attack (or a lost group) in progress.
-local near = {}
+-- Enemy units inside the box of our buildings, counted per 8x8 cell; which of them stand
+-- within 24 tiles of a building is decided by the caller, who has the buildings.
+local near, seen = {}, {}
 if bx1 < bx2 then
   for _, u in pairs(s.find_entities_filtered{type = "unit", force = enemy,
       area = {{bx1 - 32, by1 - 32}, {bx2 + 32, by2 + 32}}}) do
-    local c, d = nearest_cell(u.position.x, u.position.y)
-    if c and d < 24 then
-      near[#near + 1] = {x = math.floor(u.position.x), y = math.floor(u.position.y), name = u.name}
+    local p = u.position
+    local k = math.floor(p.x / CELL) .. ":" .. math.floor(p.y / CELL)
+    local c = seen[k]
+    if not c then
+      c = {x = math.floor(p.x), y = math.floor(p.y), name = u.name, n = 0}
+      seen[k] = c
+      near[#near + 1] = c
     end
+    c.n = c.n + 1
   end
 end
-out.units_near_base = near
+out.units_in_box = near
 out.radars = s.count_entities_filtered{area = AREA, force = us, type = "radar"}
 rcon.print(helpers.table_to_json(out))
