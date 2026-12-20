@@ -573,7 +573,12 @@ def stock_info():
     refresh_depots()
     chests = reserve_chests()
     seen = {tuple(c["chest"]) for c in chests}
-    chests += [c for c in list(DEPOTS) + A.armoury_chests() if tuple(c["chest"]) not in seen]
+    # Each chest once: an armoury chest that is also a depot was counted twice, and two drivers
+    # were sent for the same magazines (2026-12-21: "has 7 of 103" four seconds after the start).
+    for c in list(DEPOTS) + A.armoury_chests():
+        if tuple(c["chest"]) not in seen:
+            seen.add(tuple(c["chest"]))
+            chests.append(c)
     chests += extra_chests([c["chest"] for c in chests])
     info = A.build_json(H_STOCK % json.dumps({"chests": [c["chest"] for c in chests], "items": KIT_ITEMS}))
     info["stock"] = A._list(info["stock"])
@@ -661,7 +666,7 @@ def take_cmds(kit, chests, only=None, without=()):
             cmds.append({"type": "walk", "x": stand[0], "y": stand[1], "radius": 1.5 if chests[i].get("extra") else 1})
         # The magazines' chests are shared with the ammunition haulers, who empty them between the
         # plan and the take: each take brings what is there and `need` (ammo_cmds) judges the sum.
-        cmds.append({"type": "take", "x": cx, "y": cy, "item": item, "count": n, "need": item != MAG})
+        cmds.append({"type": "take", "x": cx, "y": cy, "item": item, "count": n, "need": item not in (MAG, "repair-pack")})   # repair packs: what is there (the sentinel's menders share them)
     return cmds
 
 
@@ -1046,7 +1051,10 @@ def deploy_cmds(k, plan, board, rally):
         stand = stand_of(home, plan["u"])
         cmds = [{"type": "walk", "x": stand[0], "y": stand[1], "radius": 1.5},
                 {"type": "place", "item": "tank", "x": home[0], "y": home[1]}]
-    return cmds + [dict(board, x=home[0], y=home[1])] + drive_cmds(plan["via"], rally)
+    # No drive here: the tanks leave together once every driver sits in one (run()). A tank that
+    # waits for the others at the rally point is alone 60 tiles from the nest (2026-12-21: the
+    # first two there were destroyed while the rest were still shopping).
+    return cmds + [dict(board, x=home[0], y=home[1])]
 
 
 def save_state(state):
@@ -1106,8 +1114,15 @@ def run(nest, origin, tanks=None, deploy=None):
         for k, (name, kit) in enumerate(zip(names, plan["kits"])):
             at = (rows[name]["x"], rows[name]["y"]) if name in rows else spawn[name]
             order(name, rest_cmds(kit, plan["chests"]) + deploy_cmds(k, plan, board, rally[name]), at)
-        log(f"  the magazines are there: {', '.join(names)} shop, craft and drive out")
-        rows = await_(names, idle, 1500, "getting to the rally points")
+        log(f"  the magazines are there: {', '.join(names)} shop, craft and board")
+        rows = await_(names, idle, 1500, "boarding")
+        afoot = [n for n, r in rows.items() if not r.get("car")]
+        if afoot or len(rows) < len(names):
+            raise Withdraw("boarding: not in a tank: " + ", ".join(afoot or [n for n in names if n not in rows]))
+        for n in names:
+            order(n, drive_cmds(plan["via"], rally[n]))
+        log(f"  all {len(names)} aboard: they drive out together")
+        rows = await_(names, idle, 600, "getting to the rally points")
         problem = ready(rows, each)
         if problem:
             raise Withdraw(problem)

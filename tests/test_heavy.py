@@ -231,7 +231,8 @@ class Magazines(unittest.TestCase):
         first_craft = next(i for i, c in enumerate(cmds) if c["type"] == "craft")
         self.assertTrue(all(c.get("item") != MAG for c in cmds[3:]))
         self.assertGreater(first_craft, 2)
-        self.assertTrue(all(c["need"] for c in cmds[3:] if c["type"] == "take"))   # everything else must be complete
+        # everything else must be complete, but repair packs (shared with the menders: what is there)
+        self.assertTrue(all(c["need"] for c in cmds[3:] if c["type"] == "take" and c["item"] != "repair-pack"))
         self.assertEqual(h.ammo_cmds(kits[0], where, 82), cmds[:3])
         self.assertEqual(h.rest_cmds(kits[0], where), cmds[3:])
 
@@ -286,10 +287,10 @@ class Parks(unittest.TestCase):
         plan = {"parks": [(5, -90), (0, -100)], "old": [{"x": 5, "y": -90}], "u": self.U, "via": [(1, -150)]}
         board = {"type": "board", "ammo": MAG}
         old = h.deploy_cmds(0, plan, board, (0, -300))
-        self.assertEqual([c["type"] for c in old], ["walk", "board", "drive", "drive"])
+        self.assertEqual([c["type"] for c in old], ["walk", "board"])   # the drive out is ordered for all at once
         self.assertGreaterEqual(old[0]["radius"], 5)                        # near the tank, not onto it
         new = h.deploy_cmds(1, plan, board, (0, -300))
-        self.assertEqual([c["type"] for c in new], ["walk", "place", "board", "drive", "drive"])
+        self.assertEqual([c["type"] for c in new], ["walk", "place", "board"])
         self.assertEqual((new[0]["x"], new[0]["y"]), (0, -97))
         self.assertEqual((new[2]["x"], new[2]["y"]), (0, -100))             # board walks the last tiles itself
 
