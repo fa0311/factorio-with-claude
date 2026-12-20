@@ -9,11 +9,17 @@
    "weight": 0.5
   },
   "gun-turret": {
-   "target": 60
+   "target": 120
   },
   "repair-pack": {
    "target": 1000,
    "weight": 0.5
+  },
+  "grenade": {
+   "target": 200
+  },
+  "poison-capsule": {
+   "target": 40
   }
  },
  "floors": {
