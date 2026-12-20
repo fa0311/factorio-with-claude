@@ -2,6 +2,7 @@
 --
 -- The plan and the stage logic live in agent/assault.py; the workers are ordinary crew
 -- workers and get ordinary crew orders. This module adds what has to happen inside the game:
+--   ping()                "ok VERSION" (agent/assault.py loads the module again when it differs)
 --   survey(x, y, r)       bounded read of a nest: spawners, worms (with their range), units
 --   sites(json)           for each [x, y]: whether a gun turret can stand there
 --   begin(json)           register an assault {nest = {x, y, r}, workers = {...}, rally = {x, y}}
@@ -22,6 +23,7 @@
 local M = {}
 
 local HOLD = 72000 -- ticks of the wait that keeps a worker "busy"
+local VERSION = 2   -- agent/assault.py MODULE_VERSION: an older module in the game is loaded again
 
 local function state()
   local s = storage.claude.assault
@@ -49,7 +51,7 @@ local function box(x, y, r)
   return {{x - r, y - r}, {x + r, y + r}}
 end
 
-M.ping = function() return "ok" end
+M.ping = function() return "ok " .. VERSION end
 
 M.survey = function(x, y, r)
   r = math.min(r or 50, 80)
@@ -188,7 +190,8 @@ M.state = function()
     if e.type == "unit-spawner" then
       table.insert(out.spawners, {x = p.x, y = p.y, hp = round(e.health)})
     elseif e.type == "turret" then
-      table.insert(out.worms, {x = p.x, y = p.y, hp = round(e.health), range = e.prototype.attack_parameters.range})
+      table.insert(out.worms, {name = e.name, x = p.x, y = p.y, hp = round(e.health),
+        range = e.prototype.attack_parameters.range})
     elseif e.type == "unit" then
       out.units = out.units + 1
       table.insert(units, p)
@@ -222,7 +225,7 @@ M.state = function()
       out.workers[name] = {x = round(e.position.x), y = round(e.position.y), hp = round(e.health),
         ammo = e.get_inventory(defines.inventory.character_ammo).get_item_count(),
         gun = e.get_inventory(defines.inventory.character_guns).get_item_count(),
-        mags = e.get_item_count("firearm-magazine"),
+        mags = e.get_item_count("firearm-magazine") + e.get_item_count("piercing-rounds-magazine"),
         doing = w.cmd and w.cmd.type or nil, hold = w.cmd and w.cmd.hold or nil, queued = #w.queue,
         error = s.errors[name], items = items}
       watch(e.position)
@@ -304,10 +307,13 @@ M.on_tick = function()
         local e = w.entity
         local surface = e.surface
         local ammo = e.get_inventory(defines.inventory.character_ammo)
-        -- Keep the gun fed from the spare magazines.
-        if ammo.get_item_count() < 5 and e.get_item_count("firearm-magazine") > 0 and not ammo.is_empty() then
-          local moved = ammo.insert{name = "firearm-magazine", count = math.min(10, e.get_item_count("firearm-magazine"))}
-          if moved > 0 then e.get_main_inventory().remove{name = "firearm-magazine", count = moved} end
+        -- Keep the gun fed from the spare magazines of the kind it holds (firearm or piercing).
+        local kind = not ammo.is_empty() and ammo[1].valid_for_read and ammo[1].name
+        local main = e.get_main_inventory()
+        local spare = kind and main.get_item_count(kind) or 0
+        if kind and ammo.get_item_count() < 5 and spare > 0 then
+          local moved = ammo.insert{name = kind, count = math.min(10, spare)}
+          if moved > 0 then main.remove{name = kind, count = moved} end
         end
         if e.health < e.max_health * 0.5 then
           retreat(s, name, w, "hurt")

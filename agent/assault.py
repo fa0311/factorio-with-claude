@@ -27,15 +27,19 @@ One nest at a time (older tools, kept):
 NEST is `X,Y` (about the middle of the nest), a compass word seen from spawn (ne, w, ...) or
 `nearest`. `--from X,Y` sets the side to come from (default: the depot).
 
-Only gameplay: workers take plates from the depot chests, craft turrets, magazines, a
-submachine gun and light armour, walk out, and the turrets do the killing. Nothing is spawned,
+Only gameplay: workers take made turrets, piercing (or firearm) magazines, repair packs, a
+submachine gun and light armour from the depot and armoury chests (turrets and magazines are
+never hand-crafted), walk out, and the turrets do the killing. Nothing is spawned,
 no enemy is damaged or removed by script. The in-game half is lua/modules/assault.lua.
 
 Stages (worked out from ranges read from the game, see docs/assault.md):
   1 base    every group sets its turrets just outside every worm's range; the defenders that
             come die there
-  2 worms   one group at a time picks its turrets up and sets them inside turret range of the
-            nearest worm, from a spot outside that worm's range (build reach bridges the gap)
+  2 worms   one group (or two together) at a time picks its turrets up and sets them inside
+            turret range of the nearest worm, from a spot outside every worm's range (build reach
+            bridges the gap); a worm that out-ranges turret range + reach (medium, range 30) gets a
+            salvo: the worker steps a few tiles inside its range, sets all its turrets at once and
+            steps out, when the numbers say the turrets out-trade it (salvo_numbers, docs/assault.md)
   3 nest    with the worms dead nothing out-ranges a turret: groups leapfrog to the spawners
   4 home    every turret is picked up, the ground is checked, everything goes back to the depot
 A lost worker, two lost turrets, a hurt worker or a stage that does not finish ends the
@@ -339,6 +343,34 @@ def nest_rule(spawners, turret_range):
 
 def safe(point, worms):
     return all(d(point, xy(w)) >= w["range"] + WORM_MARGIN - 0.4 for w in worms)
+
+
+def clear_line(a, b, worms, margin=WORM_MARGIN - 0.4):
+    """No point of the straight walk from a to b (every half tile) is inside a live worm's range."""
+    n = max(1, math.ceil(d(a, b) * 2))
+    return all(d((a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n), xy(w)) >= w["range"] + margin
+               for i in range(n + 1) for w in worms)
+
+
+def detour(a, b, worms, centre, step=math.radians(20)):
+    """Waypoints from a to b that keep out of every live worm's range: straight when that is
+    clear, else out to a ring round the nest centre beyond every range, along it the shorter way,
+    and in. A worker in the open is safe (worm_stand, salvo pre); only the walk between was not."""
+    if not worms or clear_line(a, b, worms):
+        return [b]
+    radius = max(d(centre, xy(w)) + w["range"] + WORM_MARGIN + 1 for w in worms)
+    a0 = math.atan2(a[1] - centre[1], a[0] - centre[0])
+    a1 = math.atan2(b[1] - centre[1], b[0] - centre[0])
+    turn = (a1 - a0 + math.pi) % (2 * math.pi) - math.pi
+    n = max(1, math.ceil(abs(turn) / step))
+    ring = [(round(centre[0] + radius * math.cos(a0 + turn * i / n), 1),
+             round(centre[1] + radius * math.sin(a0 + turn * i / n), 1)) for i in range(n + 1)]
+    return ring + [b]
+
+
+def walk_cmds(points, radius):
+    return [{"type": "walk", "x": p[0], "y": p[1], "radius": radius if i == len(points) - 1 else 2}
+            for i, p in enumerate(points)]
 
 
 # --- numbers from the game (turret creep) ---------------------------------------------------
@@ -1204,9 +1236,10 @@ class Run:
             if self.sites.get(name):
                 self.settle([name], 60, f"{name} picking up")
                 self.lifted(name)
+        live = self.poll()["worms"]
         for name, stand in zip(names, stands):
-            self.give(name, [{"type": "walk", "x": stand[0], "y": stand[1], "radius": 0.2}])
-        self.settle(names, 90, "walking to " + " ".join(str(s_) for s_ in stands))
+            self.give(name, walk_cmds(detour(self.here(name), stand, live, self.plan["centre"]), 0.2))
+        self.settle(names, 150, "walking to " + " ".join(str(s_) for s_ in stands))
         st = self.poll()
         ok, score = rule
         orders, taken, out = [], [], []
@@ -1279,9 +1312,10 @@ class Run:
             self.settle([name], 60, f"{name} picking up")
             self.lifted(name)
         parts = step.get("pair") or [step]
+        live = self.poll()["worms"]
         for name, part in zip(names, parts):
-            self.give(name, [{"type": "walk", "x": part["pre"][0], "y": part["pre"][1], "radius": 0.3}])
-        self.settle(names, 120, "walking to the salvo")
+            self.give(name, walk_cmds(detour(self.here(name), part["pre"], live, self.plan["centre"]), 0.3))
+        self.settle(names, 150, "walking to the salvo")
         st = self.poll()
         for name in names:
             p = self.here(name)
