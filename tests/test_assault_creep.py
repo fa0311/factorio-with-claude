@@ -169,8 +169,8 @@ class Kit(unittest.TestCase):
 
     def test_made_things_come_from_the_chests(self):
         info = self.info(**{"gun-turret": 8, "piercing-rounds-magazine": 400, "submachine-gun": 2, "light-armor": 2,
-                            "repair-pack": 20})
-        kits, _, problem = a.kit_for(2, 30, "piercing-rounds-magazine", info=info)
+                            "repair-pack": 2 * a.REPAIR})
+        kits, _, problem = a.kit_for(2, 4 * a.LOAD + 30, "piercing-rounds-magazine", info=info, turrets=4)
         self.assertIsNone(problem)
         taken = sum((k.takes for k in kits), a.Counter())
         self.assertEqual(taken[(1, "gun-turret")], 8)
@@ -179,8 +179,8 @@ class Kit(unittest.TestCase):
         self.assertFalse(any(k.crafts for k in kits))
 
     def test_no_turret_or_magazine_is_hand_crafted(self):
-        info = self.info(**{"gun-turret": 3, "piercing-rounds-magazine": 400, "repair-pack": 20})
-        _, _, problem = a.kit_for(1, 30, "piercing-rounds-magazine", info=info)
+        info = self.info(**{"gun-turret": 3, "piercing-rounds-magazine": 400, "repair-pack": 2 * a.REPAIR})
+        _, _, problem = a.kit_for(1, 30, "piercing-rounds-magazine", info=info, turrets=4)
         self.assertIn("gun-turret", problem)
         self.assertIn("lack made", problem)
 

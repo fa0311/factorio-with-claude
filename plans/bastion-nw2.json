@@ -41,9 +41,7 @@
   {"item": "stone-wall", "x": -415.5, "y": -329.5},
   {"item": "stone-wall", "x": -416.5, "y": -341.5},
   {"item": "stone-wall", "x": -416.5, "y": -329.5},
-  {"item": "stone-wall", "x": -417.5, "y": -341.5},
   {"item": "stone-wall", "x": -417.5, "y": -329.5},
-  {"item": "stone-wall", "x": -418.5, "y": -341.5},
   {"item": "stone-wall", "x": -418.5, "y": -329.5},
   {"item": "stone-wall", "x": -419.5, "y": -341.5},
   {"item": "stone-wall", "x": -419.5, "y": -329.5},
@@ -103,9 +101,7 @@
   {"item": "stone-wall", "x": -415.5, "y": -328.5},
   {"item": "stone-wall", "x": -416.5, "y": -342.5},
   {"item": "stone-wall", "x": -416.5, "y": -328.5},
-  {"item": "stone-wall", "x": -417.5, "y": -342.5},
   {"item": "stone-wall", "x": -417.5, "y": -328.5},
-  {"item": "stone-wall", "x": -418.5, "y": -342.5},
   {"item": "stone-wall", "x": -418.5, "y": -328.5},
   {"item": "stone-wall", "x": -419.5, "y": -342.5},
   {"item": "stone-wall", "x": -419.5, "y": -328.5},
@@ -140,7 +136,6 @@
   {"item": "stone-wall", "x": -427.5, "y": -328.5},
   {"item": "roboport", "x": -418.0, "y": -347.0},
   {"item": "medium-electric-pole", "x": -420.5, "y": -345.5},
-  {"item": "medium-electric-pole", "x": -429.5, "y": -345.5},
-  {"item": "medium-electric-pole", "x": -429.5, "y": -347.5}
+  {"item": "medium-electric-pole", "x": -420.5, "y": -351.5}
  ]
 }

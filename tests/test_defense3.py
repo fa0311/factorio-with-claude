@@ -88,7 +88,7 @@ class Layout(unittest.TestCase):
                 self.assertEqual(bill["gun-turret"], 12)
                 self.assertEqual(bill["roboport"], 1)
                 # two closed rings round a 12 x 7 block: (18+13-2)*2 + (20+15-2)*2 walls
-                self.assertEqual(bill["stone-wall"], 2 * (18 + 13) - 4 + 2 * (20 + 15) - 4)
+                self.assertEqual(bill["stone-wall"], 2 * (18 + 13) - 4 + 2 * (20 + 15) - 4 - 4)   # two-tile door in each ring
                 if belt:
                     self.assertEqual(bill["inserter"], 12)
                     self.assertEqual(bill["underground-belt"], 2)

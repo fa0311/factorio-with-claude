@@ -263,11 +263,16 @@ def bastion_layout(cx, cy, facing, turrets=TURRETS, belt=False, rings=RINGS, rob
             put("inserter", 2 * k, -1, drop=OPPOSITE[facing])
         for u in range(3, length, 6):
             put("medium-electric-pole", u, 1)
-    # walls: closed rings around the block (u 0..length-1, v -3..3)
+    # walls: rings around the block (u 0..length-1, v -3..3), with a two-tile opening at the back
+    # (away from the enemy) on the spine's line of sight: closed rings shut the builders out of the
+    # inside ("walk: no path" at bastion-nw2, 2026-12-20), and a robot-less bastion is mended by hand
+    door = {length // 2 - 1, length // 2}
     for m in rings:
         for u in range(-m, length + m):
             for v in range(-3 - m, 4 + m):
                 if u in (-m, length - 1 + m) or v in (-3 - m, 3 + m):
+                    if v == -3 - m and u in door:
+                        continue
                     put("stone-wall", u, v)
     if belt:   # the feed: underground pair under both rings at the spine's start
         m1, m2 = min(rings), max(rings)

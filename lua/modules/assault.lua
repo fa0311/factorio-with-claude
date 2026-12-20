@@ -8,6 +8,8 @@
 --   begin(json)           register an assault {nest = {x, y, r}, workers = {...}, rally = {x, y}}
 --   claim(json)           turret spots of ours [{x, y, sx, sy, owner}] (sx, sy: where to stand)
 --   release(json)         forget spots [{x, y}]
+--   cover(name, json)     [x, y]: where this worker steps back to when hurt (behind its strike's
+--                         turrets, outside every worm's range); the rally point when none is set
 --   order(name, json)     a replacing crew order (clears the recorded error)
 --   equip(name)           gun, ammunition and armour from the inventory into the slots
 --   disarm(name)          ... and back, so that nothing is lost when the worker goes home
@@ -17,8 +19,9 @@
 -- While an assault is registered it also, every tick,
 --   * keeps its workers from ever looking idle (the director sends idle strangers home),
 --   * counts what dies inside the nest area (enemy and ours),
---   * keeps the workers' guns loaded and pulls a worker back to the rally point when it is
---     hurt or its gun is empty with enemies close.
+--   * keeps the workers' guns loaded, lets a hurt worker eat a raw fish it carries (as a
+--     player does), and walks a worker back to its cover point (else the rally point) when it is
+--     hurt or its gun is empty with enemies close. The planner keeps the others fighting.
 -- Nothing here damages or removes an enemy: all killing is done by turrets and guns.
 local M = {}
 
@@ -99,6 +102,7 @@ M.begin = function(json)
   s.own_ammo = p.own_ammo or 20
   s.priority = p.priority or {}
   s.wave, s.focus, s.atk, s.home = p.wave or false, nil, {}, nil
+  s.cover = {}
   s.evolution0 = e.get_evolution_factor(game.surfaces[1])
   return "ok"
 end
@@ -115,6 +119,14 @@ M.claim = function(json)
   for _, c in ipairs(helpers.json_to_table(json)) do
     s.claims[c.x .. "," .. c.y] = c
   end
+  return "ok"
+end
+
+M.cover = function(name, json)
+  local s = state()
+  local p = helpers.json_to_table(json)
+  s.cover = s.cover or {}
+  s.cover[name] = p and p[1] and {x = p[1], y = p[2]} or nil
   return "ok"
 end
 
@@ -188,7 +200,7 @@ M.state = function()
   for _, e in pairs(surface.find_entities_filtered{force = enemy, area = box(n.x, n.y, n.r)}) do
     local p = e.position
     if e.type == "unit-spawner" then
-      table.insert(out.spawners, {x = p.x, y = p.y, hp = round(e.health)})
+      table.insert(out.spawners, {name = e.name, x = p.x, y = p.y, hp = round(e.health)})
     elseif e.type == "turret" then
       table.insert(out.worms, {name = e.name, x = p.x, y = p.y, hp = round(e.health),
         range = e.prototype.attack_parameters.range})
@@ -266,8 +278,38 @@ local function retreat(s, name, w, why)
   local e = w.entity
   e.walking_state = {walking = false, direction = e.walking_state.direction}
   w.cmd = nil
-  w.queue = {{type = "walk", x = s.rally.x, y = s.rally.y, radius = 2}, {type = "wait", ticks = HOLD, hold = true}}
+  local to = (s.cover and s.cover[name]) or s.rally
+  w.queue = {{type = "walk", x = to.x, y = to.y, radius = 1.5}, {type = "wait", ticks = HOLD, hold = true}}
   s.retreats[name] = {tick = game.tick, why = why}
+end
+
+-- The health a raw fish gives back, from its capsule action (a negative damage).
+local fish_heal
+local function fish_amount()
+  if fish_heal == nil then
+    fish_heal = 0
+    local f = prototypes.item["raw-fish"]
+    local function walk(t)
+      if type(t) ~= "table" then return end
+      for k, v in pairs(t) do
+        if k == "damage" and type(v) == "table" and v.amount and v.amount < 0 then fish_heal = -v.amount else walk(v) end
+      end
+    end
+    if f and f.capsule_action then walk(f.capsule_action) end
+  end
+  return fish_heal
+end
+
+-- A hurt worker eats one raw fish from its inventory (what a player does with a fish: the fish is
+-- used up and gives its health back); at most one a second, the capsule's own cooldown is 30 ticks.
+local function eat(w)
+  local e = w.entity
+  if e.health >= e.max_health * 0.6 or (w.ate and game.tick - w.ate < 60) then return end
+  local main = e.get_main_inventory()
+  if main.get_item_count("raw-fish") < 1 or fish_amount() <= 0 then return end
+  main.remove{name = "raw-fish", count = 1}
+  e.health = math.min(e.max_health, e.health + fish_amount())
+  w.ate = game.tick
 end
 
 M.on_tick = function()
@@ -315,6 +357,7 @@ M.on_tick = function()
           local moved = ammo.insert{name = kind, count = math.min(10, spare)}
           if moved > 0 then main.remove{name = kind, count = moved} end
         end
+        eat(w)
         if e.health < e.max_health * 0.5 then
           retreat(s, name, w, "hurt")
         elseif ammo.is_empty() and e.get_inventory(defines.inventory.character_guns).get_item_count() > 0
