@@ -19,6 +19,7 @@ Docs: docs/arsenal.md.
 import json
 import math
 import os
+import re
 import sys
 import time
 
@@ -68,6 +69,9 @@ MARGIN = 3              # free tiles left and right of the chest strip
 REACH = 8.5             # a crafter stores from this far at most (the game allows 10)
 SLOTS_RAW, SLOTS_OUT = 40, 30   # stacks of materials and of products a crafter carries at most
 BATCH = 12              # chests one crafter places in a trip
+BAD_RETRY = 1800        # seconds before a chest spot that could not be placed is tried again: what
+                        # blocks it is nearly always passing (a worker, litter), never the ground itself
+FREE = "free"           # the item of a chest spot no order needs now: the next order short of chests takes it
 WAIT = 1200             # ticks a crafter waits at the end of a trip: without a supervisor it goes
                         # idle after that and the director sends it home
 MAX_ERRORS = 3
@@ -559,11 +563,16 @@ def inflow_rates(history, window=600):
     dt = last[0] - first[0]
     if dt < 30:
         return {}
+    # Step by step, rises only: a depot that builders empty and its belt fills again (coal-depot
+    # holds 400 at most and is back at 400 a minute after the builders took 300) shows no net
+    # change over the window, but what came in is every rise between two readings.
+    span = [h for h in history if h[0] >= first[0]]
     out = {}
-    for item in set(last[1]) | set(first[1]):
-        d = last[1].get(item, 0) - first[1].get(item, 0) + last[2].get(item, 0) - first[2].get(item, 0)
-        out[item] = max(0.0, d * 60 / dt)
-    return out
+    for a, b in zip(span, span[1:]):
+        for item in set(a[1]) | set(b[1]) | set(a[2]) | set(b[2]):
+            d = b[1].get(item, 0) - a[1].get(item, 0) + b[2].get(item, 0) - a[2].get(item, 0)
+            out[item] = out.get(item, 0.0) + max(0.0, d)
+    return {k: v * 60 / dt for k, v in out.items()}
 
 
 def next_cap(cap, cfg, healthy, wanted, crew):
@@ -571,8 +580,8 @@ def next_cap(cap, cfg, healthy, wanted, crew):
     are wanted than allowed, halved while it is not."""
     lo, hi = cfg["crew"]["start"], cfg["crew"]["max"]
     cap = cap or lo
-    if not healthy:
-        return max(10, min(cap, max(crew, 10)) // 2)
+    if not healthy:     # halved, never below 10 nor above crew.max (a max of 8 stays 8)
+        return min(hi, max(10, min(cap, max(crew, 10)) // 2))
     if wanted > cap:
         return min(hi, cap * 2)
     return max(lo, min(cap, hi))
@@ -767,23 +776,69 @@ class Supervisor:
         partial = (-have) % st
         return c.get("empty", 0) * st + partial - to_chest.get((c["x"], c["y"]), 0)
 
-    def ensure_chests(self, orders, avail):
-        """Give every open order that can be paid for its chests (and the spare chest first)."""
+    def chest_needs(self, recipes):
+        """{item: chests} every order (open or met) keeps: its target over one chest's room."""
+        out = {}
+        for item, o in all_orders(self.cfg, recipes).items():
+            target = int(o.get("target", 0)) if isinstance(o, dict) else int(o)
+            if target > 0:
+                out[item] = math.ceil(target / chest_capacity(self.cfg, recipes, item))
+        return out
+
+    def ensure_chests(self, orders, avail, to_chest=None, now=None):
+        """Give every open order that can be paid for its chests (and the spare chest first).
+        Spots are reused: a spot an order no longer needs (the order closed or its target came
+        down) is freed, and a spot given up as blocked is tried again after BAD_RETRY. Without
+        this the 80 spots of the block were all held by old orders and failed places, and new
+        orders (the suits) never got one (2026-12-20)."""
         chests, cap = self.state["chests"], self.block.capacity()
-        if not self.spare() and len(chests) < cap:
-            x, y = self.block.chest(len(chests))
-            chests.append({"item": "spare", "x": x, "y": y, "placed": False})
+        to_chest, now = to_chest or {}, now or time.time()
+        notes = self.state["notes"]
+        notes.pop("block", None)
+        for c in chests:
+            if c.get("bad") and now - c.get("bad_at", 0) >= BAD_RETRY:
+                c["bad"], c["fails"] = False, 0
+        need = self.chest_needs(self.state["recipes"])
+        # free what no order needs: unplaced spots first, then standing empty chests nothing goes to
+        for item in {c["item"] for c in chests} - {"spare", FREE}:
+            mine = [c for c in chests if c["item"] == item]
+            extra = len(mine) - need.get(item, 0)
+            for c in sorted(mine, key=lambda c: (bool(c.get("placed")), -bool(c.get("bad")))):
+                if extra <= 0:
+                    break
+                busy = c.get("placed") and (any(c.get("contents", {}).values())
+                                            or to_chest.get((c["x"], c["y"]), 0) > 0)
+                if not busy:
+                    c["item"] = FREE
+                    extra -= 1
+        if not self.spare():
+            self.take_spot("spare")
         for item, target, have, raw, seconds in orders:
             if any(avail.get(k, 0) < v for k, v in raw.items()):
                 continue
-            need = math.ceil(target / chest_capacity(self.cfg, self.state["recipes"], item))
+            want = need.get(item) or math.ceil(target / chest_capacity(self.cfg, self.state["recipes"], item))
             mine = sum(1 for c in chests if c["item"] == item and not c.get("bad"))
-            while mine < need and len(chests) < cap:
-                x, y = self.block.chest(len(chests))
-                chests.append({"item": item, "x": x, "y": y, "placed": False})
+            while mine < want and self.take_spot(item):
                 mine += 1
-            if mine < need:
-                self.state["notes"]["block"] = f"the block is full: {item} has {mine} of {need} chests"
+            if mine < want:
+                notes["block"] = f"the block is full: {item} has {mine} of {want} chests"
+
+    def take_spot(self, item):
+        """Give `item` a chest spot: a free standing chest, else a free spot to build on, else a
+        spot never used. False when all of the block's spots are taken (or blocked for now)."""
+        chests = self.state["chests"]
+        free = [c for c in chests if c["item"] == FREE and not c.get("bad")]
+        if free:
+            c = max(free, key=lambda c: bool(c.get("placed")))
+            c["item"] = item
+            return True
+        used = {(c["x"], c["y"]) for c in chests}
+        for i in range(self.block.capacity()):
+            x, y = self.block.chest(i)
+            if (x, y) not in used:
+                chests.append({"item": item, "x": x, "y": y, "placed": False})
+                return True
+        return False
 
     def step(self):
         cfg, state = self.cfg, self.state
@@ -835,7 +890,7 @@ class Supervisor:
         flying, to_chest = inflight(crew, workers)
         orders = open_orders(cfg, recipes, state["stock"], flying)
         if not state.get("stop"):
-            self.ensure_chests(orders, avail)
+            self.ensure_chests(orders, avail, to_chest, now)
 
         # hands: idle crafters first, new ones while the limit and the server allow
         resting = [n for n, c in crew.items() if not c.get("trip")]
@@ -893,7 +948,8 @@ class Supervisor:
         if not state.get("stop"):
             # chests first: nothing can be stored before they stand
             building = {tuple(s) for c in crew.values() if (c.get("trip") or {}).get("kind") == "build" for s in c["trip"]["spots"]}
-            todo = [c for c in state["chests"] if not c.get("placed") and not c.get("bad") and (c["x"], c["y"]) not in building]
+            todo = [c for c in state["chests"] if not c.get("placed") and not c.get("bad") and c["item"] != FREE
+                    and (c["x"], c["y"]) not in building]
             chest_cost = expand(recipes, cfg["chest"])
             while todo and chest_cost:
                 part, todo = todo[:BATCH], todo[BATCH:]
@@ -993,14 +1049,23 @@ class Supervisor:
 
         self.account(now, workers, avail)
 
-    def bad_spot(self, trip, worker):
-        """A chest could not be placed: its spot is given up after the second failure."""
+    def bad_spot(self, trip, worker, now=None):
+        """A chest could not be placed: the spot the error names (crew.lua: "blocked at X,Y",
+        "cannot build NAME at X,Y") is given up after its second failure, until BAD_RETRY. The
+        trip's other spots were never tried and are not blamed (2026-12-20: one blocked spot
+        cost all twelve of its batch; 54 of 80 spots were lost that way)."""
+        spot = failed_spot(worker.get("error") or "")
         for c in self.state["chests"]:
-            if not c.get("placed") and [c["x"], c["y"]] in trip["spots"]:
-                c["fails"] = c.get("fails", 0) + 1
-                if c["fails"] >= 2:
-                    c["bad"] = True
-                    log(f"chest spot {c['x']},{c['y']} given up: {worker.get('error')}")
+            if c.get("placed") or [c["x"], c["y"]] not in trip["spots"]:
+                continue
+            if spot is not None and (abs(c["x"] - spot[0]) > 0.01 or abs(c["y"] - spot[1]) > 0.01):
+                continue
+            c["fails"] = c.get("fails", 0) + 1
+            if c["fails"] >= 2:
+                c["bad"], c["bad_at"] = True, round(now or time.time())
+                log(f"chest spot {c['x']},{c['y']} given up for {BAD_RETRY // 60} min: {worker.get('error')}")
+            if spot is None:
+                break           # an error that names no spot: blame the first unplaced one only
 
     def account(self, now, workers, avail):
         state, cfg = self.state, self.cfg
@@ -1053,6 +1118,12 @@ class Supervisor:
                 log(f"pass failed: {problem!r}"[:300])
                 time.sleep(10)
             time.sleep(self.cfg["pass_seconds"])
+
+
+def failed_spot(error):
+    """(x, y) of the place command an error names ("... at 12.5,14.5"), or None."""
+    m = re.search(r" at (-?[0-9.]+),(-?[0-9.]+)\s*$", error.strip())
+    return (float(m.group(1)), float(m.group(2))) if m else None
 
 
 def workers_plus(workers, crew):
@@ -1143,8 +1214,11 @@ def cmd_status():
     if b:
         block = block_of(cfg)
         placed = sum(1 for c in state["chests"] if c.get("placed"))
+        assigned = sum(1 for c in state["chests"] if c["item"] != FREE)
+        bad = sum(1 for c in state["chests"] if c.get("bad"))
         print(f"armoury: tiles {block.x},{block.y} to {block.x + block.w},{block.y + block.h}; chests {placed} standing, "
-              f"{len(state['chests'])} assigned of {block.capacity()}; {len(block.slots())} standing spots")
+              f"{assigned} assigned of {block.capacity()}" + (f", {bad} spots blocked for now" if bad else "")
+              + f"; {len(block.slots())} standing spots")
     inflow = inflow_rates([[x[0], x[1], x[2]] for x in state["history"]])
     avail = state.get("avail", {})
     print("depots (raw): " + ", ".join(f"{k} {v} (free {avail.get(k, 0)}, +{inflow.get(k, 0):.0f}/min)"
@@ -1169,6 +1243,9 @@ def cmd_status():
         for k, v in raw.items():
             need[k] = need.get(k, 0) + v * max(0, target - have)
         m, why = eta(target, have, seconds, raw, max(state.get("cap") or cfg["crew"]["start"], 1), inflow, avail)
+        if have < target and not any(c["item"] == item and c.get("placed") for c in state["chests"]):
+            mine = [c for c in state["chests"] if c["item"] == item]
+            why = (f"no chest yet ({len(mine)} assigned, building)" if mine else "no chest (the block is full)") + "; then " + why
         cost_text = " ".join(f"{v:g} {k.replace('-plate', '')}" for k, v in raw.items())
         print(f"{item:26} {have:7} {target:7} {flying.get(item, 0):6} {seconds:6.1f}  {fmt_minutes(m)}: {why}  [{cost_text}]")
     print("still needed for all orders: " + ", ".join(f"{k} {v:.0f}" for k, v in sorted(need.items())))

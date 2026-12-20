@@ -150,6 +150,11 @@ class Governor(unittest.TestCase):
         self.assertEqual(a.next_cap(100, cfg, False, 200, 100), 50)
         self.assertEqual(a.next_cap(None, cfg, True, 0, 0), 50)
 
+    def test_halving_never_lifts_the_cap_above_max(self):
+        cfg = a.merged(CFG, {"crew": {"start": 8, "max": 8}})
+        self.assertEqual(a.next_cap(8, cfg, False, 5, 8), 8)
+        self.assertEqual(a.next_cap(8, cfg, True, 20, 8), 8)
+
     def test_health_ups_and_sickness(self):
         h = a.Health(CFG)
         t, tick = 1000.0, 0
@@ -202,6 +207,85 @@ class Eta(unittest.TestCase):
     def test_inflow_adds_what_was_taken(self):
         hist = [[0, {"iron-plate": 1000}, {}], [60, {"iron-plate": 900}, {"iron-plate": 300}]]
         self.assertAlmostEqual(a.inflow_rates(hist)["iron-plate"], 200)
+
+
+    def test_inflow_counts_refills_of_a_depot_that_is_emptied(self):
+        # coal-depot: full at 400, builders take 300, the belt fills it again: no net change
+        hist = [[0, {"coal": 400}, {}], [60, {"coal": 100}, {}], [120, {"coal": 400}, {}],
+                [180, {"coal": 100}, {}], [240, {"coal": 400}, {}]]
+        self.assertAlmostEqual(a.inflow_rates(hist)["coal"], 600 * 60 / 240)
+
+
+class Spots(unittest.TestCase):
+    """The block's chest spots: freed when no order needs them, blocked spots tried again."""
+
+    def make(self, chests, orders):
+        s = a.Supervisor.__new__(a.Supervisor)      # no game: only the chest bookkeeping
+        s.cfg = a.merged(CFG, {"orders": orders, "suits": 0, "cols": 3, "rows": 1})
+        s.state = a.new_state()
+        s.state["recipes"], s.state["chests"] = R, chests
+        s.block = a.block_of(s.cfg)
+        return s
+
+    def test_old_orders_and_failed_spots_make_room_for_new_orders(self):
+        b = a.Block(0, 0, 3, 1)
+        chests = [{"item": "spare", "x": b.chest(0)[0], "y": b.chest(0)[1], "placed": True, "contents": {}}]
+        for i in range(1, 4):           # an order that is gone: unplaced and blocked spots
+            chests.append({"item": "submachine-gun", "x": b.chest(i)[0], "y": b.chest(i)[1], "placed": False,
+                           "bad": True, "bad_at": 0})
+        chests.append({"item": "firearm-magazine", "x": b.chest(4)[0], "y": b.chest(4)[1], "placed": True,
+                       "contents": {"firearm-magazine": 50}})
+        chests.append({"item": "firearm-magazine", "x": b.chest(5)[0], "y": b.chest(5)[1], "placed": True,
+                       "contents": {}})
+        s = self.make(chests, {"firearm-magazine": {"target": 100}, "iron-gear-wheel": {"target": 10},
+                               "copper-cable": {"target": 10}})
+        orders = a.open_orders(s.cfg, R, {"firearm-magazine": 50}, {})
+        s.ensure_chests(orders, {"iron-plate": 10 ** 6, "copper-plate": 10 ** 6}, {}, now=10 ** 9)
+        by = {}
+        for c in s.state["chests"]:
+            by.setdefault(c["item"], []).append(c)
+        self.assertEqual(len(by["firearm-magazine"]), 1)          # one chest holds 6,400; the full one stays
+        self.assertTrue(by["firearm-magazine"][0]["contents"])
+        self.assertNotIn("submachine-gun", by)
+        self.assertEqual(len(by["iron-gear-wheel"]), 1)
+        self.assertEqual(len(by["copper-cable"]), 1)
+        # the standing empty chest goes to the first order short of a chest
+        self.assertEqual(sum(bool(by[i][0]["placed"]) for i in ("iron-gear-wheel", "copper-cable")), 1)
+        self.assertNotIn("block", s.state["notes"])
+        self.assertEqual(len(s.state["chests"]), 6)                # no spot added: freed ones reused
+
+    def test_a_spot_with_something_on_its_way_is_kept(self):
+        b = a.Block(0, 0, 3, 1)
+        chests = [{"item": "spare", "x": b.chest(0)[0], "y": b.chest(0)[1], "placed": True, "contents": {}},
+                  {"item": "firearm-magazine", "x": b.chest(1)[0], "y": b.chest(1)[1], "placed": True, "contents": {}}]
+        s = self.make(chests, {})
+        s.ensure_chests([], {}, {(b.chest(1)[0], b.chest(1)[1]): 10}, now=1)
+        self.assertEqual(s.state["chests"][1]["item"], "firearm-magazine")
+        s.ensure_chests([], {}, {}, now=1)
+        self.assertEqual(s.state["chests"][1]["item"], a.FREE)
+
+    def test_only_the_spot_that_failed_is_blamed(self):
+        b = a.Block(0, 0, 3, 1)
+        spots = [b.chest(i) for i in range(3)]
+        chests = [{"item": "firearm-magazine", "x": x, "y": y, "placed": False} for x, y in spots]
+        s = self.make(chests, {})
+        trip = {"spots": [list(p) for p in spots]}
+        err = {"error": f"place: blocked at {spots[1][0]},{spots[1][1]}"}
+        log, a.log = a.log, lambda text: None
+        try:
+            s.bad_spot(trip, err, now=100)
+            s.bad_spot(trip, err, now=100)
+        finally:
+            a.log = log
+        self.assertEqual([bool(c.get("bad")) for c in s.state["chests"]], [False, True, False])
+        self.assertEqual(s.state["chests"][1]["bad_at"], 100)
+        s.ensure_chests([], {}, {}, now=100 + a.BAD_RETRY)       # tried again after a while
+        self.assertFalse(s.state["chests"][1].get("bad"))
+
+    def test_failed_spot_reads_the_crew_errors(self):
+        self.assertEqual(a.failed_spot("place: blocked at 33.5,13.5"), (33.5, 13.5))
+        self.assertEqual(a.failed_spot("place: cannot build iron-chest at -4.5,14.5"), (-4.5, 14.5))
+        self.assertIsNone(a.failed_spot("place: no iron-chest in hand"))
 
 
 if __name__ == "__main__":
