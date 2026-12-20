@@ -39,6 +39,7 @@ QUIET = 15        # seconds without a hit near a spot before anyone rebuilds the
 RETRY = 30        # seconds between two looks at what is still missing
 TRIES = 8         # looks before a missing entity is left to the foreman alone
 BATCH = 60        # entities per rescue round
+RESCUE_NEST_GAP = 60   # tiles: a lost entity this near a nest is not rebuilt by a rescue worker
 KEEP = 40         # alerts kept in the file
 LOW, TOP, GIVE = 1, 10, 30   # a boiler at LOW coal or less starts a run; all below TOP get GIVE
 # In a blackout every boiler gets a full fuel slot (one stack of coal): 30 each ran the plant ~70 s
@@ -132,6 +133,14 @@ def lua_errors(clear=False):
 def cell(x, y, size=32):
     return math.floor(x / size), math.floor(y / size)
 
+
+
+def nests_known():
+    """The nests the director last saw near us (runtime/threat-nests.json): [{x, y, ...}]."""
+    try:
+        return json.loads((RUNTIME / "threat-nests.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError, NameError):
+        return []
 
 class Index:
     """Which plan owns the entity at a position. Rebuilt when a plan file changes."""
@@ -517,6 +526,18 @@ class Sentinel:
         """One look at the game: drop what stands again, then [(kind, commands)] to rebuild
         the rest from the depots and to mend the damaged entities in `cells`."""
         from . import build
+        # Nothing is rebuilt under a nest (2026-12-20 12:44-12:49: four rescue workers died at
+        # 293..347, 202..204 beside the east nest, rebuilding what it had just destroyed). Those
+        # wait until the nest is gone (bin/assault) and are left to the foreman meanwhile.
+        nests = nests_known()
+        near = [m for m in entries if any(math.dist((m["ent"]["x"], m["ent"]["y"]), (n["x"], n["y"])) < RESCUE_NEST_GAP
+                                          for n in nests)]
+        if near:
+            for m in near:
+                self.missing.pop((m["ent"]["x"], m["ent"]["y"]), None)
+            self.log(f"sentinel: {len(near)} lost entities lie within {RESCUE_NEST_GAP} tiles of a nest: "
+                     f"not rebuilt by rescue workers (e.g. {near[0]['ent']['item']} at {near[0]['ent']['x']},{near[0]['ent']['y']})")
+            entries = [m for m in entries if m not in near]
         plan = {"name": "rescue", "entities": [dict(m["ent"]) for m in entries]}
         info = build.survey(plan, extra=["repair-pack"])
         found = info["entities"] if isinstance(info["entities"], list) else []
