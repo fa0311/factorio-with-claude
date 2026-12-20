@@ -1,8 +1,0 @@
-{
- "name": "defense-auto-01",
- "description": "Automatic guard: enemies reached our buildings at (-93,-35).",
- "entities": [
-  {"item": "gun-turret", "x": -90.0, "y": -34.0, "put": {"firearm-magazine": 20}},
-  {"item": "gun-turret", "x": -94.0, "y": -34.0, "put": {"firearm-magazine": 20}}
- ]
-}

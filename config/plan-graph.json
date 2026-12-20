@@ -71,27 +71,6 @@
   ]
  },
  "plans": {
-  "defense-0-iron": {
-   "class": "defence",
-   "gives": {
-    "covers": [
-     "iron-1",
-     "iron-2",
-     "mine-iron-3",
-     "mine-iron-4"
-    ]
-   }
-  },
-  "defense-0-power": {
-   "class": "defence",
-   "gives": {
-    "covers": [
-     "power-2",
-     "power-3",
-     "coal-1"
-    ]
-   }
-  },
   "power-2": {
    "class": "power",
    "needs": [
@@ -378,22 +357,6 @@
     ]
    }
   },
-  "defense-g-mine-stone-1": {
-   "class": "defence",
-   "gives": {
-    "covers": [
-     "mine-stone-1"
-    ]
-   }
-  },
-  "defense-g-oil-west": {
-   "class": "defence",
-   "gives": {
-    "covers": [
-     "oil-west"
-    ]
-   }
-  },
   "mine-iron-3": {
    "class": "supply",
    "needs": [
@@ -428,9 +391,6 @@
   },
   "mine-stone-1": {
    "class": "supply",
-   "needs": [
-    "defense-g-mine-stone-1"
-   ],
    "gives": {
     "stone": 300,
     "stone-brick": 75
@@ -607,7 +567,6 @@
    "class": "expansion",
    "needs": [
     "oil-advanced",
-    "defense-g-oil-west",
     "fix-engine-depot"
    ],
    "tech": [
@@ -676,8 +635,7 @@
   "rocket-feed": {
    "class": "science",
    "needs": [
-    "x-east-trunk",
-    "east-iron-guard"
+    "x-east-trunk"
    ],
    "gives": {},
    "note": "bin/links, trimmed by bin/expand east: coal off the east trunk to (110,47); its ore belt west of x=360 to (108,-16) is a stub (the east plant took bands C and D)"
@@ -799,13 +757,6 @@
    },
    "note": "stands"
   },
-  "defense-auto-01": {
-   "class": "defence",
-   "gives": {
-    "covers": []
-   },
-   "note": "stands"
-  },
   "coal-2-iron": {
    "class": "supply",
    "needs": [
@@ -852,14 +803,6 @@
    },
    "by": "steel-furnace",
    "note": "steel furnaces over 16 stone furnaces"
-  },
-  "east-iron-guard": {
-   "class": "defence",
-   "gives": {
-    "covers": [
-     "x-east-plant"
-    ]
-   }
   },
   "coal-nw-guard": {
    "class": "defence",
@@ -1429,8 +1372,7 @@
   "x-east-plant": {
    "class": "supply",
    "needs": [
-    "x-east-trunk",
-    "east-iron-guard"
+    "x-east-trunk"
    ],
    "tech": [
     "logistics-2",
