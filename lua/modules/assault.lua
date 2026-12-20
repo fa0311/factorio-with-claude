@@ -12,6 +12,10 @@
 --                         turrets, outside every worm's range); the rally point when none is set
 --   order(name, json)     a replacing crew order (clears the recorded error)
 --   equip(name)           gun, ammunition and armour from the inventory into the slots
+--   throw(name, json)     {x, y, item, count}: the worker throws `count` grenades or capsules of
+--                         `item` from its own inventory at (x, y), as a player's throw: only when
+--                         the target is within the capsule's range (prototype), one per the
+--                         capsule's cooldown (prototype); the game's own projectile does the damage
 --   disarm(name)          ... and back, so that nothing is lost when the worker goes home
 --   state()               everything the planner polls, one JSON
 --   focus(x, y)           wave mode: the worm or spawner everybody shoots at
@@ -26,7 +30,7 @@
 local M = {}
 
 local HOLD = 72000 -- ticks of the wait that keeps a worker "busy"
-local VERSION = 2   -- agent/assault.py MODULE_VERSION: an older module in the game is loaded again
+local VERSION = 3   -- agent/assault.py MODULE_VERSION: an older module in the game is loaded again
 
 local function state()
   local s = storage.claude.assault
@@ -103,6 +107,7 @@ M.begin = function(json)
   s.priority = p.priority or {}
   s.wave, s.focus, s.atk, s.home = p.wave or false, nil, {}, nil
   s.cover = {}
+  s.throws = {}
   s.evolution0 = e.get_evolution_factor(game.surfaces[1])
   return "ok"
 end
@@ -158,6 +163,57 @@ M.equip = function(name)
     end
   end
   return "ok"
+end
+
+-- The projectile a throwable item makes, its speed, the throw's range and cooldown (prototypes).
+local function throwable(item)
+  local p = prototypes.item[item]
+  local ca = p and p.capsule_action
+  local ap = ca and ca.type == "throw" and ca.attack_parameters
+  if not ap then return nil end
+  local proj, speed
+  local function walk(t)
+    if type(t) ~= "table" or proj then return end
+    if t.type == "projectile" and t.projectile then proj, speed = t.projectile, t.starting_speed or 0.3 return end
+    for _, v in pairs(t) do walk(v) end
+  end
+  walk(ap.ammo_type and ap.ammo_type.action)
+  if not proj then return nil end
+  return {projectile = proj, speed = speed, range = ap.range, cooldown = ap.cooldown}
+end
+
+M.throw = function(name, json)
+  local s = state()
+  local w = crew_worker(name)
+  if not w then return "unknown" end
+  local p = helpers.json_to_table(json)
+  local t = throwable(p.item)
+  if not t then return "not throwable: " .. tostring(p.item) end
+  s.throws = s.throws or {}
+  s.throws[name] = {x = p.x, y = p.y, item = p.item, left = p.count or 1, thrown = 0, next = game.tick}
+  return "ok"
+end
+
+-- One throw per cooldown while the worker has the item and the target is within range: the item
+-- leaves its inventory and the item's own projectile flies from the character to the target.
+local function throw_tick(s, name, w)
+  local job = s.throws and s.throws[name]
+  if not job or job.left <= 0 or game.tick < job.next then return end
+  local e = w.entity
+  local t = throwable(job.item)
+  local main = e.get_main_inventory()
+  if not t or main.get_item_count(job.item) < 1 then
+    job.left, job.why = 0, "no " .. job.item .. " left"
+    return
+  end
+  if dist(e.position, job) > t.range then
+    job.why = "out of range"
+    return
+  end
+  main.remove{name = job.item, count = 1}
+  e.surface.create_entity{name = t.projectile, position = e.position, target = {job.x, job.y}, source = e,
+    force = e.force, speed = t.speed, max_range = t.range}
+  job.left, job.thrown, job.next, job.why = job.left - 1, job.thrown + 1, game.tick + t.cooldown, nil
 end
 
 M.disarm = function(name)
@@ -239,7 +295,9 @@ M.state = function()
         gun = e.get_inventory(defines.inventory.character_guns).get_item_count(),
         mags = e.get_item_count("firearm-magazine") + e.get_item_count("piercing-rounds-magazine"),
         doing = w.cmd and w.cmd.type or nil, hold = w.cmd and w.cmd.hold or nil, queued = #w.queue,
-        error = s.errors[name], items = items}
+        error = s.errors[name], items = items,
+        throws = s.throws and s.throws[name] and {left = s.throws[name].left, thrown = s.throws[name].thrown,
+          why = s.throws[name].why} or nil}
       watch(e.position)
     end
   end
@@ -323,6 +381,7 @@ M.on_tick = function()
         w.error = nil
       end
       if not w.cmd and #w.queue == 0 then hold(w) end
+      throw_tick(s, name, w)
       if s.wave then
         -- Focus fire with the worker's own gun: a biter at arm's length first, then the
         -- squad's target when it is in gun range, else whatever is nearest.

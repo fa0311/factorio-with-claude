@@ -867,6 +867,43 @@ def salvage(state):
         log(f"{out.getvalue().strip()}: {', '.join(names)}")
 
 
+WATCH_EVERY = 300   # seconds between two early-nest watches
+
+
+def early_nests(state):
+    """Every 5 minutes while no assault runs: bin/assault watch (docs/assault.md). New nests are
+    killed while they have 1-3 spawners (wiki 敵: a settling group never becomes a nest when it is
+    found early); the nearest one with an ok plan is struck."""
+    import subprocess
+    now = time.time()
+    if now < state.get("watch_next", 0):
+        return
+    state["watch_next"] = now + WATCH_EVERY
+    from . import autopilot, schedule
+    if autopilot.assault_pids():
+        return
+    go, _, why = schedule.allowance("assault")
+    out = subprocess.run([str(ROOT / "bin" / "assault"), "watch", "--json"], cwd=ROOT,
+                         capture_output=True, text=True, timeout=240)
+    try:
+        res = json.loads(out.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        log(f"watch: no answer ({out.stderr.strip()[-200:]})")
+        return
+    new = [e for e in res.get("early", []) if e.get("new")]
+    if new:
+        log("watch: new early nests " + " ".join(f"({e['x']:.0f},{e['y']:.0f}) {e['spawners']}sp" for e in new))
+    if res.get("ready") and go and not autopilot.assault_pids():
+        x, y = res["ready"]
+        subprocess.Popen([str(ROOT / "bin" / "assault"), "run", f"{x},{y}", "--mode", "creep",
+                          "--workers", str(res["workers"])], cwd=ROOT, stdin=subprocess.DEVNULL,
+                         stdout=open(ROOT / "runtime" / "logs" / "assault-strike.out", "a"),
+                         stderr=subprocess.STDOUT, start_new_session=True)
+        log(f"watch: strike on the early nest ({x:.0f},{y:.0f}) with {res['workers']} workers")
+    elif res.get("ready"):
+        log(f"watch: early nest {res['ready']} is ready but the assault budget says no: {why}")
+
+
 def ammo(state):
     """Every minute: the quartermaster samples the turrets, warns about those running low, and
     rewrites the ammo haulers' loops in the roster when the turrets changed (quartermaster.py)."""
@@ -1131,6 +1168,7 @@ def main():
         aside("ammo", ammo, building)
         aside("wood", wood, building)
         aside("salvage", salvage, building)   # 50 s with ~1000 turrets: never holds up the foreman
+        aside("watch", early_nests, building)
         if ok:
             part("foreman", foreman, status, building)
             part("returns", returns_room, status, building)

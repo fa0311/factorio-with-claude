@@ -23,6 +23,10 @@ One nest at a time (older tools, kept):
   bin/assault next                    which nest to take next, by threat
   bin/assault order NEST NEST ...     those nests (points of one nest merged) nearest our buildings first,
                                       with mode, squad, magazines and evolution cost each
+  bin/assault watch [--json] [--strike]  early nests (1-3 spawners within 3 chunks of the cloud or 96
+                                      tiles of ours), new ones since the last look marked
+                                      (runtime/assault-watch.json), a dry plan for the nearest 3;
+                                      --strike takes the nearest one whose plan is ok (bin/assault run)
 
 NEST is `X,Y` (about the middle of the nest), a compass word seen from spawn (ne, w, ...) or
 `nearest`. `--from X,Y` sets the side to come from (default: the depot).
@@ -80,7 +84,8 @@ WORM_DPS = 27                   # a small worm on one target, measured on a turr
 MAX_TURRETS, MAX_MAGAZINES = 64, 400       # what one assault may take: turrets; magazines hand-made from plates (wave)
 CREEP_MAGAZINES = 2000          # made magazines one turret assault may take from the chests (none is crafted; what is not fired comes back)
 AMMOS = ["piercing-rounds-magazine", "firearm-magazine"]   # turret ammunition, the better first
-MADE = ("gun-turret", "piercing-rounds-magazine", "firearm-magazine", "repair-pack")   # never hand-crafted by creep
+MADE = ("gun-turret", "piercing-rounds-magazine", "firearm-magazine", "repair-pack", "grenade", "poison-capsule",
+        "heavy-armor", "modular-armor", "power-armor", "power-armor-mk2")   # never hand-crafted by creep
 REPAIR = 20                     # repair packs per creep worker (mends its turrets during a strike)
 SAFETY = 2.0                    # ratio: least HP / worst-case damage for a worker in a worm step
 TURRET_SAFETY = 1.0             # ratio: ... for a turret, when every worm that reaches the step fires at that one
@@ -126,16 +131,37 @@ def _list(v):
     return v if isinstance(v, list) else []  # an empty Lua table arrives as {}
 
 
-MODULE_VERSION = 2   # lua/modules/assault.lua VERSION
+MODULE_VERSION = 3   # lua/modules/assault.lua VERSION
+READ_VERSION = 2     # the oldest module whose survey/state a dry plan can read
 
 
-def ensure_module():
+def module_version():
     try:
-        if call("ping") == f"ok {MODULE_VERSION}":
-            return
+        out = call("ping")
     except Exception:
-        pass
+        return None
+    try:
+        return int(str(out).split()[1]) if str(out).startswith("ok ") else None
+    except (IndexError, ValueError):
+        return None
+
+
+def ensure_module(reload=True):
+    """The game's assault module is this version, loaded again when it is not. A dry plan
+    (reload=False) never loads it into the running game: it reads with whatever module is there
+    (READ_VERSION or newer) and says so; without one it stops."""
+    v = module_version()
+    if v == MODULE_VERSION:
+        return v
+    if not reload:
+        if v is not None and v >= READ_VERSION:
+            print(f"note: the game runs assault module v{v}, this tool is v{MODULE_VERSION}; the plan reads with "
+                  f"v{v} (a run loads v{MODULE_VERSION}: throws need it)", file=sys.stderr)
+            return v
+        raise SystemExit(f"the assault module is not loaded in the game (ping: {v}); a dry plan does not load it: "
+                         f"bin/assault load first, or bin/assault run")
     crew.load("assault")
+    return MODULE_VERSION
 
 
 def load_module():
@@ -158,10 +184,18 @@ def state():
     return st
 
 
+PLACE_MEMO = None   # a dry plan (draft) asks the game once per spot: {point: bool}; None while a run plays
+
+
 def placeable(points):
     if not points:
         return []
-    return json.loads(call("sites", [list(p) for p in points]))
+    if PLACE_MEMO is None:
+        return json.loads(call("sites", [list(p) for p in points]))
+    ask = [p for p in dict.fromkeys(tuple(p) for p in points) if p not in PLACE_MEMO]
+    if ask:
+        PLACE_MEMO.update(zip(ask, json.loads(call("sites", [list(p) for p in ask]))))
+    return [PLACE_MEMO[tuple(p)] for p in points]
 
 
 SOURCES = []   # the chests of the last depot_stock(): DEPOTS, then the armoury's (kit_orders indexes this)
@@ -188,7 +222,8 @@ def depot_stock():
     SOURCES[:] = list(DEPOTS) + armoury_chests()
     payload = json.dumps({"chests": [d["chest"] for d in SOURCES],
                           "items": ["gun-turret", "firearm-magazine", "piercing-rounds-magazine", "submachine-gun",
-                                    "light-armor", "repair-pack", "raw-fish"]})
+                                    "light-armor", "heavy-armor", "modular-armor", "power-armor", "power-armor-mk2",
+                                    "repair-pack", "raw-fish", "grenade", "poison-capsule"]})
     info = build_json(r'''
 local p = helpers.json_to_table([==[
 ''' + payload + r''']==])
@@ -410,6 +445,35 @@ for name, p in pairs(prototypes.get_entity_filtered{{filter = "type", type = "un
   out.spawner[name] = {cool = p.spawn_cooldown, owned = p.max_count_of_owned_units,
     defensive = p.max_count_of_owned_defensive_units, heal = (p.healing_per_tick or 0) * 60}
 end
+out.allres, out.help = {}, {}
+for name, p in pairs(prototypes.get_entity_filtered{{filter = "type", type = {"turret", "unit-spawner", "unit"}}}) do
+  local r = {}
+  for k, v in pairs(p.resistances or {}) do r[k] = {v.decrease, v.percent} end
+  out.allres[name] = r
+  local ok, h = pcall(function() return p.call_for_help_radius end)
+  if ok and h then out.help[name] = h end
+end
+out.armor, out.enabled = {}, {}
+for _, a in pairs({"power-armor-mk2", "power-armor", "modular-armor", "heavy-armor", "light-armor"}) do
+  local p = prototypes.item[a]
+  if p then
+    local r = {}
+    for k, v in pairs(p.resistances or {}) do r[k] = {v.decrease, v.percent} end
+    out.armor[a] = r
+  end
+end
+out.throw = {}
+for _, a in pairs({"grenade", "poison-capsule", "cluster-grenade"}) do
+  local p = prototypes.item[a]
+  local ap = p and p.capsule_action and p.capsule_action.attack_parameters
+  if ap then out.throw[a] = {range = ap.range, cooldown = ap.cooldown} end
+end
+for _, a in pairs({"power-armor-mk2", "power-armor", "modular-armor", "heavy-armor", "light-armor",
+                   "grenade", "poison-capsule", "cluster-grenade"}) do
+  out.enabled[a] = f.recipes[a] and f.recipes[a].enabled or false
+end
+out.grenade_bonus = f.get_ammo_damage_modifier("grenade")
+out.capsule_bonus = f.get_ammo_damage_modifier("capsule")
 rcon.print(helpers.table_to_json(out))
 '''
 
@@ -421,7 +485,7 @@ def creep_facts():
     if not _CF:
         f = json.loads(rcon.lua(H_CREEP).strip())
         f["res"] = {k: v for k, v in f["res"].items() if isinstance(v, list)}
-        for k in ("units", "spawner", "turret_res", "mag", "stack"):
+        for k in ("units", "spawner", "turret_res", "mag", "stack", "allres", "help", "armor", "throw", "enabled"):
             f[k] = f[k] if isinstance(f.get(k), dict) else {}
         _CF.update(f)
     return _CF
@@ -548,7 +612,7 @@ def salvo_numbers(worm, inside, k, cf, ammo, others=()):
     for w, secs in kill_order([worm] + list(others), k, cf, ammo):
         t += secs
         turret += worm_dps(cf, w["name"]) * t
-    worker = dps * exposure
+    worker = worm_on_worker(cf, worm["name"]) * exposure   # through the worker's armour (cf["worn"])
     return {"worm_dps": dps, "exposure": exposure, "kill": t, "worker_damage": worker, "turret_damage": turret,
             "worker_margin": cf["worker_hp"] / worker if worker else math.inf,
             "turret_margin": cf["turret_hp"] / turret if turret else math.inf,
@@ -680,7 +744,8 @@ def stock_totals(info):
     return t
 
 
-def kit_for(workers, mags=RESERVE + OWN, ammo="firearm-magazine", info=None, turrets=None, fish=0):
+def kit_for(workers, mags=RESERVE + OWN, ammo="firearm-magazine", info=None, turrets=None, fish=0,
+            armour="light-armor", throw=None):
     """Reserve each worker's kit from the depot and armoury chests: `turrets` gun turrets (default
     group_size), `mags` magazines of `ammo` in all (OWN of them go to its gun), a submachine gun,
     light armour, REPAIR repair packs and `fish` raw fish. Returns (kits, stock info, problem).
@@ -692,8 +757,10 @@ def kit_for(workers, mags=RESERVE + OWN, ammo="firearm-magazine", info=None, tur
     for _ in range(workers):
         kit = Kit(stock)
         wanted = [{"item": "gun-turret"} for _ in range(g)]
-        wanted += [{"item": "submachine-gun", "put": {ammo: mags}}, {"item": "light-armor"},
+        wanted += [{"item": "submachine-gun", "put": {ammo: mags}}, {"item": armour},
                    {"item": "repair-pack", "_count": REPAIR}]
+        if throw and throw[1]:
+            wanted.append({"item": throw[0], "_count": throw[1]})
         if fish:
             wanted.append({"item": "raw-fish", "_count": fish})
         for ent in wanted:
@@ -925,7 +992,7 @@ def defenders_from(units, spawners, worms):
 
 
 def strike_sim(sites, worms, spawners, kind, defenders, cf, ammo, evo, tr, targets=None,
-               limit=STRIKE_LIMIT, setup=TURRET_SETUP, gunners=()):
+               limit=STRIKE_LIMIT, setup=TURRET_SETUP, gunners=(), lure=False):
     """One strike, bullet by bullet. `sites`: the turrets, set at t = 0, firing from `setup` at
     turret_rate. `worms`, `spawners`: everything alive in the nest. The strike's targets are the
     live ones of `kind` ('worm' or 'spawner') within turret range of a turret (or the positions
@@ -939,6 +1006,8 @@ def strike_sim(sites, worms, spawners, kind, defenders, cf, ammo, evo, tr, targe
     and STRIKE_SAFETY stands on top of it (a turret that dies sends its attackers to the next).
     gunners: where the strike's workers stand; each fires its submachine gun (the same rounds,
     the bullet research but not the turret one) at units attacking a turret within FIRE_REACH.
+    lure: the kill box (lure_sim): no structure is a target, the spawners' new units stay at home
+    (only the garrison that was called comes), and the sim runs until every defender is dead.
     Returns the numbers, or None when no target is in reach."""
     k = len(sites)
     if not k:
@@ -982,7 +1051,7 @@ def strike_sim(sites, worms, spawners, kind, defenders, cf, ammo, evo, tr, targe
             return {"done": False, "kill": None, "seconds": limit, "worst": math.inf, "margin": 0.0, "targets": [],
                     "killed": [], "bullets": [0] * k, "mags": [0] * k, "spawned": 0, "units": 0, "turrets": k,
                     "unit_damage": 0.0, "brood_damage": 0.0, "worm_damage": 0.0, "rate": 0.0, "fired": 0}
-    if not goal:
+    if not goal and not lure:
         return None
 
     by_dist = {}
@@ -1020,7 +1089,7 @@ def strike_sim(sites, worms, spawners, kind, defenders, cf, ammo, evo, tr, targe
     spawned, kill_t, done_t, t = 0, None, None, 0.0
     while t <= limit:
         for s in structs:
-            if s["kind"] == "spawner" and s["hp"] > 0:
+            if s["kind"] == "spawner" and s["hp"] > 0 and not lure:
                 while s["next"] <= t:
                     add(s["brood"].next(), s["p"], s["next"], True)
                     s["next"] += s["cool"]
@@ -1058,6 +1127,12 @@ def strike_sim(sites, worms, spawners, kind, defenders, cf, ammo, evo, tr, targe
         for s in structs:
             if s["kind"] == "spawner" and 0 < s["hp"] < s["max"]:
                 s["hp"] = min(s["max"], s["hp"] + s["heal"] * dt)
+        if lure:
+            if not any(u["hp"] > 0 for u in units):
+                kill_t = done_t = t
+                break
+            t += dt
+            continue
         if kill_t is None and all(structs[j]["hp"] <= 0 for j in goal):
             kill_t = t
         if kill_t is not None and not any(u["hp"] > 0 and u["seen"] <= t for u in units):
@@ -1083,10 +1158,11 @@ def strike_sim(sites, worms, spawners, kind, defenders, cf, ammo, evo, tr, targe
             "rate": sum(1 / s["cool"] for s in live_sp), "spawners": len(live_sp)}
 
 
-def judge(parts, worms, spawners, kind, defenders, cf, ammo, evo, tr, targets=None):
+def judge(parts, worms, spawners, kind, defenders, cf, ammo, evo, tr, targets=None, extra=()):
     """strike_sim on the parts' turrets, plus the workers' exposure in salvo parts. ok: done, every
-    turret keeps STRIKE_SAFETY, the targets dead within STRIKE_SECONDS, salvo workers keep SAFETY."""
-    sites = [t for p in parts for t in p["sites"]]
+    turret keeps STRIKE_SAFETY, the targets dead within STRIKE_SECONDS, salvo workers keep SAFETY.
+    extra: turrets that stand already (the kill box): they fire and take bites, they are no part."""
+    sites = [t for p in parts for t in p["sites"]] + list(extra)
     n = strike_sim(sites, worms, spawners, kind, defenders, cf, ammo, evo, tr, targets=targets,
                    gunners=[p.get("pre") or p["stand"] for p in parts])
     if not n:
@@ -1154,7 +1230,7 @@ def worm_part(worm, live, spawners, toward, tr, g, away=(), avoid=()):
     return None
 
 
-def worm_strike(live, spawners, at, caps, tr, cf, ammo, evo, defenders, candidates=5, firsts=3):
+def worm_strike(live, spawners, at, caps, tr, cf, ammo, evo, defenders, candidates=5, firsts=3, extra=()):
     """The next strike on the worms. Worker by worker (at: where each is, caps: the turrets each
     may set): a part on a new worm, nearest the squad first, while the strike stays ok; when it
     is not ok, first a part on a worm that fires at the strike's turrets from beyond their reach
@@ -1166,7 +1242,7 @@ def worm_strike(live, spawners, at, caps, tr, cf, ammo, evo, defenders, candidat
     ranked = sorted(live, key=lambda w: (strike_depth(w, tr) > 0, min(d(xy(w), p) for p in at)))
     best = None
     for first in ranked[:firsts]:
-        got = _worm_strike(first, ranked, live, spawners, at, caps, tr, cf, ammo, evo, defenders, candidates)
+        got = _worm_strike(first, ranked, live, spawners, at, caps, tr, cf, ammo, evo, defenders, candidates, extra)
         if got and (best is None or got[1]["score"] > best[1]["score"]):
             best = got
         if best and best[1]["ok"]:
@@ -1174,12 +1250,12 @@ def worm_strike(live, spawners, at, caps, tr, cf, ammo, evo, defenders, candidat
     return best
 
 
-def _worm_strike(first, ranked, live, spawners, at, caps, tr, cf, ammo, evo, defenders, candidates):
+def _worm_strike(first, ranked, live, spawners, at, caps, tr, cf, ammo, evo, defenders, candidates, extra=()):
     parts, n = [], None
     for j, (where, cap) in enumerate(zip(at, caps)):
         if cap < 2:
             continue
-        taken = [t for p in parts for t in p["sites"]]
+        taken = [t for p in parts for t in p["sites"]] + list(extra)
         away = [q for p in parts for q in (p["stand"], p["pre"]) if q]
         mine = []
         for p in parts:
@@ -1201,7 +1277,7 @@ def _worm_strike(first, ranked, live, spawners, at, caps, tr, cf, ammo, evo, def
             if not p:
                 continue
             p["worker"] = j
-            m = judge(parts + [p], live, spawners, "worm", defenders, cf, ammo, evo, tr)
+            m = judge(parts + [p], live, spawners, "worm", defenders, cf, ammo, evo, tr, extra=extra)
             if m is None:
                 continue
             if m["ok"]:
@@ -1215,7 +1291,7 @@ def _worm_strike(first, ranked, live, spawners, at, caps, tr, cf, ammo, evo, def
     return (parts, n) if parts else None
 
 
-def spawner_strike(spawners, at, caps, tr, cf, ammo, evo, defenders):
+def spawner_strike(spawners, at, caps, tr, cf, ammo, evo, defenders, extra=()):
     """A strike on the spawners (no worm is left): every worker stands where its turrets reach
     the most spawners not yet covered (the near side first), and sets its turrets on the spots
     that reach the most of them: all spawners in reach of one strike when the ground allows."""
@@ -1228,7 +1304,7 @@ def spawner_strike(spawners, at, caps, tr, cf, ammo, evo, defenders):
     for j, (where, cap) in enumerate(zip(at, caps)):
         if cap < 2:
             continue
-        taken = [t for p in parts for t in p["sites"]]
+        taken = [t for p in parts for t in p["sites"]] + list(extra)
         stands = [p["stand"] for p in parts]
         weight = lambda p_: 1.0 / (1 + cover[p_])
         best, best_v = None, -1e9
@@ -1256,7 +1332,7 @@ def spawner_strike(spawners, at, caps, tr, cf, ammo, evo, defenders):
                       "inside": 0.0})
     if not parts:
         return None
-    return parts, judge(parts, [], spawners, "spawner", defenders, cf, ammo, evo, tr)
+    return parts, judge(parts, [], spawners, "spawner", defenders, cf, ammo, evo, tr, extra=extra)
 
 
 def cover_point(part, live, centre):
@@ -1288,37 +1364,370 @@ def least_turrets(strike, cf, ammo, evo, tr):
     while sum(len(p) for p in parts) > 1:
         big = max(parts, key=len)
         big.pop()
-        sites = [t for p in parts for t in p]
+        sites = [t for p in parts for t in p] + list(strike.get("extra") or [])
         m = strike_sim(sites, strike["worms"], strike["spawners"], strike["kind"], strike["defenders"], cf, ammo, evo, tr,
                        targets=n["targets"], gunners=[p.get("pre") or p["stand"] for p in strike["parts"]])
         if not (m and m["done"] and m["margin"] >= LOST_SAFETY):
             break
-        best = len(sites)
+        best = len(sites) - len(strike.get("extra") or [])
     return best
 
 
-def plan_strikes(sv, cf, ammo, workers, start, caps=None):
-    """Every strike from the survey until the nest is dead: (strikes, problems)."""
+# --- armour, throws and the kill box (2026-12-20, docs/assault.md "lure") ------------------
+#
+# Armour: the kit takes the best armour the chests hold one of for every worker (never
+# hand-crafted when better than light armour); its resistances (prototypes) are in every number
+# of damage on a worker.
+# Throws: a worker throws grenades or poison capsules from its inventory, as a player does
+# (lua/modules/assault.lua throw: the item's own projectile, range and cooldown from the
+# prototypes). A worm can be killed by throws before the strikes; the throw also calls the
+# nest's garrison (a damaged worm calls for help within 40 tiles, a spawner within 50).
+# Lure (wiki 敵 "終盤": 多めのタレットをおいた場所に敵を釣り出して減らしておく): a kill box of
+# turrets outside every worm's range on our side; a bait (a throw, or a worker's gun on the
+# nearest structure) calls the garrison, which runs into the box and dies there; the strike
+# that follows meets only what the spawners made since. The box stands until the last strike
+# that needs it and is collected with the rest at the end.
+
+ARMOURS = ["power-armor-mk2", "power-armor", "modular-armor", "heavy-armor", "light-armor"]   # best first
+# What a throw does is in the projectile's action, which the API does not show: wiki 敵 投擲武器
+# (grenade 35 explosion in about 6.5 tiles; poison capsule 320 poison over 20 s, about 6.5 tiles).
+# Range and cooldown are read from the item prototypes (creep_facts "throw").
+THROWN = {"grenade": {"damage": 35.0, "kind": "explosion", "radius": 6.5, "over": 0.0, "bonus": "grenade_bonus"},
+          "poison-capsule": {"damage": 320.0, "kind": "poison", "radius": 6.5, "over": 20.0, "bonus": "capsule_bonus"}}
+THROW_ORDER = ["poison-capsule", "grenade"]   # the better first (poison out-ranges every small and medium worm)
+THROW_SPEED = 18.0       # tiles/s a thrown projectile flies (starting_speed 0.3 a tick)
+AIM_INSIDE = 1.5         # the aim point stands this far inside the blast radius from the worm's centre
+THROW_SPARE = 1.25       # ratio: throwables carried / the throws planned
+BOX_CLEAR = TURRET_HALF + WORM_MARGIN   # a box turret stands this much outside every live worm's range
+BOX_SPREAD = 7.0         # tiles between two workers' box stands, across the line of approach
+BAIT_REACH = 15.0                      # a bait stands this close to a structure: its gun fires at the nearest enemy within 16
+BAIT_FIRE = 1.0          # seconds a bait fires before it runs back behind the box
+LURE_WAIT = 4.0          # seconds from the garrison dead to the strike's turrets set (the workers wait at their stands)
+LURE_LIMIT = 120.0       # seconds the box simulation runs at most
+
+
+def armour_res(cf, kind):
+    """(decrease, percent) of the armour the workers wear (cf["worn"]) against `kind`; none known: (0, 0)."""
+    r = ((cf.get("armor") or {}).get(cf.get("worn") or "light-armor") or {}).get(kind)
+    return (r[0], r[1]) if isinstance(r, list) and len(r) == 2 else (0.0, 0.0)
+
+
+def worm_on_worker(cf, name):
+    """A worm's acid on one worker per second: the measured fire (worm_dps; a gun turret has no
+    acid resistance) less the armour's acid percent (the flat acid decrease is 0 on every armour)."""
+    dec, pct = armour_res(cf, "acid")
+    return worm_dps(cf, name) * (1 - pct)
+
+
+def unit_on_worker(cf, name):
+    """A unit's damage per second on one worker through its armour (the prototypes' attack)."""
+    u = unit_fact(cf, name)
+    if not u:
+        return 0.0
+    dmg = _list(u.get("damage")) or [[STREAM_BASE * (u.get("mod") or 1), "acid"]]
+    total = 0.0
+    for amount, kind in dmg:
+        dec, pct = armour_res(cf, kind)
+        total += max(0.0, amount - dec) * (1 - pct)
+    return total * 60 / u["cooldown"]
+
+
+def pick_armour(have, workers, cf):
+    """(armour, note): the best armour the chests hold for every worker, light armour else (made
+    from plates as before when the chests lack it). The note says when a better armour is
+    researched and the chests lack it (it is not hand-crafted: the mall or bin/arsenal makes it)."""
+    enabled = cf.get("enabled") or {}
+    pick = next((a_ for a_ in ARMOURS[:-1] if have.get(a_, 0) >= workers), "light-armor")
+    better = [a_ for a_ in ARMOURS[:ARMOURS.index(pick)] if enabled.get(a_)]
+    note = None
+    if better:
+        note = (f"{better[-1]} is researched but the chests hold {have.get(better[-1], 0)} of the {workers} the squad "
+                f"wears: the workers go in {pick} (not hand-crafted; the mall or bin/arsenal should make {better[-1]})")
+    return pick, note
+
+
+def throw_hit(cf, item, name):
+    """Damage of one throw of `item` on structure `name`: the wiki's base, the research bonus, the
+    target's flat and percent resistance to its kind (prototypes)."""
+    t = THROWN[item]
+    r = ((cf.get("allres") or {}).get(name) or {}).get(t["kind"])
+    dec, pct = (r[0], r[1]) if isinstance(r, list) else (0.0, 0.0)
+    base = t["damage"] * (1 + (cf.get(t["bonus"]) or 0))
+    if t["over"]:   # a cloud's damage comes in many small ticks: the flat decrease is per tick, ~ none
+        return base * (1 - pct)
+    return max(0.0, base - dec) * (1 - pct)
+
+
+def throwables(cf, have, workers=1):
+    """The throwable items a strike plan may use: researched, in the chests, best first."""
+    out = []
+    for item in THROW_ORDER:
+        if item in (cf.get("throw") or {}) and (cf.get("enabled") or {}).get(item) and have.get(item, 0) > 0:
+            out.append(item)
+    return out
+
+
+def exposure(spot, worms, inside_time):
+    """{worm index: seconds a worker at `spot` stands in its range}: walking in and out (the
+    depth both ways at the run speed is added by the caller) plus `inside_time` and PATH_SLACK."""
+    out = {}
+    for i, w in enumerate(worms):
+        depth = w["range"] + WORM_MARGIN - d(spot, xy(w))
+        if depth > 0:
+            out[i] = depth
+    return {i: (depth, inside_time + PATH_SLACK) for i, depth in out.items()}
+
+
+def worker_hit(spot, worms, cf, inside_time, dead_at=None):
+    """Acid a worker takes at `spot`: every live worm whose range holds the spot fires at it while
+    it walks in, stays `inside_time` and walks out. dead_at: {worm index: seconds after the worker
+    arrives when that worm dies} (a target of the worker's own throws stops firing then)."""
+    total, longest = 0.0, 0.0
+    for i, (depth, stay) in exposure(spot, worms, inside_time).items():
+        secs = 2 * depth / 9.0 + stay
+        if dead_at and i in dead_at:
+            secs = min(secs, depth / 9.0 + dead_at[i])
+        longest = max(longest, secs)
+        total += worm_on_worker(cf, worms[i]["name"]) * secs
+    return total, longest
+
+
+def throw_part(worm, live, spawners, item, cf, toward):
+    """A worker kills `worm` by throws of `item`: where it stands, where it aims, how many it
+    throws, the acid it takes there (every worm whose range holds the spot), its margin. The aim
+    point lies AIM_INSIDE inside the blast radius on our side of the worm; the worker stands the
+    throw's range behind it, or just outside the worm's range when the throw reaches that far.
+    The other worms within the blast take the same damage (counted in `kills`). None when there
+    is no spot or the item does not hurt the worm."""
+    t = THROWN[item]
+    rng = (cf.get("throw") or {}).get(item, {}).get("range", 15)
+    cool = (cf.get("throw") or {}).get(item, {}).get("cooldown", 30) / 60
+    hit = throw_hit(cf, item, worm["name"])
+    if hit <= 0:
+        return None
+    w = xy(worm)
+    run = cf.get("run", 9.0)
+    blast = t["radius"] - AIM_INSIDE
+    reach = rng + blast
+    base = math.atan2(toward[1] - w[1], toward[0] - w[0])
+    best = None
+    for step in range(0, 13):
+        for sign in ((1,) if step == 0 else (1, -1)):
+            a_ = base + sign * step * math.radians(10)
+            u = (math.cos(a_), math.sin(a_))
+            dist = min(reach, worm["range"] + WORM_MARGIN)
+            spot = (round(w[0] + u[0] * dist, 1), round(w[1] + u[1] * dist, 1))
+            aim = (round(spot[0] - u[0] * rng * 0.98, 1), round(spot[1] - u[1] * rng * 0.98, 1)) \
+                if dist - rng >= 0 else w
+            if d(aim, w) > t["radius"] - 0.5 or any(d(spot, xy(s_)) < 4 for s_ in spawners):
+                continue
+            n = math.ceil(worm["hp"] / hit)
+            fly = rng / THROW_SPEED
+            if t["over"]:   # a cloud: n capsules at once, the worm dies when their sum has done its HP
+                n = max(1, math.ceil(worm["hp"] / hit))
+                dies = (n - 1) * cool + fly + worm["hp"] / (n * hit / t["over"])
+                stay = (n - 1) * cool + 0.2   # the worker leaves when the last capsule is thrown
+            else:
+                dies = (n - 1) * cool + fly
+                stay = dies
+            j = next(i for i, o in enumerate(live) if o is worm)
+            dmg, longest = worker_hit(spot, live, cf, stay, dead_at={j: dies})
+            kills = [o for o in live if d(xy(o), aim) <= t["radius"] - 0.5 and throw_hit(cf, item, o["name"]) * n >= o["hp"]]
+            row = {"kind": "throw", "item": item, "target": worm, "stand": spot, "aim": aim, "count": n,
+                   "inside": max(0.0, worm["range"] + WORM_MARGIN - dist), "seconds": dies, "exposure": longest,
+                   "worker_damage": dmg, "worker_margin": cf["worker_hp"] / dmg if dmg else math.inf,
+                   "kills": kills}
+            if best is None or (row["worker_margin"], -step) > (best["worker_margin"], -best.get("_step", 0)):
+                row["_step"] = step
+                best = row
+    return best
+
+
+def chase(spot, cover, homes, names, cf, box_sites, tr):
+    """The garrison a bait calls runs at it; the bait runs back to `cover` (behind the box). The
+    fastest unit catches a slower worker after gap * v_w / (v_u - v_w) tiles of its run; the bait
+    is safe when that is beyond the cover or already inside the box's fire. (ok, text)."""
+    speeds = [(unit_fact(cf, n) or {}).get("speed", 12.0) for n in set(names)] or [12.0]
+    v_u, v_w = max(speeds), cf.get("run", 9.0)
+    run = d(spot, cover)
+    gap = min((d(spot, h) for h in homes), default=30.0)
+    if v_u <= v_w:
+        return True, f"no unit outruns the bait ({v_u:.1f} vs {v_w:.1f} tiles/s)"
+    caught = gap * v_w / (v_u - v_w)
+    if caught >= run:
+        return True, f"back behind the box ({run:.0f} tiles) before the fastest unit ({v_u:.1f} tiles/s) catches it"
+    f = caught / run if run else 1.0
+    at = (spot[0] + (cover[0] - spot[0]) * f, spot[1] + (cover[1] - spot[1]) * f)
+    near = min((d(at, t) for t in box_sites), default=99.0)
+    if near <= tr - 2:
+        return True, (f"caught after {caught:.0f} of {run:.0f} tiles, {near:.0f} tiles from a box turret "
+                      f"(inside its fire)")
+    return False, (f"caught after {caught:.0f} of {run:.0f} tiles, {near:.0f} tiles from the nearest box turret "
+                   f"(out of its fire): set the box closer")
+
+
+def bait_part(worms, spawners, box_sites, cover, cf):
+    """The bait without throws: a worker walks to BAIT_REACH of the nearest spawner or worm (its
+    gun fires at the nearest enemy within 16 tiles), fires BAIT_FIRE seconds and runs back. Its
+    spot: the least acid, then the shortest run back. None when nothing stands to be shot at."""
+    best = None
+    c = centre_of(box_sites and [{"x": t[0], "y": t[1]} for t in box_sites] or [{"x": cover[0], "y": cover[1]}])
+    for e in list(spawners) + list(worms):
+        p = xy(e)
+        base = math.atan2(c[1] - p[1], c[0] - p[0])
+        for step in range(-6, 7):
+            a_ = base + step * math.radians(10)
+            spot = (round(p[0] + BAIT_REACH * math.cos(a_), 1), round(p[1] + BAIT_REACH * math.sin(a_), 1))
+            if any(d(spot, xy(o)) < 3 for o in list(spawners) + list(worms)):
+                continue
+            dmg, longest = worker_hit(spot, worms, cf, BAIT_FIRE)
+            row = {"kind": "bait", "stand": spot, "target": e, "worker_damage": dmg, "exposure": longest,
+                   "worker_margin": cf["worker_hp"] / dmg if dmg else math.inf, "run": d(spot, cover)}
+            if best is None or (row["worker_damage"], row["run"]) < (best["worker_damage"], best["run"]):
+                best = row
+    return best
+
+
+def box_parts(worms, spawners, toward, caps, k):
+    """The kill box: per worker a stand on our side of the nest, outside every worm's range, and
+    up to k turret spots within its build reach that every worm's range misses by BOX_CLEAR (no
+    worm can fire at the box), nearest the nest first (the front faces the garrison)."""
+    pts = list(worms) + list(spawners)
+    c = centre_of(pts)
+    u = unit(toward[0] - c[0], toward[1] - c[1])
+    perp = (-u[1], u[0])
+    use = [j for j, cap in enumerate(caps) if cap >= 2]
+    ok = lambda t: all(d(t, xy(w)) >= w["range"] + BOX_CLEAR for w in worms) and all(d(t, xy(s_)) >= 6 for s_ in spawners)
+    parts = []
+    for i, j in enumerate(use):
+        off = (i - (len(use) - 1) / 2) * BOX_SPREAD
+        stand = None
+        for r in range(4, 160):
+            s_ = (round(c[0] + u[0] * r + perp[0] * off, 1), round(c[1] + u[1] * r + perp[1] * off, 1))
+            if all(d(s_, xy(w)) >= w["range"] + BOX_CLEAR + 3.5 for w in worms) and all(d(s_, xy(sp)) >= 10 for sp in spawners):
+                stand = s_
+                break
+        if stand is None:
+            continue
+        taken = [t for p in parts for t in p["sites"]]
+        stands = [p["stand"] for p in parts]
+        sites = [t for t in pick_sites(stand, min(caps[j], k), ok, lambda t: (d(t, c), t), 2, avoid=[stand] + stands + taken)
+                 if all(cheb(t, q) >= 2 for q in taken)]
+        if len(sites) >= 2:
+            parts.append({"kind": "box", "worker": j, "stand": stand, "pre": None, "sites": sites, "target": None,
+                          "inside": 0.0})
+    return parts
+
+
+def box_cover(box, centre):
+    """Where a bait runs back to: behind the middle of the box, away from the nest."""
+    sites = [t for p in box for t in p["sites"]]
+    m = (sum(t[0] for t in sites) / len(sites), sum(t[1] for t in sites) / len(sites))
+    u = unit(m[0] - centre[0], m[1] - centre[1])
+    return (round(m[0] + u[0] * 5, 1), round(m[1] + u[1] * 5, 1))
+
+
+def lure_sim(box_sites, worms, spawners, defenders, cf, ammo, evo, tr, gunners=()):
+    """The box against the called garrison (strike_sim, lure): every defender runs at its nearest
+    box turret and bites (melee room per turret), the box shoots in threat_rank order."""
+    return strike_sim(list(box_sites), worms, spawners, "lure", defenders, cf, ammo, evo, tr, limit=LURE_LIMIT,
+                      gunners=gunners, lure=True)
+
+
+def lure_residual(spawners, cf, evo, seconds):
+    """The units at home when the strike after a lure begins: what each spawner made in `seconds`
+    (spawn_seconds each, max_count_of_owned_units at most), at the spawner."""
+    out = []
+    for s_ in spawners:
+        b = Brood(spawner_mix(cf, s_["name"], evo))
+        owned = int(((cf.get("spawner") or {}).get(s_["name"]) or {}).get("owned", 7))
+        n = min(owned, int(seconds / max(0.1, spawn_seconds(cf, s_["name"], evo))))
+        out += [(b.next(), xy(s_)) for _ in range(n)]
+    return out
+
+
+def size_box(worms, spawners, toward, caps, garrisons, cf, ammo, evo, tr):
+    """The smallest box (turrets per worker) that holds every garrison it is to take (the surveyed
+    one, what the spawners keep) with STRIKE_SAFETY: (parts, numbers of the worst), or the biggest
+    one tried when none holds."""
+    best = None
+    for k in range(2, max(caps, default=0) + 1):
+        parts = box_parts(worms, spawners, toward, caps, k)
+        if not parts:
+            continue
+        sites = [t for p in parts for t in p["sites"]]
+        runs = [lure_sim(sites, worms, spawners, g, cf, ammo, evo, tr, gunners=[p["stand"] for p in parts])
+                for g in garrisons if g]
+        n = min((r for r in runs if r), key=lambda r: (r["done"], r["margin"]), default=None)
+        best = (parts, n)
+        if n and n["done"] and n["margin"] >= STRIKE_SAFETY:
+            return best
+    return best
+
+
+def plan_strikes(sv, cf, ammo, workers, start, caps=None, box=None, throws=()):
+    """Every strike from the survey until the nest is dead: (strikes, problems).
+    box: the kill box's parts (it stands from the start): a strike that does not hold against the
+    garrison is planned after a lure instead (the box takes the garrison, the strike meets what
+    the spawners made since: lure_residual), with the box's turrets firing beside it.
+    throws: the worms killed by throws before the strikes (plan_throws) are not struck."""
     evo, tr = sv["evolution"], sv["turret"]["range"]
-    live_w = [dict(w) for w in sv["worms"]]
+    dead0 = [xy(w) for t in throws for w in t["kills"]]
+    live_w = [dict(w) for w in sv["worms"] if not any(d(xy(w), q) < 0.5 for q in dead0)]
     live_s = [dict(s) for s in sv["spawners"]]
     at = [start] * workers
     caps = caps or [NEST_GROUP] * workers
+    extra = [t for p in (box or []) for t in p["sites"]]
+    if box:
+        for p in box:
+            at[p["worker"]] = p["stand"]
     defenders = defenders_from(sv["units"], live_s, live_w)
+    if throws:   # the throws called the garrison into the box; what is home is what was made since
+        defenders = lure_residual(live_s, cf, evo, max(t["lure"]["seconds"] for t in throws) + LURE_WAIT)
     strikes, problems = [], []
     while (live_w or live_s) and len(strikes) < 40:
         kind = "worm" if live_w else "spawner"
-        found = (worm_strike(live_w, live_s, at, caps, tr, cf, ammo, evo, defenders) if live_w
-                 else spawner_strike(live_s, at, caps, tr, cf, ammo, evo, defenders))
+
+        def find(dfn, ext):
+            return (worm_strike(live_w, live_s, at, caps, tr, cf, ammo, evo, dfn, extra=ext) if live_w
+                    else spawner_strike(live_s, at, caps, tr, cf, ammo, evo, dfn, extra=ext))
+
+        found = find(defenders, extra)
+        lure = None
+        if box and (not found or not found[1] or not found[1]["ok"]):
+            ln = lure_sim(extra, live_w, live_s, defenders, cf, ammo, evo, tr, gunners=[p["stand"] for p in box])
+            resid = lure_residual(live_s, cf, evo, (ln["seconds"] if ln else 0) + LURE_WAIT)
+            lured = find(resid, extra)
+            if lured and lured[1] and (not found or not found[1] or lured[1]["score"] > found[1]["score"]):
+                cover = box_cover(box, centre_of(live_s or live_w))
+                bait = bait_part(live_w, live_s, extra, cover, cf)
+                ok_c, why_c = chase(bait["stand"], cover, [xy(s_) for s_ in live_s], [n_ for n_, _ in defenders],
+                                    cf, extra, tr) if bait else (False, "nothing to bait")
+                lure = {"numbers": ln, "bait": bait, "cover": cover, "chase": why_c, "chase_ok": ok_c,
+                        "garrison": len(defenders), "residual": len(resid)}
+                found, defenders = lured, resid
         if not found or not found[1]:
             left = live_w or live_s
             problems.append(f"no strike reaches the {len(left)} {kind}s left (e.g. ({left[0]['x']:.0f},{left[0]['y']:.0f}))")
             break
         parts, n = found
         dead = n["killed"]
+        own = sum(len(p["sites"]) for p in parts)
         st = {"kind": kind, "parts": parts, "numbers": n, "defenders": defenders, "worms": live_w, "spawners": live_s,
-              "load": strike_load(n)}
+              "load": strike_load(dict(n, mags=n["mags"][:own])), "extra": extra, "lure": lure,
+              "box_fired": sum(n["mags"][own:])}
         strikes.append(st)
+        if lure:
+            ln = lure["numbers"]
+            if not (ln and ln["done"] and ln["margin"] >= LOST_SAFETY):
+                problems.append(f"lure before strike {len(strikes)}: the box ({len(extra)} turrets) does not hold the "
+                                f"{lure['garrison']} called (margin {ln['margin'] if ln else 0:.1f}, least {LOST_SAFETY})")
+            b = lure["bait"]
+            if not b or b["worker_margin"] < SAFETY:
+                problems.append(f"lure before strike {len(strikes)}: the bait's margin is "
+                                f"{b['worker_margin'] if b else 0:.1f} (least {SAFETY})")
+            if not lure["chase_ok"]:
+                problems.append(f"lure before strike {len(strikes)}: the bait is {lure['chase']}")
         if not n["holds"]:
             st["most"] = most_defenders(st, cf, ammo, evo, tr)
             problems.append(f"strike {len(strikes)} ({kind}s): turret margin {n['margin']:.1f} (least {LOST_SAFETY}: a turret "
@@ -1341,11 +1750,46 @@ def plan_strikes(sv, cf, ammo, workers, start, caps=None):
     return strikes, problems
 
 
+def plan_throws(sv, cf, ammo, item, workers, box, garrison):
+    """The worms killed by throws before the strikes, the cheapest for the thrower first, while
+    the thrower keeps SAFETY: [{throw_part..., worker, lure}] and the problems. Every throw calls
+    the garrison into the box: the first one the surveyed garrison, the later ones what the
+    spawners keep (refill); the box must hold it (lure_sim)."""
+    evo, tr = sv["evolution"], sv["turret"]["range"]
+    live = [dict(w) for w in sv["worms"]]
+    spawners = [dict(s_) for s_ in sv["spawners"]]
+    extra = [t for p in box for t in p["sites"]]
+    cover = box_cover(box, centre_of(spawners or live))
+    out, problems, j = [], [], 0
+    dfn = garrison
+    while live:
+        rows = [r for r in (throw_part(w, live, spawners, item, cf, cover) for w in live) if r]
+        rows = [r for r in rows if r["worker_margin"] >= SAFETY and r["kills"]]
+        if not rows:
+            break
+        r = max(rows, key=lambda r_: (len(r_["kills"]), r_["worker_margin"], -d(r_["stand"], cover)))
+        ok_c, why_c = chase(r["stand"], cover, [xy(s_) for s_ in spawners], [n_ for n_, _ in dfn], cf, extra, tr)
+        ln = lure_sim(extra, live, spawners, dfn, cf, ammo, evo, tr, gunners=[p["stand"] for p in box])
+        r.update(worker=box[j % len(box)]["worker"] if box else j % workers, cover=cover, chase=why_c, chase_ok=ok_c,
+                 lure=ln or {"seconds": 0.0, "done": True, "margin": math.inf}, garrison=len(dfn))
+        if not ok_c:
+            problems.append(f"throw at {r['target']['name']} ({r['target']['x']:.0f},{r['target']['y']:.0f}): the thrower is {why_c}")
+        if ln and not (ln["done"] and ln["margin"] >= LOST_SAFETY):
+            problems.append(f"throw at {r['target']['name']}: the box does not hold the {len(dfn)} it calls "
+                            f"(margin {ln['margin']:.1f})")
+        out.append(r)
+        j += 1
+        killed = {id(o) for o in r["kills"]}
+        live = [o for o in live if id(o) not in killed]
+        dfn = refill(spawners, cf, evo)
+    return out, problems
+
+
 def most_defenders(strike, cf, ammo, evo, tr):
     """The most defenders (the strike's own, cut evenly over their homes) with which the strike
     holds (LOST_SAFETY): when a nest holds more, wait until they have gone to attack (they die on
     the defences) or come with more turrets. None when it does not hold even without any."""
-    sites = [t for p in strike["parts"] for t in p["sites"]]
+    sites = [t for p in strike["parts"] for t in p["sites"]] + list(strike.get("extra") or [])
     full = strike["defenders"]
 
     def holds(m):
@@ -1390,6 +1834,112 @@ def strike_carry(strikes, workers):
     return turrets, mags, fired, load_max
 
 
+def lure_variant(sv, cf, ammo, workers, start, have, throw=True):
+    """The plan with a kill box (and throws when `throw` and the chests hold a throwable): the box
+    sized for the largest garrison it takes, the strikes' turrets cut so that box + strikes +
+    reserve stay within MAX_TURRETS and the turrets in the chests. A dict of the plan's parts,
+    or None when no box can be set."""
+    evo, tr = sv["evolution"], sv["turret"]["range"]
+    worms, spawners = [dict(w) for w in sv["worms"]], [dict(s_) for s_ in sv["spawners"]]
+    if not worms and not spawners:
+        return None
+    budget = min(MAX_TURRETS, have.get("gun-turret", 0)) if have else MAX_TURRETS
+    garrison = defenders_from(sv["units"], spawners, worms)
+    kept = refill(spawners, cf, evo)
+    biggest = garrison if len(garrison) >= len(kept) else kept
+    per = budget // workers - RESERVE_TURRETS
+    if per < 4:
+        return None
+    sized = size_box(worms, spawners, start, [min(NEST_GROUP, per - 2)] * workers, [garrison, kept], cf, ammo, evo, tr)
+    if not sized:
+        return None
+    box, bn = sized
+    share = Counter()
+    for p in box:
+        share[p["worker"]] += len(p["sites"])
+    caps = [min(NEST_GROUP, per - share[j]) for j in range(workers)]
+    throws, tprob, item = [], [], None
+    if throw:
+        for it in throwables(cf, have, workers):
+            got, pr = plan_throws(sv, cf, ammo, it, workers, box, garrison)
+            need = 0
+            keep = []
+            for t in got:
+                if need + math.ceil(t["count"] * THROW_SPARE) > have.get(it, 0):
+                    pr.append(f"the chests hold {have.get(it, 0)} {it}: {len(got) - len(keep)} throws left out")
+                    break
+                need += math.ceil(t["count"] * THROW_SPARE)
+                keep.append(t)
+            if keep:
+                throws, tprob, item = keep, pr, it
+                break
+    strikes, problems = plan_strikes(sv, cf, ammo, workers, start, caps=caps, box=box, throws=throws)
+    box_problems = [] if bn and bn["done"] and bn["margin"] >= LOST_SAFETY else [
+        f"the kill box ({sum(share.values())} turrets) does not hold the largest garrison ({len(biggest)}): margin "
+        f"{bn['margin'] if bn else 0:.1f}, done {bn['done'] if bn else False}"]
+    if box_problems:
+        box_problems.append(box_missing(worms, spawners, start, workers, per, biggest, cf, ammo, evo, tr, have))
+    return {"box": box, "box_numbers": bn, "garrison": len(biggest), "share": dict(share), "throws": throws,
+            "throw_item": item, "strikes": strikes, "problems": box_problems + tprob + problems, "caps": caps}
+
+
+def box_missing(worms, spawners, toward, workers, per, garrison, cf, ammo, evo, tr, have):
+    """What a box that does not hold lacks: the bullet damage research at which the same box holds
+    (each +10 % of ammo bonus, physical-projectile-damage), the turrets it would take with today's
+    research (up to 8 workers x 16), and what the garrison is made of."""
+    mix = Counter(n_ for n_, _ in garrison)
+    out = [f"the garrison: " + ", ".join(f"{v} {k_}" for k_, v in mix.most_common())]
+    hard = max(mix, key=lambda k_: cf["hp"].get(k_, 15) / max(0.1, turret_hit(cf, ammo, k_)) * mix[k_])
+    out.append(f"the hardest share is {hard} ({mix[hard]}: {turret_hit(cf, ammo, hard):.1f} a bullet through its "
+               f"armour {cf['res'].get(hard, [0, 0])[0]}/{cf['res'].get(hard, [0, 0])[1]:.0%})")
+    caps = [min(NEST_GROUP, per - 2)] * workers
+    parts = box_parts(worms, spawners, toward, caps, caps[0])
+    sites = [t for p in parts for t in p["sites"]]
+    for extra in range(1, 31):
+        cf2 = dict(cf, ammo_bonus=cf["ammo_bonus"] + 0.1 * extra)
+        n = lure_sim(sites, worms, spawners, garrison, cf2, ammo, evo, tr, gunners=[p["stand"] for p in parts])
+        if n and n["done"] and n["margin"] >= LOST_SAFETY:
+            out.append(f"this box ({len(sites)} turrets) holds with +{0.1 * extra:.0%} more bullet damage "
+                       f"(now +{cf['ammo_bonus'] + cf['turret_bonus']:.0%}: physical-projectile-damage research)")
+            break
+    else:
+        out.append("no bullet research up to +300 % makes this box hold")
+    for w_ in (6, 8):
+        for k in (12, 16):
+            ps = box_parts(worms, spawners, toward, [k] * w_, k)
+            ss = [t for p in ps for t in p["sites"]]
+            n = lure_sim(ss, worms, spawners, garrison, cf, ammo, evo, tr, gunners=[p["stand"] for p in ps])
+            if n and n["done"] and n["margin"] >= LOST_SAFETY:
+                out.append(f"with today's research a box of {len(ss)} turrets ({w_} workers) holds (the chests hold "
+                           f"{have.get('gun-turret', 0)}; one assault may take {MAX_TURRETS})")
+                return "missing: " + "; ".join(out)
+    out.append(f"with today's research no box up to 128 turrets holds the {len(garrison)} at once")
+    return "missing: " + "; ".join(out)
+
+
+def lure_carry(plan, workers):
+    """Turrets and magazines the box and the throws add to every worker's kit: its box turrets,
+    their loads (LOAD_SPARE over the most one box turret fires in any lure), and what the lures
+    fire with AMMO_RESERVE on top, spread over the box's workers. Throwables: each thrower's
+    throws x THROW_SPARE. Returns (turrets, magazines, box load, throwables per worker)."""
+    box = plan.get("box") or []
+    if not box:
+        return 0, 0, 0, 0
+    lures = [plan.get("box_numbers")] + [t["lure"] for t in plan.get("throws") or []] \
+        + [st["lure"]["numbers"] for st in plan["strikes"] if st.get("lure")]
+    lures = [n for n in lures if n and n.get("mags")]
+    most = max((max(n["mags"]) for n in lures), default=0)
+    load = max(LOAD, math.ceil(most * LOAD_SPARE) + 1)
+    fired = sum(n["fired"] for n in lures[1:]) if len(lures) > 1 else sum(n["fired"] for n in lures)
+    fired += sum(st.get("box_fired", 0) for st in plan["strikes"])   # the box fires beside the strikes too
+    each = math.ceil(fired * (1 + AMMO_RESERVE) / len(box))
+    turrets = max(len(p["sites"]) for p in box)
+    per = Counter()
+    for t in plan.get("throws") or []:
+        per[t["worker"]] += math.ceil(t["count"] * THROW_SPARE)
+    return turrets, turrets * load + each, load, max(per.values(), default=0)
+
+
 def lost_point(strikes, cf, ammo, evo, tr, workers, turrets, mags):
     """When the attack is really lost: fewer turrets left than the hardest strike's least_turrets,
     or fewer magazines than that many turrets need loaded (LOAD each) plus what the rest fires."""
@@ -1412,12 +1962,24 @@ def approach(sv, origin):
 
 def draft(nest, origin, workers, cf=None, info=None):
     """Survey and plan every strike as far as it can be known before the fight."""
+    global PLACE_MEMO
+    PLACE_MEMO = {}
+    try:
+        return _draft(nest, origin, workers, cf, info)
+    finally:
+        PLACE_MEMO = None
+
+
+def _draft(nest, origin, workers, cf=None, info=None):
     sv = survey(*nest)
     if not sv["spawners"] and not sv["worms"]:
         raise SystemExit(f"no spawner or worm within {SURVEY_RADIUS} tiles of {nest}")
     cf = cf or creep_facts()
     info = info or depot_stock()
     have = stock_totals(info)
+    # the armour first: every number of damage on a worker counts its resistances (cf["worn"])
+    armour, armour_note = pick_armour(have, workers, cf)
+    cf["worn"] = armour
     c, u, rally = approach(sv, origin)
     tr = sv["turret"]["range"]
     start = (round(c[0] + u[0] * (RALLY - 25), 1), round(c[1] + u[1] * (RALLY - 25), 1))
@@ -1430,18 +1992,38 @@ def draft(nest, origin, workers, cf=None, info=None):
         if ammo != AMMOS[0] and hard:
             break   # firearm rounds hardly scratch a medium worm (2 a bullet)
         strikes, problems = plan_strikes(sv, cf, ammo, workers, start)
-        turrets, mags, fired, load = strike_carry(strikes, workers)
-        plan = {"nest": nest, "centre": c, "origin": origin, "survey": sv, "strikes": strikes, "rally": rally,
-                "start": start, "problems": problems, "workers": workers, "ammo": ammo, "facts": cf, "info": info,
-                "turrets": turrets, "mags": mags, "fired": fired, "load": load}
-        tried.append(plan)
-        if not problems and have.get(ammo, 0) >= workers * mags:
+        variants = [{"strikes": strikes, "problems": problems}]
+        if problems:   # the garrison or the worms break a strike: a kill box first (and throws)
+            for throw in (True, False):
+                v = lure_variant(sv, cf, ammo, workers, start, have, throw=throw)
+                if v and not (throw and not v["throws"]):
+                    variants.append(v)
+        for v in variants:
+            turrets, mags, fired, load = strike_carry(v["strikes"], workers)
+            bt, bm, bload, per_throw = lure_carry(v, workers)
+            plan = {"nest": nest, "centre": c, "origin": origin, "survey": sv, "rally": rally, "start": start,
+                    "workers": workers, "ammo": ammo, "facts": cf, "info": info, "box": None, "throws": [],
+                    "throw_item": None, "box_load": bload, "throw_each": per_throw}
+            plan.update(v)
+            plan.update(turrets=turrets + bt, mags=mags + bm, fired=fired, load=load)
+            tried.append(plan)
+        if any(not p_["problems"] and have.get(ammo, 0) >= workers * p_["mags"] for p_ in tried):
             break
     plan = next((p for p in tried if not p["problems"] and have.get(p["ammo"], 0) >= workers * p["mags"]), None) \
-        or next((p for p in tried if not p["problems"]), None) or tried[0]
+        or next((p for p in tried if not p["problems"]), None) or min(tried, key=lambda p: len(p["problems"]))
+    plan["armour"], plan["armour_note"] = armour, armour_note
+    plan["throw_note"] = "; ".join(
+        f"{it} is researched but the chests hold none: no worm is killed by throws (not hand-crafted: the mall "
+        f"or bin/arsenal should make {it}; small worms take {math.ceil(200 / max(0.1, throw_hit(cf, it, 'small-worm-turret')))} each)"
+        for it in THROW_ORDER if (cf.get("enabled") or {}).get(it) and not have.get(it, 0) and sv["worms"]) or None
+    plan["variants"] = [(("box + " + p["throw_item"]) if p.get("throws") else "box" if p.get("box") else "plain",
+                         p["ammo"], len(p["problems"])) for p in tried]
     plan["lost"] = lost_point(plan["strikes"], cf, plan["ammo"], sv["evolution"], tr, workers, plan["turrets"], plan["mags"])
     plan["fish"] = FISH if have.get("raw-fish", 0) >= workers * FISH else 0
     return plan
+
+
+
 
 
 def creep_workers(sv):
@@ -1454,7 +2036,8 @@ def creep_plan(nest, origin, workers):
     info = depot_stock()
     plan = draft(nest, origin, workers, info=info)
     kits, info, problem = kit_for(workers, plan["mags"], plan["ammo"], info=info, turrets=plan["turrets"],
-                                  fish=plan["fish"])
+                                  fish=plan["fish"], armour=plan.get("armour", "light-armor"),
+                                  throw=(plan["throw_item"], plan.get("throw_each", 0)) if plan.get("throws") else None)
     return plan, kits, info, problem
 
 
@@ -1491,8 +2074,47 @@ def describe(plan, kits, info, problem):
     print(f"squad: {n_w} workers, each carries {plan['turrets']} turrets and {plan['mags']} {ammo} "
           f"(incl. {OWN} for its gun), ammunition {ammo}; no turret holds a position: every step is a strike, "
           f"then all its turrets are picked up at once")
+    arm = plan.get("armour", "light-armor")
+    res = ", ".join(f"{k_} {v[0]:g}/{v[1]:.0%}" for k_, v in sorted(((cf.get("armor") or {}).get(arm) or {}).items()))
+    print(f"armour: {arm} ({res or 'resistances unknown'}); a small worm's acid on a worker "
+          f"{worm_on_worker(cf, 'small-worm-turret'):.1f}/s, a medium biter's bite "
+          f"{unit_on_worker(cf, 'medium-biter'):.1f}/s (through the armour)")
+    if plan.get("armour_note"):
+        print("  NOTE: " + plan["armour_note"])
+    if plan.get("throw_note"):
+        print("  NOTE: " + plan["throw_note"])
+    print("variants tried: " + "; ".join(f"{v} with {a_}: {n_} problems" for v, a_, n_ in plan.get("variants") or []))
+    if plan.get("box"):
+        bn = plan.get("box_numbers") or {}
+        print(f"kill box (lure, wiki 敵 終盤): {sum(len(p['sites']) for p in plan['box'])} turrets outside every worm's "
+              f"range (by {BOX_CLEAR:.1f}), {plan['box_load']} magazines loaded in each; stands until the last strike "
+              f"that needs it, collected at the end")
+        for p in plan["box"]:
+            print(f"      worker {p['worker'] + 1} at {p['stand']}: " + " ".join(f"({t[0]:.0f},{t[1]:.0f})" for t in p["sites"]))
+        if bn:
+            print(f"      against the largest garrison ({plan['garrison']} units, all called at once, each on its nearest "
+                  f"box turret, at most the melee room round it): dead in {bn['seconds']:.1f} s, worst turret takes "
+                  f"<= {bn['worst']:.0f} of {cf['turret_hp']} (margin {bn['margin']:.1f}), fires {bn['fired']} magazines")
+    for t in plan.get("throws") or []:
+        w = t["target"]
+        print(f"  throw: worker {t['worker'] + 1} stands at {t['stand']} ({t['inside']:.1f} inside the range of "
+              f"{w['name']} ({w['x']:.0f},{w['y']:.0f})), throws {t['count']} {t['item']} at {t['aim']} "
+              f"({throw_hit(cf, t['item'], w['name']):.0f} a throw), kills {len(t['kills'])} worms in "
+              f"{t['seconds']:.1f} s; acid on the thrower <= {t['worker_damage']:.0f} of {cf['worker_hp']} "
+              f"(margin {t['worker_margin']:.1f}); the {t['garrison']} called run into the box "
+              f"(margin {t['lure']['margin']:.1f}, dead in {t['lure']['seconds']:.1f} s); runs back: {t['chase']}")
     for k, st in enumerate(plan["strikes"], 1):
         n = st["numbers"]
+        lu = st.get("lure")
+        if lu:
+            b, ln = lu["bait"], lu["numbers"] or {}
+            print(f"  lure before strike {k}: " + (
+                f"a worker stands at {b['stand']} ({BAIT_REACH:.0f} tiles from {b['target']['name']} "
+                f"({b['target']['x']:.0f},{b['target']['y']:.0f})), fires {BAIT_FIRE:.0f} s (acid <= "
+                f"{b['worker_damage']:.0f}, margin {b['worker_margin']:.1f}) and runs back to {lu['cover']}: {lu['chase']}; "
+                if b else "no bait spot; ")
+                + f"the box takes the {lu['garrison']} called in {ln.get('seconds', 0):.1f} s (margin "
+                  f"{ln.get('margin', 0):.1f}); the strike meets the {lu['residual']} made since")
         names = ", ".join(f"{v} {kk}" for kk, v in sorted(n["target_names"].items()))
         print(f"  strike {k} [{st['kind']}s] {len(n['targets'])} targets ({names}) with {n['turrets']} turrets "
               f"from {len(st['parts'])} workers, {st['load']} magazines loaded in each:")
@@ -1675,6 +2297,128 @@ def order_nests(words):
     return rows
 
 
+# --- early-nest watch (2026-12-20, wiki 敵: a new nest is set 3-7 chunks from an old one, in a
+# chunk with few buildings, by a small group that takes time to settle; killed while it has 1-3
+# spawners it never grows) -----------------------------------------------------------------
+
+WATCH = RUNTIME / "assault-watch.json"
+WATCH_SPAWNERS = 3       # a nest with at most this many spawners is an early nest
+WATCH_CHUNKS = 3         # ... watched while it is within this many chunks of the pollution cloud
+WATCH_NEAR = 96          # ... or this many tiles from our nearest building
+WATCH_ALONE = 64         # tiles: a small group nearer than this to another nest is part of it (the
+                         # threat look groups spawners within 24 tiles), not an early nest
+WATCH_PLANS = 3          # dry plans per look (each a bounded survey and a few placeability asks)
+NESTS_FRESH = 600        # seconds: runtime/threat-nests.json (the director's minute look) is used when this fresh
+
+
+def nest_chunk(n):
+    return f"{math.floor(n['x'] / 32)},{math.floor(n['y'] / 32)}"
+
+
+def watch_nests():
+    """The nests as the director last saw them (agent/threat.py writes runtime/threat-nests.json
+    every minute: one bounded look), or one look now when that file is stale."""
+    from . import threat
+    try:
+        if time.time() - threat.NESTS.stat().st_mtime < NESTS_FRESH:
+            rows = json.loads(threat.NESTS.read_text(encoding="utf-8"))
+            if isinstance(rows, list):
+                return rows
+    except (OSError, ValueError):
+        pass
+    return [{k: n.get(k) for k in ("x", "y", "spawners", "worms", "cloud_gap", "distance")} for n in threat.observe()["nests"]]
+
+
+def early(nests):
+    """The early nests: 1 to WATCH_SPAWNERS spawners, WATCH_ALONE tiles or more from every other
+    nest, within WATCH_CHUNKS of the cloud or WATCH_NEAR tiles of our buildings, nearest first."""
+    alone = lambda n: all(m is n or d((m["x"], m["y"]), (n["x"], n["y"])) >= WATCH_ALONE for m in nests)
+    out = [n for n in nests if 1 <= (n.get("spawners") or 0) <= WATCH_SPAWNERS and alone(n)
+           and ((n.get("cloud_gap") if n.get("cloud_gap") is not None else 99) <= WATCH_CHUNKS
+                or (n.get("distance") if n.get("distance") is not None else 1e9) <= WATCH_NEAR)]
+    return sorted(out, key=lambda n: (n.get("distance") or 1e9, n.get("cloud_gap") or 99))
+
+
+def watch_diff(nests, seen):
+    """Mark each early nest new (its chunk not seen at the last look, or more spawners than then)."""
+    rows = []
+    for n in early(nests):
+        key = nest_chunk(n)
+        old = seen.get(key)
+        rows.append(dict(n, key=key, new=old is None or (n.get("spawners") or 0) > old.get("spawners", 0),
+                         first=(old or {}).get("first")))
+    return rows
+
+
+def quiet_plan(nest, origin):
+    """creep_plan + describe without the printout: (ok, workers, summary lines)."""
+    import contextlib
+    import io
+    sv = survey(*nest)
+    if not sv["spawners"] and not sv["worms"]:
+        return False, 0, ["nothing there any more"]
+    mode, why = choose(sv)
+    workers = creep_workers(sv)
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        plan, kits, info, problem = creep_plan(nest, origin, workers)
+        ok = describe(plan, kits, info, problem)
+    keep = [ln for ln in buf.getvalue().splitlines()
+            if ln.startswith(("PROBLEM", "ok:", "variants", "kill box", "  throw:", "  NOTE", "cost:"))]
+    return ok, workers, [f"mode {mode}: {why}"] + keep
+
+
+def watch(strike=False, as_json=False, origin=HOME):
+    """`bin/assault watch`: the early nests, new ones marked, a dry plan for the nearest
+    WATCH_PLANS. --strike: the nearest one whose plan is ok is taken (`bin/assault run` in this
+    process, so the director's pgrep sees it). State: runtime/assault-watch.json."""
+    try:
+        st = json.loads(WATCH.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        st = {}
+    seen = st.get("seen") or {}
+    nests = watch_nests()
+    rows = watch_diff(nests, seen)
+    now = time.time()
+    ensure_module(reload=False)
+    for r in rows[:WATCH_PLANS]:
+        try:
+            r["ok"], r["workers"], r["plan"] = quiet_plan((round(r["x"], 1), round(r["y"], 1)), origin)
+        except (SystemExit, Exception) as e:   # a plan that cannot be made is a line, not a crash
+            r["ok"], r["workers"], r["plan"] = False, 0, [f"no plan: {e}"]
+    st["seen"] = {nest_chunk(n): {"x": n["x"], "y": n["y"], "spawners": n.get("spawners") or 0,
+                                  "first": (seen.get(nest_chunk(n)) or {}).get("first") or now} for n in nests}
+    st["looked"] = now
+    st["early"] = [{k: r.get(k) for k in ("x", "y", "spawners", "worms", "cloud_gap", "distance", "new", "ok")} for r in rows]
+    from .paths import write_atomic
+    write_atomic(WATCH, json.dumps(st, ensure_ascii=False) + "\n")
+    ready = next((r for r in rows if r.get("ok")), None)
+    if as_json:
+        print(json.dumps({"early": st["early"], "ready": [round(ready["x"], 1), round(ready["y"], 1)] if ready else None,
+                          "workers": ready["workers"] if ready else None}))
+    else:
+        print(f"early nests (1-{WATCH_SPAWNERS} spawners within {WATCH_CHUNKS} chunks of the cloud or {WATCH_NEAR} tiles "
+              f"of ours): {len(rows)} of {len(nests)} nests" + ("" if seen else " (first look: every nest counts as new)"))
+        for r in rows:
+            age = f", first seen {time.strftime('%H:%M', time.localtime(r['first']))}" if r.get("first") else ""
+            print(f"  {'NEW ' if r['new'] else '    '}({r['x']:.0f},{r['y']:.0f}) {r.get('spawners')} spawners, "
+                  f"{r.get('worms')} worms, cloud {r.get('cloud_gap')} ch, {r.get('distance') or 0:.0f} tiles from ours{age}")
+            for line in r.get("plan") or []:
+                print("      " + line)
+            if "ok" in r:
+                print(f"      -> {'ok' if r['ok'] else 'not ready'}: bin/assault plan {r['x']:.0f},{r['y']:.0f}"
+                      + (f"   bin/assault run {r['x']:.0f},{r['y']:.0f} --mode creep --workers {r['workers']}" if r["ok"] else ""))
+    if strike:
+        if not ready:
+            print("strike: no early nest has a plan that is ok")
+            return 1
+        print(f"strike: ({ready['x']:.0f},{ready['y']:.0f}) with {ready['workers']} workers")
+        os.execv(str(ROOT / "bin" / "assault"), [str(ROOT / "bin" / "assault"), "run",
+                                                 f"{ready['x']:.1f},{ready['y']:.1f}", "--mode", "creep",
+                                                 "--workers", str(ready["workers"])])
+    return 0
+
+
 # --- the run -------------------------------------------------------------------------------
 
 class Run:
@@ -1697,6 +2441,136 @@ class Run:
         self.lost = 0                # turrets lost (each replaced from the reserve when one is carried)
         self.down = set()            # sites whose turret is down and not yet replaced
         self.afield = False
+        self.box = plan.get("box") or []          # the kill box's parts (worker index, stand, sites)
+        self.box_load = plan.get("box_load") or LOAD
+        self.throws = plan.get("throws") or []
+        self.box_set = []                         # the box's spots that were set
+
+    # the kill box, throws and lures -------------------------------------------------------
+
+    def set_box(self):
+        """Every box worker walks to its box stand (out of every worm's range) and sets its box
+        turrets, loaded. They stand until the end (collect picks them up)."""
+        st = self.poll()
+        centre = self.plan["centre"]
+        names = []
+        for p in self.box:
+            name = self.names[p["worker"]]
+            if name not in self.ready():
+                continue
+            here = (st["workers"][name]["x"], st["workers"][name]["y"])
+            self.give(name, walk_cmds(detour(here, p["stand"], st["worms"], centre), 0.3)
+                      + self.place(name, p["sites"], p["stand"], self.box_load))
+            names.append(name)
+            self.box_set += [tuple(t) for t in p["sites"]]
+        log(f"kill box: {len(self.box_set)} turrets x {self.box_load} magazines by " + ", ".join(names))
+        self.settle(names, 240, "setting the kill box")
+
+    def box_sites(self, st):
+        standing = {(t["x"], t["y"]) for t in st["turrets"] if t["stands"]}
+        return [t for t in self.box_set if t in standing]
+
+    def wait_garrison(self, expect, timeout=60):
+        """After a bait: hold while the box kills what came (the nest's units down to `expect` and
+        none within 12 tiles of anything of ours, twice in a row), reloading what runs low."""
+        deadline, calm = time.time() + timeout, 0
+        while time.time() < deadline:
+            st = self.poll()
+            self.check(st)
+            self.resupply(st, self.box_load)
+            calm = calm + 1 if (st["units"] <= expect + 2 and st["near"] > 12) else 0
+            if calm >= 2:
+                log(f"  the garrison is down: {st['units']} units left in the nest (expected {expect}), "
+                    f"kills {sum(st['kills'].values())}")
+                return st
+            time.sleep(1.0)
+        log(f"  the garrison is not down after {timeout} s ({self.last['units']} units): the strike goes on")
+        return self.last
+
+    def bait(self, b, back, expect):
+        """The nearest ready worker walks to the bait spot (its gun fires at the nearest enemy
+        within 16 tiles: the damaged structure calls the garrison), fires BAIT_FIRE seconds, runs
+        back to `back` (behind the box or its own strike stand), then the box kills the garrison."""
+        st = self.poll()
+        ready = self.ready()
+        if not ready:
+            return
+        name = min(ready, key=lambda n_: d(b["stand"], (st["workers"][n_]["x"], st["workers"][n_]["y"])))
+        back_to = back.get(name) or b.get("cover") or b["stand"]
+        log(f"  bait: {name} walks to {b['stand']} ({b['target']['name']} at "
+            f"({b['target']['x']:.0f},{b['target']['y']:.0f})), fires {BAIT_FIRE:.0f} s, runs back to {back_to}")
+        self.give(name, [{"type": "walk", "x": b["stand"][0], "y": b["stand"][1], "radius": 0.5},
+                         {"type": "wait", "ticks": int(BAIT_FIRE * 60)},
+                         {"type": "walk", "x": back_to[0], "y": back_to[1], "radius": 0.5}])
+        self.settle([name], 60, "the bait")
+        self.wait_garrison(expect)
+
+    def throw_all(self):
+        """The planned throws, in order: the thrower walks out of every range to the spot's line,
+        steps in to its spot, throws the planned count at the aim point (the module: its own
+        items, the prototype's range and cooldown), runs back behind the box; the box kills the
+        garrison the throw called. A worm that still stands after two rounds is left to the strikes."""
+        cf = self.cf
+        for t in self.throws:
+            for attempt in range(2):
+                st = self.poll()
+                self.check(st)
+                w = next((o for o in named(st["worms"], cf) if d(xy(o), xy(t["target"])) < 0.5), None)
+                if not w:
+                    break
+                ready = self.ready()
+                if not ready:
+                    self.wait_heal()
+                    ready = self.ready()
+                name = self.names[t["worker"]] if self.names[t["worker"]] in ready else min(
+                    ready, key=lambda n_: d(t["stand"], (st["workers"][n_]["x"], st["workers"][n_]["y"])))
+                have = st["workers"][name]["items"].get(t["item"], 0)
+                count = min(have, math.ceil(w["hp"] / max(0.1, throw_hit(cf, t["item"], w["name"]))))
+                if count < 1:
+                    log(f"  {name} has no {t['item']} left: {w['name']} is left to the strikes")
+                    break
+                u = unit(t["stand"][0] - w["x"], t["stand"][1] - w["y"])
+                pre = (round(w["x"] + u[0] * (w["range"] + WORM_MARGIN + 1), 1),
+                       round(w["y"] + u[1] * (w["range"] + WORM_MARGIN + 1), 1))
+                here = (st["workers"][name]["x"], st["workers"][name]["y"])
+                self.give(name, walk_cmds(detour(here, pre, st["worms"], self.plan["centre"]), 0.5))
+                self.settle([name], 120, "walking to the throw")
+                log(f"  {name} throws {count} {t['item']} at {w['name']} ({w['x']:.0f},{w['y']:.0f}) from {t['stand']}")
+                self.give(name, [{"type": "walk", "x": t["stand"][0], "y": t["stand"][1], "radius": 0.3}])
+                self.settle([name], 20, "stepping in")
+                out = call("throw", name, {"x": t["aim"][0], "y": t["aim"][1], "item": t["item"], "count": count})
+                if out != "ok":
+                    log(f"  throw refused: {out}")
+                    break
+                deadline = time.time() + count * 0.6 + 6
+                while time.time() < deadline:
+                    st = self.poll()
+                    job = (st["workers"].get(name) or {}).get("throws") or {}
+                    if isinstance(job, dict) and job.get("left", 1) <= 0:
+                        if job.get("why"):
+                            log(f"  {name}: {job['why']}")
+                        break
+                    time.sleep(STRIKE_POLL)
+                self.give(name, [{"type": "walk", "x": t["cover"][0], "y": t["cover"][1], "radius": 1.0}])
+                self.wait_garrison(0)
+
+    def lured(self, worms, spawners, at, caps, cf, evo):
+        """next_strike's strike after a lure: the box stands, the defenders are what the spawners
+        make in LURE_WAIT and the bait's walk; (found, bait, residual) or None."""
+        st = self.last
+        extra = self.box_sites(st)
+        if not extra:
+            return None
+        resid = lure_residual(spawners, cf, evo, LURE_WAIT + 4.0)
+        found = (worm_strike(worms, spawners, at, caps, self.tr, cf, self.ammo, evo, resid, extra=extra) if worms
+                 else spawner_strike(spawners, at, caps, self.tr, cf, self.ammo, evo, resid, extra=extra))
+        if not found or not found[1]:
+            return None
+        cover = box_cover([{"sites": extra}], centre_of(spawners or worms))
+        b = bait_part(worms, spawners, extra, cover, cf)
+        if b:
+            b["cover"] = cover
+        return found, b, resid, extra
 
     # orders and waiting ---------------------------------------------------------------
 
@@ -1861,6 +2735,11 @@ class Run:
         found = (worm_strike(worms, spawners, at, caps, self.tr, cf, self.ammo, evo, defenders) if worms
                  else spawner_strike(spawners, at, caps, self.tr, cf, self.ammo, evo, defenders))
         what = "worms" if worms else "spawners"
+        lure, extra = None, []
+        if self.box_set and (not found or not found[1] or not found[1]["ok"]):
+            got = self.lured(worms, spawners, at, caps, cf, evo)
+            if got and got[1] and (not found or not found[1] or got[0][1]["score"] > found[1]["score"]):
+                found, lure, defenders, extra = got[0], got[1], got[2], got[3]
         if not found or not found[1]:
             return None, f"no strike on the {len(worms or spawners)} {what} left can be set with {sum(caps)} turrets"
         parts, n = found
@@ -1873,14 +2752,16 @@ class Run:
                 cut = True
         parts = [p for p in parts if len(p["sites"]) >= 2]
         if cut and parts:
-            n = judge(parts, worms, spawners, "worm" if worms else "spawner", defenders, cf, self.ammo, evo, self.tr)
+            n = judge(parts, worms, spawners, "worm" if worms else "spawner", defenders, cf, self.ammo, evo, self.tr,
+                      extra=extra)
         if not parts or not n or not n["holds"]:
             return None, (f"the best strike on the {what} with what is left does not hold "
                           f"(turret margin {n['margin']:.1f}, done {n['done']})" if parts and n else
                           f"the magazines left cannot load a strike on the {what} ({load} a turret)")
         for p in parts:
             p["name"] = ready[p["worker"]]
-        return {"kind": "worm" if worms else "spawner", "parts": parts, "numbers": n, "load": load}, None
+        return {"kind": "worm" if worms else "spawner", "parts": parts, "numbers": n, "load": load,
+                "lure": lure, "residual": len(defenders) if lure else None}, None
 
     def strike(self, s):
         """Walk to the spots, set every turret of the strike at once (a salvo steps in and out),
@@ -1894,6 +2775,8 @@ class Run:
             goal = p["pre"] or p["stand"]
             self.give(p["name"], walk_cmds(detour(self.here(p["name"]), goal, st["worms"], centre), 0.3 if p["pre"] else 0.2))
         self.settle(names, 150, "walking to the strike")
+        if s.get("lure"):
+            self.bait(s["lure"], {p["name"]: (p["pre"] or p["stand"]) for p in parts}, s.get("residual") or 0)
         st = self.poll()
         parts = [p for p in parts if p["name"] in self.ready()]
         for p in parts:
@@ -2042,7 +2925,11 @@ class Run:
         raise Withdraw(f"every worker still healing after {timeout} s")
 
     def campaign(self):
-        """Strike until the nest is dead."""
+        """The kill box and the throws (when planned), then strike until the nest is dead."""
+        if self.box:
+            self.set_box()
+        if self.throws:
+            self.throw_all()
         done, stalls = 0, 0
         while True:
             st = self.poll()
@@ -4089,7 +4976,7 @@ def main():
         h = Horde()
         h.refresh_targets(force=True)
     elif cmd in ("plan", "run") and len(rest) == 2:
-        ensure_module()
+        ensure_module(reload=cmd == "run")
         nest = resolve(rest[1])
         if mode == "auto":
             mode, why = choose(survey(*nest))
@@ -4111,6 +4998,8 @@ def main():
             sys.exit(0 if run(nest, origin, workers) else 1)
         plan, kits, info, problem = creep_plan(nest, origin, workers)
         sys.exit(0 if describe(plan, kits, info, problem) else 1)
+    elif cmd == "watch":
+        sys.exit(watch(strike="--strike" in args, as_json="--json" in args, origin=origin))
     elif cmd == "abort":
         abort()
     elif cmd == "status" and "--game" in args:
@@ -4121,7 +5010,7 @@ def main():
     elif cmd == "next":
         rank()
     elif cmd == "order" and len(rest) >= 2:
-        ensure_module()
+        ensure_module(reload=False)
         order_nests(rest[1:])
     else:
         sys.exit(__doc__)
