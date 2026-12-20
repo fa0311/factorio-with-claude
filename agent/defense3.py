@@ -314,7 +314,7 @@ for _, b in ipairs(p.boxes) do
     local item = (stack and stack.valid_for_read) and stack.name or p.item
     if t.item_request_proxy then out.pending = out.pending + 1
     elseif have >= p.low then out.full = out.full + 1
-    elseif not (t.logistic_network or s.find_logistic_network_by_position(t.position, f)) then out.outside = out.outside + 1
+    elseif #s.find_logistic_networks_by_construction_area(t.position, f) == 0 then out.outside = out.outside + 1
     elseif item ~= p.item and have > 0 then out.other = out.other + 1   -- one slot: the kind inside is topped up below
       if p.real then s.create_entity{name = "item-request-proxy", position = t.position, force = f, target = t,
         modules = {{id = {name = item}, items = {in_inventory = {{inventory = defines.inventory.turret_ammo, stack = 0, count = p.fill - have}}}}}} end

@@ -636,7 +636,7 @@ def fuel_sources(centre=None):
     with every building and froze the director for minutes in each blackout (2026-12-19)."""
     from . import world, extent
     with world.reading() as db:
-        chests = db.execute("select x, y, item, count from stock where item in ('coal', 'wood') and holder like '%chest' "
+        chests = db.execute("select x, y, item, count from stock where item in ('coal', 'wood', 'solid-fuel') and holder like '%chest' "
                             "order by item, count desc").fetchall()
         ore = []
         if centre is not None:
@@ -725,7 +725,11 @@ def fuel_run(boilers, sources=None, depots=None, desperate=True, _one=False):
     want = give * len(needy)
     cx, cy = sum(b["x"] for b in needy) / len(needy), sum(b["y"] for b in needy) / len(needy)
     cmds, item, note = [], None, ""
-    for kind, least in (("coal", 10), ("wood", 20)):
+    # In a blackout solid fuel first (12 MJ, three coal; 4,560 sat in chests on 2026-12-20 while
+    # the plant starved), then coal, then wood above the poles' reserve.
+    for kind, least in (("solid-fuel", 10), ("coal", 10), ("wood", 20)):
+        if kind == "solid-fuel" and not desperate:
+            continue   # kept for rocket fuel unless the grid is down
         if kind == "wood" and not desperate:
             return None, "no coal in any chest (wood and digging are kept for a blackout)"
         have = [(x, y, n) for x, y, it, n in chests if it == kind]

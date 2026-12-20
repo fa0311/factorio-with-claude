@@ -483,19 +483,37 @@ def strike_depth(worm, turret_range):
     return max(0.0, worm["range"] + WORM_MARGIN - REACH_USED - (turret_range - RANGE_USED))
 
 
-def salvo_numbers(worm, inside, k, cf, ammo, others_dps=0.0):
-    """Safety of one salvo: a worker walks `inside` tiles into the worm's range, sets k turrets
-    (a place and a put each, one tick apart), walks out; the turrets kill the worm.
-    Returns the expected damage and the margins (HP / damage) of the worker and of a turret."""
+def kill_order(targets, k, cf, ammo):
+    """The worms a step's turrets fight, in the order that keeps the damage they take least:
+    the most worm fire removed per second of killing first (Smith's rule). [(worm, kill s)]."""
+    rows = [(w, w["hp"] / (k * turret_dps(cf, ammo, w["name"]))) for w in targets]
+    rows.sort(key=lambda r: -worm_dps(cf, r[0]["name"]) / r[1])
+    return rows
+
+
+def priority(names, cf, ammo="piercing-rounds-magazine"):
+    """Turret target priority by worm name, in kill_order's order (one worm of each name)."""
+    return [w["name"] for w, _ in kill_order([{"name": n, "hp": cf["hp"].get(n, 200)} for n in sorted(set(names))],
+                                             1, cf, ammo)]
+
+
+def salvo_numbers(worm, inside, k, cf, ammo, others=()):
+    """Safety of one worm step: the worker walks `inside` tiles into the worm's range (0: it
+    never enters), sets k turrets (a place and a put each, one tick apart) and walks out; the
+    turrets kill the worm and every other worm that reaches them (`others`), in kill_order,
+    from TURRET_SETUP on. Worst case: all that fire lands on one turret, and on the worker
+    while it is inside. Returns the expected damage and the margins (HP / damage)."""
     dps = worm_dps(cf, worm["name"])
     exposure = 2 * inside / cf["run"] + 2 * k / 60 + PATH_SLACK if inside > 0 else 0.0
-    kill = worm["hp"] / (k * turret_dps(cf, ammo, worm["name"])) + TURRET_SETUP
+    t, turret = TURRET_SETUP, 0.0
+    for w, secs in kill_order([worm] + list(others), k, cf, ammo):
+        t += secs
+        turret += worm_dps(cf, w["name"]) * t
     worker = dps * exposure
-    turret = (dps + others_dps) * kill    # all of it on one turret: the worst case
-    return {"worm_dps": dps, "exposure": exposure, "kill": kill, "worker_damage": worker, "turret_damage": turret,
+    return {"worm_dps": dps, "exposure": exposure, "kill": t, "worker_damage": worker, "turret_damage": turret,
             "worker_margin": cf["worker_hp"] / worker if worker else math.inf,
             "turret_margin": cf["turret_hp"] / turret if turret else math.inf,
-            "turret_dps": turret_dps(cf, ammo, worm["name"])}
+            "turret_dps": turret_dps(cf, ammo, worm["name"]), "turrets": k, "others": len(others)}
 
 
 def salvo_ok(n):
@@ -503,24 +521,36 @@ def salvo_ok(n):
     return n["worker_margin"] >= SAFETY and n["turret_margin"] >= SAFETY
 
 
-def worm_step(worm, worms, spawners, toward, tr, g, cf, ammo, pick=True):
+def margin(n):
+    return min(n["worker_margin"], n["turret_margin"])
+
+
+def reaching(sites, others):
+    """The other worms whose range covers any of the sites."""
+    return [o for o in others if any(d(t, xy(o)) <= o["range"] for t in sites)]
+
+
+def worm_step(worm, worms, spawners, toward, tr, g, cf, ammo, pick=True, pair=False, avoid=()):
     """How to kill `worm` now: {'kind': 'creep'|'salvo', stand, (pre), sites, numbers} or None.
     creep: the worker never enters any worm's range (build reach bridges the gap).
     salvo: the worm out-ranges turret range + reach; the worker waits at `pre` just outside its
     range, steps in to `stand` (outside every other worm's range), sets all its turrets at once
-    and steps back out; enough turrets out-trade the worm before it kills one."""
+    and steps back out; enough turrets out-trade the worm before it kills one. With pair, two
+    workers do it together from two sides (2 g turrets): {'pair': [step, step]}.
+    pick=False: geometry only (no game call, no sites)."""
     others = [o for o in worms if o is not worm]
     if strike_depth(worm, tr) <= 0:
         s = worm_stand(worm, worms, spawners, toward, tr)
-        if s:
-            sites = pick_sites(s, g, *worm_rule(worm, tr, others), 2, avoid=[s]) if pick else []
-            return {"kind": "creep", "stand": s, "sites": sites,
-                    "numbers": salvo_numbers(worm, 0, max(1, len(sites) or g), cf, ammo, _others_dps(sites, others, cf))}
-    k = g
+        if not s:
+            return None
+        sites = pick_sites(s, g, *worm_rule(worm, tr, others), 2, avoid=[s] + list(avoid)) if pick else []
+        return {"kind": "creep", "stand": s, "sites": sites,
+                "numbers": salvo_numbers(worm, 0, max(1, len(sites) or g), cf, ammo, reaching(sites, others))}
     w = xy(worm)
     base = math.atan2(toward[1] - w[1], toward[0] - w[0])
     r_pre = worm["range"] + WORM_MARGIN
     best = tr - RANGE_USED + REACH_USED
+    first = None
     for s_dist in (best - 0.5, best - 1.0, best - 1.5, best - 2.5):
         for step in range(0, 13):
             for sign in ((1,) if step == 0 else (1, -1)):
@@ -530,21 +560,53 @@ def worm_step(worm, worms, spawners, toward, tr, g, cf, ammo, pick=True):
                 if not (all(d(p, xy(o)) >= o["range"] + WORM_MARGIN for o in others for p in (pre, stand))
                         and all(d(p, xy(sp)) >= 12 for sp in spawners for p in (pre, stand))):
                     continue
+                if first and d(stand, first["stand"]) < 6:
+                    continue   # the pair's second worker: another side
+                inside = worm["range"] - s_dist
                 if not pick:
                     return {"kind": "salvo", "pre": pre, "stand": stand, "sites": [],
-                            "numbers": salvo_numbers(worm, worm["range"] - s_dist, k, cf, ammo)}
-                sites = pick_sites(stand, k, *worm_rule(worm, tr, others), 2, avoid=[stand, pre])
-                if len(sites) < k:
+                            "numbers": salvo_numbers(worm, inside, g * (2 if pair else 1), cf, ammo)}
+                taken = list(avoid) + (first["sites"] if first else [])
+                sites = pick_sites(stand, g, *worm_rule(worm, tr, others), 2, avoid=[stand, pre] + taken)
+                if len(sites) < g or any(min(abs(t[0] - u[0]), abs(t[1] - u[1])) < 2 and d(t, u) < 2.9
+                                         for t in sites for u in taken):
                     continue
-                inside = worm["range"] - s_dist
-                return {"kind": "salvo", "pre": pre, "stand": stand, "sites": sites,
-                        "numbers": salvo_numbers(worm, inside, k, cf, ammo, _others_dps(sites, others, cf))}
+                one = {"kind": "salvo", "pre": pre, "stand": stand, "sites": sites, "inside": inside}
+                if not pair:
+                    one["numbers"] = salvo_numbers(worm, inside, g, cf, ammo, reaching(sites, others))
+                    return one
+                if not first:
+                    first = one
+                    continue
+                both = first["sites"] + sites
+                n = salvo_numbers(worm, max(first["inside"], inside), 2 * g, cf, ammo, reaching(both, others))
+                first["numbers"] = one["numbers"] = n
+                return {"kind": "salvo", "pair": [first, one], "pre": first["pre"], "stand": first["stand"],
+                        "sites": both, "numbers": n}
     return None
 
 
-def _others_dps(sites, others, cf):
-    """Fire from the other worms on the turrets of a step: the worst site."""
-    return max([sum(worm_dps(cf, o["name"]) for o in others if d(t, xy(o)) <= o["range"]) for t in sites] + [0.0])
+def next_worm(worms, spawners, at, tr, g, cf, ammo, workers=1, candidates=6):
+    """The next worm step: among the nearest live worms, the first safe creep step; else the
+    first safe salvo (one worker, then two together when there are two); else the safest step
+    found. Returns (worm, step) or None."""
+    near = sorted(worms, key=lambda w: d(xy(w), at))[:candidates]
+    tried = []
+    for kind, pair in (("creep", False), ("salvo", False), ("salvo", True)):
+        if pair and workers < 2:
+            continue
+        for w in near:
+            if (kind == "creep") != (strike_depth(w, tr) <= 0):
+                continue
+            step = worm_step(w, worms, spawners, at, tr, g, cf, ammo, pair=pair)
+            if not step or (kind == "creep" and len(step["sites"]) < 2):
+                continue
+            if salvo_ok(step["numbers"]):
+                return w, step
+            tried.append((w, step))
+    if not tried:
+        return None
+    return max(tried, key=lambda r: margin(r[1]["numbers"]))
 
 
 # --- the dry plan --------------------------------------------------------------------------
@@ -623,40 +685,34 @@ def evolution_cost(sv):
     return len(sv["spawners"]) * sv["destroy_factor"]  # measured: 3 spawners = +0.0060 exactly
 
 
-def worm_order(sv, stands, workers, g, tr, cf, ammo, pick=True):
-    """Worm steps in order: at each step the nearest live worm (to the worker whose turn it is)
-    that can be taken without entering any range; when none can, the nearest by salvo.
-    Returns (steps, problems)."""
+def worm_order(sv, stands, workers, g, tr, cf, ammo):
+    """Worm steps in the order the run takes them (next_worm, each worker in turn).
+    Returns (steps, problems): a step under SAFETY is listed as a problem."""
     at = list(stands)
     live = list(sv["worms"])
     steps, problems, order = [], [], 0
     while live:
         j = order % workers
-        found = None
-        for kind in ("creep", "salvo"):
-            for w in sorted(live, key=lambda w: d(xy(w), at[j])):
-                step = worm_step(w, live, sv["spawners"], at[j], tr, g, cf, ammo, pick=pick)
-                if step and step["kind"] == kind and (kind == "salvo" or not pick or len(step["sites"]) >= 2):
-                    found = (w, step)
-                    break
-            if found:
-                break
+        found = next_worm(live, sv["spawners"], at[j], tr, g, cf, ammo, workers)
         if not found:
             for w in live:
                 problems.append(f"{w['name']} at ({w['x']:.0f},{w['y']:.0f}): no spot to set turrets from, "
                                 f"outside every other worm's range")
-            break
+            return steps, problems, True
         w, step = found
         step.update(worker=j, target=xy(w), range=w["range"], name=w["name"], hp=w["hp"])
+        if "pair" in step:
+            step["workers"] = [j, (j + 1) % workers]
         n = step["numbers"]
         if not salvo_ok(n):
             problems.append(f"{w['name']} at ({w['x']:.0f},{w['y']:.0f}): margins worker {n['worker_margin']:.1f}, "
                             f"turret {n['turret_margin']:.1f} under {SAFETY}")
         steps.append(step)
-        at[j] = step.get("pre") or step["stand"]
+        for i, part in enumerate(step.get("pair") or [step]):
+            at[(j + i) % workers] = part.get("pre") or part["stand"]
         live = [o for o in live if o is not w]
-        order += 1
-    return steps, problems
+        order += len(step.get("pair") or [step])
+    return steps, problems, False
 
 
 def draft(nest, origin, workers, cf=None, info=None):
@@ -680,16 +736,18 @@ def draft(nest, origin, workers, cf=None, info=None):
         stages.append({"kind": "base", "worker": j, "stand": s, "sites": sites})
         if len(sites) < g:
             problems.append(f"base: only {len(sites)} of {g} turret spots near {s}")
-    steps, worm_problems = worm_order(sv, stands, workers, g, tr, cf, ammo)
+    steps, worm_problems, stuck = worm_order(sv, stands, workers, g, tr, cf, ammo)
     problems += worm_problems
     at = list(stands)
+    order = 0
     for st in steps:
         stages.append(dict(st, kind="worm" if st["kind"] == "creep" else "salvo"))
-        at[st["worker"]] = st.get("pre") or st["stand"]
-    order = len(steps)
+        for i, part in enumerate(st.get("pair") or [st]):
+            at[(st["worker"] + i) % workers] = part.get("pre") or part["stand"]
+        order += len(st.get("pair") or [st])
     left = list(sv["spawners"])
     guard = 0
-    while left and guard < 8 and not worm_problems:
+    while left and guard < 8 and not stuck:
         guard += 1
         j = order % workers
         s = nest_stand(left, at[j])
