@@ -1553,6 +1553,26 @@
     "coal": 510
    },
    "note": "bin/power2 coal-export: NW coal the NW boilers leave, by belt (713 pieces) to power-4's column -> coal-1's fuel belt: home rows, x-east-plant, x-coal-01"
+  },
+  "bastion-nw1": {
+   "class": "defence",
+   "gives": {
+    "covers": [
+     "coal-nw-1",
+     "coal-nw-2",
+     "power2-nw-3"
+    ]
+   }
+  },
+  "bastion-nw2": {
+   "class": "defence",
+   "gives": {
+    "covers": [
+     "coal-nw-1",
+     "coal-nw-2",
+     "power2-nw-3"
+    ]
+   }
   }
  }
 }

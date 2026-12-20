@@ -4,6 +4,8 @@
  "builder": "robots",
  "first": [
   "coal-nw-2",
+  "bastion-nw1",
+  "bastion-nw2",
   "x-east-plant",
   "coal-nw-export",
   "x-east-trunk",

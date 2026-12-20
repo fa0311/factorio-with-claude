@@ -511,6 +511,14 @@ def main(argv):
         n = int(argv[5]) if len(argv) > 5 else TURRETS
         ents = bastion_layout(x, y, facing, n, belt="--belt" in argv)
         print(bill(ents))
+    elif cmd == "save":
+        # save NAME X Y FACING [N]: the bastion plan into plans/NAME.json (layout.Plan.save)
+        name, x, y, facing = argv[2], int(argv[3]), int(argv[4]), argv[5]
+        n = int(argv[6]) if len(argv) > 6 else TURRETS
+        p, at = bastion_plan(name, {"x": x, "y": y, "facing": facing}, n)
+        if p is None:
+            raise SystemExit(f"{name}: {at}")
+        print(p.save(), len(p.entities), "entities at", at, bill(p.entities))
     else:
         print(__doc__)
 
