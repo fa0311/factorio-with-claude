@@ -232,7 +232,8 @@ def step(roster, missing_since, known):
         elif issued.get(name) != spec["job"]:
             if name in issued:
                 log(f"{name}: job updated")
-            crew.order(name, spec["job"], loop=True)
+            # "next": the pass in hand is finished first (a hauler half way keeps its load's stops)
+            crew.order(name, spec["job"], loop="next" if name in issued else True)
             issued[name] = spec["job"]
         elif worker.get("error") or (not worker.get("job") and not worker.get("doing") and not worker["queued"]):
             if now < cache.get(("restart", name), 0):

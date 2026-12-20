@@ -1335,6 +1335,14 @@ end
 M.order = function(name, json, replace, loop)
   local w = state().workers[name]
   if not w then return "unknown" end
+  -- loop == "next": a standing job is changed without breaking the pass in hand; the new job
+  -- starts when the queue runs out. (2026-12-21: the ammunition loops were rewritten every
+  -- minute, each rewrite sent every hauler back to the depot, and the far turrets stood dry
+  -- while the hauler carried 565 magazines.)
+  if loop == "next" and w.loop and (w.cmd or #w.queue > 0) and not w.error then
+    w.loop = json
+    return "ok"
+  end
   w.loop = loop and json or nil
   if replace or loop then
     w.queue, w.cmd, w.crafts = {}, nil, nil
