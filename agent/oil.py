@@ -1218,7 +1218,7 @@ def main():
             print(p.save(), len(p.entities), "entities")
             check([name])
         return
-    if args[0] in ("fields", "field", "all-fields"):
+    if args[0] in ("fields", "field", "all-fields", "tie"):
         from . import oil_fields
         return oil_fields.main(args)
     for name in (STAGES if args[0] == "all" else [args[0]]):

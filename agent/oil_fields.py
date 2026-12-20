@@ -9,6 +9,8 @@ crude home (docs/oil.md, "Every field").
                                      of refinery block PLAN (default: the block the field is assigned
                                      to), a pole line from the grid; prints the bill and the check
   bin/oil all-fields [--save] [-q]   the same for every field in ASSIGN (config of this module)
+  bin/oil tie NAME [--save] [-q]     a pipe that joins two standing crude networks (TIES of this
+                                     module); prints the joined segment, its extent and its pumps
 
 Offline except `fields --live`: the map is runtime/world.db (patch table of `bin/atlas build`).
 
@@ -353,6 +355,8 @@ def main(args):
                 probs = own_problems(p)
             print("check:", "; ".join(probs) if probs else "ok")
         sys.exit(1 if failed else 0)
+    if args[0] == "tie":
+        return main_tie(args[1:])
     raise SystemExit(__doc__)
 
 
@@ -758,3 +762,193 @@ def field_plan(f, to, quiet=True):
     p.meta = {"x": {"kind": "oil-field", "field": f["name"], "to": to, "pumps": [list(q[1]) for q in pumps],
                     "legs": boxes, "crude_now": round(rate(am), 1)}}
     return p
+
+
+# --- a tie between two standing crude networks ------------------------------------------------------
+
+# name -> the two plans whose crude pipes are joined: a pipe tile of each (`start` on `a`, `end` on
+# `b`) and the plan the joined crude is meant for (`to`: a pump of the joined segment must push
+# toward its crude header). oil-tie-west-1 (2026-12-21): the north field of oil-block-1 is held
+# behind nests, the west field stands 7 tiles from the trunk and its crude waits for space.
+TIES = {"oil-tie-west-1": {"a": "oil-west", "b": "oil-f-m166-m1380", "to": "oil-block-1",
+                           "start": (-248, -147), "end": (-241, -147)}}
+PTG_REACH = 10              # pipe-to-ground: the partner is at most this many tiles away (game)
+_DIRS = ("north", "east", "south", "west")
+
+
+def pipe_segments(ents):
+    """Fluid segments of plan entities as the 2.x game forms them: plain pipes join all round, a
+    pipe-to-ground joins on its open side (`dir`) and to its partner underground (the nearest one
+    behind it that faces the other way), a pump joins nothing: it ends a segment on each side.
+    Returns (seg, boxes, pumps): seg {tile: id}, boxes {id: (x1, y1, x2, y2)}, pumps
+    [{"at": (x, y), "dir": d, "in": id or None, "out": id or None}] (crude goes in -> out)."""
+    kind = {}
+    for e in ents:
+        if e["item"] in ("pipe", "pipe-to-ground"):
+            kind[(math.floor(e["x"]), math.floor(e["y"]))] = (e["item"], e.get("dir", "north"))
+    parent = {t: t for t in kind}
+
+    def find(a):
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+
+    def opens(t, d):
+        """Does the pipe on t take a plain connection on its side d?"""
+        return t in kind and (kind[t][0] == "pipe" or kind[t][1] == d)
+
+    for t, (item, d) in kind.items():
+        for side in (_DIRS if item == "pipe" else (d,)):
+            nb = (t[0] + STEP[side][0], t[1] + STEP[side][1])
+            if opens(nb, OPPOSITE[side]):
+                parent[find(t)] = find(nb)
+        if item == "pipe-to-ground":
+            bx, by = STEP[OPPOSITE[d]]
+            for k in range(1, PTG_REACH + 1):
+                nb = (t[0] + bx * k, t[1] + by * k)
+                if kind.get(nb, ("",))[0] == "pipe-to-ground":
+                    if kind[nb][1] == OPPOSITE[d]:
+                        parent[find(t)] = find(nb)
+                    break
+    seg = {t: find(t) for t in kind}
+    boxes = {}
+    for t, i in seg.items():
+        b = boxes.get(i, (t[0], t[1], t[0], t[1]))
+        boxes[i] = (min(b[0], t[0]), min(b[1], t[1]), max(b[2], t[0]), max(b[3], t[1]))
+    pumps = []
+    for e in ents:
+        if e["item"] != "pump":
+            continue
+        d = e.get("dir", "north")
+        fx, fy = STEP[d]
+        # 1 x 2: the front tile is the half toward d, the back tile the other half
+        front = (math.floor(e["x"] + fx * 0.5), math.floor(e["y"] + fy * 0.5))
+        back = (math.floor(e["x"] - fx * 0.5), math.floor(e["y"] - fy * 0.5))
+        out, inp = (front[0] + fx, front[1] + fy), (back[0] - fx, back[1] - fy)
+        pumps.append({"at": (e["x"], e["y"]), "dir": d,
+                      "in": seg.get(inp) if opens(inp, d) else None,
+                      "out": seg.get(out) if opens(out, OPPOSITE[d]) else None})
+    return seg, boxes, pumps
+
+
+def tie_facts(ents, start, end, toward=None):
+    """What a tie makes of the networks of `start` and `end` (pipe tiles): {"joined", "box",
+    "span": (w, h), "drains": pumps that take crude out of the joined segment, "feeds": pumps that
+    push into it, "problems"}. `toward` (x, y): one draining pump must face it."""
+    seg, boxes, pumps = pipe_segments(ents)
+    out = {"joined": False, "box": None, "span": None, "drains": [], "feeds": [], "problems": []}
+    if start not in seg or end not in seg:
+        out["problems"].append(f"no pipe at {start if start not in seg else end}")
+        return out
+    i = seg[start]
+    out["joined"] = i == seg[end]
+    if not out["joined"]:
+        out["problems"].append(f"the pipes at {start} and {end} are not one segment")
+        return out
+    b = boxes[i]
+    out["box"], out["span"] = b, (b[2] - b[0] + 1, b[3] - b[1] + 1)
+    if max(out["span"]) > EXTENT:
+        out["problems"].append(f"the joined segment spans {out['span']}, over the pipeline extent {EXTENT}: "
+                               "it would stop flowing; put a pump in the tie")
+    out["drains"] = [q for q in pumps if q["in"] == i]
+    out["feeds"] = [q for q in pumps if q["out"] == i]
+    for q in pumps:
+        if q["in"] == i and q["out"] == i:
+            out["problems"].append(f"the pump at {q['at']} would pump the segment into itself")
+    if toward is not None:
+        def faces(q):
+            dx, dy = toward[0] - q["at"][0], toward[1] - q["at"][1]
+            return STEP[q["dir"]][0] * dx + STEP[q["dir"]][1] * dy > 0
+        if not any(faces(q) for q in out["drains"]):
+            out["problems"].append(f"no pump takes crude out of the joined segment toward {toward}: "
+                                   "the tie is on the wrong side of the trunk's pump")
+    return out
+
+
+def _plan_ents(name):
+    return json.loads((PLANS / f"{name}.json").read_text(encoding="utf-8"))["entities"]
+
+
+def tie_plan(name):
+    """The plan of TIES[name]: crude pipes from the pipe of plan a at `start` to the pipe of plan b
+    at `end`, no pump and no pole (the segment it makes is checked against the pipeline extent
+    and must have a pump that pushes toward `to`)."""
+    from .oil import FluidPlan
+    spec = TIES[name]
+    p = FluidPlan(name, "")
+    for t in p.ignore:                       # what stands of this plan's last version is ours
+        if p.pipe.get(t, (None,))[0] == "?" and t not in p.tiles:
+            del p.pipe[t]
+    s, e = tuple(spec["start"]), tuple(spec["end"])
+    for t, plan in ((s, spec["a"]), (e, spec["b"])):
+        if p.reserved.get(t, (None, None))[0] != plan or p.pipe.get(t, (None, None))[1] != "pipe":
+            p.problems.append(f"{plan} has no plain pipe at {t}")
+    if p.problems:
+        return p
+
+    def beside(t, other):
+        """Free tiles next to pipe t, nearest `other` first: [(tile, direction from it into t)]."""
+        out = [((t[0] + STEP[d][0], t[1] + STEP[d][1]), OPPOSITE[d]) for d in _DIRS]
+        out = [(c, into) for c, into in out if p.can_pipe(c, "crude-oil")]
+        return sorted(out, key=lambda c: abs(c[0][0] - other[0]) + abs(c[0][1] - other[1]))
+
+    starts, goals = beside(s, e), dict(beside(e, s))
+    if not starts or not goals:
+        p.problems.append(f"no free tile beside the pipe at {s if not starts else e}")
+        return p
+    laid = p.connect(starts[0], goals, "crude-oil", margin=CHUNK // 2)
+    if laid is None:
+        return p
+    to = _plan_ents(spec["to"])
+    head = [(x["x"], x["y"]) for x in to if x["item"] == "pipe" and x.get("fluid") == "crude-oil"]
+    toward = (sum(h[0] for h in head) / len(head), sum(h[1] for h in head) / len(head)) if head else None
+    facts = tie_facts(_plan_ents(spec["a"]) + _plan_ents(spec["b"]) + p.entities, s, e, toward)
+    p.problems += facts["problems"]
+    if p.problems:
+        return p
+    am = next(([w[2] for w in f["wells"]] for f in fields(p.world.db)
+               if any(x["item"] == "pumpjack" and f["box"][0] - 2 <= x["x"] <= f["box"][2] + 2
+                      and f["box"][1] - 2 <= x["y"] <= f["box"][3] + 2 for x in _plan_ents(spec["a"]))), [])
+    pump = lambda q: f"({q['at'][0]:g},{q['at'][1]:g}) {q['dir']}"
+    p.description = (f"Crude tie (agent/oil_fields.py TIES): {', '.join(f'{n} {k}' for k, n in sorted(p.bill().items()))} from the crude pipe of {spec['a']} at {s} "
+                     f"to the trunk pipe of {spec['b']} at {e}, on the input side of the trunk's pump, so the trunk carries "
+                     f"{spec['a']}'s crude ({rate(am):.1f}/s by the wells' yield, {rate(am, 10):.1f} after 10 h) to the crude header "
+                     f"of {spec['to']}. One segment of {facts['span'][0]} x {facts['span'][1]} tiles (limit {EXTENT}); pumps taking "
+                     f"crude out of it: {', '.join(pump(q) for q in facts['drains'])}; pumps pushing into it: "
+                     f"{', '.join(pump(q) for q in facts['feeds']) or 'none'}. No pump, no power.")
+    p.meta = {"x": {"kind": "oil-tie", "a": spec["a"], "b": spec["b"], "to": spec["to"], "start": list(s), "end": list(e),
+                    "segment": list(facts["box"]), "span": list(facts["span"]),
+                    "drains": [[q["at"][0], q["at"][1], q["dir"]] for q in facts["drains"]],
+                    "feeds": [[q["at"][0], q["at"][1], q["dir"]] for q in facts["feeds"]],
+                    "crude_now": round(rate(am), 1)}}
+    return p
+
+
+def main_tie(args):
+    names = [a for a in args if not a.startswith("-")] or list(TIES)
+    failed = False
+    for name in names:
+        if name not in TIES:
+            raise SystemExit(f"no tie {name!r}: one of " + ", ".join(TIES))
+        p = tie_plan(name)
+        if "-q" not in args:
+            print(p.draw())
+        if p.problems:
+            print(f"{p.name}: cannot lay this out:\n  " + "\n  ".join(p.problems))
+            failed = True
+            continue
+        print(p.name, len(p.entities), "entities:", p.bill())
+        print(p.description)
+        if "--save" in args:
+            print(p.save(**p.meta))
+            from . import oil2
+            probs = oil2.check_files([p.name], verbose=False)
+        else:
+            probs = own_problems(p)
+        print("check:", "; ".join(probs) if probs else "ok")
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":      # python3 -m agent.oil_fields tie NAME (until bin/oil passes `tie` on)
+    main(sys.argv[1:])

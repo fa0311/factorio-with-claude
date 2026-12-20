@@ -1,0 +1,9 @@
+{
+ "name": "oil-tie-west-1",
+ "description": "Crude tie (agent/oil_fields.py TIES): 2 pipe-to-ground from the crude pipe of oil-west at (-248, -147) to the trunk pipe of oil-f-m166-m1380 at (-241, -147), on the input side of the trunk's pump, so the trunk carries oil-west's crude (73.5/s by the wells' yield, 20.6 after 10 h) to the crude header of oil-block-1. One segment of 170 x 258 tiles (limit 320); pumps taking crude out of it: (-84,-154.5) east, (-239.5,-144) south; pumps pushing into it: (-239.5,-400) south. No pump, no power.",
+ "x": {"kind": "oil-tie", "a": "oil-west", "b": "oil-f-m166-m1380", "to": "oil-block-1", "start": [-248, -147], "end": [-241, -147], "segment": [-255, -399, -86, -142], "span": [170, 258], "drains": [[-84.0, -154.5, "east"], [-239.5, -144.0, "south"]], "feeds": [[-239.5, -400.0, "south"]], "crude_now": 73.5},
+ "entities": [
+  {"item": "pipe-to-ground", "x": -246.5, "y": -146.5, "fluid": "crude-oil", "dir": "west"},
+  {"item": "pipe-to-ground", "x": -241.5, "y": -146.5, "fluid": "crude-oil", "dir": "east"}
+ ]
+}

@@ -1176,7 +1176,7 @@
     "copper-plate": 20
    },
    "by": "oil-refinery",
-   "note": "yellow unit for v2-yellow-1 (bin/oil2 block 1); in: crude 53/s (oil-f-m166-m1380), coal 115 at (-168,84), iron|copper 30|20 at (-135,56); 698 entities, 5 MW"
+   "note": "yellow unit for v2-yellow-1 (bin/oil2 block 1); in: crude 53/s (oil-f-m166-m1380; oil-west through oil-tie-west-1 while the north is held), coal 115 at (-168,84), iron|copper 30|20 at (-135,56); 698 entities, 5 MW"
   },
   "oil-block-2": {
    "class": "science",
@@ -1856,6 +1856,18 @@
   "coal-depot": {
    "class": "expansion",
    "note": "bin/expand tap: 7 entities, iron 32, 118 kW"
+  },
+  "oil-tie-west-1": {
+   "class": "expansion",
+   "needs": [
+    "oil-west",
+    "oil-block-1"
+   ],
+   "tech": [
+    "fluid-handling"
+   ],
+   "gives": {},
+   "note": "bin/oil tie: 2 pipe-to-ground join oil-west's crude to the trunk of oil-f-m166-m1380 on the input side of the pump at (-239.5,-144); west crude 73.5/s reaches oil-block-1 while the north field is held"
   }
  }
 }
