@@ -68,9 +68,9 @@ class Queue(unittest.TestCase):
 
     def test_stock_is_spent_in_order_and_never_skipped_ahead(self):
         plan = Plan(tree())
-        q, _ = plan_queue(plan, [], stock=700)   # 300 + 300 fit; damage-4 (400) does not, laser-turret (150) would
+        q, _ = plan_queue(plan, [], stock=700)   # damage first (wiki タレット 研究の指針): 300 + 400 fit, speed-3 (300) does not
         mil = [n for n in q if plan.military_cost(n)]
-        self.assertEqual(mil, ["physical-projectile-damage-3", "weapon-shooting-speed-3"])
+        self.assertEqual(mil, ["physical-projectile-damage-3", "physical-projectile-damage-4"])
 
     def test_prerequisite_goes_before_the_military_tech(self):
         plan = Plan(tree(**{"physical-projectile-damage-3": tech(300, (RED, GREEN, MIL), done=True),
@@ -120,8 +120,8 @@ class Forecast(unittest.TestCase):
         plan = Plan(tree())
         rows = military_needs(plan, 0.2, lambda at: {0.4: 2.0, 0.5: 5.0}[at])
         by = {r[0]: r for r in rows}
-        # damage-3, speed-3, damage-4 due at 0.4 in 2 h: 1000 units / 120 min
-        self.assertAlmostEqual(by["physical-projectile-damage-4"][5], 1000 / 120)
+        # damage-3, damage-4 due at 0.4 in 2 h: 700 units / 120 min
+        self.assertAlmostEqual(by["physical-projectile-damage-4"][5], 700 / 120)
 
 
 if __name__ == "__main__":

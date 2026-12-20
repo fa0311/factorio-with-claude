@@ -736,7 +736,13 @@ def ammo_estimate(sv):
 
 
 def evolution_cost(sv):
-    return len(sv["spawners"]) * sv["destroy_factor"]  # measured: 3 spawners = +0.0060 exactly
+    """Rise of the evolution factor for killing the nest's spawners. destroy_factor adds to the
+    internal sum S (get_evolution_factor_by_killing_spawners: +0.002 each, measured); the factor is
+    1 - 1/(1 + S) (wiki 敵 "EFの増加"; checked 2026-12-20: time 0.2474 + pollution 0.8712 + kill
+    0.0680 -> 0.5427, as the game said), so each spawner raises it by (1 - EF)^2 * destroy_factor."""
+    evo = sv.get("evolution", 0)
+    s = evo / (1 - evo) if evo < 1 else 0
+    return 1 - 1 / (1 + s + len(sv["spawners"]) * sv["destroy_factor"]) - evo
 
 
 def worm_order(sv, stands, workers, g, tr, cf, ammo):
