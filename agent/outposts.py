@@ -178,8 +178,95 @@ NW_TURN_Y = -414
 NW_TOP = -411         # top row of the first boiler; one boiler every four rows
 NW_BANDS = {"coal-nw-1": -380, "coal-nw-2": -371}
 NW_BOILERS = {"coal-nw-1": range(0, 10), "coal-nw-2": range(10, 20)}
-NW_LINE = [(-366, -415), (-180, -415), (-180, -200), (-100, -200)]   # poles to the base
+NW_LINE = [(-359, -415), (-180, -415), (-180, -200), (-100, -200)]   # poles to the base
 NW_BASE_POLE = (-31, -139)    # a pole that stands (bands, north-west)
+# The black-start gate (agent/sentinel.py): every wire from the plant to the base runs through one
+# power switch. Its island side is the last pole of the plant's wire, its base side the first pole
+# of the line, 9.9 tiles apart (no small or medium pole wires that far by itself); the switch
+# stands between them and is wired to both (5 tiles each). power2-nw-line hangs on the base side
+# too. Tiles (top-left); the switch is 2 x 2.
+NW_GATE = {"island": (-366, -408), "base": (-359, -415), "switch": (-363, -412)}
+# The plant's ground: poles in it are the island's (except the line's own, north-east of the gate).
+NW_SITE = (-440, -430, -340, -325)
+
+
+def centre(t):
+    return (t[0] + 0.5, t[1] + 0.5)
+
+
+def nw_gate():
+    """The gate as the sentinel and power2 use it: switch centre, the two poles' centres, the box
+    of the island's boilers."""
+    s = NW_GATE["switch"]
+    return {"switch": (s[0] + 1, s[1] + 1), "island": centre(NW_GATE["island"]), "base": centre(NW_GATE["base"]),
+            "site": NW_SITE}
+
+
+BASE_SIDE_PLANS = ("power2-nw-line",)   # hangs on the gate's base pole (agent/power2.py nw_line)
+
+
+def on_base_side(t, owner=None):
+    """Is a pole tile on the base side of the gate? A pole of BASE_SIDE_PLANS, one east of NW_SITE
+    (the base lies east; the island's own lines, power2-line-west and the guard's, run west and
+    south), or one on the line north-east of the gate."""
+    if owner in BASE_SIDE_PLANS or t[0] > NW_SITE[2]:
+        return True
+    return t[1] <= NW_GATE["base"][1] + 2 and t[0] >= NW_GATE["base"][0] - 1
+
+
+WIRE = {"small-electric-pole": 7.5, "medium-electric-pole": 9, "big-electric-pole": 32, "substation": 18}
+
+
+def pole_spots(p, box, skip=()):
+    """{centre: (item, where)} of the poles in `box` (tiles x1, y1, x2, y2): this plan's, other
+    plans' (where = plan name) and the ones standing on no plan's spot (where = None)."""
+    out = {}
+    kind = lambda item: next((k for k in WIRE if item and item.endswith(k)), None)
+
+    def put(tiles, where):
+        for t, item in tiles.items():
+            n = kind(item)
+            if not n or t in skip or not (box[0] <= t[0] <= box[2] and box[1] <= t[1] <= box[3]):
+                continue
+            if n in ("big-electric-pole", "substation"):
+                # a 2 x 2 pole: one centre, from its top-left tile
+                if kind(tiles.get((t[0] - 1, t[1]))) == n or kind(tiles.get((t[0], t[1] - 1))) == n:
+                    continue
+                out.setdefault((t[0] + 1, t[1] + 1), (n, where(t)))
+            else:
+                out.setdefault((t[0] + 0.5, t[1] + 0.5), (n, where(t)))
+    put({t: p.entities[i]["item"] for t, i in p.tiles.items()}, lambda t: p.name)
+    put({t: v[1] for t, v in p.reserved.items()}, lambda t: p.reserved[t][0])
+    put(dict(p.world.solid), lambda t: None)
+    return out
+
+
+def math_dist(a, b):
+    return ((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2) ** 0.5
+
+
+def gate_problems(p):
+    """No pole of the island may wire to a pole of the base side by itself: that wire would bypass
+    the switch. Planned poles that would are problems of the plan; standing poles that are in no
+    plan (an older version's, e.g. the line's old first pole at (-365.5, -414.5)) are listed in
+    p.warnings: take them down with `bin/build scrap` (they stand on no plan's spot)."""
+    g = nw_gate()
+    x1, y1, x2, y2 = NW_SITE
+    spots = pole_spots(p, (x1 - 33, y1 - 33, x2 + 33, y2 + 33))
+    island = {c: v for c, v in spots.items() if not on_base_side((int(c[0] // 1), int(c[1] // 1)), v[1])}
+    base = {c: v for c, v in spots.items() if c not in island}
+    p.warnings = getattr(p, "warnings", [])
+    for a, (na, wa) in island.items():
+        for b, (nb, wb) in base.items():
+            if math_dist(a, b) <= min(WIRE[na], WIRE[nb]):
+                text = f"{na} {a} ({wa or 'no plan'}) would wire to {nb} {b} ({wb or 'no plan'}) past the power switch"
+                if wa is None or wb is None:
+                    p.warnings.append(text)
+                else:
+                    p.problems.append(text)
+    for end in ("island", "base"):
+        if math_dist(g[end], g["switch"]) > 7.0:
+            p.problems.append(f"the switch {g['switch']} is out of wire reach of its {end} pole {g[end]}")
 
 
 NOT_IN_THE_WAY = ("entity-ghost", "item-request-proxy")   # crew.lua: a ghost never blocks a build
@@ -279,11 +366,17 @@ def nw_stage(name):
         for land, d, back in offshore_spots(p, (-420, -400))[:1]:
             p.machine("offshore-pump", *land, dir=d)
             p.connect((back, d), {top_port: "south"}, "water", margin=40, penalty=keep_old_pipes(name))
-        # The pole line to the base.
+        # The pole line to the base, through the black-start switch: the plant's wire ends at the
+        # gate's island pole, the line starts at its base pole, the switch joins the two.
         p.phase = 31
-        p.wire((tx + 8, NW_TOP + 3), NW_LINE[0])
+        p.wire((tx + 8, NW_TOP + 3), NW_GATE["island"])
         poles_sharing(p, NW_LINE)
         p.wire(NW_LINE[-1], NW_BASE_POLE)
+        g = nw_gate()
+        # The plan does not say whether it is on or off: the worker that places it closes it
+        # (crew.lua), the sentinel opens it in a blackout and closes it again.
+        p.add("power-switch", *NW_GATE["switch"], wires=[list(g["island"]), list(g["base"])])
+        gate_problems(p)
     p.drills = drills
     return p
 
@@ -360,6 +453,8 @@ def main():
             print(plan.draw())
         path = plan.save()
         print(path, len(plan.entities), "entities, drills/furnaces:", getattr(plan, "drills", 0), plan.bill())
+        for w in getattr(plan, "warnings", []):
+            print(f"  WARNING {name}: {w}; take it down: bin/build scrap X1 Y1 X2 Y2 around it")
     if args[0] == "all":
         guard_plan(quiet=True)
 

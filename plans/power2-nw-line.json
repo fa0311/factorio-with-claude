@@ -1,9 +1,10 @@
 {
  "name": "power2-nw-line",
- "description": "Second line north-west plant -> base: 12 big poles from beside the plant's pole (-377.5, -371.5) to the base's poles near (-31, -139); ties the plant to the base by itself.",
+ "description": "Second line north-west plant -> base: 13 big poles from beside the black-start gate's base pole (-358.5, -414.5) to the base's poles near (-31, -139); ties the plant to the base by itself (through the plant's power switch, as the small line).",
  "entities": [
-  {"item": "big-electric-pole", "x": -371.0, "y": -369.0},
-  {"item": "big-electric-pole", "x": -348.0, "y": -349.0},
+  {"item": "big-electric-pole", "x": -356.0, "y": -408.0},
+  {"item": "big-electric-pole", "x": -336.0, "y": -385.0},
+  {"item": "big-electric-pole", "x": -321.0, "y": -359.0},
   {"item": "big-electric-pole", "x": -324.0, "y": -330.0},
   {"item": "big-electric-pole", "x": -300.0, "y": -311.0},
   {"item": "big-electric-pole", "x": -276.0, "y": -292.0},

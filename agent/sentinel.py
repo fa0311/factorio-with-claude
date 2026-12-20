@@ -44,6 +44,52 @@ LOW, TOP, GIVE = 1, 10, 30   # a boiler at LOW coal or less starts a run; all be
 COAL_EVERY = 90   # seconds between two fuel runs
 POWER_TYPES = {"boiler", "generator", "offshore-pump", "pipe", "pipe-to-ground"}
 ERRORS_EVERY = 60  # seconds between two reads of the Lua modules' caught errors
+# Black start (outposts.NW_GATE): a power switch between the NW plant (its boilers, engines, drills
+# and inserters) and the rest of the grid. When most of the plant's boilers are dry a rescue worker
+# opens it by hand, fuels the plant and closes it once the island runs on its own coal.
+BLACKSTART = RUNTIME / "blackstart.json"
+SWITCH_EVERY = 15  # seconds between two live reads of the switch
+OPEN_SHARE = 2 / 3    # the plant is down when this share of its boilers is dry (no coal, no fire)
+# Closed again when this share of its boilers holds CLOSE_FUEL coal or more for CLOSE_HOLD s: by then
+# the island's drills have run at full power for two minutes and put coal on the boilers' belt.
+CLOSE_FUEL, CLOSE_SHARE, CLOSE_HOLD = 2, 0.8, 120   # inserters keep only a few coal in a boiler
+STEP_TIMEOUT = 180  # a worker sent to flip the switch that has not done it by then is sent again
+REOPEN_AFTER = 120  # seconds after a close before the plant may be cut off again
+
+SWITCH_LUA = r'''
+local s = game.surfaces[1]
+local g = helpers.json_to_table([==[%s]==])
+local sw = s.find_entities_filtered{name = "power-switch", position = g.switch, radius = 1.5, force = "player"}[1]
+if not sw then rcon.print("{}") return end
+local out = {on = sw.power_switch_state, wired = 0}
+for _, id in ipairs({defines.wire_connector_id.power_switch_left_copper, defines.wire_connector_id.power_switch_right_copper}) do
+  local c = sw.get_wire_connector(id, false)
+  if c and c.connection_count > 0 then out.wired = out.wired + 1 end
+end
+local function net(at)
+  local p = s.find_entities_filtered{type = "electric-pole", position = at, radius = 0.6, force = "player"}[1]
+  return p and p.electric_network_id or -1
+end
+out.island, out.base = net(g.island), net(g.base)
+rcon.print(helpers.table_to_json(out))
+'''
+
+
+def read_switch(gate):
+    """{on, wired (0-2), island, base (network ids of the two poles)} of the gate's switch, or {}
+    when none stands. One bounded read."""
+    from .rcon import lua
+    pos = lambda c: {"x": c[0], "y": c[1]}
+    payload = json.dumps({"switch": pos(gate["switch"]), "island": pos(gate["island"]), "base": pos(gate["base"])})
+    try:
+        out = json.loads(lua(SWITCH_LUA % payload, timeout=5) or "{}")
+    except (OSError, ValueError):
+        return None
+    return out if isinstance(out, dict) else {}
+
+
+def in_site(b, site):
+    return site[0] <= b["x"] <= site[2] + 1 and site[1] <= b["y"] <= site[3] + 1
 
 # The errors the crash guards of lua/modules/*.lua keep (storage.claude.lua_errors) and crew's
 # own list (storage.claude.crew.lua_errors); CLEAR takes them out. A bounded read: at most 20 each.
@@ -127,6 +173,14 @@ class Sentinel:
         self.next_errors = 0
         self.power_check = False      # a power building was lost: look at the plant now
         self.dirty = True
+        self.next_switch = 0
+        self.switch = None            # the last live read of the black-start switch
+        self.gate_path = BLACKSTART if alerts == ALERTS else alerts.with_name("blackstart.json")
+        try:
+            self.gate = json.loads(self.gate_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            self.gate = {}
+        self.gate.setdefault("phase", "closed")
 
     # --- reading the game -----------------------------------------------------------------
 
@@ -281,8 +335,11 @@ class Sentinel:
                         self.log(f"sentinel: the depots cannot pay for {path.stem} yet (the foreman has it queued)")
                 except SystemExit as problem:
                     self.log(f"sentinel: {path.stem}: {' '.join(str(problem).split())[:200]}")
-        # 2. Blackout: boilers without fuel while engines stand.
-        if power and now >= self.next_coal and "coal" not in self.tasked.values():
+        # 2. Blackout: boilers without fuel while engines stand. The NW plant has its own black
+        # start (a power switch); the rest of the boilers get coal as before.
+        if self.blackstart(status, leaving, now, power, free):
+            pass
+        elif power and now >= self.next_coal and "coal" not in self.tasked.values():
             dry = [b for b in power.get("boiler_list") or [] if b["fuel"] <= LOW]
             if dry and power.get("engines"):
                 self.next_coal = now + COAL_EVERY
@@ -313,6 +370,132 @@ class Sentinel:
                     self.send(free.pop(0), cmds, kind, status, leaving)
         for c in [c for c, t in self.hot.items() if now - t > 600]:
             del self.hot[c]
+
+    # --- black start of the NW plant ---------------------------------------------------------
+
+    def set_phase(self, phase, now, **extra):
+        self.gate.update(phase=phase, since=int(now), **extra)
+        self.dirty = True
+        try:
+            tmp = self.gate_path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(self.gate) + "\n", encoding="utf-8")
+            os.replace(tmp, self.gate_path)
+        except OSError as problem:
+            self.log(f"sentinel: could not write {self.gate_path.name}: {problem!r}")
+
+    def blackstart(self, status, leaving, now, power, free, gate=None, read=None):
+        """The NW plant's power switch: closed -> (plant down) opening -> open -> (the island runs
+        on its own coal for CLOSE_HOLD s) closing -> closed. The switch stands closed otherwise.
+        Returns True while the black start handles the fuel runs (the generic branch waits)."""
+        from . import outposts
+        gate = gate or outposts.nw_gate()
+        if now >= self.next_switch:
+            self.next_switch = now + SWITCH_EVERY
+            sw = (read or read_switch)(gate)
+            if sw is not None:
+                self.switch = sw
+        sw, phase = self.switch, self.gate.get("phase", "closed")
+        if not sw or "on" not in sw:
+            if phase != "closed":
+                self.set_phase("closed", now)   # no switch (lost, not built yet): nothing to hold open
+            return False
+        boilers = [b for b in (power or {}).get("boiler_list") or [] if in_site(b, gate["site"])]
+        dry = sum(1 for b in boilers if b["fuel"] <= 0 and b.get("burning", 0) <= 0)
+        down = bool(boilers) and dry >= OPEN_SHARE * len(boilers)
+        good = bool(boilers) and sum(b["fuel"] >= CLOSE_FUEL for b in boilers) >= CLOSE_SHARE * len(boilers)
+        sx, sy = gate["switch"]
+        wires = [list(gate["island"]), list(gate["base"])]
+
+        def flip(state):
+            return [{"type": "walk", "x": sx, "y": sy + 2, "radius": 1.5},
+                    {"type": "toggle", "x": sx, "y": sy, "state": state, "wires": wires}]
+
+        def go(cmds, kind, urgent=True):
+            name = self.pick(list(free), urgent=urgent)
+            if name:
+                self.send(name, cmds, kind, status, leaving)
+                if name in free:
+                    free.remove(name)
+            return name
+        since = now - self.gate.get("since", 0)
+        busy = lambda kind: kind in self.tasked.values()
+
+        if phase == "closed":
+            if not sw["on"]:
+                # Open while nobody black-starts (a reload, a run that was cut short): close it.
+                if not busy("switch") and now >= self.gate.get("retry", 0):
+                    name = go(flip(True), "switch")
+                    if name:
+                        self.gate["retry"] = now + STEP_TIMEOUT
+                        self.log(f"sentinel: the NW power switch is open with no black start running: {name} closes it")
+                return False
+            if not down or not power or now < self.gate.get("retry", 0):
+                return False
+            fuel, note = fuel_run(boilers, desperate=True, _one=True)
+            if not fuel:
+                if now - self.said.get("blackstart", 0) >= 600:
+                    self.said["blackstart"] = now
+                    self.log(f"sentinel: the NW plant is down, but there is nothing to start it with ({note})")
+                return False
+            name = go(flip(False) + fuel, "coal", urgent="blackout")
+            if not name:
+                return False
+            self.next_coal = now + COAL_EVERY
+            self.set_phase("opening", now, worker=name)
+            text = (f"BLACK START: {dry} of {len(boilers)} NW boilers are dry; "
+                    f"{name} opens the NW power switch and carries {note}")
+            self.alert("blackout", text, now)
+            self.log("sentinel: " + text)
+            return True
+
+        if phase == "opening":
+            if not sw["on"]:
+                self.set_phase("open", now)
+                self.log("sentinel: the NW plant is cut off from the grid (power switch open): it starts on its own")
+            elif since > STEP_TIMEOUT and not busy("coal"):
+                self.set_phase("closed", now, retry=now + COAL_EVERY)
+                self.log("sentinel: the worker did not open the NW power switch; trying again later")
+            return True
+
+        if phase == "open":
+            if sw["on"]:
+                self.set_phase("closed", now, retry=now + REOPEN_AFTER)   # closed by somebody else
+                return False
+            if sw.get("island", -1) != -1 and sw.get("island") == sw.get("base") and now - self.said.get("bypass", 0) >= 600:
+                self.said["bypass"] = now
+                self.log("sentinel: the NW power switch is open but the plant is still on the grid's network: a wire "
+                         "bypasses the switch (bin/outposts coal-nw-1 lists the poles that do)")
+                self.alert("bypass", "a wire bypasses the NW power switch", now)
+            if good:
+                self.gate.setdefault("good_since", now)
+            else:
+                self.gate.pop("good_since", None)
+            if not boilers or (good and now - self.gate["good_since"] >= CLOSE_HOLD):
+                name = go(flip(True), "switch")
+                if name:
+                    self.set_phase("closing", now)
+                    self.gate.pop("good_since", None)
+                    self.log(f"sentinel: the NW plant runs on its own coal: {name} closes the power switch")
+                return True
+            if not good and not busy("coal") and now >= self.next_coal:
+                fuel, note = fuel_run(boilers, desperate=True, _one=True)
+                name = go(fuel, "coal", urgent="blackout") if fuel else None
+                if name:
+                    self.next_coal = now + COAL_EVERY
+                    self.log(f"sentinel: black start: more coal for the NW boilers ({note}), {name} carries it")
+            return True
+
+        if phase == "closing":
+            if sw["on"]:
+                self.set_phase("closed", now, retry=now + REOPEN_AFTER)
+                self.alert("power", "the NW plant is back on the grid (power switch closed)", now)
+                self.log("sentinel: the NW power switch is closed again: the plant feeds the grid")
+                return False
+            if since > STEP_TIMEOUT and not busy("switch") and go(flip(True), "switch"):
+                self.set_phase("closing", now)
+            return True
+        self.set_phase("closed", now)
+        return False
 
     def rescue_jobs(self, entries, cells, workers, now):
         """One look at the game: drop what stands again, then [(kind, commands)] to rebuild
@@ -418,7 +601,7 @@ class Sentinel:
     def write(self, now):
         data = {"updated": int(now), "tick": getattr(self, "tick_now", None), "counters": self.counters,
                 "missing": len(self.missing), "mend_cells": len(self.mend),
-                "rescue": dict(self.tasked), "alerts": self.alerts}
+                "rescue": dict(self.tasked), "blackstart": self.gate.get("phase"), "alerts": self.alerts}
         tmp = self.path.with_suffix(".tmp")
         tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
         os.replace(tmp, self.path)
@@ -588,6 +771,14 @@ def main():
         for e in errors:
             print(f"tick {e.get('tick')}  {e.get('module')} {e.get('where')}  x{e.get('n', 1)}  {e.get('error')}")
         print(f"{len(errors)} errors" + (f", {dropped} dropped" if dropped else "") + (" (cleared)" if "--clear" in args else ""))
+    elif args[:1] == ["switch"]:
+        from . import outposts
+        gate = outposts.nw_gate()
+        try:
+            phase = json.loads(BLACKSTART.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            phase = {"phase": "closed"}
+        print(f"NW power switch at {gate['switch']}: live {read_switch(gate)}; black start {phase}")
     elif args[:1] == ["owner"] and len(args) == 4:
         print(Index().owner(args[1], float(args[2]), float(args[3])))
     elif not args:

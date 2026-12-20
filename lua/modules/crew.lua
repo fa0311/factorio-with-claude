@@ -619,6 +619,26 @@ make_way = function(passers, position, builder)
   end
 end
 
+-- Wire a power switch's two copper terminals to the poles at wires[1] and wires[2], as a player
+-- does with a copper cable in hand (one per wire). A terminal that is wired already is left
+-- alone. Returns nil, or what is missing.
+local SWITCH_TERMINALS = {"power_switch_left_copper", "power_switch_right_copper"}
+local function wire_switch(w, switch, wires)
+  local e = w.entity
+  for i, at in ipairs(wires or {}) do
+    local id = defines.wire_connector_id[SWITCH_TERMINALS[i]]
+    local terminal = id and switch.get_wire_connector(id, true)
+    if terminal and terminal.connection_count == 0 then
+      local pole = e.surface.find_entities_filtered{type = "electric-pole", position = {at[1], at[2]}, radius = 0.6, force = e.force}[1]
+      if not pole then return "no pole at " .. at[1] .. "," .. at[2] end
+      if e.get_item_count("copper-cable") < 1 then return "no copper-cable" end
+      local ok = terminal.connect_to(pole.get_wire_connector(defines.wire_connector_id.pole_copper, true), true, defines.wire_origin.player)
+      if not ok then return "cannot wire the switch to the pole at " .. at[1] .. "," .. at[2] end
+      e.remove_item{name = "copper-cable", count = 1}
+    end
+  end
+end
+
 handlers.place = function(w, cmd)
   local e = w.entity
   local position = {x = cmd.x, y = cmd.y}
@@ -688,6 +708,13 @@ handlers.place = function(w, cmd)
   if cmd.bar and built.type == "container" then built.get_inventory(defines.inventory.chest).set_bar(cmd.bar + 1) end
   -- priority {"left"/"right"}: a splitter's output priority, as a player sets it in its window.
   if cmd.priority and built.type == "splitter" then built.splitter_output_priority = cmd.priority end
+  -- wires {{x, y}, {x, y}}: a power switch wired to a pole on each side, then closed (the plan
+  -- never says on or off: the sentinel opens it in a blackout and closes it again).
+  if cmd.wires and built.type == "power-switch" then
+    local missing = wire_switch(w, built, cmd.wires)
+    built.power_switch_state = true
+    if missing then note(w, "switch at " .. cmd.x .. "," .. cmd.y .. ": " .. missing) end
+  end
   -- drop {side}: turn an inserter so that it drops toward that side, whatever the
   -- direction convention of this game version is.
   if cmd.drop and built.type == "inserter" then
@@ -727,9 +754,29 @@ handlers.rotate = function(w, cmd)
   local target = entity_at(w, cmd.x, cmd.y)
   if not target then return fail(w, "no entity") end
   if not w.entity.can_reach_entity(target) then return fail(w, "too far") end
+  if cmd.wires and target.type == "power-switch" then
+    local missing = wire_switch(w, target, cmd.wires)
+    if missing then return fail(w, missing) end
+    return done(w)
+  end
   if cmd.dir then target.direction = defines.direction[cmd.dir] end
   if cmd.recipe then set_recipe(w, target, cmd.recipe) end
   if cmd.priority and target.type == "splitter" then target.splitter_output_priority = cmd.priority end
+  done(w)
+end
+
+-- Flip a power switch by hand (a player clicks it): state true closes it (power flows), false
+-- opens it. The worker must stand within reach. wires: wire a terminal whose wire is gone first.
+handlers.toggle = function(w, cmd)
+  local e = w.entity
+  local target = e.surface.find_entities_filtered{name = "power-switch", position = {cmd.x, cmd.y}, radius = 1.5, force = e.force}[1]
+  if not target then return fail(w, "no power switch") end
+  if not e.can_reach_entity(target) then return fail(w, "too far") end
+  if cmd.wires then
+    local missing = wire_switch(w, target, cmd.wires)
+    if missing then note(w, "switch: " .. missing) end
+  end
+  target.power_switch_state = cmd.state and true or false
   done(w)
 end
 

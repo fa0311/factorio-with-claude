@@ -594,30 +594,55 @@ def nw_line(dry=False):
     search: it ties the plant to the base by itself, so one fallen pole or a gap in the coal-nw-1
     small-pole line (the blackout of 2026-12-19) does not cut the plant off."""
     p = new_plan("power2-nw-line", nw_line.__doc__, dry)
-    plant = (-383, -390)
-    src = standing_poles(p, plant, 24)
-    if not src:
-        p.problems.append(f"no standing pole of the north-west plant near {plant}")
-        return p
-    target = LINE_TARGETS["north"]
-    (c, r) = min(src, key=lambda g: math.dist(g[0], target))
-    spots = [(x, y) for x in range(int(c[0]) - 8, int(c[0]) + 8) for y in range(int(c[1]) - 8, int(c[1]) + 8)
-             if math.dist((x + 1, y + 1), c) <= min(r, 30) - 0.5 and free2(p, x, y)]
+    from . import outposts
+    gate = outposts.nw_gate()
+    # The line starts on the base side of the plant's black-start switch (outposts.NW_GATE), beside
+    # the first pole of the small line, and keeps out of wire reach of every pole of the island:
+    # a wire of its own to the plant would bypass the switch.
+    old = []
+    path_ = PLANS / f"{p.name}.json"
+    if path_.exists():
+        old = [(e["x"], e["y"]) for e in json.loads(path_.read_text(encoding="utf-8"))["entities"]
+               if e["item"] == "big-electric-pole"]
+    own_old = {(int(x - 1 + i), int(y - 1 + j)) for x, y in old for i in (0, 1) for j in (0, 1)}
+    x1, y1, x2, y2 = outposts.NW_SITE
+    island = [(c, outposts.WIRE[n]) for c, (n, w) in outposts.pole_spots(p, (x1, y1, x2, y2), skip=own_old).items()
+              if not outposts.on_base_side((int(c[0] // 1), int(c[1] // 1)), w)]
+
+    def near_island(x, y):
+        # a small pole counts as medium (9): generators upgrade pole tiers in place
+        c = (x + 1, y + 1)
+        return any(math.dist(c, o) <= min(max(r, 9), 32) + 0.5 for o, r in island)
+    base_cost = line_cost(p)
+    cost = lambda x, y: math.inf if near_island(x, y) else base_cost(x, y)
+    c, r = gate["base"], 7.5
+    spots = [(x, y) for x in range(int(c[0]) - 9, int(c[0]) + 9) for y in range(int(c[1]) - 9, int(c[1]) + 9)
+             if math.dist((x + 1, y + 1), c) <= r - 0.5 and free2(p, x, y) and not near_island(x, y)]
     if not spots:
-        p.problems.append(f"no room for a big pole beside the plant's pole at {c}")
+        p.problems.append(f"no room for a big pole beside the gate's base pole at {c}")
         return p
+    # Where the line goes on: the last version's poles that stand clear of the island (kept as they
+    # stand), else the base's poles near LINE_TARGETS["north"].
+    keep = [o for o in old if not near_island(o[0] - 1, o[1] - 1)]
+    target = keep[0] if keep else LINE_TARGETS["north"]
+    goals = [(keep[0], 31.5)] if keep else standing_poles(p, target)
     first = min(spots, key=lambda s_: math.dist((s_[0] + 1, s_[1] + 1), target))
     p.phase = 0
     p.add("big-electric-pole", *first)
-    path = big_path(p, first, standing_poles(p, target), target, cost=line_cost(p))
+    path = big_path(p, first, goals, target, cost=cost)
     if path is None:
-        p.problems.append(f"no big-pole route from the plant to the base (got as far as {big_path.closest})")
+        p.problems.append(f"no big-pole route from the gate to the base (got as far as {big_path.closest})")
         return p
     for k, s_ in enumerate(path):
         p.phase = 1 + k // 10
         p.add("big-electric-pole", *s_)
-    p.description = (f"Second line north-west plant -> base: {len(path) + 1} big poles from beside the plant's pole {c} "
-                     f"to the base's poles near {target}; ties the plant to the base by itself.")
+    for k, (x, y) in enumerate(keep):
+        p.phase = 1 + (len(path) + k) // 10
+        p.add("big-electric-pole", int(x - 1), int(y - 1))
+    n = len(path) + len(keep) + 1
+    p.description = (f"Second line north-west plant -> base: {n} big poles from beside the black-start gate's base pole "
+                     f"{c} to the base's poles near {LINE_TARGETS['north']}; ties the plant to the base by itself "
+                     f"(through the plant's power switch, as the small line).")
     return p
 
 
@@ -2232,6 +2257,14 @@ def ties_main(dry=False, quiet=False):
 TIES_EVERY = 600     # seconds between two island scans (the scan is the doctor's bounded strips, ~15 s)
 
 
+def blackstart_running():
+    """Is the sentinel's black start holding a power switch open (runtime/blackstart.json)?"""
+    try:
+        return json.loads((RUNTIME / "blackstart.json").read_text(encoding="utf-8")).get("phase", "closed") != "closed"
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
 def ties_tick(state=None, log=print):
     """Every TIES_EVERY s (director, in its own thread): scan the power networks (doctor.fetch,
     bounded strips), write runtime/power-ties.json, generate a power-tie plan for every island
@@ -2243,6 +2276,11 @@ def ties_tick(state=None, log=print):
     state = state if state is not None else {}
     now = time.time()
     if now < state.get("ties_next", 0):
+        return None
+    if blackstart_running():
+        # The NW plant is an island on purpose (its power switch is open, agent/sentinel.py): a tie
+        # now would wire it past the switch for good.
+        state["ties_next"] = now + 60
         return None
     state["ties_next"] = now + TIES_EVERY
     summary, ents, _ = doctor.fetch()

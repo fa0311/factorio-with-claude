@@ -268,7 +268,6 @@
   {"item": "pipe", "x": -383.5, "y": -411.5, "fluid": "water"},
   {"item": "small-electric-pole", "x": -370.5, "y": -407.5},
   {"item": "small-electric-pole", "x": -365.5, "y": -407.5},
-  {"item": "small-electric-pole", "x": -365.5, "y": -414.5},
   {"item": "small-electric-pole", "x": -358.5, "y": -414.5},
   {"item": "small-electric-pole", "x": -351.5, "y": -414.5},
   {"item": "small-electric-pole", "x": -344.5, "y": -414.5},
@@ -361,6 +360,7 @@
   {"item": "small-electric-pole", "x": -40.5, "y": -134.5},
   {"item": "small-electric-pole", "x": -34.5, "y": -134.5},
   {"item": "small-electric-pole", "x": -34.5, "y": -138.5},
-  {"item": "small-electric-pole", "x": -30.5, "y": -138.5}
+  {"item": "small-electric-pole", "x": -30.5, "y": -138.5},
+  {"item": "power-switch", "x": -362.0, "y": -411.0, "wires": [[-365.5, -407.5], [-358.5, -414.5]]}
  ]
 }

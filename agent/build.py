@@ -157,6 +157,13 @@ for i, ent in ipairs(p.entities) do
       if ent.priority and here.type == "splitter" and here.splitter_output_priority ~= ent.priority then
         r.rotate = true   -- set right like a turn: the rotate command carries the priority
       end
+      if ent.wires and here.type == "power-switch" then
+        -- a pole beside it was rebuilt: its wire to the switch went with the old pole
+        for _, id in ipairs({defines.wire_connector_id.power_switch_left_copper, defines.wire_connector_id.power_switch_right_copper}) do
+          local c = here.get_wire_connector(id, false)
+          if not c or c.connection_count == 0 then r.rotate = true end
+        end
+      end
       if ent.recipe and here.type == "assembling-machine" then
         local now = here.get_recipe()
         if not now or now.name ~= ent.recipe then r.recipe = true end
@@ -347,10 +354,12 @@ class Kit:
     def add(self, ent):
         """Reserve the materials for one entity. Returns a problem, or None; on a problem
         nothing is reserved."""
-        if ent.get("_adjust"):
+        # A power switch is wired to its two poles by hand: a copper cable per wire (crew.lua).
+        cables = [("copper-cable", len(ent["wires"]))] if ent.get("wires") else []
+        if ent.get("_adjust") and not cables:
             return None  # it stands already and only has to be turned or given its recipe
         saved = (self.stock.copy(), Counter(self.takes), Counter(self.crafts), Counter(self.spare))
-        wanted = [(ent["item"], 1)] + list((ent.get("put") or {}).items())
+        wanted = ([] if ent.get("_adjust") else [(ent["item"], 1)]) + list((ent.get("put") or {}).items()) + cables
         for item, n in wanted:
             problem = self._obtain(item, n, True)
             if problem:
@@ -473,7 +482,9 @@ def orders(plan, info, kit, todo, spots):
             cmds.append({"type": "pickup", "x": ent["x"], "y": ent["y"], "radius": 2})
         if ent.get("_adjust"):
             cmd = {"type": "rotate", "x": ent["x"], "y": ent["y"]}
-            if info["entities"][i].get("rotate"):
+            if ent.get("wires"):
+                cmd["wires"] = ent["wires"]   # a power switch whose wire to a pole is gone
+            elif info["entities"][i].get("rotate"):
                 cmd["dir"] = ent.get("dir", "north")
                 if ent.get("priority"):
                     cmd["priority"] = ent["priority"]
@@ -482,7 +493,7 @@ def orders(plan, info, kit, todo, spots):
             cmds.append(cmd)
             continue
         cmd = {"type": "place", "item": ent["item"], "x": ent["x"], "y": ent["y"]}
-        for key in ("dir", "recipe", "drop", "ug", "bar", "priority"):
+        for key in ("dir", "recipe", "drop", "ug", "bar", "priority", "wires"):
             if key in ent:
                 cmd[key] = ent[key]
         if info["entities"][i].get("upgrade"):
@@ -918,7 +929,8 @@ def scrap(x1, y1, x2, y2, workers=2, dry=False, keep=(), turrets=False, only=Non
     another kind).
     `turrets` lets gun turrets be taken too (the ones a plan no longer lists: take the turret
     out of its plan file first, or the foreman builds it again). `only` limits the scrap to
-    those exact (name, x, y). The list is always printed; `dry` stops there."""
+    those exact (name, x, y), and an entity named there goes even if its kind is kept (a big
+    pole that bridges a power switch). The list is always printed; `dry` stops there."""
     if x2 - x1 > AREA_MAX or y2 - y1 > AREA_MAX:
         raise SystemExit(f"scrap: the area is over {AREA_MAX} tiles a side")
     spots = protected()
@@ -942,7 +954,7 @@ rcon.print(helpers.table_to_json(out))""") or []
     # a plan holds for a belt would block that plan for good (x-east-plant, 2026-12-20)
     claimed = lambda e: (round(e["x"] * 2), round(e["y"] * 2)) in spots
     doomed = [e for e in found if not kept(spots, e["name"], e["x"], e["y"])
-              and (e["name"] not in spare or (e["name"] in set(keep) - KEEP and claimed(e)))
+              and (e["name"] not in spare or wanted is not None or (e["name"] in set(keep) - KEEP and claimed(e)))
               and (wanted is None or (e["name"], round(e["x"] * 2), round(e["y"] * 2)) in wanted)]
     count = Counter(e["name"] for e in doomed)
     print(f"scrapping {len(doomed)} of {len(found)} entities: " + ", ".join(f"{n} {name}" for name, n in count.items()))
