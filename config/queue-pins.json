@@ -4,7 +4,6 @@
  "builder": "robots",
  "first": [
   "robots-ring-north",
-  "robots-ring-north-2",
   "oil2-coal",
   "coal-nw-2",
   "coal-nw-blackstart",
@@ -112,7 +111,8 @@
   "x-east-link",
   "oil-f-1298-693",
   "v2-feed-p-copper-1",
-  "v2-feed-y-copper-2"
+  "v2-feed-y-copper-2",
+  "robots-ring-north-2"
  ],
  "weights": {}
 }

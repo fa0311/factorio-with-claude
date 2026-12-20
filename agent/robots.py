@@ -472,6 +472,7 @@ def extend(names, name, sites=None, limit=40, extra_points=(), chests=1):
         return best
 
     tried = set()
+    danger, start = enemy_grid(), hub()
     while points and len(report["added"]) < limit:
         best = None
         for parent in sites:
@@ -479,6 +480,8 @@ def extend(names, name, sites=None, limit=40, extra_points=(), chests=1):
                 c = (parent[0] + dx * STEP, parent[1] + dy * STEP)
                 if any(abs(c[0] - s[0]) < STEP / 2 and abs(c[1] - s[1]) < STEP / 2 for s in sites + others) or c in tried:
                     continue        # a port stands about there already, or there is no ground
+                if unsafe_flight(c, danger, start):
+                    continue        # a port behind a nest sends every robot over the worms
                 g = gain(c)
                 # Toward the target when nothing is in reach yet: the nearest step to the points.
                 near = min(math.dist(c, q) for q in points)
