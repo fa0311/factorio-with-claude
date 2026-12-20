@@ -475,21 +475,26 @@ def feed_iron_1(cell=CELL):
     G = gates(cell)
     ns = nests()
     p = feed_plan("v2-feed-iron-1")
-    x = json.loads((PLANS / "x-iron-01.json").read_text(encoding="utf-8"))["x"]
+    src = json.loads((PLANS / "x-iron-01.json").read_text(encoding="utf-8"))
+    x = src["x"]
     start = tuple(x["plates_next"])
     ga, gb = G["iron-plate@a"], G["iron-plate@b"]
     inlet = gate_pair(p, ga[:2], gb[:2], ga[1] + SPLIT_ROW)
     keep_clear(p, cell, [inlet, (inlet[0], inlet[1] + 1)])
-    route(p, start, inlet, last="north", ns=ns)
+    # the builders stand beside x-iron-01's depot chests: no belt on those tiles
+    stands = [(math.floor(d["stand"][0]), math.floor(d["stand"][1])) for d in src.get("depots") or []]
+    route(p, start, inlet, last="north", ns=ns, avoid=stands)
     # its own 330/min on two lanes, and what v2-feed-iron-2 leaves after the steel branch on the
     # splitter's other input: at most half of each per lane after the splitter
     tiered(p, lane=x["gives"]["iron-plate"] / 2 + (CHAIN_ORE - 525) / 2, swing=0)
     rate = x["gives"]["iron-plate"]
     info = {"kind": "feed", "cell": cell, "item": "iron-plate", "gates": ["iron-plate@a", "iron-plate@b"],
             "from": "x-iron-01", "gives": {"iron-plate": rate}, "start": list(start)}
-    p.description = (f"Iron for {cell}: x-iron-01's plate belt on past its builder chests (they fill first) from {start} "
-                     f"to a fast splitter into iron gates a {ga[:2]} and b {gb[:2]}: up to {rate} iron-plate/min "
-                     "once the builders' chests are full. agent/cellfeed.py")
+    shared = bool(x.get("share"))
+    p.description = (f"Iron for {cell}: x-iron-01's plates from {start} "
+                     + ("(the free output of the splitter ahead of its builders' chests: at least half, all once they are full) "
+                        if shared else "(past its builders' chests: only once they are full) ")
+                     + f"to a fast splitter into iron gates a {ga[:2]} and b {gb[:2]}: up to {rate} iron-plate/min. agent/cellfeed.py")
     return p, info
 
 
@@ -611,6 +616,76 @@ def feed_steel_1(cell=CELL):
     return p, info
 
 
+# Belt A of the east plant (2026-12-20): its 30 steel furnaces (rows y -18, -8, 2, 12 at x 407..424;
+# 6 + 8 + 8 + 8) can make 1,125 plates/min, but belt A's old route (the trunk west along y = -27 to
+# the old base bus) takes about 100 of them: bin/doctor showed 28 of the 30 output-blocked while the
+# cell's iron gates got a third of their need. x-east-plant puts a splitter into belt A's column at
+# EAST_TAP with priority to the old route (expand.EAST["taps"]); its left output starts here.
+EAST_TAP = (399, -22)              # top-left tile of the splitter, facing north (x-east-plant's piece)
+EAST_A_FURNACES = 30
+EAST_A_OLD_USE = 250               # what the old route keeps taking: ~100 measured, the rest margin
+EAST_START = (399, -23)            # the splitter's left output
+# corridors chosen by hand (route_legs): south in x 391..396 west of the plant (free from y -22
+# to 60), west along y ~59 through cell (0,0), south on x 262 (free from y 60 to 300), west along
+# y ~295 under the trunks of the other gates to the approach of the iron gates
+EAST_VIA = [((395, -14), "south"), ((395, 57), "south"), ((264, 59), "west"), ((262, 62), "south"),
+            ((262, 293), "south"), ((101, 295), "west")]
+
+
+def gate_approach(p, ga, gb):
+    """The last tiles of a trunk that serves both iron gates beside the gate pair of
+    v2-feed-iron-1 (gates a, b and its splitter stand): a splitter facing north whose right
+    input is fed from the south at (gb.x, SPLIT_ROW + 11 below the gates), left output up
+    column a + 2 (under the trunks on rows SPLIT_ROW + 5 and the b-branch row SPLIT_ROW - 2) and
+    west onto gate a's column (a side-load, its east lane), right output straight up column b into
+    the b-branch's corner (b's own belt then carries this trunk and the pair's half side-loads it).
+    Each gate gets what the other leaves: a full branch backs up and the splitter sends the rest
+    to the other. Returns the inlet tile."""
+    (ax, ay), (bx_, by) = ga, gb
+    sy = ay + SPLIT_ROW + 10                       # splitter row (293 for gates at 276)
+    p.add(SPLITTER, ax + 2, sy, dir="north")       # tiles (ax+2, sy) left, (ax+3 = bx, sy) right
+    cx = ax + 2
+    # a: up column a + 2, under the pair's trunk row (sy - 5) and the b-branch row (ay + 5)
+    p.belt([(cx, sy - 1), (cx, sy - 3)], item=BELT, last="north")
+    p.add(UG, cx, sy - 4, dir="north", ug="input")
+    p.add(UG, cx, sy - 6, dir="north", ug="output")
+    p.belt([(cx, sy - 7), (cx, ay + 7)], item=BELT, last="north")
+    p.add(UG, cx, ay + 6, dir="north", ug="input")
+    p.add(UG, cx, ay + 4, dir="north", ug="output")
+    p.belt([(cx, ay + 3), (ax + 1, ay + 3)], item=BELT, last="west")   # side-loads gate a's column
+    # b: straight up column b into the corner of the pair's b-branch (ay + 5)
+    p.belt([(bx_, sy - 1), (bx_, sy - 3)], item=BELT, last="north")
+    p.add(UG, bx_, sy - 4, dir="north", ug="input")
+    p.add(UG, bx_, sy - 6, dir="north", ug="output")
+    p.belt([(bx_, sy - 7), (bx_, ay + 6)], item=BELT, last="north")
+    return (bx_, sy + 1)
+
+
+def feed_iron_3(cell=CELL):
+    """Iron: the east plant's belt A overflow (EAST_TAP, priority to its old route) by one belt
+    of some 600 tiles to both iron gates (gate_approach)."""
+    G = gates(cell)
+    ns = nests()
+    p = feed_plan("v2-feed-iron-3")
+    ga, gb = G["iron-plate@a"], G["iron-plate@b"]
+    inlet = gate_approach(p, ga[:2], gb[:2])
+    keep_clear(p, cell, [])
+    route_legs(p, EAST_START, EAST_VIA + [(inlet, "north")], ns=ns)
+    rate = EAST_A_FURNACES * FURNACE_RATE - EAST_A_OLD_USE
+    # one belt, both lanes about even (belt A's sides 720/828 in x-east-plant): a lane carries half
+    tiered(p, lane=rate / 2, swing=0)
+    info = {"kind": "feed", "cell": cell, "item": "iron-plate", "gates": ["iron-plate@a", "iron-plate@b"],
+            "from": "x-east-plant", "tap": list(EAST_TAP), "start": list(EAST_START),
+            "gives": {"iron-plate": round(rate)}, "makes": EAST_A_FURNACES * FURNACE_RATE, "old_use": EAST_A_OLD_USE}
+    p.description = (f"Iron for {cell}: the east plant's belt A overflow. x-east-plant's splitter at {EAST_TAP} (facing north, "
+                     f"priority to belt A's old route west along y = -27) gives its left output {EAST_START} what the old route "
+                     f"does not take: {EAST_A_FURNACES} steel furnaces make {EAST_A_FURNACES * FURNACE_RATE:g}/min, about "
+                     f"{round(rate)} of it comes here. One belt south west of the plant, west through cell (0,0), south on "
+                     f"x = 262, west along y = 295, into a splitter at {inlet[0] - 1},{inlet[1] - 1}: one side onto gate a's "
+                     f"column {ga[:2]} (side-load), the other up gate b's column {gb[:2]}. agent/cellfeed.py")
+    return p, info
+
+
 # Plastic and sulfur, smallest first (2026-12-20): the north refinery block's plants stand
 # full_output (the bus behind them is backed up). A splitter on each output belt sends a branch
 # south to the cell's gate; until oil-block-0 has crude this is the cell's whole plastic and
@@ -672,7 +747,7 @@ def feed_sulfur_1(cell=CELL):
     return _tap_feed("v2-feed-sulfur-1", "sulfur", SULFUR_TAP, "sulfur", 52.5, "oil-advanced", cell, SULFUR_JOIN, [((100, -110), "south"), ((100, -40), "south"), ((100, 60), "south"), ((158, 80), "south"), ((158, 260), "south")])
 
 
-FEEDS = {"v2-feed-iron-1": feed_iron_1, "v2-feed-copper-0": feed_copper_0, "v2-feed-copper-1": feed_copper_1, "v2-feed-iron-2": feed_iron_2,
+FEEDS = {"v2-feed-iron-1": feed_iron_1, "v2-feed-iron-3": feed_iron_3, "v2-feed-copper-0": feed_copper_0, "v2-feed-copper-1": feed_copper_1, "v2-feed-iron-2": feed_iron_2,
          "v2-feed-steel-1": feed_steel_1, "v2-feed-plastic-1": feed_plastic_1, "v2-feed-sulfur-1": feed_sulfur_1}
 
 
@@ -800,6 +875,8 @@ def behind_depots(x):
     if not x.get("start") or not src.exists():
         return 0
     d = json.loads(src.read_text(encoding="utf-8"))
+    if d.get("x", {}).get("share"):      # the depot row is one output of a splitter (expand.share): not ahead
+        return 0
     return len(d.get("depots") or []) if d.get("x", {}).get("plates_next") == x["start"] else 0
 
 

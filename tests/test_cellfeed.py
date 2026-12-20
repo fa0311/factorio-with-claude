@@ -1,4 +1,5 @@
 """agent/cellfeed.py: furnace blocks keep the lane rule, gate pairs end on the gates, nests are kept off."""
+import json
 import math
 import unittest
 
@@ -167,3 +168,40 @@ class Balance(unittest.TestCase):
         self.assertEqual(b["iron-plate"]["need"], 1522.5 + 525)
         self.assertEqual(b["iron-plate"]["short"], 1522.5 + 525 - 840)
         self.assertEqual(b["steel-plate"]["short"], 0)
+
+
+class GateApproach(unittest.TestCase):
+    def test_both_gates_fed_beside_the_pair(self):
+        p = plan()
+        cellfeed.gate_pair(p, (95, 276), (98, 276), 283)
+        p.belt([(115, 288), (96, 288)], item="transport-belt", last="west")     # the pair's trunk row
+        inlet = cellfeed.gate_approach(p, (95, 276), (98, 276))
+        self.assertEqual(p.problems, [])
+        self.assertEqual(inlet, (98, 294))
+        at = {(math.floor(e["x"]), math.floor(e["y"])): e for e in p.entities if "belt" in e["item"]}
+        self.assertEqual(at[(96, 279)]["dir"], "west")      # side-loads gate a's column
+        self.assertEqual(at[(95, 279)]["dir"], "north")
+        self.assertEqual(at[(98, 282)]["dir"], "north")     # straight into the b-branch's corner
+        self.assertEqual(at[(98, 281)]["dir"], "north")
+        ugs = sorted((t, e["ug"]) for t, e in at.items() if e.get("ug"))
+        self.assertEqual(len(ugs), 6)
+        for x in (97, 98):                                  # every entrance has its exit within reach
+            ins = [t[1] for t, u in ugs if t[0] == x and u == "input"]
+            outs = [t[1] for t, u in ugs if t[0] == x and u == "output"]
+            self.assertEqual(len(ins), len(outs))
+            for y in ins:
+                self.assertTrue(any(0 < y - o <= 5 for o in outs))
+
+
+class Behind(unittest.TestCase):
+    def test_a_shared_depot_row_is_not_ahead(self):
+        import tempfile, pathlib
+        import unittest.mock as m
+        d = pathlib.Path(tempfile.mkdtemp())
+        src = {"x": {"plates_next": [1, 2]}, "depots": [{"chest": [0, 0]}] * 3}
+        (d / "src.json").write_text(json.dumps(src))
+        with m.patch.object(cellfeed, "PLANS", d):
+            self.assertEqual(cellfeed.behind_depots({"from": "src", "start": [1, 2]}), 3)
+            src["x"]["share"] = {"chests": 3}
+            (d / "src.json").write_text(json.dumps(src))
+            self.assertEqual(cellfeed.behind_depots({"from": "src", "start": [1, 2]}), 0)

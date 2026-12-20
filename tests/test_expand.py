@@ -189,3 +189,57 @@ class Solar(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Splice(unittest.TestCase):
+    def column(self):
+        return [{"item": "fast-transport-belt", "x": 400.5, "y": y + 0.5, "dir": "north"} for y in range(-26, -18)]
+
+    def test_a_belt_becomes_a_splitter_in_place(self):
+        ents = self.column()
+        out, problems = expand.splice(ents, (399, -22), "north", "right")
+        self.assertEqual(problems, [])
+        self.assertEqual(len(out), len(ents))
+        s = out[[e["y"] for e in ents].index(-21.5)]
+        self.assertEqual(s, {"item": "fast-splitter", "x": 400.0, "y": -21.5, "dir": "north", "priority": "right"})
+        again, problems = expand.splice(out, (399, -22), "north", "right")
+        self.assertIs(again, out)                         # there already: no change
+        self.assertEqual(problems, [])
+
+    def test_left_tile_first(self):
+        self.assertEqual(expand.splitter_tiles((399, -22), "north"), [(399, -22), (400, -22)])
+        self.assertEqual(expand.splitter_tiles((195, 277), "west"), [(195, 278), (195, 277)])
+        self.assertEqual(expand.splitter_tiles((5, 5), "south"), [(6, 5), (5, 5)])
+
+    def test_the_other_tile_must_be_free(self):
+        ents = self.column() + [{"item": "small-electric-pole", "x": 399.5, "y": -21.5}]
+        out, problems = expand.splice(ents, (399, -22), "north")
+        self.assertIs(out, ents)
+        self.assertTrue(problems)
+
+
+class Share(unittest.TestCase):
+    def test_the_depot_row_is_one_output_of_a_splitter(self):
+        with Sandbox():
+            p = Plan("x-iron-99")
+            dep = expand.supply(p, FakeGame(), (195, 278), "west", 16)
+            p.depots = dep["depots"]
+            p.save(x={"smelt": {"plates_out": [195, 278], "out_dir": "west"}, "plates_next": dep["next"]},
+                   depots=dep["depots"])
+            with mock.patch.object(expand, "Game", FakeGame):
+                ents, info, problems = expand.share("x-iron-99", quiet=True)
+                self.assertEqual(problems, [])
+                again = expand.share("x-iron-99", quiet=True)
+            self.assertEqual(again[2], [])
+            self.assertEqual(info["plates_next"], [194, 275])
+            self.assertEqual(info["share"]["chests"], 14)
+            at = {(int(e["x"] - .5), int(e["y"] - .5)): e for e in ents if e["item"] != "splitter"}
+            sp = [e for e in ents if e["item"] == "splitter"]
+            self.assertEqual(sp, [{"item": "splitter", "x": 195.5, "y": 278.0, "dir": "west"}])
+            self.assertEqual(at[(194, 277)]["dir"], "north")    # the free output leaves the row
+            self.assertEqual(at[(194, 276)]["dir"], "north")
+            self.assertEqual(at[(194, 278)]["dir"], "west")     # the other runs on past the chests
+            self.assertNotIn((195, 277), at)
+            self.assertNotIn((195, 276), at)
+            chests = [e for e in ents if e["item"] == "iron-chest"]
+            self.assertEqual(len(chests), 14)

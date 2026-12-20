@@ -24,6 +24,8 @@
   bin/expand check PLAN...                 agent.oil.check of x- plans
   bin/expand east [--save]                 the east iron plant (x-east-plant) and its trunk (x-east-trunk)
   bin/expand fuel UNIT... --from PLAN [--taker X,Y,DROP] [--save]   coal by belt from PLAN's coal tail to each unit
+  bin/expand share PLAN [--dry]            a unit's depot row behind a splitter: builders get a share, the rest goes on
+  bin/expand splice PLAN X Y DIR [left|right] [--dry]   a splitter (top-left X Y) into a belt of a saved plan
   bin/expand patch ID|X,Y [--save]         a plant on one patch (atlas id, or the patch nearest X,Y)
   bin/expand all-iron|all-copper [--save]  plants on every charted patch, safe and nearest first
 
@@ -978,7 +980,13 @@ def chain(name, g, cfg, patch, cx, hub, column=0, lane=0, tier=None, dry=False, 
                      + (f" Power: {field['panels']} solar panels ({field['kw']} kW by day for {field['load_kw']} kW) and a radar."
                         if field and field["panels"] else " Power: the grid; a radar." if field else "")
                      + " agent/expand.py")
-    return p, finish(p, g, info, dry, quiet)
+    done = finish(p, g, info, dry, quiet)
+    if done and not dry and len(p.depots) >= 4:
+        # the builders take a share through a splitter, never every plate (share())
+        _, done, problems = share(name, quiet=quiet)
+        for msg in problems:
+            print("  !! " + msg)
+    return p, done
 
 
 def trunk_poles(p, path, pole_from, pole_to):
@@ -2057,6 +2065,13 @@ def plant(name, g, cfg, patch, dry=False, quiet=False, over=None):
         p.wire(home, pole)
     plates = sum(rates)
     upgraded = modernize(p, g)
+    for tap_ in over.get("taps") or ():
+        # a splitter in one of the plant's plate belts; the plan named in "for" takes its other output
+        if any(c in p.tiles for c in splitter_tiles(tuple(tap_["at"]), tap_["dir"])):
+            p.entities, msgs = splice(p.entities, tuple(tap_["at"]), tap_["dir"], tap_.get("priority"), tiles=p.tiles)
+            p.problems += msgs
+        else:
+            p.problems.append(f"tap {tap_['at']} for {tap_.get('for')}: no belt of the plant there")
     ins = sum(g.watts(e["item"]) for e in p.entities if e["item"].endswith("inserter"))
     nums = numbers(g, patch, tiles, drills, furnace)
     upg = "steel-furnace" if furnace == "stone-furnace" else None
@@ -2119,6 +2134,11 @@ EAST = {
     # south output); the north output is the builders' depot: it fills only from what lane 59 does not take
     "link": {"split": [91, -153], "chests": 4, "bar": 16, "name": "x-east-link"},
     "b": {"from": [366, -31], "split_x": 223, "split_y": -32, "v2": [222, -36, "north"], "mall": [150, -36, "north"]},
+    # belt A's overflow to v2-cell-1a (2026-12-20): belt A stood backed up (28 of its 30 furnaces output-blocked)
+    # while the cell's iron gates got a third of their need. A splitter in belt A's column (x = 400) above its
+    # last row join, priority to the old route (right output, on north to the trunk); the left output is
+    # v2-feed-iron-3's (agent/cellfeed.py), it gets what the old route does not take
+    "taps": [{"at": [399, -22], "dir": "north", "priority": "right", "for": "v2-feed-iron-3"}],
 }
 
 
@@ -2131,7 +2151,7 @@ def east_plant(g, cfg, dry=False, quiet=False):
     ore = e["ore"]
     patch = min((r for r in patches() if r["name"] == ore), key=lambda r: math.dist((r["cx"], r["cy"]), e["near"]))
     over = {k: e[k] for k in ("at", "drop", "adopt", "coal_from", "coal_out", "outs", "pole", "replaces",
-                              "lane_furnaces", "row", "skip", "flow", "depot_share", "col_shift") if k in e}
+                              "lane_furnaces", "row", "skip", "flow", "depot_share", "col_shift", "taps") if k in e}
     over["needs"] = [e["trunk"]]
     over["drop"] = list(over["drop"]) + [e["name"] + "-a"]     # its own stage A (east_stage) is not in its way
     over["own"] = [e["name"] + "-a"]                            # ...and what stands of it is the plant's own
@@ -2769,6 +2789,154 @@ def handover(name, at, dry=False, quiet=False):
     return keep, info, scrap
 
 
+SIDE = {"north": ("west", "east"), "south": ("east", "west"), "east": ("north", "south"), "west": ("south", "north")}
+
+
+def splitter_tiles(tl, d):
+    """The two tiles of a splitter facing `d` whose top-left tile is `tl` (left tile first, as
+    the splitter sees it)."""
+    x, y = tl
+    pair = [(x, y), (x + 1, y)] if d in ("north", "south") else [(x, y), (x, y + 1)]
+    left = SIDE[d][0]
+    lx = min(pair, key=lambda t: STEP[left][0] * -t[0] + STEP[left][1] * -t[1])
+    return [lx] + [t for t in pair if t != lx]
+
+
+def _cells(e):
+    """The tiles of a saved plan entity (layout.SIZE; a rail item has none here)."""
+    if e["item"] not in layout.SIZE or e["item"] in layout.RAIL_ITEMS:
+        return [(math.floor(e["x"]), math.floor(e["y"]))]
+    w, h = layout.SIZE[e["item"]]
+    if e.get("dir", "north") in ("east", "west") and w != h:
+        w, h = h, w
+    x, y = round(e["x"] - w / 2), round(e["y"] - h / 2)
+    return [(x + i, y + j) for i in range(w) for j in range(h)]
+
+
+def splice(ents, tl, d, priority=None, item="splitter", tiles=None):
+    """Put a splitter facing `d` (top-left tile `tl`) into a belt of `ents` in place: the belt
+    that runs `d` on one of its two tiles becomes the splitter (same index, so a Plan's order
+    stays), the other tile must hold nothing of `ents`. `tiles`: a Plan's tile index, updated.
+    The splitter takes the belt's tier. Returns (entities, problems). Already there: no change."""
+    a, b = splitter_tiles(tl, d)
+    x, y = tl
+    w = 2 if d in ("north", "south") else 1
+    centre = (x + w / 2, y + (3 - w) / 2)
+    at = {}
+    for i, e in enumerate(ents):
+        for t in _cells(e):
+            at.setdefault(t, []).append(i)
+    here = [i for t in (a, b) for i in at.get(t, [])]
+    if any(layout.base(ents[i]["item"]) == "splitter" and (ents[i]["x"], ents[i]["y"]) == centre for i in here):
+        return ents, []
+    belts = [i for i in here if layout.base(ents[i]["item"]) == "transport-belt" and ents[i].get("dir", "north") == d]
+    if len(belts) != 1 or len(set(here)) != 1:
+        return ents, [f"splice at {tl} {d}: one belt running {d} and nothing else is needed on {a} {b} "
+                      f"(found {[ents[i]['item'] + ' ' + ents[i].get('dir', '') for i in sorted(set(here))]})"]
+    i = belts[0]
+    tier = ents[i]["item"].replace("transport-belt", "")
+    out = list(ents)
+    out[i] = {"item": (tier + "splitter") if item == "splitter" else item, "x": centre[0], "y": centre[1], "dir": d,
+              **({"priority": priority} if priority else {})}
+    if tiles is not None:
+        for t in (a, b):
+            tiles[t] = i
+    return out, []
+
+
+def save_plan(q, d):
+    """Write a plan file in the layout save() uses: one entity a line."""
+    name = d["name"]
+    body = ",\n".join("  " + json.dumps(e, ensure_ascii=False) for e in d["entities"])
+    extra = "".join(' %s: %s,\n' % (json.dumps(k), json.dumps(v, ensure_ascii=False))
+                    for k, v in d.items() if k not in ("name", "description", "entities", "x"))
+    write_atomic(q, '{\n "name": %s,\n "description": %s,\n "x": %s,\n%s "entities": [\n%s\n ]\n}\n' % (
+        json.dumps(name), json.dumps(d.get("description", ""), ensure_ascii=False),
+        json.dumps(d.get("x", {}), ensure_ascii=False), extra, body))
+
+
+def tap_plan(name, tl, d, priority, dry=False, quiet=False):
+    """bin/expand splice PLAN X Y DIR [left|right]: a splitter put into a belt of a saved plan
+    (the plan that owns the belt places it; another plan takes its free output). The east plant
+    keeps its taps when regenerated (EAST["taps"], applied in plant())."""
+    q = layout.PLANS / f"{name}.json"
+    doc = json.loads(q.read_text(encoding="utf-8"))
+    ents, problems = splice(doc["entities"], tuple(tl), d, priority)
+    if problems:
+        raise SystemExit("; ".join(problems))
+    changed = ents is not doc["entities"]
+    if changed and not dry:
+        doc["entities"] = ents
+        save_plan(q, doc)
+    if not quiet:
+        print(f"{name}: " + (("(dry) " if dry else "") + f"splitter at {tuple(tl)} facing {d}"
+                             + (f", priority {priority}" if priority else "") if changed else "the splitter is there already"))
+    return ents
+
+
+def share(name, dry=False, quiet=False):
+    """A unit's builders take a share of its plates, not all of them (2026-12-20). chain() puts
+    the depot chests along the plate belt right after the furnaces (supply()): fast inserters
+    that fill first, so nothing went on past them while builders kept emptying the chests
+    (x-iron-01 sent 0 of its 330 plates/min to v2-cell-1a). Here a splitter takes the depot
+    row's first tile: one output runs on along the row past the chests to its end (a dead end:
+    full chests stop that output and the splitter sends everything to the other), the other
+    leaves the row sideways through the first two chest places of the first side and is the
+    unit's new plates_next. The builders get at most half while they draw, the rest always
+    goes on. Returns (entities, info, problems); the plan file is rewritten unless dry."""
+    q = layout.PLANS / f"{name}.json"
+    d = json.loads(q.read_text(encoding="utf-8"))
+    x = d["x"]
+    s = x.get("smelt") or {}
+    if x.get("share"):
+        return d["entities"], x, []
+    if not s.get("plates_out") or not d.get("depots"):
+        return d["entities"], x, [f"{name}: no depot row after the furnaces (smelt.plates_out, depots)"]
+    head, flow = tuple(s["plates_out"]), s["out_dir"]
+    side = "north" if STEP[flow][0] else "west"                     # supply(): the first side
+    fx, fy = STEP[flow]
+    sx, sy = STEP[side]
+    nxt = (head[0] + fx, head[1] + fy)                              # the row's second tile
+    # take out the first side's inserter and chest at the row's first two tiles
+    drop = {(t[0] + k * sx, t[1] + k * sy) for t in (head, nxt) for k in (1, 2)}
+    gone, keep = [], []
+    for e in d["entities"]:
+        t = (math.floor(e["x"]), math.floor(e["y"]))
+        if t in drop:
+            gone.append(e)
+        else:
+            keep.append(e)
+    if sorted(e["item"] for e in gone) != ["fast-inserter", "fast-inserter", "iron-chest", "iron-chest"]:
+        return d["entities"], x, [f"{name}: expected 2 fast inserters and 2 chests beside {head}..{nxt}, found {[e['item'] for e in gone]}"]
+    # the splitter faces the row's flow; its tiles are the head and the tile beside it on `side`
+    tl = (min(head[0], head[0] + sx), min(head[1], head[1] + sy))
+    keep, problems = splice(keep, tl, flow, None)
+    if problems:
+        return d["entities"], x, problems
+    belt = next(e["item"] for e in keep if layout.base(e["item"]) == "transport-belt")
+    out1 = (nxt[0] + sx, nxt[1] + sy)                               # the splitter's output on `side`
+    keep.append({"item": belt, "x": out1[0] + 0.5, "y": out1[1] + 0.5, "dir": side})
+    keep.append({"item": belt, "x": out1[0] + sx + 0.5, "y": out1[1] + sy + 0.5, "dir": side})
+    new_next = [out1[0] + 2 * sx, out1[1] + 2 * sy]
+    chests = {(e["x"], e["y"]) for e in gone if "chest" in e["item"]}
+    depots = [dp for dp in d["depots"] if tuple(dp["chest"]) not in chests]
+    g = Game()
+    info = dict(x, plates_next=new_next, depot_intake=round(len(depots) * g.inserter("fast-inserter")),
+                share={"splitter": list(tl), "dir": flow, "chests": len(depots), "row_end": list(x["plates_next"]),
+                       "note": "the builders' row is one output of a splitter: at most half while they draw"})
+    desc = d["description"].split(" Builders' share:")[0] + (
+        f" Builders' share: a splitter at {tl} facing {flow} sends one output past {len(depots)} depot chests "
+        f"(a dead end), the other on from {tuple(new_next)} (agent/expand.py share, 2026-12-20).")
+    d.update(entities=keep, depots=depots, x=info, description=desc)
+    if not dry:
+        save_plan(q, d)
+    if not quiet:
+        print(f"{name}: splitter at {tl} facing {flow}; {len(depots)} depot chests on its {flow} output (was "
+              f"{len(depots) + len(chests)}); plates go on from {tuple(new_next)}; scrap "
+              f"{', '.join(e['item'] + ' (%g,%g)' % (e['x'], e['y']) for e in gone)}")
+    return keep, info, []
+
+
 def main(argv=None):
     args = list(sys.argv[1:] if argv is None else argv)
     if not args:
@@ -2780,6 +2948,15 @@ def main(argv=None):
             xs = [e["x"] for e in scrap]
             ys = [e["y"] for e in scrap]
             print(f"scrap: {len(scrap)} belts, box {math.floor(min(xs))} {math.floor(min(ys))} {math.ceil(max(xs))} {math.ceil(max(ys))}")
+        return
+    if cmd == "share":             # bin/expand share PLAN [--dry]: the builders' depot row behind a splitter
+        _, _, problems = share(args[0], dry="--dry" in args)
+        if problems:
+            sys.exit("; ".join(problems))
+        return
+    if cmd == "splice":            # bin/expand splice PLAN X Y DIR [left|right] [--dry]: a splitter into a belt
+        rest = [a for a in args if not a.startswith("--")]
+        tap_plan(rest[0], (int(rest[1]), int(rest[2])), rest[3], rest[4] if len(rest) > 4 else None, dry="--dry" in args)
         return
     if cmd == "unit":
         unit(args)

@@ -1601,6 +1601,18 @@
    },
    "by": "electric-mining-drill",
    "note": "agent/coalnw.py: NW trunk in fast belts (both bands were on one yellow lane = 450/min) + 24 drills on the free coal and the north patch onto the empty lane: trunk 1,764/min, boilers 59.4 MW, ~873/min into coal-nw-export"
+  },
+  "v2-feed-iron-3": {
+   "class": "supply",
+   "needs": [
+    "x-east-plant",
+    "v2-feed-iron-1"
+   ],
+   "gives": {
+    "iron-plate": 875
+   },
+   "by": "x-east-plant",
+   "note": "bin/cellfeed: x-east-plant's belt A overflow (splitter (399,-22), priority to the old route) to v2-cell-1a's iron gates a and b; 632 entities, iron 1122, 3.3 min"
   }
  }
 }

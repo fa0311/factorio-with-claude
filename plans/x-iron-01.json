@@ -1,8 +1,8 @@
 {
  "name": "x-iron-01",
- "description": "Expansion cell: 11 drills on iron-ore patch 3 (strip x=250), 118 tiles of ore belt to 18 stone-furnace at (197,270), 16 local depot chests from (195.5,276.5): +330 iron-plate/min (limit: ore). Fuel: 24 coal/min (or twice as much wood) carried by workers into the fuel chest; fuel chest at (194.5,270.5). Power: the grid (through x-chain-01); its 32 solar panels were taken out (solar only for remote small loads). agent/expand.py",
- "x": {"kind": "cell", "fuel_chest": [194.5, 270.5], "solar": null, "fuel": "24 coal/min (or twice as much wood) carried by workers into the fuel chest", "item": "iron-plate", "patch": 3, "strip": 250, "hub": "cell", "column": 0, "lane": 1, "gives": {"iron-plate": 330}, "limit": "ore", "limits": {"furnaces": 338, "plate belt": 900, "ore": 330}, "mine": {"drills": 11, "west": 0, "east": 11, "ore": "iron-ore", "ore_per_min": 330, "out": [250, 300], "flow": "north", "pole": [249, 301], "rows": [306, 315, 324, 333]}, "smelt": {"furnaces": 18, "tier": "stone-furnace", "n": 9, "rows": 2, "entry": "west", "x": 197, "y": 270, "ore_in": [196, 271], "coal_in": [196, 270], "plates_out": [195, 278], "into": "east", "out_dir": "west", "pole": [199, 272], "box": [194, 270, 226, 291]}, "coal_per_min": 24.3, "depot_intake": 2304, "plates_next": [184, 278], "trunk_tiles": 118, "needs": [], "nest_dist": 159, "power": "grid, pole line [249, 305] -> [248, 305]", "panels_removed": 32, "panel_box": [201, 238, 222, 260], "fuel_source": "belt", "entities": 596, "iron": 1494, "copper": 256, "kw": 3010},
- "depots": [{"item": "iron-plate", "chest": [195.5, 276.5], "stand": [195.5, 275.5]}, {"item": "iron-plate", "chest": [195.5, 280.5], "stand": [195.5, 281.5]}, {"item": "iron-plate", "chest": [194.5, 276.5], "stand": [194.5, 275.5]}, {"item": "iron-plate", "chest": [194.5, 280.5], "stand": [194.5, 281.5]}, {"item": "iron-plate", "chest": [192.5, 276.5], "stand": [192.5, 275.5]}, {"item": "iron-plate", "chest": [192.5, 280.5], "stand": [192.5, 281.5]}, {"item": "iron-plate", "chest": [191.5, 276.5], "stand": [191.5, 275.5]}, {"item": "iron-plate", "chest": [191.5, 280.5], "stand": [191.5, 281.5]}, {"item": "iron-plate", "chest": [189.5, 276.5], "stand": [189.5, 275.5]}, {"item": "iron-plate", "chest": [189.5, 280.5], "stand": [189.5, 281.5]}, {"item": "iron-plate", "chest": [188.5, 276.5], "stand": [188.5, 275.5]}, {"item": "iron-plate", "chest": [188.5, 280.5], "stand": [188.5, 281.5]}, {"item": "iron-plate", "chest": [186.5, 276.5], "stand": [186.5, 275.5]}, {"item": "iron-plate", "chest": [186.5, 280.5], "stand": [186.5, 281.5]}, {"item": "iron-plate", "chest": [185.5, 276.5], "stand": [185.5, 275.5]}, {"item": "iron-plate", "chest": [185.5, 280.5], "stand": [185.5, 281.5]}],
+ "description": "Expansion cell: 11 drills on iron-ore patch 3 (strip x=250), 118 tiles of ore belt to 18 stone-furnace at (197,270), 16 local depot chests from (195.5,276.5): +330 iron-plate/min (limit: ore). Fuel: 24 coal/min (or twice as much wood) carried by workers into the fuel chest; fuel chest at (194.5,270.5). Power: the grid (through x-chain-01); its 32 solar panels were taken out (solar only for remote small loads). agent/expand.py Builders' share: a splitter at (195, 277) facing west sends one output past 14 depot chests (a dead end), the other on from (194, 275) (agent/expand.py share, 2026-12-20).",
+ "x": {"kind": "cell", "fuel_chest": [194.5, 270.5], "solar": null, "fuel": "24 coal/min (or twice as much wood) carried by workers into the fuel chest", "item": "iron-plate", "patch": 3, "strip": 250, "hub": "cell", "column": 0, "lane": 1, "gives": {"iron-plate": 330}, "limit": "ore", "limits": {"furnaces": 338, "plate belt": 900, "ore": 330}, "mine": {"drills": 11, "west": 0, "east": 11, "ore": "iron-ore", "ore_per_min": 330, "out": [250, 300], "flow": "north", "pole": [249, 301], "rows": [306, 315, 324, 333]}, "smelt": {"furnaces": 18, "tier": "stone-furnace", "n": 9, "rows": 2, "entry": "west", "x": 197, "y": 270, "ore_in": [196, 271], "coal_in": [196, 270], "plates_out": [195, 278], "into": "east", "out_dir": "west", "pole": [199, 272], "box": [194, 270, 226, 291]}, "coal_per_min": 24.3, "depot_intake": 2016, "plates_next": [194, 275], "trunk_tiles": 118, "needs": [], "nest_dist": 159, "power": "grid, pole line [249, 305] -> [248, 305]", "panels_removed": 32, "panel_box": [201, 238, 222, 260], "fuel_source": "belt", "entities": 596, "iron": 1494, "copper": 256, "kw": 3010, "share": {"splitter": [195, 277], "dir": "west", "chests": 14, "row_end": [184, 278], "note": "the builders' row is one output of a splitter: at most half while they draw"}},
+ "depots": [{"item": "iron-plate", "chest": [195.5, 280.5], "stand": [195.5, 281.5]}, {"item": "iron-plate", "chest": [194.5, 280.5], "stand": [194.5, 281.5]}, {"item": "iron-plate", "chest": [192.5, 276.5], "stand": [192.5, 275.5]}, {"item": "iron-plate", "chest": [192.5, 280.5], "stand": [192.5, 281.5]}, {"item": "iron-plate", "chest": [191.5, 276.5], "stand": [191.5, 275.5]}, {"item": "iron-plate", "chest": [191.5, 280.5], "stand": [191.5, 281.5]}, {"item": "iron-plate", "chest": [189.5, 276.5], "stand": [189.5, 275.5]}, {"item": "iron-plate", "chest": [189.5, 280.5], "stand": [189.5, 281.5]}, {"item": "iron-plate", "chest": [188.5, 276.5], "stand": [188.5, 275.5]}, {"item": "iron-plate", "chest": [188.5, 280.5], "stand": [188.5, 281.5]}, {"item": "iron-plate", "chest": [186.5, 276.5], "stand": [186.5, 275.5]}, {"item": "iron-plate", "chest": [186.5, 280.5], "stand": [186.5, 281.5]}, {"item": "iron-plate", "chest": [185.5, 276.5], "stand": [185.5, 275.5]}, {"item": "iron-plate", "chest": [185.5, 280.5], "stand": [185.5, 281.5]}],
  "entities": [
   {"item": "stone-furnace", "x": 198.0, "y": 274.0},
   {"item": "inserter", "x": 197.5, "y": 272.5, "drop": "south"},
@@ -312,14 +312,10 @@
   {"item": "iron-chest", "x": 194.5, "y": 270.5},
   {"item": "small-electric-pole", "x": 195.5, "y": 269.5},
   {"item": "small-electric-pole", "x": 199.5, "y": 269.5},
-  {"item": "transport-belt", "x": 195.5, "y": 278.5, "dir": "west"},
-  {"item": "fast-inserter", "x": 195.5, "y": 277.5, "drop": "north"},
-  {"item": "iron-chest", "x": 195.5, "y": 276.5, "bar": 8},
+  {"item": "splitter", "x": 195.5, "y": 278.0, "dir": "west"},
   {"item": "fast-inserter", "x": 195.5, "y": 279.5, "drop": "south"},
   {"item": "iron-chest", "x": 195.5, "y": 280.5, "bar": 8},
   {"item": "transport-belt", "x": 194.5, "y": 278.5, "dir": "west"},
-  {"item": "fast-inserter", "x": 194.5, "y": 277.5, "drop": "north"},
-  {"item": "iron-chest", "x": 194.5, "y": 276.5, "bar": 8},
   {"item": "fast-inserter", "x": 194.5, "y": 279.5, "drop": "south"},
   {"item": "iron-chest", "x": 194.5, "y": 280.5, "bar": 8},
   {"item": "transport-belt", "x": 193.5, "y": 278.5, "dir": "west"},
@@ -599,6 +595,8 @@
   {"item": "small-electric-pole", "x": 249.5, "y": 323.5},
   {"item": "small-electric-pole", "x": 249.5, "y": 328.5},
   {"item": "small-electric-pole", "x": 249.5, "y": 332.5},
-  {"item": "small-electric-pole", "x": 249.5, "y": 301.5}
+  {"item": "small-electric-pole", "x": 249.5, "y": 301.5},
+  {"item": "transport-belt", "x": 194.5, "y": 277.5, "dir": "north"},
+  {"item": "transport-belt", "x": 194.5, "y": 276.5, "dir": "north"}
  ]
 }
