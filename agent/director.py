@@ -868,6 +868,10 @@ def salvage(state):
 
 
 WATCH_EVERY = 300   # seconds between two early-nest watches
+# Off after the east strike of 2026-12-20 12:36 (all four workers died within 16 s of the first
+# worm strike, before a turret stood): the watch only reports until the worker-damage model of
+# agent/assault.py matches what happened.
+EARLY_STRIKE = False
 
 
 def early_nests(state):
@@ -893,7 +897,7 @@ def early_nests(state):
     new = [e for e in res.get("early", []) if e.get("new")]
     if new:
         log("watch: new early nests " + " ".join(f"({e['x']:.0f},{e['y']:.0f}) {e['spawners']}sp" for e in new))
-    if res.get("ready") and go and not autopilot.assault_pids():
+    if res.get("ready") and go and EARLY_STRIKE and not autopilot.assault_pids():
         x, y = res["ready"]
         subprocess.Popen([str(ROOT / "bin" / "assault"), "run", f"{x},{y}", "--mode", "creep",
                           "--workers", str(res["workers"])], cwd=ROOT, stdin=subprocess.DEVNULL,
@@ -901,7 +905,8 @@ def early_nests(state):
                          stderr=subprocess.STDOUT, start_new_session=True)
         log(f"watch: strike on the early nest ({x:.0f},{y:.0f}) with {res['workers']} workers")
     elif res.get("ready"):
-        log(f"watch: early nest {res['ready']} is ready but the assault budget says no: {why}")
+        log(f"watch: early nest {res['ready']} has an ok plan; not struck "
+            f"({'the assault budget says no: ' + why if not go else 'EARLY_STRIKE is off'})")
 
 
 def ammo(state):
