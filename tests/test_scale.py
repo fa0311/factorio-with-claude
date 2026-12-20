@@ -15,7 +15,7 @@ class Template(unittest.TestCase):
         return {k: i for i, k in enumerate(keys)}
 
     def test_lanes_exist_before_use(self):
-        at, made = self.order(), set(scale.CELL["raw"])
+        at, made = self.order(), set(scale.CELL["raw"]) | set(scale.CELL.get("west_fed", []))
         for recipe, inputs, opt in scale.CELL["rows"]:
             used = list(inputs.values()) + list(opt.get("feeder", {}).get("inputs", {}).values())
             for k in used:
@@ -30,13 +30,13 @@ class Template(unittest.TestCase):
         for recipe, inputs, _ in scale.CELL["rows"]:
             if "N1" in inputs and "N2" in inputs:
                 self.assertLess(at[inputs["N1"]], at[inputs["N2"]], recipe)
-            if "S1" in inputs and "S2" in inputs:
+            if "S1" in inputs and "S2" in inputs and inputs["S2"] not in scale.CELL.get("west_fed", []):
                 self.assertLess(at[inputs["S2"]], at[inputs["S1"]], recipe)
 
     def test_every_pack_reaches_the_labs(self):
         labs = dict(scale.CELL["rows"][-1][1])
         self.assertEqual(scale.CELL["rows"][-1][0], scale.LAB_ROW)
-        self.assertEqual(sorted(labs.values()), sorted(scale.CELL["packs"]))
+        self.assertEqual(sorted(labs.values()), sorted(scale.CELL["packs"] + scale.CELL.get("west_fed", [])))
 
     def test_keys(self):
         self.assertEqual(scale.item_of(scale.FE_B), "iron-plate")

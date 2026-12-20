@@ -1140,9 +1140,6 @@
   },
   "oil-block-1": {
    "class": "science",
-   "needs": [
-    "v2-cell-1b"
-   ],
    "tech": [
     "advanced-oil-processing",
     "plastics",
@@ -1158,9 +1155,6 @@
   },
   "oil-block-2": {
    "class": "science",
-   "needs": [
-    "v2-cell-1c"
-   ],
    "tech": [
     "advanced-oil-processing",
     "plastics",
@@ -1222,40 +1216,6 @@
     "v2-feed-iron-1",
     "v2-feed-copper-0"
    ],
-   "tech": [
-    "chemical-science-pack"
-   ],
-   "gives": {
-    "science": 105
-   },
-   "uses": {
-    "iron-plate": 1522.5,
-    "copper-plate": 1050,
-    "steel-plate": 105,
-    "plastic-bar": 315,
-    "sulfur": 52.5
-   }
-  },
-  "v2-cell-1b": {
-   "class": "science",
-   "needs": [],
-   "tech": [
-    "chemical-science-pack"
-   ],
-   "gives": {
-    "science": 105
-   },
-   "uses": {
-    "iron-plate": 1522.5,
-    "copper-plate": 1050,
-    "steel-plate": 105,
-    "plastic-bar": 315,
-    "sulfur": 52.5
-   }
-  },
-  "v2-cell-1c": {
-   "class": "science",
-   "needs": [],
    "tech": [
     "chemical-science-pack"
    ],
@@ -1579,6 +1539,61 @@
     "steel-plate": 23
    },
    "note": "45 piercing/min into 3 chests (y=-168) for assault, quartermaster, robots; bin/military ammo"
+  },
+  "v2-purple-1": {
+   "class": "science",
+   "needs": [],
+   "tech": [
+    "production-science-pack",
+    "productivity-module",
+    "railway",
+    "advanced-material-processing-2"
+   ],
+   "gives": {
+    "pack": "production-science-pack",
+    "science": 65
+   },
+   "uses": {
+    "iron-plate": 704.2,
+    "copper-plate": 1245.8,
+    "steel-plate": 541.7,
+    "plastic-bar": 433.3,
+    "stone": 325,
+    "stone-brick": 216.7
+   },
+   "note": "bin/science2: 85 assemblers, 2693 entities, iron 11500, 13.2 MW"
+  },
+  "v2-yellow-1": {
+   "class": "science",
+   "needs": [],
+   "tech": [
+    "utility-science-pack",
+    "processing-unit",
+    "low-density-structure",
+    "robotics",
+    "electric-engine",
+    "battery"
+   ],
+   "gives": {
+    "pack": "utility-science-pack",
+    "science": 30
+   },
+   "uses": {
+    "iron-plate": 570,
+    "copper-plate": 1475,
+    "steel-plate": 80,
+    "plastic-bar": 230,
+    "battery": 20
+   },
+   "note": "bin/science2: 58 assemblers, 2497 entities, iron 9848, 9 MW; acid 100 + lubricant 150 by pipe"
+  },
+  "v2-py-link-1a": {
+   "class": "science",
+   "needs": [
+    "v2-cell-1a"
+   ],
+   "gives": {},
+   "note": "bin/science2: purple|yellow T beside v2-cell-1a's labs to their S2 belts"
   }
  }
 }

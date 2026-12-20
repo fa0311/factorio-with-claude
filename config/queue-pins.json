@@ -35,7 +35,9 @@
   "v2-feed-copper-1",
   "v2-feed-copper-0",
   "v2-feed-iron-2",
-  "v2-feed-steel-1"
+  "v2-feed-steel-1",
+  "v2-purple-1",
+  "v2-py-link-1a"
  ],
  "after": {
   "fix-engine-depot": [
@@ -71,11 +73,12 @@
   ],
   "v2-feed-iron-3": [
    "v2-cell-1a"
+  ],
+  "v2-purple-1": [
+   "v2-yellow-1"
   ]
  },
  "hold": [
-  "v2-cell-1b",
-  "v2-cell-1c",
   "power2-steam-north-1",
   "power2-steam-north-2",
   "power2-steam-west-2",

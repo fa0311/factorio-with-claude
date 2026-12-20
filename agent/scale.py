@@ -812,6 +812,7 @@ def block(name, pack, spm, x0, gate_y, d, reserve=None, level=None, save=True, w
 # Lanes are keyed by item, or item@k for a second lane of the same item (one yellow belt each).
 
 LAB_ROW = "lab"
+PY_LANE = "production-science-pack|utility-science-pack"   # one belt, purple on its west side, yellow on its east
 FE_A, FE_B, CU_A, CU_B = FE + "@a", FE + "@b", CU + "@a", CU + "@b"
 CELL = {"packs": [RED, GREEN, BLUE],
         "raw": [FE_A, FE_B, CU_A, CU_B, STEEL, PLASTIC, SULFUR],     # gate order, west to east
@@ -827,7 +828,10 @@ CELL = {"packs": [RED, GREEN, BLUE],
             (INS, {"N1": GEAR, "N2": CHIP, "S2": FE_A}, {}),
             (BELT, {"N1": FE_A, "N2": GEAR}, {}),
             (GREEN, {"N1": INS, "N2": BELT}, {}),
-            (LAB_ROW, {"N1": RED, "N2": GREEN, "S1": BLUE}, {})]}
+            (LAB_ROW, {"N1": RED, "N2": GREEN, "S1": BLUE, "S2": PY_LANE}, {})],
+        # Lanes a lab row takes from its west end instead of a bus lane: purple|yellow comes from
+        # the pack cells of agent/science2.py by the link plan (docs/science-v2.md).
+        "west_fed": [PY_LANE]}
 CELL_DEPOTS = {FE_A: 16, CU_A: 16, STEEL: 8, GEAR: 8, CHIP: 8, INS: 8, BELT: 8, PIPE: 4}   # stacks for the builders
 # A builders' chest at the head of a lane fills before any row is served. That is the builders'
 # first share only while its inserter moves a small part of the lane; where it could take a
@@ -994,6 +998,15 @@ def _cell_bus():
         first part started (side-loaded from the west, the first part's items run on the east
         side), instead of starting a lane of its own."""
         merge = False
+        west_fed = tuple(CELL.get("west_fed", ()))
+
+        def tap(self, item, line_y, row, band=None):
+            """A west-fed lane: the row's belt is laid along the row from its west end (the
+            link plan brings the items to the tile west of it); nothing is split off the bus."""
+            if item not in self.west_fed:
+                return super().tap(item, line_y, row, band)
+            self.p.held.difference_update((row.x + i, line_y) for i in range(row.width))
+            self.p.belt([(row.x, line_y), (row.x + row.width - 1, line_y)], last="east")
 
         def _product(self, row, out_lane, output, stock, depot, y, second=None):
             if not (self.merge and output in self.lanes) or second:
