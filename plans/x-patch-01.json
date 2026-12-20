@@ -307,7 +307,7 @@
   {"item": "transport-belt", "x": -300.5, "y": 137.5, "dir": "east"},
   {"item": "transport-belt", "x": -299.5, "y": 137.5, "dir": "east"},
   {"item": "transport-belt", "x": -298.5, "y": 137.5, "dir": "east"},
-  {"item": "transport-belt", "x": -297.5, "y": 137.5, "dir": "east"},
+  {"item": "splitter", "x": -297.5, "y": 138.0, "dir": "east"},
   {"item": "transport-belt", "x": -296.5, "y": 137.5, "dir": "east"},
   {"item": "transport-belt", "x": -295.5, "y": 137.5, "dir": "east"},
   {"item": "small-electric-pole", "x": -296.5, "y": 128.5},

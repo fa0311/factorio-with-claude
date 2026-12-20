@@ -1647,14 +1647,14 @@
   "v2-feed-p-stone-1": {
    "class": "supply",
    "needs": [
-    "mine-stone-1",
+    "x-patch-01",
     "v2-purple-1"
    ],
    "gives": {
-    "stone": 288
+    "stone": 180
    },
    "by": "transport-belt",
-   "note": "bin/pyfeed: mine-stone-1 overflow to v2-purple-1's stone gate; 296 entities"
+   "note": "bin/pyfeed: x-patch-01's south ore belt (even tap at (-298,137)) to v2-purple-1's stone gate; 393 entities, 222 new"
   },
   "v2-feed-p-brick-1": {
    "class": "supply",

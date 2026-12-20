@@ -48,9 +48,11 @@ def _x(name):
 SPLICES = {
     # coal-nw-export's trunk (x = 17, south): even tap to oil2-plastic's coal inlet (64,-118) (oil2-coal)
     "oil2-coal": {"plan": "coal-nw-export", "tl": (16, -113), "dir": "south", "priority": None, "start": (16, -112)},
-    # mine-stone-1's stone belt (y = 16, east) between stone-link's splitter and the brick furnaces:
-    # left (north) output free; the south output goes on to its 4 brick furnaces and the depot chest
-    "v2-feed-p-stone-1": {"plan": "mine-stone-1", "tl": (-75, 15), "dir": "east", "priority": "right", "start": (-74, 15)},
+    # x-patch-01's south ore belt (y = 137, east: its 12 south drills' 360 stone/min on the way to
+    # the lane's 6 brick furnaces) between the drills and the furnaces' feeders: even, the free
+    # (south) output is the feed's. Each side gets at least half and all the other leaves
+    # (mine-stone-1's patch 16, the feed's first source, is mined out)
+    "v2-feed-p-stone-1": {"plan": "x-patch-01", "tl": (-298, 137), "dir": "east", "priority": None, "start": (-297, 138)},
     # brick-west's brick belt (y = 132, east, x-patch-01's 300 bricks/min to brick-1's depot): the
     # right (south) output is the feed's, the left goes on to the depot (10,620 bricks, full)
     "v2-feed-p-brick-1": {"plan": "brick-west", "tl": (-130, 132), "dir": "east", "priority": "left", "start": (-129, 133)},
@@ -311,21 +313,33 @@ def _single(name, cell, key, item, rate, via=(), src="", note="", gate=None, inl
     return p, info
 
 
-# mine-stone-1: 8 drills on stone patch 16 (109,600 ore left, about 6 h at its full 288/min):
-# every drill output-blocked today (its depot chest and stone-link's brick-1 are full)
-STONE_1_RATE = 8 * 30 * 1.2
+# x-patch-01's south band: 12 drills (360 stone/min) on one belt to 6 steel furnaces (they take
+# up to 450). The even tap passes the feed half of it whatever the furnaces take, and all they
+# leave: the whole 360 while the bricks back up (brick-1's depot full, 2026-12-21)
+STONE_1_LANE = 12 * 30
+STONE_1_RATE = STONE_1_LANE / 2
+# where the branch joins the trunk that stands from the feed's first source (column x = -75,
+# south to y = 252 and east into the gate): from the west, south of brick-west's belts (y 132, 134)
+STONE_1_JOIN = (-75, 146)
 # x-patch-01: 20 drills on stone patch 10, 10 steel furnaces, 300 bricks/min on brick-west's belt;
 # brick-1's depot is full (10,620), the furnaces stand output-blocked
 BRICK_1_RATE = 300
 
 
 def feed_p_stone_1():
-    """Stone: mine-stone-1's belt (all 8 drills blocked today) south round the cell's west side
-    into the purple stone gate."""
-    return _single("v2-feed-p-stone-1", PURPLE, "stone", "stone", STONE_1_RATE,
-                   via=[((-75, 60), "south"), ((-75, 230), "south")],
-                   src="mine-stone-1's stone (splitter at (-75,15..16), the brick furnaces and depot keep priority)",
-                   note="Patch 16 holds about 6 h at this rate: the next stone is patch 10 (x-patch-01's). ")
+    """Stone: x-patch-01's south ore belt (stone patch 10) east along y ~ 143..146 onto the
+    standing trunk column x = -75, south round the cell's west side into the purple stone gate."""
+    jx, jy = STONE_1_JOIN
+    p, info = _single("v2-feed-p-stone-1", PURPLE, "stone", "stone", STONE_1_LANE,
+                      via=[((-296, 143), "east"), ((-140, 146), "east"), ((jx - 1, jy), "east"), ((jx, 230), "south")])
+    info["gives"] = {"stone": STONE_1_RATE}
+    gx, gy = _gate(PURPLE, "stone")[0]
+    p.description = (f"stone for {PURPLE}: x-patch-01's south ore belt (stone patch 10; an even splitter at (-298,137..138) "
+                     f"before its 6 brick furnaces) from {tuple(info['start'])} east onto the trunk column at ({jx},{jy}) and "
+                     f"into the stone gate ({gx},{gy}): at least {STONE_1_RATE:g}/min, up to {STONE_1_LANE:g} while the "
+                     f"furnaces stand full (the gate takes {info['need']:g} at the cell's design rate; the patch's 20 drills "
+                     f"give 600 for stone and bricks together). agent/pyfeed.py")
+    return p, info
 
 
 def feed_p_brick_1():
