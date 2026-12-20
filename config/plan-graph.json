@@ -1550,7 +1550,7 @@
     "power2-nw-3"
    ],
    "gives": {
-    "coal": 510
+    "coal": 873
    },
    "note": "bin/power2 coal-export: NW coal the NW boilers leave, by belt (713 pieces) to power-4's column -> coal-1's fuel belt: home rows, x-east-plant, x-coal-01"
   },
@@ -1584,6 +1584,19 @@
    },
    "by": "burner-mining-drill",
    "note": "12 burner drills + burner inserters on the NW coal: 153 coal/min onto the collector head with no power, so the NW plant restarts after a blackout (docs/outposts.md)"
+  },
+  "coal-nw-mine": {
+   "class": "supply",
+   "needs": [
+    "coal-nw-1",
+    "coal-nw-2",
+    "power2-nw-3"
+   ],
+   "gives": {
+    "coal": 864
+   },
+   "by": "electric-mining-drill",
+   "note": "agent/coalnw.py: NW trunk in fast belts (both bands were on one yellow lane = 450/min) + 24 drills on the free coal and the north patch onto the empty lane: trunk 1,764/min, boilers 59.4 MW, ~873/min into coal-nw-export"
   }
  }
 }
