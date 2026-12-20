@@ -46,6 +46,8 @@ def _x(name):
 # the source has consumers of its own (a builders' depot, brick furnaces, v2-cell-1a's gates),
 # priority goes to them and the feed takes what they leave.
 SPLICES = {
+    # coal-nw-export's trunk (x = 17, south): even tap to oil2-plastic's coal inlet (64,-118) (oil2-coal)
+    "oil2-coal": {"plan": "coal-nw-export", "tl": (16, -113), "dir": "south", "priority": None, "start": (16, -112)},
     # mine-stone-1's stone belt (y = 16, east) between stone-link's splitter and the brick furnaces:
     # left (north) output free; the south output goes on to its 4 brick furnaces and the depot chest
     "v2-feed-p-stone-1": {"plan": "mine-stone-1", "tl": (-75, 15), "dir": "east", "priority": "right", "start": (-74, 15)},

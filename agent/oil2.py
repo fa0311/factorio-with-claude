@@ -14,7 +14,7 @@ Plans (build order):
                    crackers, a crude tank and a gas tank; joins oil-advanced's headers.
   oil2-plastic     three chemical plants on plastic south of the block, gas from the gas header,
                    fast inserters; plastic belt west and up x = 35 into the bus lane's tail.
-  oil2-coal        electric drills on the free coal of the home patch, a belt to oil2-plastic.
+  oil2-coal        a tap on coal-nw-export's trunk (x = 17), a belt to oil2-plastic's coal inlet.
   oil2-ne-well     the lone well at (205,-161): pumpjack, poles, pipe to the crude network.
   oil2-balance     the block's self-regulation: sulfur lane x = 38 to the robot fab, a gated
                    petroleum sink (solid fuel into chests while lubricant is low) and the circuit
@@ -287,8 +287,8 @@ DOC = {
     "oil2-plastic": "Three chemical plants on plastic south of the refinery block (y -124), gas by pipe from the gas header, "
                     "fast inserters; the plastic belt runs west and up x = 35 into the tail of the bus's plastic lane; coal "
                     "comes on a belt from oil2-coal (inlet at the west end of the coal belt).",
-    "oil2-coal": "Electric drills on the free coal of the home patch and a belt to oil2-plastic's coal inlet "
-                 "(interim: the long-term coal is the north-west field, docs/oil2.md).",
+    "oil2-coal": "Coal for oil2-plastic: an even splitter on coal-nw-export's trunk (the north-west coal) where it runs "
+                 "south along x = 17, and a belt from its free output to oil2-plastic's coal inlet (64,-118).",
     "oil2-ne-well": "The lone well at (205,-161): pumpjack, poles, a pipe into the crude network of the refinery block.",
     "oil2-balance": "Self-regulation of the main refinery block: the sulfur lane x = 38 from the block to the robot fab's "
                     "acid tap (39,-188.5); a petroleum sink (chemical plant on solid fuel from gas, two steel chests) "
@@ -310,7 +310,8 @@ CRUDE_ROW = oil.CRUDE_ROW     # -130
 PL_Y = -123                   # oil2-plastic: top row of the plastic plants (gas header on PL_Y - 2)
 PLASTIC2 = [66, 70, 74]       # their top-left x
 BUS_PLASTIC_TAIL = (35, -138) # the belt that feeds the bus's plastic lane (35, -139) from behind
-COAL_BOX = (42, -52, 58, -38) # oil2-coal: where its drills may stand (free coal of the home patch)
+COAL_TAP = {"plan": "coal-nw-export", "near": (17, -112)}  # oil2-coal: the trunk's south leg x = 17.5
+COAL_NEED = 180               # coal/min of oil2-plastic's 3 plants (plastic-bar: 1 coal + 20 gas -> 2 in 1 s)
 NE_WELL_BOX = (200, -166, 210, -156)
 
 
@@ -556,9 +557,13 @@ def oil2_plastic():
 
 
 def oil2_coal():
-    """Drills facing north on the free coal band of the home patch (rows -43..-41, between the
-    drill rows of coal-1 and power-4), their outputs on one belt along y = -44 running east, then a
-    route to oil2-plastic's coal inlet. Only spots whose 5x5 area holds coal and nothing else."""
+    """An even splitter on coal-nw-export's trunk (the north-west coal home, backed up: half its
+    NW drills stand output-blocked) where it runs south along x = 17 (y -118..-68), and a belt from
+    the splitter's free output to oil2-plastic's coal inlet. The home patch's free coal that the
+    first version mined (two drills at y = -43) ran out at about 20 h (2026-12-20): the plastic
+    row then stood without coal while its gas backed the refineries up. The tap's splice into
+    coal-nw-export goes in through pyfeed's SPLICES ("oil2-coal"), like the oil blocks' coal."""
+    from . import pyfeed
     p = O2Plan("oil2-coal")
     q = json.loads((PLANS / "oil2-plastic.json").read_text(encoding="utf-8"))
     belts = [e for e in q["entities"] if e["item"] == "transport-belt" and e.get("dir") == "east"]
@@ -567,48 +572,16 @@ def oil2_coal():
         return p
     head = min(belts, key=lambda e: e["x"])
     target = (math.floor(head["x"]) - 1, math.floor(head["y"]))
-    x1, y1, x2, y2 = COAL_BOX
-    spots = []
-    for x in range(x1, x2 - 2):
-        y = -43
-        area = [p.world.ore.get((x + i, y + j)) for i in range(-1, 4) for j in range(-1, 4)]
-        n = sum(1 for a in area if a and a[0] == "coal")
-        if n < 12 or any(a and a[0] != "coal" for a in area):
-            continue
-        if all(p._can(x + i, y + j) for i in range(3) for j in range(3)) and p._can(x + 1, y - 1):
-            spots.append((sum(a[1] for a in area if a and a[0] == "coal"), x))
-    chosen = []
-    for coal, x in sorted(spots, reverse=True):
-        if all(abs(x - c) >= 3 for _, c in chosen):
-            chosen.append((coal, x))
-    # Only drills whose outputs can share one belt along y = -44 (free tiles between them).
-    chosen = sorted(chosen, key=lambda c: c[1])
-    run = []
-    for coal, x in chosen:
-        if run and not all(p._can(xx, -44) for xx in range(run[-1][1] + 1, x + 2)):
-            run = []
-        run.append((coal, x))
-    if not run:
-        p.problems.append(f"no room for coal drills in {COAL_BOX}")
-        return p
+    tap = pyfeed._taps("oil2-coal")[0] if "oil2-coal" in pyfeed.SPLICES else pyfeed._resolve(dict(COAL_TAP), "oil2-coal")
+    from .expand import splitter_tiles
+    for t in splitter_tiles(tuple(tap["tl"]), tap["dir"]):     # the splitter's second tile: not ours to cross
+        p.reserved.setdefault(t, (tap["plan"], "splitter"))
     p.phase = 0
-    for _, x in run:
-        p.add("electric-mining-drill", x, -43, dir="north")
-    first, last = run[0][1] + 1, run[-1][1] + 1
-    for xx in range(first - 1, last + 3, 3):
-        if p.add("small-electric-pole", xx, -45, optional=True):
-            pass
-    poles = [(round(e["x"] - 0.5), round(e["y"] - 0.5)) for e in p.entities if e["item"] == "small-electric-pole"]
-    for a, b in zip(poles, poles[1:]):
-        p.wire(a, b)
-    if poles:
-        p.wire(p.nearest_pole(*poles[0]), poles[0])
-    p.phase = 1
-    p.belt([(first, -44), (last, -44)])
-    p.route((last + 1, -44), target, last="east")
-    p.drills = len(run)
-    p.coal = sum(c for c, _ in run)
-    p.description += f" ({len(run)} drills = {0.5 * len(run):.1f} coal/s; about {p.coal // 1000}k coal in their areas)"
+    p.route(tuple(tap["start"]), target, last="east")
+    p.tap = {k: (list(v) if isinstance(v, tuple) else v) for k, v in tap.items() if k != "near"}
+    p.meta = {"x": {"splice": [p.tap], "start": list(tap["start"])}}
+    p.description += (f" (tap at {tuple(tap['tl'])} {tap['dir']} on {tap['plan']}, even; up to half the trunk, "
+                      f"the 3 plants take {COAL_NEED} coal/min)")
     return p
 
 
@@ -836,7 +809,7 @@ def generate(name, quiet=False):
         raise SystemExit(f"{name}: cannot lay this out:\n  " + "\n  ".join(p.problems))
     if not quiet:
         print(p.draw())
-    path = p.save()
+    path = p.save(**getattr(p, "meta", {}))
     print(path, len(p.entities), "entities:", p.bill())
     return p
 

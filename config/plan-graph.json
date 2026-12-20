@@ -601,11 +601,14 @@
   },
   "oil2-coal": {
    "class": "supply",
+   "needs": [
+    "coal-nw-export"
+   ],
    "gives": {
-    "coal": 60
+    "coal": 180
    },
-   "by": "electric-mining-drill",
-   "note": "coal for oil2-plastic, to (64,-118)"
+   "by": "transport-belt",
+   "note": "even tap on coal-nw-export's trunk (16,-113) to oil2-plastic's coal inlet (64,-118)"
   },
   "oil2-plastic": {
    "class": "science",
