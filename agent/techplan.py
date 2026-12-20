@@ -481,6 +481,14 @@ def plan_queue(plan, live, stock, progress=0.0, size=QUEUE_SIZE, packs=None):
                 continue
             if plan.ready(n, queue):
                 queue.append(n)
+        if not queue:
+            # Nothing else is researchable: the next military tech even though the stock does
+            # not cover it all; the labs take the packs as they come (2026-12-20: 207 military
+            # packs in stock, shooting-speed-3 wanted 300, the queue stood empty, 95 labs idle).
+            for n in plan.order + others:
+                if n in plan.techs and plan.military_cost(n) and not lacks(n) and plan.ready(n, queue):
+                    queue.append(n)
+                    break
     queue = queue[:size]
     return queue, [n for n in queue if n not in live]
 
