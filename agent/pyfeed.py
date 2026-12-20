@@ -71,11 +71,12 @@ SPLICES = {
     "v2-feed-y-battery-1": [{"plan": "v2-feed-y-iron-0", "tl": (-122, 58), "dir": "north", "priority": None, "start": (-122, 57)},
                             {"plan": "v2-feed-y-copper-1", "tl": (-136, 46), "dir": "west", "priority": None, "start": (-137, 47)}],
     # coal-nw-export's trunk (the north-west coal home to coal-1, 25 of 53 NW drills output-blocked:
-    # it is backed up): even taps on its straight legs, one for each oil block's coal gate
-    "v2-feed-y-coal-1": {"plan": "coal-nw-export", "tl": None, "dir": None, "priority": None, "start": None,
-                         "near": (-150, -224)},
-    "v2-feed-p-coal-1": {"plan": "coal-nw-export", "tl": None, "dir": None, "priority": None, "start": None,
-                         "near": (-60, -164)},
+    # it is backed up): even taps on its straight legs, one for each oil block's coal gate. Pinned
+    # (found once by _resolve from `near`) to the splitters that stand in coal-nw-export: y-coal-1
+    # on the south-running leg at x = -159, free output west; p-coal-1 on the east-running leg at
+    # y = -157, free output north (the trunk goes on from the south output)
+    "v2-feed-y-coal-1": {"plan": "coal-nw-export", "tl": (-160, -225), "dir": "south", "priority": None, "start": (-160, -224)},
+    "v2-feed-p-coal-1": {"plan": "coal-nw-export", "tl": (-61, -158), "dir": "east", "priority": None, "start": (-60, -158)},
     "v2-feed-p-iron-0": {"plan": "v2-feed-iron-3", "tl": (132, 291), "dir": "west", "priority": "left", "start": (131, 291)},
     # military-pack's grenade coal (agent/military.py COAL_TAP): coal-nw-export's trunk at y = -157
     # where it dives under military-coal's belt (x = -47); even: the free (north) output is a
@@ -87,23 +88,59 @@ SPLICES = {
 def _taps(feed):
     s = SPLICES[feed]
     out = s if isinstance(s, list) else [s]
-    return [_resolve(t) if t.get("tl") is None else t for t in out]
+    return [_resolve(t, feed) if t.get("tl") is None else t for t in out]
 
 
 _RESOLVED = {}
 
 
-def _resolve(t):
-    """A tap given only by `near`: the straight stretch of the source plan's belt nearest that
-    point where a splitter fits (expand.splice) with its free output tile and the tile after it
-    free (tested on the saved plans and the ground). Fills tl, dir, start."""
+def _pinned(plan, but=None):
+    """{tl} of the taps SPLICES gives by tile in `plan`'s belts (other feeds' than `but`)."""
+    return {tuple(t["tl"]) for f in SPLICES if f != but
+            for t in (SPLICES[f] if isinstance(SPLICES[f], list) else [SPLICES[f]])
+            if t["plan"] == plan and t.get("tl") is not None}
+
+
+def free_output(ents, tl, d):
+    """(free output tile, start tile) of a splitter at `tl` facing `d` in a belt of `ents`: the
+    output whose next tile holds none of `ents` (the other is the source's own belt going on).
+    None when both or neither go on."""
+    from .expand import _cells, splitter_tiles
+    from .layout import STEP
+    dx, dy = STEP[d]
+    taken = {c for e in ents for c in _cells(e)}
+    outs = [(o, (o[0] + dx, o[1] + dy)) for o in splitter_tiles(tl, d)]
+    free = [(o, n) for o, n in outs if n not in taken]
+    return free[0] if len(free) == 1 else None
+
+
+def _resolve(t, feed):
+    """A tap given only by `near` (a new feed, before it is pinned in SPLICES): fills tl, dir,
+    start. A splitter that already stands in the source plan's belt near that point (and is not
+    another tap's) is the tap: resolving again on a spliced plan finds the same splice, never a
+    second one. Otherwise the straight stretch nearest the point where a splitter fits
+    (expand.splice) with its free output tile and the tile after it free on the ground and in
+    every saved plan but the feed's own (so the answer does not change once the feed is saved)."""
     key = (t["plan"], tuple(t["near"]))
     if key in _RESOLVED:
         return {**t, **_RESOLVED[key]}
     from .expand import splice, splitter_tiles
     from .layout import STEP
     ents = json.loads((PLANS / f"{t['plan']}.json").read_text(encoding="utf-8"))["entities"]
+    pinned = _pinned(t["plan"], feed)
+    for e in sorted((e for e in ents if e["item"].endswith("splitter") and math.dist((e["x"], e["y"]), t["near"]) < 60),
+                    key=lambda e: math.dist((e["x"], e["y"]), t["near"])):
+        d = e.get("dir", "north")
+        tl = (math.floor(e["x"] - 0.5), math.floor(e["y"])) if d in ("north", "south") else \
+             (math.floor(e["x"]), math.floor(e["y"] - 0.5))
+        fo = free_output(ents, tl, d)
+        if tl in pinned or fo is None or e.get("priority"):
+            continue
+        _RESOLVED[key] = {"tl": tl, "dir": d, "start": fo[1], "priority": None}
+        return {**t, **_RESOLVED[key]}
     p = feed_plan("_pyfeed_probe")
+    for c in [c for c, (owner, _) in p.reserved.items() if owner == feed]:
+        del p.reserved[c]
     cands = sorted(((math.dist((e["x"], e["y"]), t["near"]), e) for e in ents
                     if e["item"].endswith("transport-belt") and math.dist((e["x"], e["y"]), t["near"]) < 60),
                    key=lambda v: v[0])
@@ -146,18 +183,77 @@ def splice_commands():
 
 
 def splice_problems():
-    """A splice that cannot go into its source plan's belt as it is saved (expand.splice, dry)."""
+    """A splice that cannot go into its source plan's belt as it is saved (expand.splice, dry), a
+    tap whose free output is not where its feed starts, and a saved feed that starts elsewhere."""
     from .expand import splice
     bad = []
     for feed in SPLICES:
       for s in _taps(feed):
         ents = json.loads((PLANS / f"{s['plan']}.json").read_text(encoding="utf-8"))["entities"]
-        _, msgs = splice(ents, s["tl"], s["dir"], s.get("priority"))
+        out, msgs = splice(ents, s["tl"], s["dir"], s.get("priority"))
         bad += [f"{feed}: {m}" for m in msgs]
+        if not msgs:
+            starts = feed_starts(out, s)
+            if tuple(s["start"]) not in starts:
+                bad.append(f"{feed}: the splitter at {tuple(s['tl'])} in {s['plan']} has its free output leading to "
+                           f"{sorted(starts) or 'nowhere'}, the feed starts at {tuple(s['start'])}")
+      q = PLANS / f"{feed}.json"
+      if feed in FEEDS and q.exists():
+        x = json.loads(q.read_text(encoding="utf-8")).get("x", {})
+        taps = {tuple(t["start"]) for t in _taps(feed)}
+        for st in ([x["start"]] if x.get("start") else []) + [t["start"] for t in x.get("splice") or ()]:
+            if tuple(st) not in taps:
+                bad.append(f"{feed}: the saved plan starts at {tuple(st)}, its tap's free output leads to "
+                           f"{sorted(taps)} (bin/pyfeed gen {feed})")
     return bad
 
 
+def feed_starts(ents, s):
+    """{tile} where a feed off the tap `s` (spliced into `ents`) may start: after the output that
+    priority does not favour; for an even tap after the output the source's belt does not go on
+    from (either one when the source belt ends at the splitter)."""
+    from .expand import splitter_tiles
+    from .layout import STEP
+    dx, dy = STEP[s["dir"]]
+    left, right = splitter_tiles(tuple(s["tl"]), s["dir"])
+    nxt = lambda o: (o[0] + dx, o[1] + dy)
+    if s.get("priority"):
+        return {nxt(right if s["priority"] == "left" else left)}
+    fo = free_output(ents, tuple(s["tl"]), s["dir"])
+    if fo:
+        return {fo[1]}
+    from .expand import _cells
+    taken = {c for e in ents for c in _cells(e)}
+    return {nxt(o) for o in (left, right) if nxt(o) not in taken}
+
+
+def pending_splices():
+    """[(feed, tap)] of the taps not yet in their source plan's belts (what `splices --save` adds)."""
+    from .expand import splice
+    out = []
+    for feed in SPLICES:
+        for s in _taps(feed):
+            ents = json.loads((PLANS / f"{s['plan']}.json").read_text(encoding="utf-8"))["entities"]
+            new, msgs = splice(ents, s["tl"], s["dir"], s.get("priority"))
+            if not msgs and new is not ents:
+                out.append((feed, s))
+    return out
+
+
 # ---------------------------------------------------------------- the feeds
+
+def _feed_plan(name):
+    """cellfeed.feed_plan with the tiles of every tap splitter in another plan's belts held: a
+    tap not yet spliced into its source plan is not in that plan's reserved ground, and a route
+    laid over its second tile (v2-feed-p-stone-1's underground at (-75,15)) would block it."""
+    from .expand import splitter_tiles
+    p = feed_plan(name)
+    for f in SPLICES:
+        for t in _taps(f):
+            if t["plan"] != name:
+                p.held.update(splitter_tiles(tuple(t["tl"]), t["dir"]))
+    return p
+
 
 def _gate(cell, key):
     g = gates(cell)[key]
@@ -171,7 +267,7 @@ def _single(name, cell, key, item, rate, via=(), src="", note="", gate=None, inl
     the route ends when the tile below the gate is taken; `tail` [(item, x, y, dir, ug)...]: the
     pieces from there into the gate."""
     ns = nests()
-    p = feed_plan(name)
+    p = _feed_plan(name)
     if gate:
         gx, gy, need = gate
     else:
@@ -221,7 +317,7 @@ def _pair(name, cell, item, rate, via=(), src="", note="", lane=None):
     """A branch from SPLICES[name]["start"] into both gates (a, b) of `item` through a fast
     splitter (cellfeed.gate_pair): each gate gets what the other leaves."""
     ns = nests()
-    p = feed_plan(name)
+    p = _feed_plan(name)
     (ga, gy), na = _gate(cell, f"{item}@a")
     (gb, _), nb = _gate(cell, f"{item}@b")
     inlet = gate_pair(p, (ga, gy), (gb, gy), gy + SPLIT_ROW)
@@ -268,7 +364,7 @@ def _iron_steel(name, cell, rate, n, area, near, via, src, mixed=None):
     splitter on the steel line sends it a share, side-loaded from the east; the tile south of
     that gate's column stays free for the other item (its line comes up from the south)."""
     ns = nests()
-    p = feed_plan(name)
+    p = _feed_plan(name)
     (ix, gy), need_i = _gate(cell, "iron-plate")
     (sx, _), need_s = _gate(cell, "steel-plate")
     cols = [ix, sx] + ([_gate(cell, mixed)[0][0]] if mixed else [])
@@ -392,7 +488,7 @@ def feed_y_copper_1():
     keeps priority) west through the base into the yellow copper gates."""
     ns = nests()
     name, cell = "v2-feed-y-copper-1", YELLOW
-    p = feed_plan(name)
+    p = _feed_plan(name)
     (ga, gy), na = _gate(cell, "copper-plate@a")
     (gb, _), nb = _gate(cell, "copper-plate@b")
     inlet = gate_pair(p, (ga, gy), (gb, gy), gy + SPLIT_ROW)
@@ -478,7 +574,7 @@ def feed_cu66(name):
     c = CU66[name]
     cell = c["cell"]
     ns = nests()
-    p = feed_plan(name)
+    p = _feed_plan(name)
     g = cf._game()
     r = g.drill("copper-ore")
     (ga, gy), na = _gate(cell, "copper-plate@a")
@@ -558,7 +654,7 @@ def feed_y_battery_1():
     copper side-loaded onto its north lane at the last tile."""
     ns = nests()
     name = "v2-feed-y-battery-1"
-    p = feed_plan(name)
+    p = _feed_plan(name)
     gx, gy = _oil(1)["inputs"]["iron-plate|copper-plate"]
     rates = _oil(1)["rates"]
     iron, copper = rates["iron/s"] * 60, rates["copper/s"] * 60
@@ -704,13 +800,14 @@ def main(argv=None):
         bad = splice_problems()
         for line in bad:
             print("  PROBLEM " + line)
+        todo = pending_splices()
         if "--save" in args and not bad:
             from .expand import tap_plan
-            for feed in SPLICES:
-                for t in _taps(feed):
-                    tap_plan(t["plan"], t["tl"], t["dir"], t.get("priority"))
+            for feed, t in todo:
+                tap_plan(t["plan"], t["tl"], t["dir"], t.get("priority"))
             return
         for line in splice_commands():
             print(line)
-        return
+        print(f"{len(todo)} to add: " + (", ".join(f"{f} into {t['plan']} at {tuple(t['tl'])}" for f, t in todo) or "none"))
+        sys.exit(1 if bad else 0)
     raise SystemExit(__doc__)

@@ -2662,6 +2662,13 @@ def coal_export(quiet=False, dry=False):
                      f"furnace rows and, through the takers at (56.5,-28.5), x-east-plant and x-coal-01. agent/power2.py")
     meta = {"x": {"kind": "fuel", "source": "coal-nw-1", "into": "coal-1", "legs": legs, "iron": round(iron),
                   "coal_per_min": 510, "fuel_source": "belt", "needs": ["coal-nw-1", "coal-nw-2", "power2-nw-3"]}}
+    # the tap splitters other plans take coal from (agent/pyfeed.py SPLICES: the oil blocks' coal,
+    # military-coal): put back into the fresh trunk, as cellfeed.generate does for its plans
+    from .expand import splice
+    from .pyfeed import taps_into
+    for tl, d, prio in taps_into(p.name):
+        p.entities, msgs = splice(p.entities, tl, d, prio, tiles=p.tiles)
+        p.problems += [f"the tap at {tl} for agent/pyfeed.py no longer fits: {m}" for m in msgs]
     if not quiet:
         print(p.draw() if len(p.entities) < 400 else f"({len(p.entities)} entities)")
     print(f"{p.name}: {len(p.entities)} entities, bill {bill}, ~{iron:.0f} iron; legs {legs}")

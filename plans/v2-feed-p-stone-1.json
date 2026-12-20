@@ -1,12 +1,13 @@
 {
  "name": "v2-feed-p-stone-1",
  "description": "stone for v2-purple-1: mine-stone-1's stone (splitter at (-75,15..16), the brick furnaces and depot keep priority) from (-74, 15) into the stone gate (-23,235): 288/min (the gate takes 325 at the cell's design rate). Patch 16 holds about 6 h at this rate: the next stone is patch 10 (x-patch-01's). agent/pyfeed.py",
- "x": {"kind": "feed", "cell": "v2-purple-1", "item": "stone", "gates": ["stone"], "from": "mine-stone-1", "gives": {"stone": 288.0}, "start": [-74, 15], "splice": [{"plan": "mine-stone-1", "tl": [-75, 15], "dir": "east", "priority": "right", "start": [-74, 15]}], "need": 325.0, "entities": 296, "iron": 502, "copper": 0, "kw": 0, "tiering": {"lane": 288.0, "belt": "yellow", "swing": 0, "inserter": "inserter"}},
+ "x": {"kind": "feed", "cell": "v2-purple-1", "item": "stone", "gates": ["stone"], "from": "mine-stone-1", "gives": {"stone": 288.0}, "start": [-74, 15], "splice": [{"plan": "mine-stone-1", "tl": [-75, 15], "dir": "east", "priority": "right", "start": [-74, 15]}], "need": 325.0, "entities": 297, "iron": 504, "copper": 0, "kw": 0, "tiering": {"lane": 288.0, "belt": "yellow", "swing": 0, "inserter": "inserter"}},
  "entities": [
   {"item": "transport-belt", "x": -73.5, "y": 15.5, "dir": "north"},
-  {"item": "transport-belt", "x": -73.5, "y": 14.5, "dir": "west"},
-  {"item": "transport-belt", "x": -74.5, "y": 14.5, "dir": "south"},
-  {"item": "underground-belt", "x": -74.5, "y": 15.5, "dir": "south", "ug": "input"},
+  {"item": "transport-belt", "x": -73.5, "y": 14.5, "dir": "north"},
+  {"item": "transport-belt", "x": -73.5, "y": 13.5, "dir": "west"},
+  {"item": "transport-belt", "x": -74.5, "y": 13.5, "dir": "south"},
+  {"item": "underground-belt", "x": -74.5, "y": 14.5, "dir": "south", "ug": "input"},
   {"item": "underground-belt", "x": -74.5, "y": 17.5, "dir": "south", "ug": "output"},
   {"item": "transport-belt", "x": -74.5, "y": 18.5, "dir": "south"},
   {"item": "transport-belt", "x": -74.5, "y": 19.5, "dir": "south"},

@@ -36,18 +36,59 @@ class Splices(unittest.TestCase):
             self.assertIn(parts[5], ("north", "south", "east", "west"))
 
     def test_the_feed_starts_on_the_splitters_free_output(self):
-        from agent.expand import splitter_tiles
+        from agent.expand import splice, splitter_tiles
         from agent.layout import STEP
         for feed in pyfeed.SPLICES:
             for s in pyfeed._taps(feed):
                 left, right = splitter_tiles(s["tl"], s["dir"])
                 dx, dy = STEP[s["dir"]]
                 nxt = lambda t: (t[0] + dx, t[1] + dy)
-                if s["priority"] is None:          # an even tap: either output, not the source's own belt
-                    self.assertIn(tuple(s["start"]), (nxt(left), nxt(right)), feed)
-                    continue
-                free = right if s["priority"] == "left" else left
-                self.assertEqual(tuple(s["start"]), nxt(free), feed)
+                self.assertIn(tuple(s["start"]), (nxt(left), nxt(right)), feed)
+                # an even tap: the output the source's own belt does not go on from
+                ents = json.loads((PLANS / f"{s['plan']}.json").read_text(encoding="utf-8"))["entities"]
+                ents, _ = splice(ents, s["tl"], s["dir"], s.get("priority"))
+                self.assertIn(tuple(s["start"]), pyfeed.feed_starts(ents, s), feed)
+
+    def test_each_saved_feed_starts_where_its_tap_leads(self):
+        for feed in pyfeed.SPLICES:
+            q = PLANS / f"{feed}.json"
+            if feed not in pyfeed.FEEDS or not q.exists():
+                continue
+            x = json.loads(q.read_text(encoding="utf-8"))["x"]
+            starts = ([x["start"]] if x.get("start") else []) + [t["start"] for t in x.get("splice") or ()]
+            self.assertTrue(starts, feed)
+            for st in starts:
+                self.assertIn(tuple(st), {tuple(t["start"]) for t in pyfeed._taps(feed)}, feed)
+
+    def test_nothing_is_left_to_splice_after_save(self):
+        self.assertEqual([(f, t["tl"]) for f, t in pyfeed.pending_splices()], [])
+
+    def test_resolving_a_spliced_plan_finds_the_standing_splitter(self):
+        # the coal taps were found from `near` and saved: resolving again must not add a second one
+        cases = [({"plan": "coal-nw-export", "near": (-60, -164)}, "v2-feed-p-coal-1"),
+                 ({"plan": "coal-nw-export", "near": (-150, -224)}, "v2-feed-y-coal-1")]
+        with m.patch.dict(pyfeed._RESOLVED, clear=True):
+            for t, feed in cases:
+                r = pyfeed._resolve(t, feed)
+                self.assertEqual((tuple(r["tl"]), r["dir"], tuple(r["start"])),
+                                 (tuple(pyfeed.SPLICES[feed]["tl"]), pyfeed.SPLICES[feed]["dir"],
+                                  tuple(pyfeed.SPLICES[feed]["start"])), feed)
+
+    def test_no_feed_lies_on_a_tap_splitter_in_another_plan(self):
+        from agent.expand import _cells, splitter_tiles
+        taps = {c: (f, t["plan"]) for f in pyfeed.SPLICES for t in pyfeed._taps(f)
+                for c in splitter_tiles(tuple(t["tl"]), t["dir"])}
+        for name in pyfeed.saved():
+            for e in json.loads((PLANS / f"{name}.json").read_text(encoding="utf-8"))["entities"]:
+                for c in _cells(e):
+                    if c in taps and taps[c][1] != name:
+                        self.fail(f"{name}: {e['item']} on {c}, the tap splitter for {taps[c][0]} in {taps[c][1]}")
+
+    def test_an_even_tap_on_a_running_belt_has_one_free_output(self):
+        ents = [{"item": "transport-belt", "x": -62.5, "y": -156.5, "dir": "east"},
+                {"item": "splitter", "x": -61.5, "y": -157.0, "dir": "east"},
+                {"item": "transport-belt", "x": -60.5, "y": -156.5, "dir": "east"}]
+        self.assertEqual(pyfeed.free_output(ents, (-62, -158), "east"), ((-62, -158), (-61, -158)))
 
 
 class SavedFeeds(unittest.TestCase):
