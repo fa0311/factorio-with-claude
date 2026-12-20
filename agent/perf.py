@@ -508,6 +508,24 @@ def show(s=None, prof=None):
                       f" {r.get('us_per_call', 0):8.2f} us/call")
 
 
+LOAD_LUA = ('local f, n = game.forces.enemy, 0 for _, k in pairs({"small-biter", "medium-biter", "big-biter", '
+            '"behemoth-biter", "small-spitter", "medium-spitter", "big-spitter", "behemoth-spitter"}) do '
+            'n = n + f.get_entity_count(k) end local p = game.forces.player '
+            'rcon.print(n .. " " .. p.get_entity_count("construction-robot") + p.get_entity_count("logistic-robot"))')
+
+
+def world_load():
+    """(enemy units alive, robots in the air): two counters the game keeps (no search), written on
+    every perf line so that the minutes at 53 UPS can be laid beside them (2026-12-21: the server
+    falls to 53 for about ten minutes at a time whatever the RCON load is)."""
+    try:
+        from . import rcon
+        a, b = rcon.lua(LOAD_LUA).split()
+        return int(a), int(b)
+    except Exception:
+        return None, None
+
+
 def run():
     unwrap()   # a crash mid-profile may have left shells on
     state, pools, n = load_state(), _pools(), 0
@@ -516,10 +534,11 @@ def run():
         began = time.time()
         try:
             s = sample(pools)
+            load = world_load()
             prof = profile() if n % PROFILE_EVERY == 0 else None
             record(state, s, prof)
             write_atomic(OUT, json.dumps(state, ensure_ascii=False))
-            log(f"UPS {s['ups']} (stalls {len(s['stalls'])}, {s['lost'] * 100:.1f}% lost) RCON {s['rtt'] * 1000:.0f} ms workers {s['workers']} paths {s['paths']}" + (f" | Lua {prof['ms_per_tick']:.3f} ms/tick: " + ", ".join(
+            log(f"UPS {s['ups']} (stalls {len(s['stalls'])}, {s['lost'] * 100:.1f}% lost) RCON {s['rtt'] * 1000:.0f} ms workers {s['workers']} paths {s['paths']} enemies {load[0]} flying {load[1]}" + (f" | Lua {prof['ms_per_tick']:.3f} ms/tick: " + ", ".join(
                     f"{r['module']}.{r['handler']} {r['ms_per_tick']:.3f}" for r in prof["rows"][:4]) if prof else ""))
             n += 1
         except Exception as problem:  # the server restarts, RCON times out: try again next minute
