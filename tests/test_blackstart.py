@@ -101,6 +101,27 @@ class Steps(unittest.TestCase):
         again = sentinel.Sentinel(log=lambda *a: None, alerts=Path(self.tmp.name) / "alerts.json")
         self.assertEqual(again.gate["phase"], "closed")
 
+    def test_stays_open_while_the_base_is_dark(self):
+        self.s.gate.update(phase="open", since=0)
+        self.live["on"] = False
+        self.s.tasked["まもり"] = "coal"
+        home = [{"x": 40, "y": -30 + 4 * i, "fuel": 0, "burning": 0} for i in range(6)]
+        run = lambda now: self.s.blackstart({}, set(), now, {"boiler_list": boilers(10) + home}, [], gate=GATE,
+                                            read=lambda g: dict(self.live))
+        self.s.next_switch = 0
+        run(100)
+        self.s.next_switch = 0
+        run(100 + sentinel.CLOSE_HOLD + 5)
+        self.assertEqual(self.s.gate["phase"], "open")   # the plant would carry the dark base alone
+        for b in home[:3]:
+            b["fuel"] = 5
+        self.s.tasked.clear()
+        self.s.next_switch = 0
+        free = [n for n in sentinel.RESCUE]
+        self.s.blackstart({}, set(), 400, {"boiler_list": boilers(10) + home}, free, gate=GATE,
+                          read=lambda g: dict(self.live))
+        self.assertEqual(self.s.gate["phase"], "closing")
+
     def test_a_dip_restarts_the_hold(self):
         self.s.gate.update(phase="open", since=0)
         self.live["on"] = False

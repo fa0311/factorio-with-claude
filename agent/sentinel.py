@@ -55,6 +55,11 @@ OPEN_SHARE = 2 / 3    # the plant is down when this share of its boilers is dry 
 CLOSE_FUEL, CLOSE_SHARE, CLOSE_HOLD = 2, 0.8, 120   # inserters keep only a few coal in a boiler
 STEP_TIMEOUT = 180  # a worker sent to flip the switch that has not done it by then is sent again
 REOPEN_AFTER = 120  # seconds after a close before the plant may be cut off again
+# ...and only when the base side makes power of its own: this share of the grid's other boilers
+# burns coal (coal-nw-export carries the island's surplus to them). Closed onto a dark base, the
+# plant carries the whole factory alone, its drills starve and it goes dark again within minutes
+# (09:48-09:50 on 2026-12-20). With no other boilers at all it closes as before.
+BASE_SHARE = 0.5
 
 SWITCH_LUA = r'''
 local s = game.surfaces[1]
@@ -470,7 +475,13 @@ class Sentinel:
                 self.gate.setdefault("good_since", now)
             else:
                 self.gate.pop("good_since", None)
-            if not boilers or (good and now - self.gate["good_since"] >= CLOSE_HOLD):
+            home = [b for b in (power or {}).get("boiler_list") or [] if not in_site(b, gate["site"])]
+            base_ok = not home or sum(b["fuel"] > 0 or b.get("burning", 0) > 0 for b in home) >= BASE_SHARE * len(home)
+            if good and not base_ok and now - self.said.get("base_dark", 0) >= 600:
+                self.said["base_dark"] = now
+                self.log(f"sentinel: the NW plant runs on its own, but the base's boilers are dark: the switch stays "
+                         f"open until {BASE_SHARE:.0%} of them burn (coal-nw-export brings them the surplus)")
+            if not boilers or (good and base_ok and now - self.gate["good_since"] >= CLOSE_HOLD):
                 name = go(flip(True), "switch")
                 if name:
                     self.set_phase("closing", now)
