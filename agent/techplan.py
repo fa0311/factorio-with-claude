@@ -395,13 +395,27 @@ def fetch_packs():
     return {k for k, v in (kv.split("=") for kv in out.split()) if float(v) > 0}
 
 
+LABS_LUA = ("local o={} for _,l in pairs(game.surfaces[1].find_entities_filtered{area={{-600,-600},{600,600}},type='lab'}) do "
+            "local t={} for _,it in pairs(l.get_inventory(defines.inventory.lab_input).get_contents()) do t[#t+1]=it.name end "
+            "o[table.concat(t,',')]=true end for k in pairs(o) do rcon.print(k) end")
+
+
+def fetch_labs():
+    """The pack sets the labs hold, one per distinct set (a bounded area around the base).
+    A tech can be researched only when one lab holds all its packs (2026-12-20: military-3
+    wants red, green, blue and military; the cell's labs hold red/green/blue and the military
+    labs red/green/military, so 112 labs stood with military-3 at the head)."""
+    out = rcon.lua(LABS_LUA, timeout=30)
+    return [set(line.split(",")) for line in out.splitlines() if line.strip()]
+
+
 # Researched when nothing on the plan can be (its packs are not made yet), in this order.
 FILLER = ["heavy-armor", "laser", "laser-turret", "research-speed-3", "inserter-capacity-bonus-3",
           "efficiency-module", "explosives", "stronger-explosives-1", "laser-weapons-damage-1",
           "laser-shooting-speed-1", "electric-energy-distribution-2"]
 
 
-def plan_queue(plan, live, stock, progress=0.0, size=QUEUE_SIZE, packs=None):
+def plan_queue(plan, live, stock, progress=0.0, size=QUEUE_SIZE, packs=None, labs=None):
     """The research queue we want, from the live one (head = current research) and the military
     packs in stock. Pure: returns (queue, added).
 
@@ -418,7 +432,12 @@ def plan_queue(plan, live, stock, progress=0.0, size=QUEUE_SIZE, packs=None):
     if packs is not None:
         def lacks(n):
             t = plan.techs.get(n)
-            return bool(t) and any(p != MIL and p not in packs for p in t["ingredients"])
+            if not t:
+                return False
+            if any(p != MIL and p not in packs for p in t["ingredients"]):
+                return True
+            # labs: the pack sets the labs hold; no lab holds all of this tech's packs
+            return bool(labs) and not any(set(t["ingredients"]) <= held for held in labs)
         live = [n for n in live if not lacks(n)]
     else:
         def lacks(n):
@@ -504,7 +523,11 @@ def fill_queue(tree, stock=None):
         packs = fetch_packs()
     except Exception:          # noqa: BLE001 - without the read the queue is planned as before
         packs = None
-    queue, added = plan_queue(plan, live, stock, tree.get("progress") or 0.0, packs=packs)
+    try:
+        labs = fetch_labs()
+    except Exception:          # noqa: BLE001 - without the read every lab is taken to hold all
+        labs = None
+    queue, added = plan_queue(plan, live, stock, tree.get("progress") or 0.0, packs=packs, labs=labs)
     if queue == live:
         return [], live
     names = ",".join(json.dumps(n) for n in queue)

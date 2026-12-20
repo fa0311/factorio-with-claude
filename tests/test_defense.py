@@ -48,7 +48,9 @@ class Site(unittest.TestCase):
             # every turret is placed with magazines and comes first in the build order
             first = [p.entities[i]["item"] for i in sorted(range(len(p.entities)), key=lambda i: p.order[i])]
             self.assertTrue(all(i == "gun-turret" for i in first[:bill["gun-turret"]]))
-            self.assertTrue(all(e.get("put", {}).get(D.AMMO) for e in p.entities if e["item"] == "gun-turret"))
+            # turret_ammo() follows the live piercing supply: either kind is right
+            self.assertTrue(all(e.get("put", {}).get(D.AMMO) or e.get("put", {}).get("piercing-rounds-magazine")
+                                for e in p.entities if e["item"] == "gun-turret"))
             # the stand tile of the chest stays free
             self.assertNotIn((30, 29), p.tiles)
 
