@@ -1190,6 +1190,12 @@ class Run:
             w = st["workers"][name]
             if not w["gun"] or not w["ammo"] or w["items"].get("gun-turret", 0) < self.g:
                 raise Withdraw(f"{name} is not equipped: {w}")
+            # Every turret is loaded from the main inventory: a worker without them sets empty
+            # turrets (2026-12-20, E nest: 3 of 4 workers had none, 12 turrets stood dry and the
+            # run fell back within 9 s). A take that came up short at the chest shows here.
+            if w["items"].get(self.ammo, 0) < self.g * LOAD:
+                raise Withdraw(f"{name} carries {w['items'].get(self.ammo, 0)} {self.ammo}, "
+                               f"its {self.g} turrets need {self.g * LOAD} (the chests held fewer than world.db said)")
         log("equipped: " + "; ".join(f"{n} {st['workers'][n]['items']}" for n in self.names))
 
     def march(self):
