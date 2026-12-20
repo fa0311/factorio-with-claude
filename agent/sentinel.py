@@ -49,7 +49,8 @@ ERRORS_EVERY = 60  # seconds between two reads of the Lua modules' caught errors
 # opens it by hand, fuels the plant and closes it once the island runs on its own coal.
 BLACKSTART = RUNTIME / "blackstart.json"
 SWITCH_EVERY = 15  # seconds between two live reads of the switch
-OPEN_SHARE = 2 / 3    # the plant is down when this share of its boilers is dry (no coal, no fire)
+OPEN_SHARE = 1 / 2    # the plant is down when this share of its boilers is dry (no coal, no fire); at 2/3 the
+                      # hand fuel runs kept it at 60-70% dry for an hour, never opening (2026-12-20)
 # Closed again when this share of its boilers holds CLOSE_FUEL coal or more for CLOSE_HOLD s: by then
 # the island's drills have run at full power for two minutes and put coal on the boilers' belt.
 CLOSE_FUEL, CLOSE_SHARE, CLOSE_HOLD = 2, 0.8, 120   # inserters keep only a few coal in a boiler
