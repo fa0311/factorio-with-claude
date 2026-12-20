@@ -8,6 +8,7 @@
   bin/build sweep [X1 Y1 X2 Y2]   send a worker to pick up everything lying on the ground around
                                   our buildings, or in that area (--dry counts only)
   bin/build lumber [N]            send a worker to cut the N nearest trees
+  bin/build unjam X1 Y1 X2 Y2 ITEM  one helper takes ITEM off the belts along that line (a jammed lane)
   bin/build salvage [N]           send N helpers (default 3) to loot fallen workers' corpses away from nests
   bin/build scrap X1 Y1 X2 Y2 [N] take down what stands in the area on no plan's spot
                                   (--dry lists only; --keep=name,name spares those; defences, big poles,
@@ -914,6 +915,24 @@ def salvage(helpers=3, dry=False, nests=None):
     return start(trips[:free], HELPERS)
 
 
+def unjam(x1, y1, x2, y2, item, dry=False):
+    """One helper walks the belt from (x1, y1) to (x2, y2) and takes every `item` off it (crew.lua
+    take_belt, as a player does over a belt), then hands it in like every helper. For a lane filled
+    with the wrong item after its cause is fixed (2026-12-21: iron on the batteries' copper lane)."""
+    n = max(1, math.ceil(math.dist((x1, y1), (x2, y2)) / 6))
+    cmds = []
+    for i in range(n + 1):
+        x, y = x1 + (x2 - x1) * i / n, y1 + (y2 - y1) * i / n
+        cmds += [{"type": "walk", "x": x, "y": y, "radius": 2},
+                 {"type": "take_belt", "x": x, "y": y, "radius": 5, "item": item, "count": 400}]
+    print(f"unjam: {n + 1} stops from ({x1:g},{y1:g}) to ({x2:g},{y2:g}), taking {item}")
+    if dry:
+        return []
+    if helpers_free() <= 0:
+        raise SystemExit(f"unjam: {HELPERS_OUT} helpers are out already; wait for them")
+    return start([(None, None, cmds)], HELPERS)
+
+
 # Never scrapped by area: defences, and what joins or powers things a plan cannot know about.
 KEEP = {"gun-turret", "laser-turret", "flamethrower-turret", "radar", "stone-wall", "rocket-silo",
         "big-electric-pole", "medium-electric-pole", "substation"}
@@ -1236,6 +1255,9 @@ def main():
     args = [a for a in args if a not in flags]
     if args[:1] == ["sweep"]:
         print(sweep(tuple(map(float, args[1:5])) if len(args) >= 5 else None, dry="--dry" in flags))
+        return
+    if args[:1] == ["unjam"]:
+        print(unjam(*(float(v) for v in args[1:5]), args[5], dry="--dry" in flags))
         return
     if args[:1] == ["salvage"]:
         print(salvage(int(args[1]) if len(args) > 1 else 3, dry="--dry" in flags))

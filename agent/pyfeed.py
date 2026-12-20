@@ -749,6 +749,10 @@ def feed_y_battery_1():
     # under the block's pieces (gx+3..gx+5) to t2, t1
     head = (gx + 7, gy)
     p.add(BELT, *head, dir="west")
+    # A belt whose only input comes from the side is a curve, and a curve carries on both lanes:
+    # iron filled the copper lane and no battery was made (2026-12-21). The unfed belt behind
+    # the head makes the south entry a true side-load.
+    p.add(BELT, head[0] + 1, head[1], dir="west")
     p.add(UG, gx + 6, gy, dir="west", ug="input")
     p.add(UG, *t2, dir="west", ug="output")
     p.add(BELT, *t1, dir="west")

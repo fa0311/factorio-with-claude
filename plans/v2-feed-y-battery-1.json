@@ -1,9 +1,10 @@
 {
  "name": "v2-feed-y-battery-1",
  "description": "Iron and copper for oil-block-1's batteries: even taps on v2-feed-y-iron-0 at (-122, 58) and v2-feed-y-copper-1 at (-136, 46) (a dead-end branch takes only what the battery plant uses), into the west-facing gate (-135,56): iron 30/min side-loaded onto the south lane at (-128, 56), under the block's pieces, copper 19.98/min side-loaded onto the north lane at (-134, 56). agent/pyfeed.py",
- "x": {"kind": "feed", "cell": "oil-block-1", "item": "iron-plate|copper-plate", "gates": ["iron-plate|copper-plate"], "from": "v2-feed-y-iron-0, v2-feed-y-copper-1", "gives": {"iron-plate": 30.0, "copper-plate": 20.0}, "takes": {"iron-plate": 30.0, "copper-plate": 20.0}, "gate": [-135, 56], "splice": [{"plan": "v2-feed-y-iron-0", "tl": [-122, 58], "dir": "north", "priority": null, "start": [-122, 57]}, {"plan": "v2-feed-y-copper-1", "tl": [-136, 46], "dir": "west", "priority": null, "start": [-137, 47]}], "entities": 23, "iron": 49, "copper": 0, "kw": 0, "tiering": {"lane": 30.0, "belt": "yellow", "swing": 0, "inserter": "inserter"}},
+ "x": {"kind": "feed", "cell": "oil-block-1", "item": "iron-plate|copper-plate", "gates": ["iron-plate|copper-plate"], "from": "v2-feed-y-iron-0, v2-feed-y-copper-1", "gives": {"iron-plate": 30.0, "copper-plate": 20.0}, "takes": {"iron-plate": 30.0, "copper-plate": 20.0}, "gate": [-135, 56], "splice": [{"plan": "v2-feed-y-iron-0", "tl": [-122, 58], "dir": "north", "priority": null, "start": [-122, 57]}, {"plan": "v2-feed-y-copper-1", "tl": [-136, 46], "dir": "west", "priority": null, "start": [-137, 47]}], "entities": 24, "iron": 50, "copper": 0, "kw": 0, "tiering": {"lane": 30.0, "belt": "yellow", "swing": 0, "inserter": "inserter"}},
  "entities": [
   {"item": "transport-belt", "x": -127.5, "y": 56.5, "dir": "west"},
+  {"item": "transport-belt", "x": -126.5, "y": 56.5, "dir": "west"},
   {"item": "underground-belt", "x": -128.5, "y": 56.5, "dir": "west", "ug": "input"},
   {"item": "underground-belt", "x": -132.5, "y": 56.5, "dir": "west", "ug": "output"},
   {"item": "transport-belt", "x": -133.5, "y": 56.5, "dir": "west"},
