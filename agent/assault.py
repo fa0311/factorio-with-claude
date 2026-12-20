@@ -92,6 +92,7 @@ TURRET_SAFETY = 1.0             # ratio: ... for a turret, when every worm that 
 PATH_SLACK = 1.5                # seconds a worker inside a worm's range may lose to path requests and turning
 TURRET_SETUP = 1.0              # seconds from placing a turret to its first shot (turning, loading)
 FLOORS = {(6.5, -34.5): {"iron-plate": 400}}  # a chest keeps this much for the builders (the base is being rebuilt)
+TOPUP_ROUNDS = 2                          # top-ups from the chests before a short kit withdraws the run
 LOAD, RESERVE, OWN = 12, 15, 15            # magazines per turret (a firing turret empties one a second; the
                                            # worker reloads it from its spare), least spare per worker, for its gun
 HOLD = {"type": "wait", "ticks": 72000, "hold": True}
@@ -2695,18 +2696,54 @@ class Run:
             call("equip", name)
         st = self.poll()
         turrets = self.plan["turrets"]
+        need = max(turrets * LOAD, self.plan["mags"] - OWN - 5)
+        # Every turret is loaded from the main inventory: a worker without them sets empty
+        # turrets (2026-12-20, E nest: 3 of 4 workers had none, 12 turrets stood dry and the
+        # run fell back within 9 s). A take that came up short at the chest (the haulers emptied
+        # it after the plan read it: 362 of 442, 2026-12-20) is topped up from the chests that
+        # hold the ammunition now, up to TOPUP_ROUNDS times, before anyone withdraws.
+        for _ in range(TOPUP_ROUNDS):
+            short = {n: need - st["workers"][n]["items"].get(self.ammo, 0) for n in self.names
+                     if st["workers"][n]["items"].get(self.ammo, 0) < need}
+            if not short:
+                break
+            self.top_up(short)
+            st = self.poll()
         for name in self.names:
             w = st["workers"][name]
             if not w["gun"] or not w["ammo"] or w["items"].get("gun-turret", 0) < turrets:
                 raise Withdraw(f"{name} is not equipped: {w}")
-            # Every turret is loaded from the main inventory: a worker without them sets empty
-            # turrets (2026-12-20, E nest: 3 of 4 workers had none, 12 turrets stood dry and the
-            # run fell back within 9 s). A take that came up short at the chest shows here.
-            need = max(turrets * LOAD, self.plan["mags"] - OWN - 5)
             if w["items"].get(self.ammo, 0) < need:
                 raise Withdraw(f"{name} carries {w['items'].get(self.ammo, 0)} {self.ammo}, the plan needs {need} "
                                f"(its {turrets} turrets x {LOAD} at least; the chests held fewer than they said)")
         log("equipped: " + "; ".join(f"{n} {st['workers'][n]['items']}" for n in self.names))
+
+    def top_up(self, short):
+        """short: {worker: magazines missing}. Reads the chests again and sends each worker to
+        the ones holding self.ammo now, the fullest first, taking what is there."""
+        stock = depot_stock()["stock"]
+        have = sorted(((s.get(self.ammo, 0) if isinstance(s, dict) else 0), i) for i, s in enumerate(stock))
+        have = [[n, i] for n, i in reversed(have) if n > 0]
+        log("topping up " + ", ".join(f"{n} +{m}" for n, m in short.items())
+            + f": {sum(n for n, _ in have)} {self.ammo} in {len(have)} chests")
+        for name, missing in short.items():
+            cmds = []
+            for row in have:
+                if missing <= 0:
+                    break
+                n, i = row
+                take = min(n, missing)
+                if take <= 0:
+                    continue
+                src = SOURCES[i]
+                cmds += [{"type": "walk", "x": src["stand"][0], "y": src["stand"][1], "radius": 1},
+                         {"type": "take", "x": src["chest"][0], "y": src["chest"][1], "item": self.ammo,
+                          "count": take}]
+                row[0] -= take
+                missing -= take
+            if cmds:
+                self.give(name, cmds)
+        self.settle(list(short), 300, "topping up")
 
     def march(self):
         rx, ry = self.plan["rally"]
