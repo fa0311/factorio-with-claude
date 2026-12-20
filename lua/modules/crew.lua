@@ -1143,6 +1143,374 @@ handlers.wait = function(w, cmd)
   if cmd.left <= 0 then done(w) end
 end
 
+-- Vehicles (agent/heavy.py, docs/heavy.md) ------------------------------------------------------
+-- A worker drives a car or tank as a player does: it gets in from beside it, steers with the
+-- riding state (the game's own acceleration, turning, fuel and collisions), fires the vehicle's
+-- selected gun with the shooting state, reloads gun and burner from its own inventory, and
+-- throws capsules from the seat (the game allows a driver that; its own guns it cannot use).
+--   board  {x, y, fuel?, ammo?, capsule?}  get into the vehicle standing at x,y (from within the
+--                                    game's enter distance); fuel and ammunition go from the
+--                                    worker's inventory into the vehicle, now and as they run low
+--   drive  {x, y, radius?, speed?, pass?}  path-find for the vehicle's own box and drive there,
+--                                    firing at any enemy in gun range on the way; pass: do not
+--                                    stop at the goal (a waypoint)
+--   engage {x, y, radius, back={x,y}, retreat?, standoff?, seconds?, every?}  fight the nest
+--                                    around x,y (radius at most 64): drive to the nearest spawner
+--                                    or worm until `standoff` tiles off, fire at what is in range,
+--                                    throw a capsule at a pack; ends with w.car_result = clear |
+--                                    hurt | no ammo | timeout | stuck, and for all but clear the
+--                                    vehicle drives to `back` first
+--   alight {}                        stop and get out
+-- A worker in a vehicle never flees (it is `brave` until it gets out).
+local CAR = {
+  enter = 3,          -- game: tiles a character may be from a vehicle to get in (character prototype)
+  turn = 0.008,       -- orientation (1 = a full turn) off the heading before the driver steers
+  swing = 0.1,        -- off by more than this: brake and turn on the spot before going on
+  near = 3,           -- tiles: a waypoint counts as passed
+  watch = 180,        -- ticks between two looks whether the vehicle still moves
+  moved = 1.5,        -- tiles it must have moved in that time
+  stuck = 4,          -- looks in a row without movement before the command gives up
+  back = 45,          -- ticks of reversing after a look without movement
+  direct = 12,        -- tiles: nearer than this the driver steers straight at the goal
+  fuel_low = 5, ammo_low = 30,   -- items left in the vehicle when the driver tops it up
+}
+
+local function car_brake(e, car)
+  local acc = defines.riding.acceleration.nothing
+  if math.abs(car.speed) > 0.01 then acc = defines.riding.acceleration.braking end
+  e.riding_state = {acceleration = acc, direction = defines.riding.direction.straight}
+end
+
+local function car_fail(w, message)
+  local e = w.entity
+  if e.vehicle then
+    e.riding_state = {acceleration = defines.riding.acceleration.braking, direction = defines.riding.direction.straight}
+  end
+  return fail(w, message)
+end
+
+-- The index and range of the vehicle's gun that takes this ammunition.
+local function car_gun(car, ammo)
+  local item = prototypes.item[ammo]
+  local cat = item and item.ammo_category and item.ammo_category.name
+  local ok, guns = pcall(function() return car.prototype.indexed_guns end)
+  if not (ok and guns and cat) then return nil end
+  for i, g in ipairs(guns) do
+    local ap = g.attack_parameters
+    for _, c in pairs(ap and ap.ammo_categories or {}) do
+      if c == cat then return i, ap.range end
+    end
+  end
+end
+
+-- Fuel and ammunition from the driver's inventory into the vehicle (a player drags them over).
+local function car_supply(w, car)
+  local kit = w.car
+  if not kit then return end
+  local main = w.entity.get_main_inventory()
+  local fuel = car.get_fuel_inventory()
+  if fuel and kit.fuel and fuel.get_item_count(kit.fuel) < CAR.fuel_low then
+    local have = main.get_item_count(kit.fuel)
+    if have > 0 then
+      local moved = fuel.insert{name = kit.fuel, count = have}
+      if moved > 0 then main.remove{name = kit.fuel, count = moved} end
+    end
+  end
+  local ammo = car.get_inventory(defines.inventory.car_ammo)
+  if ammo and kit.ammo and ammo.get_item_count(kit.ammo) < CAR.ammo_low then
+    local have = main.get_item_count(kit.ammo)
+    if have > 0 then
+      local moved = ammo.insert{name = kit.ammo, count = have}
+      if moved > 0 then main.remove{name = kit.ammo, count = moved} end
+    end
+  end
+end
+
+local function car_rounds(w, car)
+  local kit = w.car
+  if not (kit and kit.ammo) then return 0 end
+  local ammo = car.get_inventory(defines.inventory.car_ammo)
+  return (ammo and ammo.get_item_count(kit.ammo) or 0) + w.entity.get_main_inventory().get_item_count(kit.ammo)
+end
+
+-- Fire the selected gun at the nearest enemy in its range (looked up every 15 ticks, bounded by
+-- the gun's range). Returns that enemy.
+local function car_fire(w, car, tick)
+  local e, kit = w.entity, w.car
+  if not (kit and kit.range) then return nil end
+  if (tick + phase(w)) % 15 == 0 then
+    w.car_enemy = e.surface.find_nearest_enemy{position = car.position, max_distance = kit.range, force = e.force}
+  end
+  local enemy = w.car_enemy
+  if enemy and enemy.valid then
+    e.shooting_state = {state = defines.shooting.shooting_enemies, position = enemy.position}
+    return enemy
+  end
+  w.car_enemy = nil
+end
+
+local function car_steer(e, car, target, limit)
+  local p = car.position
+  local want = (math.atan2(target.x - p.x, p.y - target.y) / (2 * math.pi)) % 1   -- 0 north, 0.25 east
+  local off = (want - car.orientation + 0.5) % 1 - 0.5
+  local dir = defines.riding.direction.straight
+  if off > CAR.turn then dir = defines.riding.direction.right
+  elseif off < -CAR.turn then dir = defines.riding.direction.left end
+  local acc = defines.riding.acceleration.nothing
+  local speed = car.speed
+  if math.abs(off) > CAR.swing then
+    if math.abs(speed) > 0.03 then acc = defines.riding.acceleration.braking end
+  elseif speed < limit then acc = defines.riding.acceleration.accelerating
+  elseif speed > limit * 1.3 then acc = defines.riding.acceleration.braking end
+  e.riding_state = {acceleration = acc, direction = dir}
+end
+
+local function car_ask(w, cmd, car, goal, radius)
+  local box = car.prototype.collision_box
+  local grow = 0.5   -- room on each side: the driver cuts corners between waypoints
+  cmd.asks = (cmd.asks or 0) + 1
+  cmd.path_id = car.surface.request_path{
+    bounding_box = {{box.left_top.x - grow, box.left_top.y - grow}, {box.right_bottom.x + grow, box.right_bottom.y + grow}},
+    collision_mask = car.prototype.collision_mask,
+    start = car.position,
+    goal = goal,
+    force = car.force,
+    radius = radius,
+    entity_to_ignore = car,
+    path_resolution_modifier = dist(car.position, goal) > 200 and -2 or -1,
+    pathfind_flags = {prefer_straight_paths = true, cache = false},
+  }
+  state().paths[cmd.path_id] = w.name
+end
+
+-- The pathfinder's answer for a drive or an engage (called from the path event below).
+local function car_path(w, cmd, event)
+  cmd.path_id = nil
+  if event.path then
+    local points = {}
+    for i, point in ipairs(event.path) do points[i] = point.position end
+    cmd.waypoints, cmd.index = points, 1
+  elseif event.try_again_later then
+    cmd.ask_at = game.tick + 60
+  elseif (cmd.asks or 0) >= 2 then
+    cmd.direct = true    -- no way for the box (a wood, mostly: a tank goes through trees): steer straight
+  else
+    cmd.ask_at = game.tick + 30
+  end
+end
+
+-- One tick of driving towards `goal`: "arrived", "moving" or "stuck".
+local function car_roll(w, cmd, car, goal, radius, limit, pass)
+  local e, tick = w.entity, game.tick
+  local p = car.position
+  local left = dist(p, goal)
+  if left <= radius then
+    cmd.goal_key, cmd.waypoints, cmd.path_id, cmd.direct = nil, nil, nil, nil
+    if not pass then car_brake(e, car) end
+    return "arrived"
+  end
+  local key = math.floor(goal.x) .. ":" .. math.floor(goal.y)
+  if cmd.goal_key ~= key then
+    cmd.goal_key, cmd.waypoints, cmd.path_id, cmd.direct, cmd.asks, cmd.ask_at = key, nil, nil, nil, 0, nil
+    cmd.seen_at, cmd.seen = tick, {x = p.x, y = p.y}
+    cmd.still = 0
+  end
+  local straight = cmd.direct or left < CAR.direct
+  if not straight and not cmd.waypoints then
+    car_brake(e, car)
+    cmd.seen_at = tick   -- waiting for the pathfinder is not being stuck
+    if not cmd.path_id and tick >= (cmd.ask_at or 0) then car_ask(w, cmd, car, goal, radius) end
+    return "moving"
+  end
+  if tick - cmd.seen_at >= CAR.watch then
+    if dist(p, cmd.seen) < CAR.moved then
+      cmd.still = cmd.still + 1
+      if cmd.still >= CAR.stuck then return "stuck" end
+      cmd.back_until = tick + CAR.back
+      cmd.waypoints, cmd.path_id = nil, nil   -- and ask again from where it then stands
+    else
+      cmd.still = 0
+    end
+    cmd.seen_at, cmd.seen = tick, {x = p.x, y = p.y}
+  end
+  if cmd.back_until then
+    if tick < cmd.back_until then
+      e.riding_state = {acceleration = defines.riding.acceleration.reversing, direction = defines.riding.direction.straight}
+      return "moving"
+    end
+    cmd.back_until = nil
+  end
+  local target = goal
+  if not straight then
+    local points = cmd.waypoints
+    while cmd.index < #points and dist(p, points[cmd.index]) < CAR.near do cmd.index = cmd.index + 1 end
+    target = points[cmd.index] or goal
+    if cmd.index >= #points and dist(p, target) < CAR.near then target = goal end
+  end
+  if left < 8 and not pass then limit = math.min(limit, 0.08) end
+  car_steer(e, car, target, limit)
+  return "moving"
+end
+
+-- The projectile a thrown item makes (as lua/modules/assault.lua does for a worker on foot).
+local function car_capsule(item)
+  local p = prototypes.item[item]
+  local ca = p and p.capsule_action
+  local ap = ca and ca.type == "throw" and ca.attack_parameters
+  if not ap then return nil end
+  local proj, speed
+  local function walk(t)
+    if type(t) ~= "table" or proj then return end
+    if t.type == "projectile" and t.projectile then proj, speed = t.projectile, t.starting_speed or 0.3 return end
+    for _, v in pairs(t) do walk(v) end
+  end
+  walk(ap.ammo_type and ap.ammo_type.action)
+  if not proj then return nil end
+  return {projectile = proj, speed = speed, range = ap.range, cooldown = ap.cooldown}
+end
+
+-- Throw one capsule at the pack when at least `pack` enemy units stand within the throw's range
+-- (one bounded search per `every` ticks; the item leaves the inventory, its projectile flies).
+local function car_throw(w, cmd, car, tick)
+  local kit = w.car
+  if not (kit and kit.capsule) or tick < (cmd.throw_at or 0) then return end
+  cmd.throw_at = tick + (cmd.every or 300)
+  local e = w.entity
+  local main = e.get_main_inventory()
+  if main.get_item_count(kit.capsule) < 1 then return end
+  local t = car_capsule(kit.capsule)
+  if not t then return end
+  local p = car.position
+  local reach = math.min(t.range, 25)
+  local units = e.surface.find_entities_filtered{force = "enemy", type = "unit", position = p, radius = reach, limit = 60}
+  if #units < (cmd.pack or 4) then return end
+  local sx, sy = 0, 0
+  for _, u in pairs(units) do sx, sy = sx + u.position.x, sy + u.position.y end
+  local aim = {x = sx / #units, y = sy / #units}
+  main.remove{name = kit.capsule, count = 1}
+  e.surface.create_entity{name = t.projectile, position = p, target = aim, source = e, force = e.force,
+    speed = t.speed, max_range = t.range}
+  cmd.thrown = (cmd.thrown or 0) + 1
+end
+
+local function car_board(w, cmd)
+  local e = w.entity
+  if not e.vehicle then
+    local car = e.surface.find_entities_filtered{type = "car", force = e.force, position = {cmd.x, cmd.y}, radius = 3, limit = 1}[1]
+    if not car then return fail(w, "no vehicle") end
+    if car.get_driver() then return fail(w, "the vehicle has a driver") end
+    local box = car.prototype.collision_box
+    if dist(e.position, car.position) > CAR.enter + math.max(box.right_bottom.x, box.right_bottom.y) then
+      return fail(w, "too far")
+    end
+    car.set_driver(e)
+    if not e.vehicle then return fail(w, "could not get in") end
+  end
+  local car = e.vehicle
+  w.car = {fuel = cmd.fuel, ammo = cmd.ammo, capsule = cmd.capsule, brave = w.brave or false}
+  w.brave, w.car_result = true, nil
+  if cmd.ammo then
+    local index, range = car_gun(car, cmd.ammo)
+    if index then
+      car.selected_gun_index = index
+      w.car.range = range
+    end
+  end
+  car_supply(w, car)
+  done(w)
+end
+
+local function car_alight(w)
+  local e = w.entity
+  local car = e.vehicle
+  if car then
+    if math.abs(car.speed) > 0.01 then return car_brake(e, car) end
+    e.riding_state = {acceleration = defines.riding.acceleration.nothing, direction = defines.riding.direction.straight}
+    car.set_driver(nil)
+  end
+  if w.car then w.brave = w.car.brave or nil end
+  w.car, w.car_enemy = nil, nil
+  done(w)
+end
+
+local function car_drive(w, cmd)
+  local e = w.entity
+  local car = e.vehicle
+  if not car then return fail(w, "not in a vehicle") end
+  local tick = game.tick
+  if (tick + phase(w)) % 60 == 0 then
+    car_supply(w, car)
+    local burner = car.burner
+    if burner and not burner.currently_burning and car.get_fuel_inventory().is_empty() then
+      return car_fail(w, "no fuel")
+    end
+  end
+  car_fire(w, car, tick)
+  local got = car_roll(w, cmd, car, {x = cmd.x, y = cmd.y}, cmd.radius or 3, cmd.speed or 0.2, cmd.pass)
+  if got == "arrived" then return done(w) end
+  if got == "stuck" then return car_fail(w, string.format("stuck at %.0f,%.0f", car.position.x, car.position.y)) end
+end
+
+local function car_engage(w, cmd)
+  local e = w.entity
+  local car = e.vehicle
+  if not car then return fail(w, "not in a vehicle") end
+  local tick = game.tick
+  cmd.started = cmd.started or tick
+  if (tick + phase(w)) % 60 == 0 then car_supply(w, car) end
+  car_fire(w, car, tick)
+  car_throw(w, cmd, car, tick)
+  local why
+  if car.health < car.max_health * (cmd.retreat or 0.35) then why = "hurt"
+  elseif (tick + phase(w)) % 60 == 0 and car_rounds(w, car) == 0 then why = "no ammo"
+  elseif cmd.seconds and tick - cmd.started > cmd.seconds * 60 then why = "timeout" end
+  if not why and (not (cmd.target and cmd.target.valid) or tick >= (cmd.look_at or 0)) then
+    cmd.look_at = tick + 60
+    local p = car.position
+    local best, gap
+    local found = e.surface.find_entities_filtered{force = "enemy", type = {"unit-spawner", "turret"},
+      position = {cmd.x, cmd.y}, radius = math.min(cmd.radius or 50, 64)}
+    for _, t in pairs(found) do
+      local g = dist(p, t.position)
+      if not gap or g < gap then best, gap = t, g end
+    end
+    cmd.target, cmd.left = best, #found
+    if not best then
+      w.car_result = {why = "clear", tick = tick, thrown = cmd.thrown}
+      car_brake(e, car)
+      return done(w)
+    end
+  end
+  if not why then
+    local got = car_roll(w, cmd, car, cmd.target.position, cmd.standoff or 12, cmd.speed or 0.12)
+    if got == "stuck" then why = "stuck" end
+  end
+  if why then
+    w.car_result = {why = why, tick = tick, left = cmd.left, thrown = cmd.thrown}
+    local b = cmd.back or car.position
+    w.cmd = {type = "drive", x = b.x, y = b.y, radius = 4}
+  end
+end
+
+-- An error in the driving code must not leave the throttle open: brake, then fail as usual.
+local function car_guard(fn)
+  return function(w, cmd)
+    local ok, err = pcall(fn, w, cmd)
+    if not ok then
+      if w.entity.valid and w.entity.vehicle then
+        w.entity.riding_state = {acceleration = defines.riding.acceleration.braking, direction = defines.riding.direction.straight}
+      end
+      w.error = "lua: " .. tostring(err)
+      w.cmd, w.queue, w.loop = nil, {}, nil
+    end
+  end
+end
+
+handlers.board = car_guard(car_board)
+handlers.alight = car_guard(car_alight)
+handlers.drive = car_guard(car_drive)
+handlers.engage = car_guard(car_engage)
+
 -- A character with a player charts the ground around it; one driven by script does not.
 -- The user allows making up for that (and only that): every 3 seconds a worker charts the 3
 -- chunks around itself, as a walking player would. Nothing is charted elsewhere. A worker that
@@ -1250,6 +1618,7 @@ M.events = {
     s.paths[event.id] = nil
     if not (w and w.cmd and w.cmd.path_id == event.id and w.entity and w.entity.valid) then return end
     local cmd = w.cmd
+    if cmd.type == "drive" or cmd.type == "engage" then return car_path(w, cmd, event) end
     local goal = leg(cmd)
     if event.path then
       count("path")
@@ -1461,6 +1830,35 @@ M.status = function()
   for name, w in pairs(state().workers) do
     if w.entity and w.entity.valid then -- a worker killed since the last tick is left out (seen as missing)
       out[name] = describe(w)
+    end
+  end
+  return helpers.table_to_json(out)
+end
+
+-- vehicles(json): {names = [...]}: each named worker's place, health, command and, when it sits in
+-- a vehicle, the vehicle's health, speed, fuel and rounds (agent/heavy.py). VEHICLE_VERSION tells
+-- the tool that the handlers board / drive / engage / alight are loaded.
+local VEHICLE_VERSION = 1
+M.vehicle_version = function() return "ok " .. VEHICLE_VERSION end
+
+M.vehicles = function(json)
+  local q = json and helpers.json_to_table(json) or {}
+  local s, out = state(), {}
+  local function r1(v) return math.floor(v * 10 + 0.5) / 10 end
+  for _, name in pairs(q.names or {}) do
+    local w = s.workers[name]
+    if w and w.entity and w.entity.valid then
+      local e = w.entity
+      local p = e.position
+      local row = {x = r1(p.x), y = r1(p.y), hp = math.floor(e.health), doing = w.cmd and w.cmd.type or nil,
+        queued = #w.queue, error = w.error, result = w.car_result, left = w.cmd and w.cmd.left or nil}
+      local car = e.vehicle
+      if car then
+        local fuel = car.get_fuel_inventory()
+        row.car = {name = car.name, hp = math.floor(car.health), max = car.max_health, speed = r1(car.speed * 60),
+          fuel = fuel and fuel.get_item_count() or 0, rounds = car_rounds(w, car)}
+      end
+      out[name] = row
     end
   end
   return helpers.table_to_json(out)

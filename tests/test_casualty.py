@@ -4,6 +4,7 @@ import json
 import tempfile
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
 from unittest import mock
 
@@ -75,7 +76,9 @@ class Breaker(unittest.TestCase):
         self.assertEqual(tripped, ["power2-feed-north-1"])
         rec = state["plans"]["power2-feed-north-1"]
         self.assertEqual((rec["walk"], rec["site"], rec["until"]), (C.TRIP, 0, now + C.BAR))
-        why = C.barred("power2-feed-north-1", now + 60, state)
+        # not the live game's power-critical list: the test's plan is an ordinary one
+        with unittest.mock.patch.object(C, "power_exempt", lambda name: False):
+            why = C.barred("power2-feed-north-1", now + 60, state)
         self.assertIn("on the way", why)
         self.assertIsNone(C.barred("power2-feed-north-1", now + C.BAR + 1, state))
 

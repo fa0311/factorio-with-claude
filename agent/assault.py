@@ -15,6 +15,9 @@ One nest at a time (older tools, kept):
       --mode creep   gun turrets carried by 2 to 4 workers (default 2)
       --mode wave    2 to 20 workers with submachine guns (default 8)
       --mode auto    (default) whichever the numbers favour for this nest
+      --mode heavy   1 to 4 tanks driven by workers: machine gun, poison capsules (agent/heavy.py,
+                     docs/heavy.md; --deploy X,Y sets where the tanks are set down)
+  bin/assault compare [NEST]          the candidate weapons against this evolution's enemies
   bin/assault campaign [X,Y ...]      standing order: keep taking the nest the pollution cloud reaches
                                       (those named first), wait for the depot when it is short, stop
                                       when no nest is within 2 chunks of the cloud (--reach N)
@@ -5920,7 +5923,7 @@ def main():
     rest = []
     it = iter(args)
     for a in it:
-        if a in ("--workers", "--from", "--mode", "--reach", "--first"):
+        if a in ("--workers", "--from", "--mode", "--reach", "--first", "--deploy"):
             opts[a] = next(it)
         elif a.startswith("--") and "=" in a:
             k, v = a.split("=", 1)
@@ -5945,6 +5948,11 @@ def main():
     elif cmd == "targets":
         h = Horde()
         h.refresh_targets(force=True)
+    elif cmd == "compare" or (cmd in ("plan", "run") and len(rest) == 2 and mode == "heavy"):
+        from . import heavy   # tanks (docs/heavy.md); reads with whatever assault module the game has
+        ensure_module(reload=False)
+        deploy = tuple(float(v) for v in opts["--deploy"].split(",")) if "--deploy" in opts else None
+        sys.exit(heavy.cli(cmd, resolve(rest[1]) if len(rest) > 1 else None, origin, workers, deploy))
     elif cmd in ("plan", "run") and len(rest) == 2:
         ensure_module(reload=cmd == "run")
         nest = resolve(rest[1])
