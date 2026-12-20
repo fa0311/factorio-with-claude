@@ -539,6 +539,11 @@ class Cover:
 
         def covered(n, q):
             return any(math.dist(q, t) <= COVER for t in self.planned.get(n, ()))
+        # A defence plan that lists p in `covers` vouches for all of it: a bastion faces the nests
+        # and holds what stands behind it, wherever its turrets are (docs/defense-v3.md; the NW
+        # black-start unit was held for 4 drills 30 tiles behind bastion-nw1, 2026-12-20).
+        if any(p.name in (plans[n].gives.get("covers") or []) for n in out):
+            return out, []
         left = [q for q in pts if not any(covered(n, q) for n in out)]
         while left:
             best = max(self.planned, key=lambda n: sum(1 for q in left if covered(n, q)), default=None)
