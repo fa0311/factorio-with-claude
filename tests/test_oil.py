@@ -131,5 +131,40 @@ class Trunk(unittest.TestCase):
         self.assertEqual(of.heading_of((0, 0), (1, -5)), "north")
 
 
+class Clearance(unittest.TestCase):
+    """A field plan keeps NEST_CLEAR from every spawner and worm, worms by their range."""
+
+    def _clear(self, enemies, extra=()):
+        import sqlite3
+        con = sqlite3.connect(":memory:")
+        con.execute("create table entity (name, type, force, x, y)")
+        con.executemany("insert into entity values (?, ?, 'enemy', ?, ?)", enemies)
+        return of.Clearance(con, extra=list(extra))
+
+    def test_spawner_and_worm_ranges(self):
+        c = self._clear([("biter-spawner", "unit-spawner", 0.0, 0.0), ("big-worm-turret", "turret", 300.0, 0.0)])
+        self.assertTrue(c.ok(41, 0))
+        self.assertFalse(c.ok(30, 0))
+        self.assertFalse(c.ok(300 + 45, 0))                    # big worm: 38 + margin
+        self.assertTrue(c.ok(300 + of.WORM_RANGE["big-worm-turret"] + of.WORM_MARGIN + 1, 0))
+
+    def test_scout_nests_get_slack(self):
+        c = self._clear([], extra=[(0.0, 0.0, 16.0)])
+        self.assertFalse(c.ok(50, 0))
+        self.assertTrue(c.ok(57, 0))
+
+    def test_guard_refuses_ground_and_breaches_list_pieces(self):
+        c = self._clear([("small-worm-turret", "turret", 0.0, 0.0)])
+
+        class P:
+            entities = [{"item": "pipe", "x": 10.5, "y": 0.5}, {"item": "pipe", "x": 80.5, "y": 0.5}]
+            _can = staticmethod(lambda x, y: True)
+            footprint = staticmethod(lambda e: [(int(e["x"]), int(e["y"]))])
+        p = c.guard(P())
+        self.assertFalse(p._can(10, 0))
+        self.assertTrue(p._can(80, 0))
+        self.assertEqual([b[1] for b in c.breaches(p)], [(10, 0)])
+
+
 if __name__ == "__main__":
     unittest.main()

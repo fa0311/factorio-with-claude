@@ -139,7 +139,9 @@ def hours_to_floor(amounts):
 class Chunks:
     """Charted chunks with a cost each: water, nests, buildings. A* between tiles."""
 
-    def __init__(self, con=None):
+    def __init__(self, con=None, own=()):
+        """`own`: tiles of entities that are ours to keep (a plan regenerated over itself): they
+        do not make a chunk busy."""
         con = con or db()
         self.charted = {(a, b) for a, b in con.execute("select cx, cy from charted")}
         from . import world
@@ -158,6 +160,9 @@ class Chunks:
         for (cx, cy, n) in con.execute(f"select cast(x / {CHUNK} as int) - (x < 0), cast(y / {CHUNK} as int) - (y < 0), count(*) "
                                        "from entity where force = 'player' group by 1, 2"):
             self.busy[(cx, cy)] = n
+        for t in own:
+            c = (math.floor(t[0] / CHUNK), math.floor(t[1] / CHUNK))
+            self.busy[c] = max(0, self.busy[c] - 1)
 
     def nest_distance(self, x, y):
         gx, gy = int(x // self.cell), int(y // self.cell)
@@ -398,6 +403,85 @@ def nest_rules():
         return 72.0, 120.0
 
 
+# Nothing of a field plan (pumpjack, pipe, pump, pole) stands closer than this to a spawner or a
+# worm: small worms reach 25 tiles (wiki 敵), spitters about 13-16 and a nest's units come out to
+# anything polluting or built near it. Bigger worms keep their range + WORM_MARGIN.
+NEST_CLEAR = 40.0
+WORM_MARGIN = 15.0
+REUSE = 0.5                 # extra cost a trunk tile pays where nothing of the plan's last version stands
+WORM_RANGE = {"small-worm-turret": 25, "medium-worm-turret": 30, "big-worm-turret": 38, "behemoth-worm-turret": 48}
+
+
+def _runtime_nests():
+    """Nests of runtime/threat-nests.json and runtime/explore-danger.json: [(x, y, slack)]; the
+    scouts' nests are chunk centroids, so they get a half chunk of slack."""
+    from .paths import ROOT
+    out = []
+    for name, slack in (("threat-nests.json", 0.0), ("explore-danger.json", CHUNK / 2)):
+        try:
+            d = json.loads((ROOT / "runtime" / name).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        rows = d.get("nests", []) if isinstance(d, dict) else d
+        for n in rows if isinstance(rows, list) else ():
+            if isinstance(n, dict) and isinstance(n.get("x"), (int, float)) and isinstance(n.get("y"), (int, float)):
+                out.append((float(n["x"]), float(n["y"]), slack))
+    return out
+
+
+class Clearance:
+    """Every known enemy that a field plan keeps NEST_CLEAR from: spawners and worms of
+    world.db, the nests of runtime/ (threat, scouts). ok(x, y) on a tile; worst(tiles)."""
+
+    def __init__(self, con=None, extra=None):
+        con = con or db()
+        pts = []
+        for name, x, y in con.execute("select name, x, y from entity where force = 'enemy' "
+                                      "and type in ('unit-spawner', 'turret')"):
+            r = WORM_RANGE.get(name)
+            pts.append((x, y, NEST_CLEAR if r is None else max(NEST_CLEAR, r + WORM_MARGIN)))
+        for x, y, slack in (_runtime_nests() if extra is None else extra):
+            pts.append((x, y, NEST_CLEAR + slack))
+        self.points = pts
+        self.cell = int(max([NEST_CLEAR] + [p[2] for p in pts])) + 1
+        grid = defaultdict(list)
+        for x, y, r in pts:
+            grid[(int(x // self.cell), int(y // self.cell))].append((x, y, r))
+        self.grid = grid
+
+    def near(self, x, y):
+        """The enemy whose clearance (x, y) breaks most: (gap, (ex, ey)); gap < 0 breaks it."""
+        gx, gy = int(x // self.cell), int(y // self.cell)
+        best = (1e9, None)
+        for a in (-1, 0, 1):
+            for b in (-1, 0, 1):
+                for ex, ey, r in self.grid.get((gx + a, gy + b), ()):
+                    g = math.dist((x + 0.5, y + 0.5), (ex, ey)) - r
+                    if g < best[0]:
+                        best = (g, (ex, ey))
+        return best
+
+    def ok(self, x, y):
+        return self.near(x, y)[0] >= 0
+
+    def guard(self, p):
+        """Make plan p keep clear: no tile of it (any entity) on ground ok() refuses."""
+        can = p._can
+        p._can = lambda x, y: can(x, y) and self.ok(x, y)
+        return p
+
+    def breaches(self, p):
+        """[(item, (x, y), enemy, distance)] of p's entities standing too close."""
+        out = []
+        for e in p.entities:
+            for c in p.footprint(e):
+                g, at = self.near(*c)
+                if g < 0:
+                    out.append((e["item"], c, at, round(math.dist((c[0] + 0.5, c[1] + 0.5), at), 1)))
+                    break
+        return out
+
+
 def target_header(p, plan):
     """Goals on the crude pipes of plan `plan` (its header): {tile: into}, and their centre."""
     ents = json.loads((PLANS / f"{plan}.json").read_text(encoding="utf-8"))["entities"]
@@ -440,12 +524,13 @@ def pump_sites(pts, start_box, end_box):
     return sorted(set(sites))
 
 
-def place_pump(p, at, d, radius=None):
+def place_pump(p, at, d, radius=None, prefer=()):
     """A pump facing d (it moves crude toward d) on free ground near tile `at`, with its two ends
     and a pole spot free. Returns (entity index, input tile, output tile, pole tile) or None."""
     radius = radius or CHUNK // 2
     cands = sorted(((at[0] + dx, at[1] + dy) for dx in range(-radius, radius + 1) for dy in range(-radius, radius + 1)),
                    key=lambda t: abs(t[0] - at[0]) + abs(t[1] - at[1]))
+    cands = [t for t in prefer if abs(t[0] - at[0]) <= 2 * radius and abs(t[1] - at[1]) <= 2 * radius] + cands
     fx, fy = STEP[d]
     for x, y in cands:
         # pump tiles: (x, y) and the one behind it; output in front of (x, y), input behind the second
@@ -475,7 +560,7 @@ def heading_of(a, b):
     return "south" if dy > 0 else "north"
 
 
-def pole_line(p, route, item="small-electric-pole"):
+def pole_line(p, route, item="small-electric-pole", prefer=()):
     """Small poles along the tiles of `route` (in order), each as far along as the wire reaches
     from the last; poles the plan already has beside the route (at the pumps) are used.
     Returns the poles in order."""
@@ -483,6 +568,8 @@ def pole_line(p, route, item="small-electric-pole"):
     reach = PROTOS.entity(item)["wire"]
     side = PROTOS.entity(item)["supply"] + 1
     mine = {t for t in p.tiles if p.entities[p.tiles[t]]["item"] == item}
+    # Poles that stand from the plan's last version are taken where they reach, before new ground.
+    mine |= {t for t in prefer if p._can(*t)}
     offsets = sorted(((dx, dy) for dx in range(-int(side), int(side) + 1) for dy in range(-int(side), int(side) + 1)),
                      key=lambda o: abs(o[0]) + abs(o[1]))
     look = int(reach * 2)
@@ -508,16 +595,19 @@ def pole_line(p, route, item="small-electric-pole"):
     poles.append(first)
     last = first
     while i < len(route) - 1:
-        best = None
+        best = own_best = None
         for k in range(i + 1, min(len(route), i + look)):
-            c, _ = spot_near(k, last)
+            c, had_it = spot_near(k, last)
             if c is not None and c != last:
                 best = (k, c)
+                if had_it:
+                    own_best = (k, c)
+        best = own_best or best       # a pole that is there already beats a farther new one
         if best is None:
             p.problems.append(f"no pole spot within reach of {last} along the trunk")
             return poles
         k, c = best
-        if c not in mine:
+        if c not in mine or c not in p.tiles:
             p.add(item, *c)
             mine.add(c)
         poles.append(c)
@@ -544,8 +634,31 @@ def field_plan(f, to, quiet=True):
     legs to the crude header of plan `to`, a pole line along the trunk from `to`'s poles."""
     from .oil import FluidPlan, pumpjack_field
     p = FluidPlan(f["name"], "")
-    ch = Chunks(p.world.db)
+    # What stands of this plan's last version is ours to lay over (Plan.ignore), its pipes too:
+    # FluidPlan takes every standing pipe for a foreign one of unknown fluid.
+    for t in p.ignore:
+        if p.pipe.get(t, (None,))[0] == "?" and t not in p.tiles:
+            del p.pipe[t]
+    # Pieces of the last version that stand: the trunk keeps to them where the rules allow, so a
+    # regeneration moves only what has to move.
+    old = json.loads((PLANS / f"{f['name']}.json").read_text(encoding="utf-8"))["entities"] \
+        if (PLANS / f"{f['name']}.json").exists() else []
+    stood = [e for e in old if all(c in p.ignore for c in p.footprint(e))]
+    stood_tiles = {c for e in stood for c in p.footprint(e)}
+    stood_poles = [(math.floor(e["x"]), math.floor(e["y"])) for e in stood if e["item"] == "small-electric-pole"]
+    stood_pumps = {}
+    for e in stood:
+        if e["item"] == "pump":
+            w, h = p.size("pump", e.get("dir", "north"))
+            tl = (math.floor(e["x"] - w / 2), math.floor(e["y"] - h / 2))
+            fx, fy = STEP[e.get("dir", "north")]
+            # place_pump's (x, y) is the front tile of the two
+            front = tl if (fx < 0 or fy < 0) else (tl[0] + w - 1, tl[1] + h - 1)
+            stood_pumps.setdefault(e.get("dir", "north"), []).append(front)
+    ch = Chunks(p.world.db, own=stood_tiles)
     block, guard = nest_rules()
+    clear = Clearance(p.world.db)
+    clear.guard(p)                            # NEST_CLEAR from every spawner and worm, a hard rule
     goals, home, hbox = target_header(p, to)
     pts = ch.path((f["cx"], f["cy"]), home)
     if not pts:
@@ -557,7 +670,8 @@ def field_plan(f, to, quiet=True):
         if c not in ch.charted:
             return 1000.0
         d = ch.nest_distance(*t)
-        return 1000.0 if d < block else (2.0 * (guard - d) / guard if d < guard else 0.0)
+        return (1000.0 if d < block else (2.0 * (guard - d) / guard if d < guard else 0.0)) \
+            + (0.0 if t in stood_tiles else REUSE)
 
     x1, y1, x2, y2 = f["box"]
     sites = pump_sites(pts, (x1, y1, x2, y2), hbox)
@@ -566,7 +680,7 @@ def field_plan(f, to, quiet=True):
     for k in sites:
         a = pts[k]
         b = pts[k + 1] if k + 1 < len(pts) else home
-        got = place_pump(p, (int(a[0]), int(a[1])), heading_of(a, b))
+        got = place_pump(p, (int(a[0]), int(a[1])), heading_of(a, b), prefer=stood_pumps.get(heading_of(a, b), ()))
         if got is None:
             p.problems.append(f"no room for a pump near {a}")
             return p
@@ -609,7 +723,7 @@ def field_plan(f, to, quiet=True):
             start = (out, OPPOSITE[d])
     # Power: along the trunk from the home end (the header's plan carries power) to the field.
     p.phase = 0
-    line = pole_line(p, list(reversed(expand_route(route))))
+    line = pole_line(p, list(reversed(expand_route(route))), prefer=stood_poles)
     from .oil import PROTOS
     reach = PROTOS.entity("small-electric-pole")["wire"]
     if line:
@@ -630,13 +744,16 @@ def field_plan(f, to, quiet=True):
         boxes.append((max(xs) - min(xs) + 1, max(ys) - min(ys) + 1))
         if max(boxes[-1]) > EXTENT:
             p.problems.append(f"leg {i} spans {boxes[-1]}, over the pipeline extent {EXTENT}")
+    for item, c, at, d in clear.breaches(p)[:5]:
+        p.problems.append(f"{item} at {c} stands {d} tiles from the enemy at {at}, under the clearance "
+                          f"{NEST_CLEAR:.0f}: clear the nest first (bin/assault)")
     am = [w[2] for w in f["wells"]]
     mp = mining_productivity(p.world.db)
     p.description = (f"Oil field {f['name']} (atlas id {f['id']}, agent/oil_fields.py): {n} pumpjacks, {total}% = "
                      f"{rate(am):.1f} crude/s now by the wells' yield, {rate(am, 0, mp):.1f} with mining productivity "
                      f"+{mp * 100:.0f}%; {rate(am, 10, mp):.1f} after 10 h, floor {rate(am, 1e6, mp):.1f}; trunk of {len(route)} pipe tiles in "
                      f"{len(legs)} legs with {len(pumps)} pumps (1,200/s each) to the crude header of {to}; "
-                     f"{len(line)} poles along it from {to}. Nearest nest {f['nest_dist']:.0f} tiles ({f['spawners']} spawners)"
+                     f"{len(line)} poles along it from {to}; nothing within {NEST_CLEAR:.0f} tiles of a spawner or worm. Nearest nest {f['nest_dist']:.0f} tiles ({f['spawners']} spawners)"
                      + (": clear it before building (bin/assault)." if f["nest_dist"] < guard else "."))
     p.meta = {"x": {"kind": "oil-field", "field": f["name"], "to": to, "pumps": [list(q[1]) for q in pumps],
                     "legs": boxes, "crude_now": round(rate(am), 1)}}
