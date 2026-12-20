@@ -82,10 +82,13 @@ class Breaker(unittest.TestCase):
         self.assertIn("on the way", why)
         self.assertIsNone(C.barred("power2-feed-north-1", now + C.BAR + 1, state))
 
-    def test_exempt_plans_are_never_barred(self):
+    def test_fighting_plans_pause_only_while_overrun(self):
         state = {"plans": {}}
-        tripped, _ = C.update(state, {"bastion-nw2": self.deaths(1000.0, 10, "site")}, 1000.0)
-        self.assertEqual(tripped, [])
+        tripped, _ = C.update(state, {"bastion-nw2": self.deaths(1000.0, 10, "walk")}, 1000.0)
+        self.assertEqual(tripped, [])                          # the walk there never bars a bastion
+        tripped, _ = C.update(state, {"bastion-nw2": self.deaths(1000.0, C.FIGHT_TRIP, "site")}, 1000.0)
+        self.assertEqual(tripped, ["bastion-nw2"])
+        self.assertEqual(state["plans"]["bastion-nw2"]["until"], 1000.0 + C.FIGHT_BAR)
 
     def test_old_deaths_do_not_trip_again_and_the_bar_doubles(self):
         now = 10_000.0

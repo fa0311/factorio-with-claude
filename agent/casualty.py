@@ -15,7 +15,7 @@ The rule (docs/defense-v3.md, "死者ブレーカー"):
     breaker: the plan gets no walking builders for BAR seconds, doubled with every trip within
     FORGET seconds of the last (BAR_MAX at most). Robots still build it: the foreman drops only
     the walking jobs, ghosts for a roboport network stay (agent/robots.prepare);
-  - plans that fight for the ground (EXEMPT: bastions, defence, assault) are never barred, nor a
+  - plans that fight for the ground (EXEMPT: bastions, defence, assault) are barred only shortly while overrun (FIGHT_*), nor a
     power-critical repair (agent/powercrit.py: a standing plan that lost part of the boilers' fuel
     or pole chain); its deaths still count and its attention item asks for the bastion;
   - a barred plan raises one attention item with the commands that end the danger: clear the
@@ -55,6 +55,9 @@ BAR_MAX = 4 * 3600 # the longest bar
 FORGET = 4 * 3600  # seconds after a trip when the next one starts again at BAR
 REFRESH = 60       # seconds between two reads of the log
 TAIL = 2_500_000   # bytes of the log read (about 2.5 hours on 2026-12-20)
+FIGHT_TRIP = 3     # deaths at the site of a fighting plan (EXEMPT) within FIGHT_WINDOW that pause its builders
+FIGHT_WINDOW = 600
+FIGHT_BAR = 900
 EXEMPT = ("bastion-", "defense-", "assault-", "returns-", "robots-ring")
 CELL = 64          # tiles: the grid that finds the entities near a death
 
@@ -203,9 +206,23 @@ def update(state, hits, now):
         if not rec.get("until") and now - rec.get("tripped", 0) > FORGET:
             del plans[name]
     for name, ds in hits.items():
-        if name.startswith(EXEMPT):
-            continue
         rec = plans.get(name) or {}
+        if name.startswith(EXEMPT):
+            # A plan that fights for the ground is not barred for the walk there, but builders do
+            # not go on feeding a site that is being overrun: FIGHT_TRIP deaths at the site within
+            # FIGHT_WINDOW give the turrets FIGHT_BAR seconds to deal with the attack
+            # (bastion-hit-8, 2026-12-21: 11 builders in 30 minutes, one after the other).
+            new = [d for d in ds if d[4] == "site" and d[0] > rec.get("tripped", 0) and now - d[0] <= FIGHT_WINDOW]
+            if rec.get("until") or len(new) < FIGHT_TRIP:
+                continue
+            last = max(new, key=lambda d: d[0])
+            plans[name] = {"trips": 1, "tripped": now, "until": now + FIGHT_BAR, "deaths": len(new), "walk": 0,
+                           "site": len(new), "by": dict(Counter(d[3] for d in new).most_common(4)),
+                           "at": [last[1], last[2]]}
+            tripped.append(name)
+            if name in released:
+                released.remove(name)
+            continue
         new = [d for d in ds if d[0] > rec.get("tripped", 0) and now - d[0] <= WINDOW]
         if rec.get("until") or len(new) < TRIP:
             continue
