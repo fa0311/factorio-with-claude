@@ -3,7 +3,6 @@
  "manual": false,
  "builder": "robots",
  "first": [
-  "v2-feed-y-battery-1",
   "robots-ring-north",
   "oil2-coal",
   "coal-nw-2",
