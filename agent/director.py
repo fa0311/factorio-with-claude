@@ -712,7 +712,9 @@ def database(state):
         state["db_map"] = now + (MAP_EVERY if journal else 120)
         world.scan()
     if now >= state.get("db_outposts", 0):
-        state["db_outposts"] = now + 15
+        # With the journal a loss at an outpost is told when it happens; the scans (15 s of
+        # calls a pass, 2026-12-20) are then the check behind it, like the base scan.
+        state["db_outposts"] = now + (OUTPOSTS_EVERY if journal else 15)
         outposts(db, state, now)
     db.close()
 
@@ -1171,6 +1173,7 @@ def part(name, fn, *args):
 
 PARTS = {}
 OUTPOST_ROUNDS = 8   # outpost passes (15 s each) in which every plan outside the base box is scanned once
+OUTPOSTS_EVERY = 300 # seconds between two outpost scan passes while the world journal runs
 MAP_EVERY = 1800     # seconds between two scans of the base while the world journal runs
 LIVE_EVERY = 5       # seconds between two live syncs (world.sync_live: one strip of the base box each)
 _threads = {}
