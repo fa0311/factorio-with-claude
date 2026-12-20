@@ -532,7 +532,10 @@ def routes(rows, obs):
     # With piercing in stock the loops also top up the chests of chest-fed turrets with it
     # (the chest's inserter loads whatever the turret takes; piercing hits harder).
     pierce = piercing_ready(src, getattr(routes, "latched", False))
-    loose = [r for r in rows if r["supply"] in ("hauler", "none") or (pierce and r["supply"] == "chest")]
+    from . import autopilot
+    pins = autopilot.read_pins()   # no hauler walks into an area the operator holds
+    loose = [r for r in rows if (r["supply"] in ("hauler", "none") or (pierce and r["supply"] == "chest"))
+             and not autopilot.held_at(r["x"], r["y"], pins)]
     for r in loose:
         r["chest"] = next((f["at"] for f in r["feeders"] if f["kind"] == "container" and f.get("at")), None) \
             if r["supply"] == "chest" else None

@@ -862,7 +862,12 @@ def salvage_targets(nests=None):
             nests = []
     db = World().db
     corpses = [(x, y) for x, y in db.execute("select x, y from entity where name = 'character-corpse'")]
-    far = [c for c in corpses if all(math.dist(c, (n["x"], n["y"])) > SALVAGE_NEST_GAP for n in nests)]
+    # every spawner and worm the map knows, not only the twelve nests of the minute's look, and
+    # nothing in an area the operator holds
+    from . import autopilot, robots
+    grid, pins = robots.enemy_grid(), autopilot.read_pins()
+    far = [c for c in corpses if all(math.dist(c, (n["x"], n["y"])) > SALVAGE_NEST_GAP for n in nests)
+           and not robots.unsafe(c, grid) and not autopilot.held_at(c[0], c[1], pins)]
     return sorted(far, key=lambda c: math.dist(c, SPAWN))
 
 

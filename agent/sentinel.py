@@ -529,13 +529,17 @@ class Sentinel:
         # Nothing is rebuilt under a nest (2026-12-20 12:44-12:49: four rescue workers died at
         # 293..347, 202..204 beside the east nest, rebuilding what it had just destroyed). Those
         # wait until the nest is gone (bin/assault) and are left to the foreman meanwhile.
+        from . import autopilot, robots
         nests = nests_known()
+        grid, pins = robots.enemy_grid(), autopilot.read_pins()   # every spawner and worm of world.db; held areas
         near = [m for m in entries if any(math.dist((m["ent"]["x"], m["ent"]["y"]), (n["x"], n["y"])) < RESCUE_NEST_GAP
-                                          for n in nests)]
+                                          for n in nests)
+                or robots.unsafe((m["ent"]["x"], m["ent"]["y"]), grid)
+                or autopilot.held_at(m["ent"]["x"], m["ent"]["y"], pins)]
         if near:
             for m in near:
                 self.missing.pop((m["ent"]["x"], m["ent"]["y"]), None)
-            self.log(f"sentinel: {len(near)} lost entities lie within {RESCUE_NEST_GAP} tiles of a nest: "
+            self.log(f"sentinel: {len(near)} lost entities lie within {RESCUE_NEST_GAP} tiles of a nest or in a held area: "
                      f"not rebuilt by rescue workers (e.g. {near[0]['ent']['item']} at {near[0]['ent']['x']},{near[0]['ent']['y']})")
             entries = [m for m in entries if m not in near]
         plan = {"name": "rescue", "entities": [dict(m["ent"]) for m in entries]}

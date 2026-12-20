@@ -71,6 +71,15 @@ def read_pins():
         return {"manual": True, "_error": str(error)}
 
 
+def held_at(x, y, pins=None):
+    """Does (x, y) lie in a hold_area of the pins? Nothing of ours walks there: builders
+    (agent/schedule.py), rescue workers, ammunition haulers, salvage."""
+    for a in (read_pins() if pins is None else pins).get("hold_area") or []:
+        if a[0] <= x <= a[2] and a[1] <= y <= a[3]:
+            return True
+    return False
+
+
 def merge(order, pins=None, forced=(), dropped=(), known=None, urgent=()):
     """The queue to write: the scheduler's order with the operator's pins and the automatic
     insertions applied.
