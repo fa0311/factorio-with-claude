@@ -42,7 +42,8 @@
   "v2-feed-steel-1",
   "v2-purple-1",
   "v2-py-link-1a",
-  "military-cell"
+  "military-cell",
+  "military-pack-2"
  ],
  "after": {
   "fix-engine-depot": [

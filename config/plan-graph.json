@@ -1250,10 +1250,10 @@
     "coal-nw-export"
    ],
    "gives": {
-    "coal": 90
+    "coal": 270
    },
    "by": "transport-belt",
-   "note": "even tap on coal-nw-export's trunk (-51.5,-157), belt up x=-47 to (-47,-189); electric-furnace sink at the end for stray ore; bin/military coal"
+   "note": "even tap on coal-nw-export's trunk (-51.5,-157), belt up x=-47 to (-47,-189); electric-furnace sink at the end for stray ore; bin/military coal; splitter (-48.5,-160.5) feeds military-pack-2's N1"
   },
   "military-pack": {
    "class": "science",
@@ -1802,6 +1802,30 @@
    ],
    "gives": {},
    "note": "military packs to v2-cell-1a's 70 labs (free west lane of its green bus lane x=146, inserter (147,108)): one lab group holds red, green, blue, military; bin/military cell"
+  },
+  "military-pack-2": {
+   "class": "science",
+   "needs": [
+    "military-pack",
+    "military-coal",
+    "military-ammo",
+    "military-labs"
+   ],
+   "tech": [
+    "military-science-pack"
+   ],
+   "gives": {
+    "pack": "military-science-pack",
+    "science": 36
+   },
+   "uses": {
+    "iron-plate": 162,
+    "copper-plate": 18,
+    "steel-plate": 9,
+    "stone-brick": 180,
+    "coal": 180
+   },
+   "note": "second military block west of military-pack (x -94..-48, y -182..-161), 2 units upside down + [piercing < mag > piercing]; packs side-load onto military-labs at (-18,-161); bin/military pack2"
   }
  }
 }

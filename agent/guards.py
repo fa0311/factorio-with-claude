@@ -119,7 +119,7 @@ def half(v):
 
 
 # Generators agent/autopilot.py GENERATORS does not list (the director cannot heal these plans).
-OTHER_GENERATORS = [(r"(mall|robots)-.+", "bin/robots"), (r"v2-.+", "bin/scale"), (r"radar-2-.+", "bin/atlas radar --write"),
+OTHER_GENERATORS = [(r"military-.+", "bin/military"), (r"(mall|robots)-.+", "bin/robots"), (r"v2-.+", "bin/scale"), (r"radar-2-.+", "bin/atlas radar --write"),
                     (r"defense-ring-.+", "bin/perimeter ring"), (r"stone-(link|north)", "bin/links"),
                     (r"power2-.+|power-link", "bin/power2"), (r".+-guard", "bin/outposts"), (r"ammo-depot", "bin/quartermaster depot"),
                     (r"builder-.+", "bin/supply"), (r"defense-.+", "bin/defense"), (r"rail-.+", "bin/rail")]

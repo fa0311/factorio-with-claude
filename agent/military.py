@@ -1,13 +1,14 @@
 """Military science packs for the survival research (turret damage and fire rate, lasers).
 
   bin/military                 the plans, the target rate and the machines it takes
-  bin/military all [-q]        generate military-coal, military-labs, military-cell and military-ammo (in that order)
+  bin/military all [-q]        generate military-coal, -labs, -cell, -ammo and -pack-2 (in that order)
   bin/military coal|labs|cell|ammo  only that plan (labs and cell keep their saved layout;
                                --fresh lays them out again)
+  bin/military pack2           military-pack-2, the second block (36 packs/min), west of the first
   bin/military pack            military-pack too (by name only: a fresh layout re-lays ~90 standing
                                belt pieces of its taps, see generate())
   bin/military rates [N]       machines and raw materials for N packs a minute (default TARGET)
-  bin/military check           overlaps, power (agent.oil.check) of all four plans
+  bin/military check           overlaps, power (agent.oil.check) of all six plans
 
 2026-12-20: blue-pack (whose pack belt at y=-190 took the packs) was retired, so the packs now
 leave on military-labs' own belt to the labs of `factory`; military-coal takes the north-west
@@ -123,7 +124,8 @@ DOC = {
         "Coal for military-pack's grenades (%(coal).0f/min used at full rate) from the north-west coal: a "
         "splitter in coal-nw-export's trunk at (-51.5,-157) (even; our dead-end side backs up), a belt "
         "north round power2-line-north's pole and up x=-47 to (-47,-189), where military-pack takes it under "
-        "the blue trunk. At the far end an electric furnace takes any ore that is not coal. agent/military.py"),
+        "the blue trunk. At the far end an electric furnace takes any ore that is not coal. A splitter at "
+        "(-48.5,-160.5) (even) sends military-pack-2's coal north into its N1 (y=-162). agent/military.py"),
 }
 
 
@@ -405,6 +407,9 @@ def coal_plan(coal_need):
             if near_nest(t, nests):
                 p.problems.append(f"coal branch: {t} is within {NEST_CLEAR} tiles of a nest")
     p.belt(COAL_PATH, last="east")
+    from .expand import splice
+    p.entities, probs = splice(p.entities, B_COAL_SPLIT, "east", tiles=p.tiles)   # military-pack-2's coal
+    p.problems += probs
     sink(p)
     if not tap_in_source():
         print(f"military-coal: the tap splitter is not in {COAL_SOURCE} yet: "
@@ -551,7 +556,8 @@ def labs_plan(fresh=False):
         "the free south lane of the rows' north belt (y=-137 and -125). A splitter at (6,-132.5) between "
         "the rows sends the other half (all of it once factory's labs are full) out of its west side to military-cell, "
         "the science cell's labs. Up to 32 packs/min used here "
-        "(32 labs, 60 s units); the block makes at most %.0f/min. agent/military.py" % block_rate())
+        "(32 labs, 60 s units); military-pack makes at most %.0f/min onto it; military-pack-2's %.0f/min side-load "
+        "onto its west lane at (-18,-161). agent/military.py" % (block_rate(), b_rate()))
     return p
 
 
@@ -708,7 +714,171 @@ def ammo_plan():
     return p
 
 
-ALL = ("military-coal", "military-labs", "military-cell", "military-ammo")
+# ---------------------------------------------------------------- military-pack-2
+# 2026-12-20: military-pack makes at most 18 packs a minute (2 pack machines); the survival techs
+# (military-3, laser damage and speed, physical damage 5+, weapon speed 5+: 100-500 units each)
+# took hours. A second block, two of military-pack's units side by side, in the free ground west
+# of it (between the coal belt x=-47 and coal-nw-export's trunk x=-95, south of robots-ring-04's
+# poles and power2-line-north's pole at (-72,-178)). It is military-pack turned upside down, so
+# that every input arrives on its own row and the coal and the packs leave at the south:
+#   y -182  bricks: military-pack's S2 (dead end at x=-36) on west, under the coal belt, south at B_BRICK_X
+#   y -176  S4 steel  \  military-pack's steel and copper taps, which military-ammo lengthened to
+#   y -175  S3 copper /  x=-44, on west under the coal belt to the piercing machines
+#   y -174  inserters (copper, steel into the piercing machines)
+#   -173..-171  R2  [PIERCING < MAG > PIERCING]   (at the east end: S1 flows west, so every pack
+#                                                  machine is downstream of a piercing machine)
+#   y -170  inserters (iron to the magazines, rounds out onto S1's south lane)
+#   y -169  S2 bricks (west); east of its head military-ammo's iron (lengthened west) turns south
+#   y -168  S1 iron (north lane: side-loaded from the north at its head) | piercing (south lane)
+#   y -167  inserters (iron, rounds, bricks into R1)
+#   -166..-164  R1  [G > P < W > P < G][G > P < W > P < G]
+#   y -163  inserters (coal in, packs out long-handed over N1)
+#   y -162  N1 coal (west), from a splitter in military-coal's belt at (-49,-160.5); sink at its west end
+#   y -161  pack belt (east), under the coal belt, side-loads onto military-labs' belt at (-18,-161)
+# One unit makes 18 packs a minute; the grenades (5.6 a machine) bind next.
+B_UNITS = 2
+B_X0 = -89                     # the first grenade machine's west tile
+B_PB, B_N1, B_R1, B_S1, B_S2, B_R2, B_S3, B_S4 = -161, -162, -166, -168, -169, -173, -175, -176
+B_BRICK_ROW = S2               # military-pack's brick belt (y=-182), dead end at x = R1[2][1]
+B_UNIT = [GRENADE, PACK, WALL, PACK, GRENADE]
+B_COAL_SPLIT = (-49, -161)     # splitter (facing east) on military-coal's y=-160 leg: north output feeds N1
+B_PB_END = (-19, -161)         # the pack belt's last tile, east into military-labs' south-going belt (x=-18)
+B_UNDER_COAL = (-46, -48)      # every west-going input dives under the coal belt (x=-47) here
+AMMO_IRON_END = (-39, AMMO_IRON)   # military-ammo's iron belt ends here (facing west)
+B_JUNK = 2                     # steel and copper run on past the last pickup: a stray plate (an iron
+                               # plate rode the steel belt, 2026-12-20) stops on a tile nobody picks from
+
+
+def b_r1():
+    return [(item, B_X0 + 20 * u + 4 * i) for u in range(B_UNITS) for i, item in enumerate(B_UNIT)]
+
+
+def b_r2():
+    """[PIERCING < MAG > PIERCING] under the east end of R1: the east piercing machine drops
+    east of the last pack machine's piercing inserter, so the rounds reach every pack machine."""
+    last_pack = max(x for item, x in b_r1() if item == PACK)
+    px2 = last_pack + 2                       # drops at px2 + 2, east (upstream) of last_pack + 1
+    return [(PIERCING, px2 - 8), (MAG, px2 - 4), (PIERCING, px2)]
+
+
+def b_cols():
+    """East-end columns: the bricks come down at brick_x into S2's head, the iron at iron_x into
+    S1 (whose head is one tile further east, so the iron side-loads onto S1's north lane)."""
+    east = max(max(x for _, x in b_r1()), max(x for _, x in b_r2())) + 2
+    return {"brick_x": east + 1, "iron_x": east + 2, "s1_head": east + 3}
+
+
+def b_rate():
+    r = rates(1.0)
+    have = {}
+    for item, _ in b_r1() + b_r2():
+        have[item] = have.get(item, 0) + 1
+    return min(have[item] * r["per"][item] / r["need"][item] for item in have)
+
+
+def pack2_plan():
+    p = Plan("military-pack-2", "")
+    r1, r2, cols = b_r1(), b_r2(), b_cols()
+    mid1, mid2 = B_R1 + 1, B_R2 + 1
+    for item, x in r1:
+        p.add(AM2, x, B_R1, recipe=item)
+    for item, x in r2:
+        p.add(AM2, x, B_R2, recipe=item)
+    units = [r1[i:i + len(B_UNIT)] for i in range(0, len(r1), len(B_UNIT))]
+    for unit in units:
+        for k, (item, x) in enumerate(unit):
+            if item == GRENADE:
+                ins(p, FAST, x + 1, B_N1 - 1, "north")          # coal from N1
+                ins(p, INS, x + 1, B_S1 + 1, "south")           # iron from S1
+                ins(p, INS, x + 3 if k == 0 else x - 1, mid1, "east" if k == 0 else "west")
+            elif item == PACK:
+                ins(p, LONG, x + 1, B_N1 - 1, "south")          # packs over N1 onto the pack belt
+                ins(p, INS, x + 1, B_S1 + 1, "south")           # piercing rounds from S1
+            else:
+                ins(p, LONG, x, B_S1 + 1, "south")              # bricks from S2 (over S1)
+                ins(p, LONG, x + 2, B_S1 + 1, "south")
+                ins(p, INS, x - 1, mid1, "west")
+                ins(p, INS, x + 3, mid1, "east")
+    (_, pa), (_, mx), (_, pb) = r2
+    ins(p, LONG, mx + 1, B_S2 - 1, "north")                     # iron from S1 (over S2)
+    ins(p, LONG, mx + 2, B_S2 - 1, "north")
+    ins(p, INS, mx - 1, mid2, "west")                           # magazines into both piercing machines
+    ins(p, INS, mx + 3, mid2, "east")
+    for px in (pa, pb):
+        ins(p, LONG, px + 2, B_S2 - 1, "south")                 # rounds onto S1's south lane
+        ins(p, INS, px + 1, B_S3 + 1, "south")                  # copper from S3
+        ins(p, LONG, px, B_S3 + 1, "south")                     # steel from S4
+    first = min(x for _, x in r1)
+    packs = [x for item, x in r1 if item == PACK]
+    # --- the pack belt: east, under the coal splitter, the N1 riser and the coal belt, onto military-labs
+    sx = B_COAL_SPLIT[0]
+    p.belt([(min(packs) + 1, B_PB), (sx - 2, B_PB)], last="east")
+    p.add("underground-belt", sx - 1, B_PB, dir="east", ug="input")
+    p.add("underground-belt", B_UNDER_COAL[0], B_PB, dir="east", ug="output")
+    p.belt([(B_UNDER_COAL[0] + 1, B_PB), B_PB_END], last="east")
+    # --- N1: coal from the splitter's north output, north one tile and west to the first grenade
+    riser = (sx + 1, B_PB)
+    p.belt([riser, (riser[0], B_N1), (first + 1, B_N1)], last="west")
+    b_sink(p, first)
+    # --- S1: iron side-loaded at its head; S2: bricks from the north
+    p.belt([(cols["s1_head"], B_S1), (first + 1, B_S1)], last="west")
+    wall_x = min(x for item, x in r1 if item == WALL)
+    bx = cols["brick_x"]
+    p.belt([(bx, B_S2), (wall_x, B_S2)], last="west")
+    # bricks: military-pack's S2 on west from its end, under the coal belt, south to S2's head,
+    # under S4/S3
+    brick_end = R1[2][1]
+    p.belt([(brick_end - 1, B_BRICK_ROW), (B_UNDER_COAL[0] + 1, B_BRICK_ROW)], last="west")
+    p.add("underground-belt", B_UNDER_COAL[0], B_BRICK_ROW, dir="west", ug="input")
+    p.add("underground-belt", B_UNDER_COAL[1], B_BRICK_ROW, dir="west", ug="output")
+    p.belt([(B_UNDER_COAL[1] - 1, B_BRICK_ROW), (bx, B_BRICK_ROW), (bx, B_S4 - 2)], last="south")
+    p.add("underground-belt", bx, B_S4 - 1, dir="south", ug="input")
+    p.add("underground-belt", bx, B_S3 + 1, dir="south", ug="output")
+    p.belt([(bx, B_S3 + 2), (bx, B_S2 - 1)], last="south")
+    # iron: military-ammo's iron belt on west, under the coal belt, along y=-169 to iron_x, south
+    ix = cols["iron_x"]
+    p.belt([(AMMO_IRON_END[0] - 1, AMMO_IRON), (B_UNDER_COAL[0] + 1, AMMO_IRON)], last="west")
+    p.add("underground-belt", B_UNDER_COAL[0], AMMO_IRON, dir="west", ug="input")
+    p.add("underground-belt", B_UNDER_COAL[1], AMMO_IRON, dir="west", ug="output")
+    if B_UNDER_COAL[1] - 1 == ix:
+        p.add("transport-belt", ix, AMMO_IRON, dir="south")
+    else:
+        p.belt([(B_UNDER_COAL[1] - 1, AMMO_IRON), (ix, AMMO_IRON)], last="south")
+    # steel (S4) and copper (S3): the ammo row's ends (x=WEST) on west to the west piercing machine
+    for row in (B_S4, B_S3):
+        p.belt([(WEST - 1, row), (B_UNDER_COAL[0] + 1, row)], last="west")
+        p.add("underground-belt", B_UNDER_COAL[0], row, dir="west", ug="input")
+        p.add("underground-belt", B_UNDER_COAL[1], row, dir="west", ug="output")
+        p.belt([(B_UNDER_COAL[1] - 1, row), (pa - B_JUNK, row)], last="west")
+    nests = nest_tiles()
+    for t in ((first - 6, B_S4), (B_PB_END[0], B_PB)):
+        if near_nest(t, nests):
+            p.problems.append(f"military-pack-2: {t} is within {NEST_CLEAR} tiles of a nest")
+    place_poles(p, (first - 6, B_S3 + 1, cols["s1_head"], B_N1), nearest_pole(p, WEST, S3 - 2))
+    rate = b_rate()
+    rr = rates(rate)["raw"]
+    p.description = (
+        "Military science packs, second block: %.0f/min at most (%d pack machines; with military-pack %.0f/min). "
+        "military-pack's two units upside down west of it (x %d..%d, y %d..%d): [grenade > pack < wall > pack < "
+        "grenade] x %d over N1 coal (from a splitter in military-coal at (-48.5,-160.5)) and the pack belt (y=-161, "
+        "east under the coal belt onto military-labs' belt at x=-18); [piercing < magazine > piercing] at the east "
+        "end. Inputs on west from the dead ends of military-pack's bricks (y=-182), steel (-176) and copper (-175) "
+        "and military-ammo's iron (-169): %s a minute at full rate. Electric-furnace sink at N1's west end. "
+        "agent/military.py (bin/military pack2)" % (
+            rate, len(packs), rate + block_rate(), first - 5, cols["s1_head"], B_BRICK_ROW, B_PB, B_UNITS,
+            ", ".join(f"{k.replace('-plate', '').replace('stone-', '')} {v:.0f}" for k, v in sorted(rr.items()))))
+    return p
+
+
+def b_sink(p, first):
+    """military-coal's sink (inserter > electric furnace > inserter > chest) at N1's west end."""
+    p.add(INS, first, B_N1, drop="west")
+    p.add("electric-furnace", first - 3, B_N1 - 2)
+    p.add(INS, first - 4, B_N1, drop="west")
+    p.add("iron-chest", first - 5, B_N1)
+
+
+ALL = ("military-coal", "military-labs", "military-cell", "military-ammo", "military-pack-2")
 
 
 def generate(which=ALL, save=True, fresh=False):
@@ -723,9 +893,9 @@ def generate(which=ALL, save=True, fresh=False):
         if save:
             pack.save(depots=pack.depots)
         plans.append(pack)
-    makers = {"military-coal": lambda: coal_plan(rates(built)["raw"].get(COAL, 0)),
+    makers = {"military-coal": lambda: coal_plan(rates(built + b_rate())["raw"].get(COAL, 0)),
               "military-labs": lambda: labs_plan(fresh), "military-cell": lambda: cell_plan(fresh),
-              "military-ammo": ammo_plan}
+              "military-ammo": ammo_plan, "military-pack-2": pack2_plan}
     for name in ALL:                     # in this order: ammo routes around the labs belt
         if name not in which:
             continue
@@ -746,7 +916,8 @@ def print_rates(target):
     for item, n in r["machines"].items():
         print(f"  {item:26s} {r['need'][item]:6.1f}/min  {r['per'][item]:5.2f}/min a machine  -> {n} x {AM2}")
     print("  raw a minute:", ", ".join(f"{k} {v:.1f}" for k, v in sorted(r["raw"].items())))
-    print(f"the block makes at most {block_rate():.1f} packs/min")
+    print(f"military-pack makes at most {block_rate():.1f} packs/min, military-pack-2 {b_rate():.1f}: "
+          f"{block_rate() + b_rate():.1f} together")
     t = turret_piercing()
     print(f"turret piercing: {t['need']:.1f}/min ({TURRET_YELLOW_PER_HOUR} yellow/h at 5 against 8 damage) "
           f"-> {t['machines']} machine ({t['per']:.0f}/min); raw: iron {t['iron']:.0f}, steel {t['steel']:.1f}, "
@@ -766,9 +937,9 @@ def main():
         from . import oil
         sys.exit(1 if oil.check(["military-pack", *ALL]) else 0)
     which = {"all": ALL, "pack": ("military-pack",), "coal": ("military-coal",), "labs": ("military-labs",),
-             "cell": ("military-cell",), "ammo": ("military-ammo",)}[cmd]
+             "cell": ("military-cell",), "ammo": ("military-ammo",), "pack2": ("military-pack-2",)}[cmd]
     for p in generate(which, fresh="--fresh" in args):
-        if "-q" not in args and p.name in ("military-pack", "military-ammo"):
+        if "-q" not in args and p.name in ("military-pack", "military-ammo", "military-pack-2"):
             print(p.draw())
         print(PLANS / f"{p.name}.json", len(p.entities), "entities:", p.bill())
         if p.name == "military-coal":

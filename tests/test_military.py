@@ -75,5 +75,58 @@ class CellFeed(unittest.TestCase):
         self.assertEqual(m.cell_lane_ok(), [])
 
 
+class SecondBlock(unittest.TestCase):
+    def machines(self):
+        return [(item, x, m.B_R1) for item, x in m.b_r1()] + [(item, x, m.B_R2) for item, x in m.b_r2()]
+
+    def test_machines_do_not_overlap(self):
+        tiles = [(x + i, y + j) for _, x, y in self.machines() for i in range(3) for j in range(3)]
+        self.assertEqual(len(tiles), len(set(tiles)))
+
+    def test_rows_are_military_pack_upside_down(self):
+        # inserter rows between machines and belts, long-handed reach over one belt
+        self.assertEqual(m.B_N1, m.B_PB - 1)
+        self.assertEqual(m.B_R1 + 3, m.B_N1 - 1)          # coal/pack inserters on the row between
+        self.assertEqual(m.B_S1, m.B_R1 - 2)
+        self.assertEqual(m.B_S2, m.B_S1 - 1)
+        self.assertEqual(m.B_R2 + 3, m.B_S2 - 1)
+        self.assertEqual(m.B_S3, m.B_R2 - 2)
+        self.assertEqual(m.B_S4, m.B_S3 - 1)
+        # steel and copper arrive straight on military-pack's rows (B_S4 steel = S3, B_S3 copper = S4)
+        self.assertEqual((m.B_S4, m.B_S3), (m.S3, m.S4))
+
+    def test_every_pack_machine_is_downstream_of_a_piercing_drop(self):
+        # S1 flows west: a drop at x reaches pickups west of x
+        drops = [px + 2 for item, px in m.b_r2() if item == m.PIERCING]
+        for item, x in m.b_r1():
+            if item == m.PACK:
+                self.assertTrue(any(d > x + 1 for d in drops), x)
+
+    def test_each_pack_machine_has_a_grenade_and_a_wall_neighbour(self):
+        r1 = m.b_r1()
+        at = {x: item for item, x in r1}
+        for item, x in r1:
+            if item == m.PACK:
+                self.assertEqual({at.get(x - 4), at.get(x + 4)}, {m.GRENADE, m.WALL})
+
+    def test_east_columns_clear_the_machines_and_the_coal_belt(self):
+        c = m.b_cols()
+        east = max(x for _, x, _ in self.machines()) + 2
+        self.assertGreater(c["brick_x"], east)
+        self.assertLess(c["s1_head"], m.B_UNDER_COAL[1] + 1)            # west of the coal belt (x=-47)
+        self.assertEqual(c["iron_x"], m.B_UNDER_COAL[1] - 1)             # the iron turns south at once
+
+    def test_coal_splitter_feeds_the_riser(self):
+        from agent.expand import splitter_tiles
+        left, right = splitter_tiles(m.B_COAL_SPLIT, "east")
+        self.assertEqual(right[1], m.COAL_JOIN[1])                       # its belt tile is military-coal's y=-160 leg
+        self.assertTrue(m.COAL_PATH[1][0] < right[0] < m.COAL_JOIN[0])
+        self.assertEqual(left, (m.B_COAL_SPLIT[0], m.B_PB))
+        self.assertEqual(m.B_PB_END[0] + 1, m.PACK_TURN)                  # military-labs' belt runs south at x=-18
+
+    def test_rate(self):
+        self.assertAlmostEqual(m.b_rate(), 36.0)
+
+
 if __name__ == "__main__":
     unittest.main()
