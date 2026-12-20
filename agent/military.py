@@ -1,8 +1,9 @@
 """Military science packs for the survival research (turret damage and fire rate, lasers).
 
   bin/military                 the plans, the target rate and the machines it takes
-  bin/military all [-q]        generate military-coal, military-labs and military-ammo (in that order)
-  bin/military coal|labs|ammo  only that plan
+  bin/military all [-q]        generate military-coal, military-labs, military-cell and military-ammo (in that order)
+  bin/military coal|labs|cell|ammo  only that plan (labs and cell keep their saved layout;
+                               --fresh lays them out again)
   bin/military pack            military-pack too (by name only: a fresh layout re-lays ~90 standing
                                belt pieces of its taps, see generate())
   bin/military rates [N]       machines and raw materials for N packs a minute (default TARGET)
@@ -488,8 +489,31 @@ def belt_mouths(p, box):
     return out
 
 
-def labs_plan():
-    p = Plan("military-labs", "")
+def keep_saved(p):
+    """Lay the plan's last saved version again, piece for piece, when every piece still fits
+    (standing, or free and on no other plan's ground). True if it did; else p is left with
+    partial entities and the caller lays the plan out afresh on a new Plan.
+    The route search is not stable against a changed world: on 2026-12-20 a fresh layout of
+    military-labs moved 54 of its standing belt pieces to a parallel line for nothing."""
+    path = PLANS / f"{p.name}.json"
+    if not path.exists():
+        return False
+    from .layout import BELTS, base
+    before = len(p.problems)
+    for e in json.loads(path.read_text(encoding="utf-8"))["entities"]:
+        w, h = p.size(e["item"], e.get("dir", "north"))
+        if base(e["item"]) in BELTS:
+            # a belt piece of ours stands where the plan now has another belt kind (the splitter
+            # before the builder swaps it in): the builder replaces it, it is not in the way
+            p.ignore.update(c for c in p.footprint(e) if base(p.world.solid.get(c)) in BELTS)
+        extra = {k: v for k, v in e.items() if k not in ("item", "x", "y")}
+        p.add(e["item"], round(e["x"] - w / 2), round(e["y"] - h / 2), **extra)
+    if len(p.problems) > before:
+        return False
+    return True
+
+
+def labs_layout(p):
     west = min(PACK_DROPS)
     p.belt([(west, PACK_ROW), (PACK_TURN - 1, PACK_ROW)], last="east")
     (row1, end1, ins1), (row2, end2, ins2) = LAB_ROWS
@@ -504,11 +528,106 @@ def labs_plan():
     p.add(INS, *ins2, drop="south")
     place_poles(p, (ins2[0] - 2, ins2[1] - 2, ins2[0] + 2, ins2[1]), nearest_pole(p, *ins2))
     place_poles(p, (ins1[0] - 2, ins1[1] - 1, ins1[0] + 2, ins1[1] + 1), nearest_pole(p, *ins1))
+
+
+def labs_plan(fresh=False):
+    """The pack belt to factory's labs, laid as saved unless `fresh` (or it no longer fits),
+    with the splitter that sends half (all, once factory's labs are full) to the science cell
+    (military-cell)."""
+    from .expand import splice
+    p = Plan("military-labs", "")
+    if fresh or not keep_saved(p):
+        p = Plan("military-labs", "")
+        labs_layout(p)
+    other = SPLIT_OUT[0], SPLIT_OUT[1] - 1
+    if other not in p.tiles and not p._can(*other):
+        p.problems.append(f"the cell splitter's west tile {other} is taken")
+    else:
+        p.entities, probs = splice(p.entities, SPLIT_TL, "south", tiles=p.tiles)
+        p.problems += probs
     p.description = (
         "Military packs from military-pack to the 32 labs of factory: a belt from the pack machines' "
         "long-handed inserters (y=-190) east and south to the head of both lab rows, an inserter each onto "
-        "the free south lane of the rows' north belt (y=-137 and -125). Up to 32 packs/min used "
+        "the free south lane of the rows' north belt (y=-137 and -125). A splitter at (6,-132.5) between "
+        "the rows sends the other half (all of it once factory's labs are full) out of its west side to military-cell, "
+        "the science cell's labs. Up to 32 packs/min used here "
         "(32 labs, 60 s units); the block makes at most %.0f/min. agent/military.py" % block_rate())
+    return p
+
+
+# ---------------------------------------------------------------- military-cell
+# 2026-12-20: no lab held all four of red, green, blue and military packs: factory's 32 labs
+# get red, green, military; the science cell v2-cell-1a's 70 labs red, green, blue (and later
+# purple|yellow on S2). military-3, laser damage and fire rate, physical damage 5+, weapon speed
+# 5+ need all four and could never be researched. The cell's labs are where every pack ends
+# up (the roadmap wants purple, yellow and military together), so the military packs go there.
+# The cell's lab rows take red on the north lane of N1 and green on the north lane of N2 (bus
+# lanes x=137 and x=146 carry their pack on the east lane only; read from the game). The free
+# west lane of the green bus lane takes the military packs: an inserter east of the lane at
+# CELL_INJECT drops onto its far (west) lane, south of the first lab-row tap (splitter
+# (146,106.5)), so the three taps split military with green and every lab row's N2 belt carries
+# green | military; each lab's long-handed inserter takes both. Packs the labs do not use fill
+# that lane and stop at the inserter; green keeps its own lane.
+# The belt branches off military-labs between factory's two lab rows (SPLIT_TL, the splitter's
+# west output) and runs ~350 tiles round the factory to the cell's east side.
+CELL_PLAN = "v2-cell-1a"
+CELL_GREEN_X = 146            # the cell's logistic-pack bus lane (north), green on its east lane
+CELL_INJECT = (147, 108)      # inserter tile (drops west onto the lane); the belt ends east of it
+CELL_TAP_Y = 106              # the first lab-row tap (splitter) on the green lane: inject south of it
+SPLIT_TL = (5, -133)          # military-labs' splitter (facing south) on its belt at x=6
+SPLIT_OUT = (5, -132)         # its west output: the branch's first tile
+
+
+def cell_lane_ok():
+    """Problems if the cell's green lane is not where CELL_INJECT expects it."""
+    path = PLANS / f"{CELL_PLAN}.json"
+    if not path.exists():
+        return [f"{CELL_PLAN} has no plan"]
+    at = {(math.floor(e["x"]), math.floor(e["y"])): e for e in json.loads(path.read_text(encoding="utf-8"))["entities"]
+          if e["item"] == "transport-belt"}
+    x, y = CELL_INJECT
+    lane = at.get((CELL_GREEN_X, y))
+    if x != CELL_GREEN_X + 1 or not lane or lane.get("dir") != "north" or y <= CELL_TAP_Y:
+        return [f"{CELL_PLAN}: no north belt of the green lane at ({CELL_GREEN_X},{y}) south of its first lab tap"]
+    return []
+
+
+def pole_covers(p, x, y):
+    """A small pole (standing or in any plan) whose 5x5 supply area covers tile (x, y)."""
+    for dx in range(-2, 3):
+        for dy in range(-2, 3):
+            t = (x + dx, y + dy)
+            if p.world.solid.get(t) == POLE or p.reserved.get(t, ("", ""))[1] == POLE or (
+                    t in p.tiles and p.entities[p.tiles[t]]["item"] == POLE):
+                return True
+    return False
+
+
+def cell_plan(fresh=False):
+    p = Plan("military-cell", "")
+    p.problems += cell_lane_ok()
+    end = (CELL_INJECT[0] + 1, CELL_INJECT[1])
+    if fresh or not keep_saved(p):
+        p = Plan("military-cell", "")
+        p.problems += cell_lane_ok()
+        nests = nest_tiles()
+        a, b = SPLIT_OUT, end
+        box = (min(a[0], b[0]) - 41, min(a[1], b[1]) - 41, max(a[0], b[0]) + 41, max(a[1], b[1]) + 41)
+        if near_nest(a, nests) or near_nest(b, nests):
+            p.problems.append(f"route {a} -> {b}: an end is within {NEST_CLEAR} tiles of a nest")
+        else:
+            p.route(a, b, last="west", avoid=nest_avoid(a, b, nests) | belt_mouths(p, box))
+        p.add(INS, *CELL_INJECT, drop="west")           # picks off the belt's end, drops on the far lane
+    if not pole_covers(p, *CELL_INJECT):
+        place_poles(p, (CELL_INJECT[0] - 2, CELL_INJECT[1] - 2, CELL_INJECT[0] + 2, CELL_INJECT[1] + 2),
+                    nearest_pole(p, *CELL_INJECT))
+    n = sum(1 for e in p.entities if e["item"] in ("transport-belt", "underground-belt"))
+    p.description = (
+        f"Military packs to the science cell {CELL_PLAN}'s 70 labs, so one group of labs holds every pack "
+        f"(red, green, blue, military; purple|yellow later): from military-labs' splitter ({SPLIT_TL[0] + 1},"
+        f"{SPLIT_TL[1] + 0.5}) a belt of {n} pieces round the factory to ({end[0]},{end[1]}), an inserter at "
+        f"{CELL_INJECT} onto the free west lane of the cell's green bus lane (x={CELL_GREEN_X}) south of its "
+        "lab taps. agent/military.py (bin/military cell)")
     return p
 
 
@@ -589,10 +708,10 @@ def ammo_plan():
     return p
 
 
-ALL = ("military-coal", "military-labs", "military-ammo")
+ALL = ("military-coal", "military-labs", "military-cell", "military-ammo")
 
 
-def generate(which=ALL, save=True):
+def generate(which=ALL, save=True, fresh=False):
     """military-pack is laid out only when asked by name: its taps were routed under bus lanes
     that are gone since, and a fresh layout swaps ~90 standing belt pieces for nothing."""
     plans = []
@@ -605,7 +724,8 @@ def generate(which=ALL, save=True):
             pack.save(depots=pack.depots)
         plans.append(pack)
     makers = {"military-coal": lambda: coal_plan(rates(built)["raw"].get(COAL, 0)),
-              "military-labs": labs_plan, "military-ammo": ammo_plan}
+              "military-labs": lambda: labs_plan(fresh), "military-cell": lambda: cell_plan(fresh),
+              "military-ammo": ammo_plan}
     for name in ALL:                     # in this order: ammo routes around the labs belt
         if name not in which:
             continue
@@ -646,8 +766,8 @@ def main():
         from . import oil
         sys.exit(1 if oil.check(["military-pack", *ALL]) else 0)
     which = {"all": ALL, "pack": ("military-pack",), "coal": ("military-coal",), "labs": ("military-labs",),
-             "ammo": ("military-ammo",)}[cmd]
-    for p in generate(which):
+             "cell": ("military-cell",), "ammo": ("military-ammo",)}[cmd]
+    for p in generate(which, fresh="--fresh" in args):
         if "-q" not in args and p.name in ("military-pack", "military-ammo"):
             print(p.draw())
         print(PLANS / f"{p.name}.json", len(p.entities), "entities:", p.bill())

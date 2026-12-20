@@ -52,5 +52,28 @@ class AmmoRow(unittest.TestCase):
                 self.assertIn(px, (mx - 4, mx + 4))   # one inserter column between
 
 
+class CellFeed(unittest.TestCase):
+    def test_branch_starts_at_the_splitters_west_output(self):
+        from agent.expand import splitter_tiles
+        from agent.layout import STEP
+        left, right = splitter_tiles(m.SPLIT_TL, "south")
+        self.assertEqual(right, (m.SPLIT_OUT[0], m.SPLIT_OUT[1] - 1))     # facing south, right is west
+        self.assertEqual(m.SPLIT_OUT, (right[0] + STEP["south"][0], right[1] + STEP["south"][1]))
+        self.assertEqual(left, (6, m.SPLIT_TL[1]))                         # military-labs' belt runs down x=6
+
+    def test_splitter_is_between_the_two_lab_rows(self):
+        (row1, end1, ins1), (row2, end2, ins2) = m.LAB_ROWS
+        self.assertGreater(m.SPLIT_TL[1], end1[1] + 5)     # past row 1's underground exit
+        self.assertLess(m.SPLIT_TL[1], end2[1])
+
+    def test_inserter_drops_on_the_lanes_free_west_side(self):
+        # an inserter drops on the far lane: standing east of a north belt, that is the west lane
+        self.assertEqual(m.CELL_INJECT[0], m.CELL_GREEN_X + 1)
+        self.assertGreater(m.CELL_INJECT[1], m.CELL_TAP_Y)                 # before every lab-row tap
+
+    def test_cell_lane_is_where_the_plan_has_it(self):
+        self.assertEqual(m.cell_lane_ok(), [])
+
+
 if __name__ == "__main__":
     unittest.main()

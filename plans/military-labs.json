@@ -1,6 +1,6 @@
 {
  "name": "military-labs",
- "description": "Military packs from military-pack to the 32 labs of factory: a belt from the pack machines' long-handed inserters (y=-190) east and south to the head of both lab rows, an inserter each onto the free south lane of the rows' north belt (y=-137 and -125). Up to 32 packs/min used (32 labs, 60 s units); the block makes at most 18/min. agent/military.py",
+ "description": "Military packs from military-pack to the 32 labs of factory: a belt from the pack machines' long-handed inserters (y=-190) east and south to the head of both lab rows, an inserter each onto the free south lane of the rows' north belt (y=-137 and -125). A splitter at (6,-132.5) between the rows sends the other half (all of it once factory's labs are full) out of its west side to military-cell, the science cell's labs. Up to 32 packs/min used here (32 labs, 60 s units); the block makes at most 18/min. agent/military.py",
  "entities": [
   {"item": "transport-belt", "x": -38.5, "y": -189.5, "dir": "east"},
   {"item": "transport-belt", "x": -37.5, "y": -189.5, "dir": "east"},
@@ -88,7 +88,7 @@
   {"item": "underground-belt", "x": 6.5, "y": -138.5, "dir": "south", "ug": "input"},
   {"item": "underground-belt", "x": 6.5, "y": -133.5, "dir": "south", "ug": "output"},
   {"item": "inserter", "x": 6.5, "y": -137.5, "drop": "south"},
-  {"item": "transport-belt", "x": 6.5, "y": -132.5, "dir": "south"},
+  {"item": "splitter", "x": 6.0, "y": -132.5, "dir": "south"},
   {"item": "transport-belt", "x": 6.5, "y": -131.5, "dir": "south"},
   {"item": "transport-belt", "x": 6.5, "y": -130.5, "dir": "south"},
   {"item": "transport-belt", "x": 6.5, "y": -129.5, "dir": "south"},

@@ -1793,6 +1793,15 @@
     ]
    },
    "note": "bin/powercrit guard: coal-nw-mine north lobe vs nest (-520,-599)"
+  },
+  "military-cell": {
+   "class": "science",
+   "needs": [
+    "military-labs",
+    "v2-cell-1a"
+   ],
+   "gives": {},
+   "note": "military packs to v2-cell-1a's 70 labs (free west lane of its green bus lane x=146, inserter (147,108)): one lab group holds red, green, blue, military; bin/military cell"
   }
  }
 }
