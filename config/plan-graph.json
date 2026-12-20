@@ -1829,6 +1829,22 @@
     "coal": 180
    },
    "note": "second military block west of military-pack (x -94..-48, y -182..-161), 2 units upside down + [piercing < mag > piercing]; packs side-load onto military-labs at (-18,-161); bin/military pack2"
+  },
+  "v2-feed-p-iron-1": {
+   "class": "supply",
+   "needs": [
+    "rail-iron-e",
+    "x-chain-01-steel",
+    "steel-3",
+    "v2-feed-p-iron-0",
+    "v2-purple-1"
+   ],
+   "gives": {
+    "iron-plate": 186,
+    "steel-plate": 143
+   },
+   "by": "steel-furnace",
+   "note": "bin/pyfeed: rail-iron-e ore -> x-chain-01's idle 36 steel furnaces -> steel-3 tap (priority) -> p-iron-0's even splitter; 820 entities, 0 MW"
   }
  }
 }

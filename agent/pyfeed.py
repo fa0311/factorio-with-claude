@@ -82,6 +82,12 @@ SPLICES = {
     # where it dives under military-coal's belt (x = -47); even: the free (north) output is a
     # dead-end branch that takes only what the grenades use
     "military-coal": MILITARY_COAL_TAP,
+    # steel-3's plate belt (x = 268, south, x-chain-01's column's plates to its 36 stone steel
+    # furnaces, whose steel backs up on the bus): the free output is v2-feed-p-iron-1's and has
+    # priority (`prefer`): purple is what research waits for; steel-3 gets what purple leaves
+    # (found once from near (268, 40) and pinned: a spliced splitter with priority is not found again)
+    "v2-feed-p-iron-1": {"plan": "steel-3", "tl": (268, 39), "dir": "south", "priority": "left", "prefer": "feed",
+                         "start": (269, 40)},
 }
 
 
@@ -136,7 +142,7 @@ def _resolve(t, feed):
         fo = free_output(ents, tl, d)
         if tl in pinned or fo is None or e.get("priority"):
             continue
-        _RESOLVED[key] = {"tl": tl, "dir": d, "start": fo[1], "priority": None}
+        _RESOLVED[key] = {"tl": tl, "dir": d, "start": fo[1], "priority": _prefer(t, tl, d, fo[0])}
         return {**t, **_RESOLVED[key]}
     p = feed_plan("_pyfeed_probe")
     for c in [c for c, (owner, _) in p.reserved.items() if owner == feed]:
@@ -161,10 +167,21 @@ def _resolve(t, feed):
             start = (free[0] + dx, free[1] + dy)
             nxt = (start[0] + dx, start[1] + dy)
             if p._can(*start) and p._can(*nxt):
-                # even (no priority): the oil blocks and the trunk's own consumers share what comes
-                _RESOLVED[key] = {"tl": tl, "dir": d, "start": start, "priority": None}
+                # even (no priority): the oil blocks and the trunk's own consumers share what comes;
+                # `prefer: feed` gives the feed's output priority
+                _RESOLVED[key] = {"tl": tl, "dir": d, "start": start, "priority": _prefer(t, tl, d, free)}
                 return {**t, **_RESOLVED[key]}
     raise SystemExit(f"no place for a tap on {t['plan']} near {t['near']}")
+
+
+def _prefer(t, tl, d, free):
+    """The splitter priority of a resolved tap: None (even), or with `prefer: "feed"` the side of
+    its free output (the feed's)."""
+    if t.get("prefer") != "feed":
+        return None
+    from .expand import splitter_tiles
+    left, _ = splitter_tiles(tuple(tl), d)
+    return "left" if tuple(free) == tuple(left) else "right"
 
 
 def taps_into(plan):
@@ -210,15 +227,19 @@ def splice_problems():
 
 def feed_starts(ents, s):
     """{tile} where a feed off the tap `s` (spliced into `ents`) may start: after the output that
-    priority does not favour; for an even tap after the output the source's belt does not go on
-    from (either one when the source belt ends at the splitter)."""
+    priority does not favour (the one it favours with `prefer: "feed"`); for an even tap after
+    the output the source's belt does not go on from (either one when the source belt ends at
+    the splitter)."""
     from .expand import splitter_tiles
     from .layout import STEP
     dx, dy = STEP[s["dir"]]
     left, right = splitter_tiles(tuple(s["tl"]), s["dir"])
     nxt = lambda o: (o[0] + dx, o[1] + dy)
     if s.get("priority"):
-        return {nxt(right if s["priority"] == "left" else left)}
+        fav = left if s["priority"] == "left" else right
+        if s.get("prefer") == "feed":       # the feed's own output is the favoured one
+            return {nxt(fav)}
+        return {nxt(right if fav == left else left)}
     fo = free_output(ents, tuple(s["tl"]), s["dir"])
     if fo:
         return {fo[1]}
@@ -642,6 +663,68 @@ def feed_cu66(name):
 STEEL_N = 17                 # 34 electric furnaces: 255 steel/min, the purple cell's 250 at 30/min
 
 
+# ---------------------------------------------------------------- wave 3: rail iron into purple
+
+# rail-iron-e (bin/rail line iron-e) unloads 1,512 iron ore/min at its drop belt's end (491,-1),
+# facing west, into nothing. x-chain-01's furnace column (x 282..337, y -8..7: 36 steel furnaces,
+# coal-fueled from x-coal-01's belt on y -15/-10, 1,350 plates/min of capacity) has had no ore since
+# its trunk was cut (2026-12-20): its ore belt starts at (282,-10) facing east and serpentines
+# through both rows; its plates leave west on y = -3 past its builders' depot into steel-3 (36
+# stone furnaces, 135 steel/min onto the bus, where steel backs up). Both column belts are yellow:
+# 900 ore in, 900 plates out. A splitter in steel-3's plate belt (SPLICES, priority to this feed)
+# sends the plates on to the free input of v2-feed-p-iron-0's even splitter beside the purple cell
+# (its other input is v2-feed-iron-3's overflow): the iron gate side backs up at what the cell
+# uses, everything else goes to its 34 starved electric steel furnaces. No new machine: 0 MW here
+# (the steel block's 6.1 MW was counted in p-iron-0 and is drawn once it gets iron).
+RAIL_E_DROP = (490, -1)          # the tile after rail-iron-e's last ore belt (491.5,-0.5, west)
+CHAIN_ORE_IN = (281, -10)        # behind x-chain-01's ore belt head (282.5,-9.5, east)
+CHAIN_RATE = 900                 # the column's yellow ore and plate belts (36 x 37.5 = 1,350 behind them)
+P_IRON_0_FREE_IN = (-23, 253)    # v2-feed-p-iron-0's even splitter (-23.5,254, west): its north input
+P_IRON_1_ORE_VIA = [((440, -13), "west"), ((350, 14), "west"), ((278, 13), "north"), ((278, -10), "east")]
+P_IRON_1_VIA = [((262, 120), "south"), ((262, 270), "south"), ((150, 278), "west"),
+                ((60, 276), "west"), ((0, 262), "west")]
+IRON_PER_PURPLE = (704.2, 541.7 * 5)   # plates a minute into the iron gate, and into steel, at 65/min
+
+
+def purple_rate(plates, steel_line=2 * YELLOW_LANE):
+    """Purple packs a minute that `plates` iron into p-iron-0's even splitter make, once its iron
+    gate side has backed up (then everything the gate does not take goes to the steel furnaces):
+    bound by the plates, by the steel side's belt and by the block's 34 furnaces."""
+    i, s = (v / 65 for v in IRON_PER_PURPLE)
+    return min(65, plates / (i + s), min(steel_line, 2 * STEEL_N * STEEL_RATE * 5) / s)
+
+
+def feed_p_iron_1():
+    """Iron for purple from rail-iron-e: its ore into x-chain-01's idle furnace column, the
+    column's plates on into v2-feed-p-iron-0's even splitter (iron gate and steel block)."""
+    ns = nests()
+    name = "v2-feed-p-iron-1"
+    p = _feed_plan(name)
+    p.held.add(P_IRON_0_FREE_IN)
+    legs_via(p, RAIL_E_DROP, P_IRON_1_ORE_VIA, (CHAIN_ORE_IN, "east"), ns)
+    p.held.discard(P_IRON_0_FREE_IN)
+    tap = _taps(name)[0]
+    legs_via(p, tap["start"], P_IRON_1_VIA, (P_IRON_0_FREE_IN, "west"), ns)
+    tiered(p, lane=CHAIN_RATE / 2, swing=0)
+    i, s = (v / 65 for v in IRON_PER_PURPLE)
+    r = purple_rate(CHAIN_RATE)
+    gives = {"iron-plate": round(r * i, 1), "steel-plate": round(r * s / 5, 1)}
+    info = {"kind": "feed", "cell": PURPLE, "item": "iron-plate", "gates": ["iron-plate", "steel-plate"],
+            "from": "steel-3", "ore_in": list(RAIL_E_DROP), "start": list(tap["start"]),
+            "splice": [{k: (list(v) if isinstance(v, tuple) else v) for k, v in tap.items()}],
+            "into": {"plan": "v2-feed-p-iron-0", "tile": list(P_IRON_0_FREE_IN)}, "furnaces": 0, "kw_added": 0,
+            "ore": 1512, "plates": CHAIN_RATE, "gives": gives, "purple_per_min": round(r, 1),
+            "need": {"iron-plate": IRON_PER_PURPLE[0], "steel-plate": IRON_PER_PURPLE[1] / 5}}
+    p.description = (f"Iron for {PURPLE} from rail-iron-e: its ore drop {RAIL_E_DROP} (1,512 ore/min) round the south of "
+                     f"x-chain-01's idle furnace column into its ore belt at {CHAIN_ORE_IN} (36 coal-fueled steel furnaces, "
+                     f"{CHAIN_RATE} ore/min on its yellow belt; the rest backs up at the station), the column's plates through "
+                     f"a splitter in steel-3's plate belt at {tuple(tap['tl'])} (this feed first, steel-3 gets the rest) south on x ~262 and west on y ~278 into the free input {P_IRON_0_FREE_IN} of "
+                     f"v2-feed-p-iron-0's even splitter: its iron gate side backs up at what the cell takes, the rest goes "
+                     f"to the 34 steel furnaces. With these {CHAIN_RATE} plates alone about {r:.0f} purple/min "
+                     f"(iron {gives['iron-plate']:g}, steel {gives['steel-plate']:g}). No new machines. agent/pyfeed.py")
+    return p, info
+
+
 # ---------------------------------------------------------------- the oil blocks' solid inputs
 
 def _oil(n):
@@ -725,7 +808,8 @@ FEEDS = {"v2-feed-p-copper-1": lambda: feed_cu66("v2-feed-p-copper-1"),
          "v2-feed-p-stone-1": feed_p_stone_1, "v2-feed-p-brick-1": feed_p_brick_1,
          "v2-feed-y-copper-1": feed_y_copper_1, "v2-feed-y-copper-2": lambda: feed_cu66("v2-feed-y-copper-2"),
          "v2-feed-y-iron-0": feed_y_iron_0, "v2-feed-y-battery-1": feed_y_battery_1,
-         "v2-feed-y-coal-1": feed_y_coal_1, "v2-feed-p-coal-1": feed_p_coal_1}
+         "v2-feed-y-coal-1": feed_y_coal_1, "v2-feed-p-coal-1": feed_p_coal_1,
+         "v2-feed-p-iron-1": feed_p_iron_1}
 
 
 # ---------------------------------------------------------------- balance and checks

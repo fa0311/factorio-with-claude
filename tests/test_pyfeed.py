@@ -91,6 +91,33 @@ class Splices(unittest.TestCase):
         self.assertEqual(pyfeed.free_output(ents, (-62, -158), "east"), ((-62, -158), (-61, -158)))
 
 
+class PreferFeed(unittest.TestCase):
+    def test_a_preferred_tap_gives_its_free_output_priority_and_starts_after_it(self):
+        from agent.expand import splitter_tiles
+        from agent.layout import STEP
+        # a south-running belt on x = 268; the free output is the east one (x = 269)
+        t = {"plan": "p", "near": (268, 40), "prefer": "feed"}
+        left, right = splitter_tiles((268, 39), "south")
+        free = (269, 39)
+        prio = pyfeed._prefer(t, (268, 39), "south", free)
+        self.assertEqual(free, left if prio == "left" else right)
+        self.assertIsNone(pyfeed._prefer({"plan": "p"}, (268, 39), "south", free))
+        s = {"tl": (268, 39), "dir": "south", "priority": prio, "prefer": "feed"}
+        dx, dy = STEP["south"]
+        self.assertEqual(pyfeed.feed_starts([], s), {(free[0] + dx, free[1] + dy)})
+        # without `prefer` the feed starts after the output priority does not favour
+        self.assertEqual(pyfeed.feed_starts([], {**s, "prefer": None}), {(268, 40)})
+
+
+class PurpleRate(unittest.TestCase):
+    def test_bound_by_plates_then_by_the_steel_line(self):
+        # 52.5 plates a pack (10.8 into the iron gate, 41.7 into steel)
+        self.assertAlmostEqual(pyfeed.purple_rate(900), 900 / 52.5, delta=0.1)
+        # the steel side's yellow belt (900 iron = 180 steel) caps it near 21.6/min
+        self.assertAlmostEqual(pyfeed.purple_rate(5000), 900 / (541.7 * 5 / 65), delta=0.1)
+        self.assertLessEqual(pyfeed.purple_rate(10 ** 6, steel_line=10 ** 6), 65)
+
+
 class SavedFeeds(unittest.TestCase):
     def test_each_feed_names_gates_its_cell_has(self):
         for name in pyfeed.saved():

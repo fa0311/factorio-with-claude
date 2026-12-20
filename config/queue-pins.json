@@ -43,7 +43,8 @@
   "v2-purple-1",
   "v2-py-link-1a",
   "military-cell",
-  "military-pack-2"
+  "military-pack-2",
+  "rail-iron-e"
  ],
  "after": {
   "fix-engine-depot": [
@@ -88,7 +89,8 @@
    "v2-feed-p-brick-1",
    "v2-feed-p-copper-0",
    "v2-feed-p-iron-0",
-   "v2-feed-p-coal-1"
+   "v2-feed-p-coal-1",
+   "v2-feed-p-iron-1"
   ],
   "v2-yellow-1": [
    "oil-block-1",

@@ -350,6 +350,11 @@ def column_plan(name="steel-3", g=None, source=CHAIN, tier="stone-furnace", dry=
                      f"(belt end {head}) = +{rate:.0f} steel/min; coal {coal}/min by a fast inserter off {EAST}'s coal trunk at "
                      f"{tuple(ins) if ins else '-'}; steel into {len(p.depots)} depot chests, the rest into {EAST}'s steel trunk "
                      f"at {join} (lane 41). Upgrade in place: bin/expand upgrade {name} steel-furnace. agent/steel.py")
+    from .pyfeed import taps_into   # pyfeed's taps survive a regeneration
+    for tl, d, prio in taps_into(name):
+        p.entities, msgs = expand.splice(p.entities, tl, d, prio, tiles=p.tiles)
+        if msgs:
+            p.problems.append(f"the tap at {tl} for agent/pyfeed.py no longer fits: " + "; ".join(msgs))
     return p, expand.finish(p, g, info, dry, quiet)
 
 
