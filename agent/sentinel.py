@@ -60,6 +60,7 @@ REOPEN_AFTER = 120  # seconds after a close before the plant may be cut off agai
 # plant carries the whole factory alone, its drills starve and it goes dark again within minutes
 # (09:48-09:50 on 2026-12-20). With no other boilers at all it closes as before.
 BASE_SHARE = 0.5
+WOOD_RESERVE = 40   # wood a fuel run leaves in the chests for small poles (director.WOOD_LOW cuts more)
 
 SWITCH_LUA = r'''
 local s = game.surfaces[1]
@@ -723,9 +724,11 @@ def fuel_run(boilers, sources=None, depots=None, desperate=True, _one=False):
         if kind == "wood" and not desperate:
             return None, "no coal in any chest (wood and digging are kept for a blackout)"
         have = [(x, y, n) for x, y, it, n in chests if it == kind]
-        if sum(n for _, _, n in have) < least:
+        # wood is the small poles' too: the fire gets only what is over the poles' reserve
+        spare = sum(n for _, _, n in have) - (WOOD_RESERVE if kind == "wood" else 0)
+        if spare < least:
             continue
-        item, left = kind, want * (2 if kind == "wood" else 1)   # wood burns half as long
+        item, left = kind, min(spare, want * (2 if kind == "wood" else 1))   # wood burns half as long
         have.sort(key=lambda c: math.dist((c[0], c[1]), (cx, cy)))
         for x, y, n in have:
             if left <= 0:
