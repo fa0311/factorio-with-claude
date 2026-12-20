@@ -460,7 +460,7 @@ def main():
 
 
 GUARDS = {"east-iron-guard": (("east-iron-1", "east-iron-2"), lambda b: b[0] > 300),
-          "coal-nw-guard": (("coal-nw-1", "coal-nw-2"), lambda b: b[0] < -300)}
+          "coal-nw-guard": (("coal-nw-1", "coal-nw-2", "power2-nw-3"), lambda b: b[0] < -300)}
 
 
 def guard_plan(quiet=False):

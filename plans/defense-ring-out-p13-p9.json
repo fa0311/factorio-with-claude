@@ -4,8 +4,6 @@
  "defense": {"order": 31, "kind": "ring", "facing": [], "after": []},
  "ring": {"sector": "out-p13-p9", "rank": 21, "hot": false},
  "entities": [
-  {"item": "gun-turret", "x": 260.0, "y": 134.0, "put": {"firearm-magazine": 20}},
-  {"item": "gun-turret", "x": 266.0, "y": 135.0, "put": {"firearm-magazine": 20}},
   {"item": "gun-turret", "x": 270.0, "y": 142.0, "put": {"firearm-magazine": 20}},
   {"item": "gun-turret", "x": 270.0, "y": 146.0, "put": {"firearm-magazine": 20}}
  ]

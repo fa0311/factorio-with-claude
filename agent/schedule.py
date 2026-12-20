@@ -114,6 +114,9 @@ TURNABLE = {"transport-belt", "fast-transport-belt", "express-transport-belt",
             "splitter", "fast-splitter", "express-splitter"}   # what agent/build.py rotates
 
 
+SITE_SHARE = 0.1     # a plan standing above this share is a site to repair, not a new one to hold
+
+
 def key(x, y):
     return round(x * 2), round(y * 2)
 
@@ -816,9 +819,10 @@ def assess(world, graph, plans, inc=None, all_tech=False, pins=None):
             continue
         dfn, left = cover.defenders(p, pts, plans)
         exposed[name] = {"machines": len(p.polluters), "exposed": len(pts), "uncovered": len(left), "defenders": dfn}
-        # A plan that half stands is a site we have: its repair is never held (that deadlocked
-        # coal-nw-1 after an attack); its defence is wanted with it all the same.
-        if left and p.share <= 0.5 and len(left) > HOLD * max(1, len(p.polluters)) and all(available(n) for n in p.needs if n in plans):
+        # A plan that partly stands is a site we have: its repair is never held (that deadlocked
+        # coal-nw-1 after an attack, and coal-nw-2 at 37% after the 2026-12-20 blackout, with the
+        # whole base dark for want of its boilers); its defence is wanted with it all the same.
+        if left and p.share <= SITE_SHARE and len(left) > HOLD * max(1, len(p.polluters)) and all(available(n) for n in p.needs if n in plans):
             later[name] = (f"held: {len(left)} of its {len(p.polluters)} machines have no turret standing or planned within {COVER} tiles"
                            f" and no defence plan covers them: `bin/defense site {name} --save` (defence agent)"
                            + (f"; {', '.join(dfn)} cover the rest" if dfn else ""))
