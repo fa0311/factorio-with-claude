@@ -615,6 +615,11 @@ def foreman(status, state):
         state.setdefault("lefts", {})[name] = left
         log(f"build {name}: {len(jobs)} builders placing {placing}, {left} left for later"
             + (f" ({len(active)} plans at once)" if len(active) > 1 else ""))
+    try:   # a power-critical repair not being built is logged and raised, never starved silently
+        from . import powercrit
+        powercrit.watch(why, active, log, now)
+    except Exception as error:
+        log(f"error in powercrit: {error!r}"[:300])
     short += sum(1 for n in active if state.get("lefts", {}).get(n))
     skipped = [n for n in planned if skip.get(n, 0) > now]
     if now >= state.get("why_next", 0) and not started:

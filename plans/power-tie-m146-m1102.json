@@ -1,0 +1,30 @@
+{
+ "name": "power-tie-m146-m1102",
+ "description": "Wire the pole island at x=-171.5..-111.5 y=-1144.5..-1100.5 (27 machines) to the main network: 656.6 tiles from (-146.5,-1102.5) to (-384.5,-490.5).",
+ "entities": [
+  {"item": "big-electric-pole", "x": -149.0, "y": -1096.0},
+  {"item": "big-electric-pole", "x": -159.0, "y": -1070.0},
+  {"item": "big-electric-pole", "x": -169.0, "y": -1044.0},
+  {"item": "big-electric-pole", "x": -179.0, "y": -1018.0},
+  {"item": "big-electric-pole", "x": -190.0, "y": -992.0},
+  {"item": "big-electric-pole", "x": -200.0, "y": -966.0},
+  {"item": "big-electric-pole", "x": -210.0, "y": -940.0},
+  {"item": "big-electric-pole", "x": -220.0, "y": -914.0},
+  {"item": "big-electric-pole", "x": -230.0, "y": -888.0},
+  {"item": "big-electric-pole", "x": -240.0, "y": -862.0},
+  {"item": "big-electric-pole", "x": -250.0, "y": -836.0},
+  {"item": "big-electric-pole", "x": -260.0, "y": -810.0},
+  {"item": "big-electric-pole", "x": -271.0, "y": -783.0},
+  {"item": "big-electric-pole", "x": -281.0, "y": -757.0},
+  {"item": "big-electric-pole", "x": -291.0, "y": -731.0},
+  {"item": "big-electric-pole", "x": -301.0, "y": -705.0},
+  {"item": "big-electric-pole", "x": -311.0, "y": -679.0},
+  {"item": "big-electric-pole", "x": -321.0, "y": -653.0},
+  {"item": "big-electric-pole", "x": -331.0, "y": -627.0},
+  {"item": "big-electric-pole", "x": -342.0, "y": -601.0},
+  {"item": "big-electric-pole", "x": -352.0, "y": -575.0},
+  {"item": "big-electric-pole", "x": -362.0, "y": -549.0},
+  {"item": "big-electric-pole", "x": -372.0, "y": -523.0},
+  {"item": "big-electric-pole", "x": -382.0, "y": -497.0}
+ ]
+}

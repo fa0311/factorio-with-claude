@@ -1097,27 +1097,58 @@ def gate(name):
 
 
 def coal_clock(names_keys=None):
-    """Home coal left, the rate it is mined at, hours left; the same for the NW field."""
-    from .power import standing
+    """Home coal left, the rate it is mined at, hours left; the same for the NW field.
+
+    Only coal a drill can reach counts: the resource tiles under the 5x5 mining area of each
+    drill on the patch that does not report no_minable_resources. The old sum over the whole
+    box counted ore no drill stands on and kept saying "home coal 139,210 = 7.8 h" while 18 of
+    the 38 home drills had run dry and the home boilers starved (2026-12-20)."""
     con = db()
-    home = con.execute("select coalesce(sum(amount), 0) from resource where name = 'coal' and x between ? and ? and y between ? and ?",
-                       (HOME_COAL_BOX[0], HOME_COAL_BOX[2], HOME_COAL_BOX[1], HOME_COAL_BOX[3])).fetchone()[0]
-    nw = con.execute("select coalesce(sum(amount), 0) from resource where name = 'coal' and x between ? and ? and y between ? and ?",
-                     (NW_COAL_BOX[0], NW_COAL_BOX[2], NW_COAL_BOX[1], NW_COAL_BOX[3])).fetchone()[0]
-    drills = con.execute("""select d.x, d.y from entity d join resource r on r.x = cast(d.x - 0.5 as int) and r.y = cast(d.y - 0.5 as int)
-                            where d.name = 'electric-mining-drill' and d.force = 'player' and r.name = 'coal'""").fetchall()
+    drills = con.execute("""select d.x, d.y, coalesce(m.status, '') from entity d left join machine m
+                            on m.x = d.x and m.y = d.y and m.name = d.name
+                            where d.name = 'electric-mining-drill' and d.force = 'player'
+                            and ((d.x between ? and ? and d.y between ? and ?) or (d.x between ? and ? and d.y between ? and ?))""",
+                         (*HOME_COAL_BOX[0::2], *HOME_COAL_BOX[1::2], *NW_COAL_BOX[0::2], *NW_COAL_BOX[1::2])).fetchall()
+
+    def ore(box):
+        return {(x, y): a for x, y, a in con.execute(
+            "select x, y, amount from resource where name = 'coal' and x between ? and ? and y between ? and ?",
+            (box[0] - 3, box[2] + 3, box[1] - 3, box[3] + 3))}
+    home_ore, nw_ore = ore(HOME_COAL_BOX), ore(NW_COAL_BOX)
     t = con.execute("select max(time) from sample").fetchone()[0] or 0
     made = [v for (v,) in con.execute("select value from sample where key = 'made:coal' and time >= ? order by time", (t - 900,))]
     con.close()
-    home_d = sum(1 for x, y in drills if HOME_COAL_BOX[0] <= x <= HOME_COAL_BOX[2] and HOME_COAL_BOX[1] <= y <= HOME_COAL_BOX[3])
-    nw_d = sum(1 for x, y in drills if NW_COAL_BOX[0] <= x <= NW_COAL_BOX[2] and NW_COAL_BOX[1] <= y <= NW_COAL_BOX[3])
-    rate = (sum(made) / len(made)) if made else home_d * 30.0
-    home_rate = rate * home_d / max(1, home_d + nw_d) if (home_d + nw_d) else 0.0
-    full = home_d * 30.0
-    return {"home_coal": home, "home_drills": home_d, "home_rate": home_rate,
-            "home_hours": home / home_rate / 60 if home_rate else None,
+    home, home_d, home_dry = reach(drills, HOME_COAL_BOX, home_ore)
+    nw, nw_d, _ = reach(drills, NW_COAL_BOX, nw_ore)
+    full = home_d * DRILL_PER_MIN
+    rate = (sum(made) / len(made)) if made else (home_d + nw_d) * DRILL_PER_MIN
+    home_rate = (min(full, rate * home_d / max(1, home_d + nw_d)) or full) if home_d else 0.0
+    return {"home_coal": home, "home_drills": home_d, "home_dry": home_dry, "home_rate": home_rate,
+            "home_hours": (home / home_rate / 60 if home_rate else 0.0) if home_d or home_dry else None,
             "home_hours_full": home / full / 60 if full else None,
             "nw_coal": nw, "nw_drills": nw_d}
+
+
+DRILL_PER_MIN = 30.0   # an electric mining drill: 0.5 ore/s
+
+
+def reach(drills, box, ore):
+    """(coal under the live drills in box, live drills, dry drills): each tile counted once."""
+    tiles, live, dry = set(), 0, 0
+    for x, y, status in drills:
+        if not (box[0] <= x <= box[2] and box[1] <= y <= box[3]):
+            continue
+        if status == "no_minable_resources":
+            dry += 1
+            continue
+        cx, cy = math.floor(x), math.floor(y)
+        under = {(i, j) for i in range(cx - 2, cx + 3) for j in range(cy - 2, cy + 3) if (i, j) in ore}
+        if under:
+            live += 1
+            tiles |= under
+        else:
+            dry += 1
+    return sum(ore[k] for k in tiles), live, dry
 
 
 def capacity(names):
@@ -1219,7 +1250,7 @@ def watch(live=True):
         r["queue"], r["urgent"], r["why"] = w["queue"], w["urgent"], w["why"]
     hh = f"{home_h:.1f} h" if home_h is not None else "?"
     r["line"] = (f"power2: {w['now_w'] / 1e6:.1f} MW now, capacity {cap / 1e6:.1f} MW, need {need / 1e6:.1f} MW; home coal "
-                 f"{clock['home_coal']:,} = {hh}; NW coal {clock['nw_coal']:,} ({clock['nw_drills']} drills)"
+                 f"{clock['home_coal']:,} under {clock['home_drills']} live drills ({clock.get('home_dry', 0)} dry) = {hh}; NW coal {clock['nw_coal']:,} ({clock['nw_drills']} drills)"
                  + (f" | queue {r['queue']}" + (" FIRST" if r["urgent"] else "") + f" ({r['why']})" if r["queue"] else " | nothing to queue")
                  + (f" | steam sites wait for coal feeds: {', '.join(sorted(n for n in unfed if 'steam' in n))}" if unfed else "")
                  + (f" | research {', '.join(research)}" if research else "")

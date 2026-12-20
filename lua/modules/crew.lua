@@ -674,6 +674,17 @@ handlers.place = function(w, cmd)
       end
     end
   end
+  -- A belt laid over by a splitter (or a faster belt) is fast-replaced, as a player does when
+  -- the spot is not free for a script but is for a hand (2026-12-20: three splitters on
+  -- coal-nw-export's trunk were never placed: the belt under them blocked the script check).
+  if not old and not e.surface.can_place_entity{name = name, position = position, direction = direction, force = e.force}
+      and e.surface.can_place_entity{name = name, position = position, direction = direction, force = e.force,
+        build_check_type = defines.build_check_type.manual} then
+    local b = prototypes.entity[name].collision_box
+    local under = e.surface.find_entities_filtered{type = {"transport-belt", "underground-belt", "splitter"}, force = e.force,
+      area = {{position.x + b.left_top.x, position.y + b.left_top.y}, {position.x + b.right_bottom.x, position.y + b.right_bottom.y}}}
+    if #under > 0 then old = under[1] end
+  end
   if not old and not e.surface.can_place_entity{name = name, position = position, direction = direction, force = e.force} then
     -- Another worker passing by may be standing on the spot: give it a few seconds.
     local passer = e.surface.find_entities_filtered{type = "character", position = position, radius = 2.5}

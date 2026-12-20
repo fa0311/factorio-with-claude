@@ -81,6 +81,8 @@ TIER = {name: (chain, k) for chain in TIER_CHAINS for k, name in enumerate(chain
 # Tiles from an underground belt's entrance to its exit at most (prototype max_distance).
 UG_REACH = {"underground-belt": 5, "fast-underground-belt": 7, "express-underground-belt": 9,
             "turbo-underground-belt": 11}
+# Tiles a pole's wire reaches (prototype max_wire_distance); a connection takes the smaller of the two.
+WIRE_REACH = {"small-electric-pole": 7.5, "medium-electric-pole": 9, "big-electric-pole": 30, "substation": 18}
 for _chain in TIER_CHAINS:
     for _name in _chain:
         SIZE.setdefault(_name, SIZE[_chain[0]])
@@ -408,6 +410,14 @@ class Plan:
         while at != a:
             at = prev[at][0]
             chain.append(at)
+        there = self.world.solid.get(b) or self.reserved.get(b, ("", ""))[1]
+        if b != a and there != item and there in WIRE_REACH and item in WIRE_REACH:
+            # The far end is a pole of another kind that stands or is planned (a bastion's medium
+            # pole wired to coal-nw-mine's small pole laid a medium pole on top of it, 2026-12-20):
+            # that pole is the end; none is laid on it when the last hop is within both reaches.
+            hop = abs(chain[1][0] - b[0]) + abs(chain[1][1] - b[1])
+            if hop <= min(WIRE_REACH[there], WIRE_REACH[item]):
+                chain = chain[1:]
         for t in reversed(chain):
             # A pole another plan lays on the way is laid by this plan too (the same pole in two
             # plans is one pole): the line then carries power whichever of the two is built first

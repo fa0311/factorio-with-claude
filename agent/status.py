@@ -121,6 +121,13 @@ def gather():
         d["income"] = {i: round(inc["measured"].get(i, 0)) for i in ("iron-plate", "copper-plate", "steel-plate", "stone-brick")}
         d["depot"] = {i: world.depot[i] for i in ("iron-plate", "copper-plate", "steel-plate", "stone-brick")}
         d["power"] = {"used_mw": round(inc["power_kw"] / 1000, 1), "capacity_mw": round(inc["capacity_kw"] / 1000, 1)}
+        try:   # agent/powercrit.py: the brownout alarm and the power-critical repairs
+            from . import powercrit
+            pc = powercrit.read()
+            d["power"]["alarm"] = (pc.get("alarm") or {}).get("text")
+            d["power"]["critical_repairs"] = powercrit.repairs(pc)
+        except Exception:
+            pass
         d["starved_rows"] = sorted({r for (r, st), n in inc["rows"].items() if r and st == "starved" and n >= inc["rows"].get((r, "ok"), 0)})
 
         # building
@@ -250,7 +257,11 @@ def render(d):
                f" | depots: iron {dp['iron-plate']}, copper {dp['copper-plate']}, steel {dp['steel-plate']}, brick {dp['stone-brick']}")
     p = d["power"]
     share = p["used_mw"] / p["capacity_mw"] if p["capacity_mw"] else 0
-    out.append(("! " if share > 0.9 else "") + f"POWER     {p['used_mw']} of {p['capacity_mw']} MW ({share:.0%})")
+    out.append(("! " if share > 0.9 or p.get("alarm") else "") + f"POWER     {p['used_mw']} of {p['capacity_mw']} MW ({share:.0%})"
+               + (" | power-critical repairs: " + ", ".join(f"{n} ({k} missing)" for n, k in p["critical_repairs"].items())
+                  + " (bin/powercrit)" if p.get("critical_repairs") else ""))
+    if p.get("alarm"):
+        out.append(f"! BROWNOUT {p['alarm'][:300]}")
     try:
         from . import census
         c = census.line()

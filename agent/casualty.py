@@ -15,7 +15,9 @@ The rule (docs/defense-v3.md, "死者ブレーカー"):
     breaker: the plan gets no walking builders for BAR seconds, doubled with every trip within
     FORGET seconds of the last (BAR_MAX at most). Robots still build it: the foreman drops only
     the walking jobs, ghosts for a roboport network stay (agent/robots.prepare);
-  - plans that fight for the ground (EXEMPT: bastions, defence, assault) are never barred;
+  - plans that fight for the ground (EXEMPT: bastions, defence, assault) are never barred, nor a
+    power-critical repair (agent/powercrit.py: a standing plan that lost part of the boilers' fuel
+    or pole chain); its deaths still count and its attention item asks for the bastion;
   - a barred plan raises one attention item with the commands that end the danger: clear the
     nest (bin/assault), defend the site (bin/defense site PLAN --save), or bring robots
     (bin/robots frontier); `bin/casualty clear PLAN` lifts the bar once that is done.
@@ -295,12 +297,25 @@ def tick(now=None, log=print, path=None):
     return state
 
 
+def power_exempt(name):
+    """A standing plan that has lost a piece of the boilers' fuel or pole chain (agent/powercrit.py)
+    is not barred: a dark coal mine costs the whole base its power, more than the workers lost on
+    the way (2026-12-20: coal-nw-mine barred, 5 of 54 MW used). Its bastion is the lasting answer."""
+    try:
+        from . import powercrit
+        return name in powercrit.broken()
+    except Exception:
+        return False
+
+
 def barred(name, now=None, state=None):
     """Why the plan gets no walking builders now, or None."""
     now = time.time() if now is None else now
     state = state if state is not None else (cache.get("state") or load())
     rec = (state.get("plans") or {}).get(name)
     if rec and rec.get("until", 0) > now:
+        if power_exempt(name):
+            return None
         return "casualty breaker: " + reason(rec, now)
     return None
 
@@ -357,7 +372,8 @@ def main():
         if not bars:
             print("no plan is barred (bin/casualty deaths shows where workers died)")
         for name, rec in sorted(bars.items(), key=lambda kv: -kv[1]["deaths"]):
-            print(f"{name:28} {reason(rec, now)}; last at {rec['at'][0]},{rec['at'][1]}")
+            print(f"{name:28} {reason(rec, now)}; last at {rec['at'][0]},{rec['at'][1]}"
+              + ("  [power-critical repair: walkers go anyway]" if power_exempt(name) else ""))
     elif cmd == "deaths":
         show_deaths(int(args[1]) if len(args) > 1 else 60)
     elif cmd == "clear" and len(args) > 1:

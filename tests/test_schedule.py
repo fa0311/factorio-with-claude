@@ -43,7 +43,8 @@ class Files(unittest.TestCase):
         self.log = self.tmp / "director.log"
         self.log.write_text("")
         self.patches = [mock.patch.object(schedule, "LOG", self.log), mock.patch.object(schedule, "QUEUE", self.tmp / "q.json"),
-                        mock.patch.object(schedule, "PERIMETER", self.tmp / "perimeter.json")]
+                        mock.patch.object(schedule, "PERIMETER", self.tmp / "perimeter.json"),
+                        mock.patch.object(schedule, "ROOT", self.tmp)]   # Cover reads ROOT/runtime/threat-nests.json
         for p in self.patches:
             p.start()
 

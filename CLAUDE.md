@@ -49,6 +49,7 @@ that many times the present demand; raise it rather than pinning plans by hand.
   with the command to run for each. Read it every 10-15 minutes.
 - `runtime/attention.json` – things only the operator can fix.
 - `bin/doctor` – what is starved, blocked or unpowered and why; `bin/doctor row Y` for one band.
+- `bin/powercrit` – the plans the base's power hangs on and their missing parts (`bin/powercrit chains`).
 - `bin/threat` – nests, pollution cloud, evolution; `bin/quartermaster status` – turret ammo.
 - `tail runtime/logs/director.log` – what the director is doing.
 - `docs/roadmap.md` – the stages to the rocket and beyond: which plans to queue, which

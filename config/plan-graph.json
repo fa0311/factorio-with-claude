@@ -25,6 +25,10 @@
   "power-tie-": {
    "class": "power",
    "note": "pole line from an island with machines to the main network (bin/power2 tick, director power_ties)"
+  },
+  "bastion-pc-": {
+   "class": "defence",
+   "note": "bastions of power-critical sites (bin/powercrit guard)"
   }
  },
  "depots": {
@@ -1777,6 +1781,18 @@
    },
    "by": "transport-belt",
    "note": "bin/pyfeed: coal to oil-block-2 (-14,312); 642 entities"
+  },
+  "bastion-pc-1": {
+   "class": "defence",
+   "gives": {
+    "covers": [
+     "coal-nw-mine",
+     "coal-nw-1",
+     "coal-nw-2",
+     "coal-nw-blackstart"
+    ]
+   },
+   "note": "bin/powercrit guard: coal-nw-mine north lobe vs nest (-520,-599)"
   }
  }
 }

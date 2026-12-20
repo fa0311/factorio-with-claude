@@ -872,6 +872,16 @@ def assess(world, graph, plans, inc=None, all_tech=False, pins=None):
         if plans[name].missing and is_open(name):
             urgent.append(name)
             put(name, "urgent", 1.0, f"urgent: under attack, {hit['lost']} entities lost in the last {ATTACKED:.0f} min; " + reasons.get(name, ""))
+    # Power-critical repairs go before everything: a plan that fuels or wires the boilers and has
+    # lost a piece of that chain (agent/powercrit.py). 2026-12-20: three poles of coal-nw-mine
+    # were lost, 12 coal drills went dark and the base fell from 54 to 5 MW while the plan waited.
+    crit = power_repairs(world, plans, losses)
+    for name in sorted(crit, key=lambda n: -crit[n]):
+        if plans[name].missing and is_open(name):
+            urgent.insert(0, name)
+            put(name, "urgent", 1.0, f"urgent: power-critical, {crit[name]} entities the boilers hang on are missing"
+                f" (bin/powercrit); " + reasons.get(name, ""))
+    urgent = list(dict.fromkeys(urgent))
     for name in asked["urgent"]:   # pinned first, or forced urgent (guard, power at its limit, return chests)
         if name in plans and plans[name].missing and is_open(name) and name not in urgent:
             urgent.append(name)
@@ -979,6 +989,17 @@ def assess(world, graph, plans, inc=None, all_tech=False, pins=None):
             "supply": supply, "exposed": exposed, "losses": losses, "idle": idle}
 
 
+def power_repairs(world, plans, attacked=()):
+    """{plan: critical entities missing} of the standing plans the boilers hang on (agent/powercrit.py);
+    {} when the analysis fails (the scheduler goes on without it)."""
+    try:
+        from . import powercrit
+        out = powercrit.compute(world, {n: p.ents for n, p in plans.items()}, ttl=120, attacked=set(attacked))
+        return {n: k for n, k in powercrit.repairs(out).items() if n in plans}
+    except Exception:
+        return {}
+
+
 # --- allocation: materials split by weight ----------------------------------------------------
 
 def split(want, weights, pool, unit=None):
@@ -1008,7 +1029,7 @@ def split(want, weights, pool, unit=None):
     return {p: int(n) for p, n in out.items() if int(n) > 0}
 
 
-def allocate(plans, weights, stock, raw=None, builders=TEAMS * 6):
+def allocate(plans, weights, stock, raw=None, builders=TEAMS * 6, first=()):
     """Split the depots' stock among the open plans by weight.
 
     plans    {name: Plan} (uses .bill, .missing), weights {name: w} (assess()["weights"])
@@ -1055,6 +1076,17 @@ def allocate(plans, weights, stock, raw=None, builders=TEAMS * 6):
         crew = {n: int(v) for n, v in exact.items()}
         for n in sorted(served, key=lambda n: -(exact[n] - crew[n]))[:builders - sum(crew.values())]:
             crew[n] += 1
+        # The urgent plans (`first`, in order) get a builder each before the split's rounding
+        # gives the last ones away: with 8 free builders and 20 plans of weight 1.0 the split gave
+        # coal-nw-mine, first in the queue and the boilers' only coal, none for 20 minutes (2026-12-20).
+        for n in [n for n in first if n in served and not crew.get(n)]:
+            if sum(crew.values()) >= builders:
+                donors = [d for d in crew if crew[d] > 0 and d not in first]
+                if not donors:
+                    break
+                d = min(donors, key=lambda d: (weights[d], -crew[d], d))
+                crew[d] -= 1
+            crew[n] = 1
         crew = {n: k for n, k in crew.items() if k}
     return {"plans": {n: dict(+got[n]) for n in served}, "builders": crew, "short": short}
 
@@ -1065,7 +1097,7 @@ def allocation(world=None, graph=None, plans=None, a=None, builders=TEAMS * 6, s
     if plans is None:
         world, graph, plans = load(world)
     a = a or assess(world, graph, plans)
-    out = allocate(plans, a["weights"], stock if stock is not None else dict(world.depot), world.raw, builders)
+    out = allocate(plans, a["weights"], stock if stock is not None else dict(world.depot), world.raw, builders, a["urgent"])
     out.update(weights=a["weights"], tiers=a["tiers"], held=a["held"], urgent=a["urgent"], supply=a["supply"],
                time=int(time.time()))
     return out
