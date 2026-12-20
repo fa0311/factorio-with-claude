@@ -1140,33 +1140,41 @@
   },
   "oil-block-1": {
    "class": "science",
+   "needs": [],
    "tech": [
     "advanced-oil-processing",
     "plastics",
     "sulfur-processing",
-    "fast-inserter"
+    "fast-inserter",
+    "battery",
+    "lubricant"
    ],
    "gives": {
-    "plastic-bar": 315,
-    "sulfur": 52.5
+    "plastic-bar": 230,
+    "battery": 20,
+    "sulfuric-acid": 100,
+    "lubricant": 150
+   },
+   "uses": {
+    "iron-plate": 30,
+    "copper-plate": 20
    },
    "by": "oil-refinery",
-   "note": "100 blue/min refinery unit (bin/oil2 block 1)"
+   "note": "yellow unit for v2-yellow-1 (bin/oil2 block 1); in: crude 53/s (oil-f-m166-m1380), coal 115 at (-168,84), iron|copper 30|20 at (-135,56); 698 entities, 5 MW"
   },
   "oil-block-2": {
    "class": "science",
+   "needs": [],
    "tech": [
     "advanced-oil-processing",
     "plastics",
-    "sulfur-processing",
     "fast-inserter"
    ],
    "gives": {
-    "plastic-bar": 315,
-    "sulfur": 52.5
+    "plastic-bar": 433
    },
    "by": "oil-refinery",
-   "note": "100 blue/min refinery unit (bin/oil2 block 2)"
+   "note": "purple unit for v2-purple-1 (bin/oil2 block 2); in: crude 74/s (oil-f-m325-1263), coal 217 at (-14,312); 407 entities, 4 MW"
   },
   "oil-f-1298-693": {
    "class": "expansion",

@@ -53,6 +53,50 @@ class Processing(unittest.TestCase):
         self.assertAlmostEqual(sz["gas/s"], 5.25 * 10 + 52.5 / 60 * 15)
 
 
+MORE_RECIPES = {   # 2.1.25 values
+    "battery": {"energy": 4, "ingredients": [["item", "iron-plate", 1, 0], ["item", "copper-plate", 1, 0],
+                                             ["fluid", "sulfuric-acid", 20, 0]], "products": [["item", "battery", 1, 0]]},
+    "sulfuric-acid": {"energy": 1, "ingredients": [["item", "iron-plate", 1, 0], ["item", "sulfur", 5, 0],
+                                                   ["fluid", "water", 100, 0]], "products": [["fluid", "sulfuric-acid", 50, 0]]},
+    "lubricant": {"energy": 1, "ingredients": [["fluid", "heavy-oil", 10, 0]], "products": [["fluid", "lubricant", 10, 0]]},
+}
+
+
+class ScienceUnits(unittest.TestCase):
+    """The purple and yellow units (docs/science-v2.md): their machines cover the cells' gates."""
+
+    def sizing(self, rates, kind):
+        with mock.patch.object(of, "recipes", return_value=RECIPES), \
+                mock.patch.object(oil_block, "_recipe", side_effect=lambda n: {**RECIPES, **MORE_RECIPES}[n]):
+            return oil_block.sizing(rates, kind)
+
+    def test_purple_unit_covers_65_packs(self):
+        sz = self.sizing({"plastic-bar": 433.3}, "purple")
+        for k in ("refineries", "heavy cracking", "light cracking", "plastic plants"):
+            need, placed = sz[k]
+            self.assertLessEqual(need, placed, k)
+        self.assertEqual(sz["sulfur plants"], (0, 0))
+
+    def test_yellow_unit_covers_its_gates(self):
+        sz = self.sizing({"plastic-bar": 230, "battery": 20, "steel-plate": 10, "sulfuric-acid": 100, "lubricant": 150}, "yellow")
+        for k in ("refineries", "heavy cracking", "light cracking", "plastic plants", "sulfur plants",
+                  "acid plants", "lubricant plants", "battery plants"):
+            need, placed = sz[k]
+            self.assertLessEqual(need, placed, k)
+        self.assertAlmostEqual(sz["acid/s"], (100 + 20 * 20) / 60)          # the batteries' acid is made here too
+        self.assertAlmostEqual(sz["sulfur/s"], sz["acid/s"] / 10)
+        self.assertAlmostEqual(sz["iron/s"], sz["acid/s"] / 50 + 20 / 60)
+        self.assertGreater(sz["battery plants"][0], 1)                       # one plant makes 15/min
+
+    def test_purple_plants_fit_west_of_the_refineries(self):
+        K = oil_block.KINDS["purple"]
+        pl = K["plastic_plants"]
+        self.assertLess(pl[-1] + 2, oil_block.REFINERIES[0] - 1)            # a free column for the pole
+        self.assertTrue(all(b - a >= 4 for a, b in zip(pl, pl[1:])))
+        self.assertLess(K["plastic_col"], pl[0])                             # the belt turns north west of them
+        self.assertEqual(K["coal_col"], pl[0])                               # coal gate under the first plant
+
+
 class UnitGeometry(unittest.TestCase):
     def test_chem_dives_miss_refinery_dives(self):
         cols = oil_block.chem_columns()
