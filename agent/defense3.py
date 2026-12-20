@@ -291,6 +291,60 @@ def place(plan, entities, optional_walls=True):
     return ok
 
 
+POLES = ("small-electric-pole", "medium-electric-pole", "big-electric-pole")
+
+
+CLEARED = ("entity-ghost", "gun-turret")   # what a bastion may stand on: the old posts it replaces go first
+
+
+def bastion_plan(name, b, turrets=TURRETS, belt=False, shift=12, world=None, cleared=CLEARED, reserve=None):
+    """An agent.layout.Plan for bastion `b` ({x, y, facing}): the layout at the first centre
+    within `shift` tiles where it fits whole (walls give way to what stands), its pole wired
+    to the nearest pole that stands or is planned. Ghosts and old turrets (`cleared`) do not
+    count as in the way; the tiles of those the plan stands on are in `plan.clear` (deconstruct
+    them first). `reserve`: the plans whose ground counts (default all; leave the retired out).
+    Returns (plan, (x, y)) or (None, reason)."""
+    from .layout import Plan
+    from .world import World
+    world = world or World()
+    last = "no spot"
+    for r in range(0, shift + 1, 2):
+        for dx in range(-r, r + 1, 2):
+            for dy in range(-r, r + 1, 2):
+                if max(abs(dx), abs(dy)) != r:
+                    continue
+                x, y = b["x"] + dx, b["y"] + dy
+                p = Plan(name, f"Bastion facing {b['facing']} at ({x},{y}): {turrets} gun turrets, two wall rings, "
+                         f"a roboport (docs/defense-v3.md). Nests {b.get('nests')}.", world=world, reserve=reserve)
+                ents = bastion_layout(x, y, b["facing"], turrets, belt=belt)
+                foot = {(e["x"] + i, e["y"] + j) for e in ents for i in range(e["w"]) for j in range(e["h"])}
+                p.clear = sorted(t for t in foot if world.solid.get(t) in cleared)
+                p.ignore.update(p.clear)
+                if not place(p, ents) or p.problems:
+                    last = p.problems[0] if p.problems else "blocked"
+                    continue
+                pole = next((e["x"], e["y"]) for e in reversed(ents) if e["item"] == "medium-electric-pole")
+                mine = {t for t, i in p.tiles.items() if p.entities[i]["item"] in POLES}
+                there = [t for t, n in world.solid.items() if n in POLES and t not in mine]
+                there += [t for t, (_, item) in p.reserved.items() if item in POLES]
+                if not there:
+                    return None, "no pole to wire to"
+                other = min(there, key=lambda t: math.dist(t, pole))
+                p.wire(pole, other, reach=9, item="medium-electric-pole")
+                if p.problems:
+                    last = p.problems[0]
+                    continue
+                return p, (x, y)
+    return None, last
+
+
+def plan_json(p, meta=None):
+    """The plan as plans/NAME.json would hold it (Plan.save's order), without writing it."""
+    ranked = sorted(range(len(p.entities)), key=lambda i: p.order[i])
+    return {"name": p.name, "description": p.description, **({"defense": meta} if meta else {}),
+            "entities": [p.entities[i] for i in ranked]}
+
+
 def bill(entities):
     out = {}
     for e in entities:

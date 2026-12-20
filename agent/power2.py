@@ -2175,17 +2175,15 @@ def wanted_ties():
 
 
 def crosses_gate(t):
-    """A tie from a pole of the north-west plant (outposts.NW_SITE, island side of its black-start
-    switch) to a base-side pole: it would wire the plant past the switch for good (the gate's own
-    two poles, 9.9 tiles apart, were tied so on 2026-12-20, and power2-nw-3 by (-346,-380)). The
-    plant's pieces are joined on the island side by their own plans instead."""
+    """A tie with an end in the north-west plant's site (outposts.NW_SITE, 12 tiles around it): the
+    site's two sides meet only at its black-start switch, and its pieces join on the island side
+    by their own plans. Ties there wired the plant past the switch three times on 2026-12-20 (the
+    gate's own poles; power2-nw-3 by (-346,-380); power2-nw-line's big pole (-356,-408), which the
+    side test took for the island's): no tie is made in the site at all."""
     from . import outposts
     x1, y1, x2, y2 = outposts.NW_SITE
-    def side(c):
-        inside = x1 <= c[0] <= x2 + 12 and y1 <= c[1] <= y2
-        return None if not inside else outposts.on_base_side((int(c[0] // 1), int(c[1] // 1)))
-    a, b = side(t["a"][:2]), side(t["b"][:2])
-    return a is not None and b is not None and a != b or (a is False and b is None)
+    inside = lambda c: x1 - 12 <= c[0] <= x2 + 12 and y1 - 12 <= c[1] <= y2 + 12
+    return inside(t["a"][:2]) or inside(t["b"][:2])
 
 
 def grid_capacity_w():
