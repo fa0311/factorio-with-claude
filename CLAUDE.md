@@ -11,16 +11,18 @@ research, then an extremely large factory. Reply to the user in Japanese.
   player's name may reach the screen, the voice, the overlay or git. Do not start or stop the
   stream or change OBS stream settings unless the user says so in this session.
 - Do not touch Chrome. Do not poll YouTube pages.
-- Never change the game's difficulty or settings, never spawn items, never damage or remove
-  enemies by script, never chart the map by script, with one
-  exception the user allowed on 2026-12-19: a script-driven worker charts the 3 chunks around
-  itself as a player's character would (lua/modules/crew.lua); nothing else is charted. Everything is done as a player could:
-  workers take materials from chests and place them; turrets and guns kill biters.
+- Never change the game's difficulty or settings.
+- A player may do anything (user, 2026-12-20). A script-driven worker may do whatever a player's
+  character can: craft, place, mine, pick up, shoot, throw grenades and capsules, drive, chart the
+  chunks around itself (lua/modules/crew.lua). It uses items from its inventory or from chests and
+  keeps the game's own reach, ranges, cooldowns and damage. What no player can do is not done:
+  no items created from nothing, no enemy killed or removed by script, no map charted by script.
 - A slow Lua call freezes the server and disconnects viewers. Every RCON call must cover a
   bounded area (no whole-surface searches, no chunk generation). Use the tools below instead
   of ad hoc Lua where one exists.
-- No hand labour as a routine: fix the generator or the tool, then let the director build.
-  Scrap and rebuild is fine. Leave nothing on the ground.
+- This is an automation game: automate when it is needed (user, 2026-12-20). Doing a thing by
+  hand is allowed; once it recurs or holds the factory back, build the generator or tool for it
+  and let the director do it. Scrap and rebuild is fine. Leave nothing on the ground.
 - Commit and push working states often (`git add -A && git commit && git push`), after
   checking no secret is in the diff.
 
