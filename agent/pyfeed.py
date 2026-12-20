@@ -30,6 +30,7 @@ from . import cellfeed as cf
 from .cellfeed import (BELT, FURNACE_RATE, LANE, POLE, SPLIT_ROW, STEEL_RATE, UG, YELLOW_LANE, feed_plan,
                        furnace_block, gate_pair, gates, keep_clear, nests, power, route, route_legs, tiered)
 from .layout import PLANS
+from .military import COAL_TAP as MILITARY_COAL_TAP
 
 PURPLE, YELLOW = "v2-purple-1", "v2-yellow-1"
 
@@ -76,6 +77,10 @@ SPLICES = {
     "v2-feed-p-coal-1": {"plan": "coal-nw-export", "tl": None, "dir": None, "priority": None, "start": None,
                          "near": (-60, -164)},
     "v2-feed-p-iron-0": {"plan": "v2-feed-iron-3", "tl": (132, 291), "dir": "west", "priority": "left", "start": (131, 291)},
+    # military-pack's grenade coal (agent/military.py COAL_TAP): coal-nw-export's trunk at y = -157
+    # where it dives under military-coal's belt (x = -47); even: the free (north) output is a
+    # dead-end branch that takes only what the grenades use
+    "military-coal": MILITARY_COAL_TAP,
 }
 
 

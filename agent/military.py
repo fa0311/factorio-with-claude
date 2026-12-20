@@ -9,8 +9,9 @@
   bin/military check           overlaps, power (agent.oil.check) of all four plans
 
 2026-12-20: blue-pack (whose pack belt at y=-190 took the packs) was retired, so the packs now
-leave on military-labs' own belt to the labs of `factory`; military-coal keeps its standing
-layout and has a sink at the belt's end for ore of other kinds; military-ammo adds 45 piercing
+leave on military-labs' own belt to the labs of `factory`; military-coal takes the north-west
+coal from coal-nw-export's trunk (the home-patch drills mined copper too and are gone) and has
+an electric furnace at the belt's end for ore of other kinds; military-ammo adds 45 piercing
 rounds a minute into chests. The site notes below are those of military-pack.
 
 The rate is a share of research demand, not a number of machines: `bin/techplan military`
@@ -39,8 +40,7 @@ military packs the north lane fills and the pack machines stop.
 Iron (lane 59), bricks (lane 44) come west in the free rows -188/-187 between blue-pack and
 blue-circuit, steel (lane 41) and copper (lane 11) in -176/-175 between blue-circuit and
 blue-engine: a splitter on each lane, the branch under the other lanes. Coal has no lane on
-the bus: military-coal mines its own on the north-west field (free rows south of coal-nw-2)
-and brings it by one belt.
+the bus: military-coal branches it off coal-nw-export's trunk where it crosses x = -47.
 """
 import json
 import math
@@ -55,7 +55,6 @@ PACK, PIERCING, MAG, GRENADE, WALL = ("military-science-pack", "piercing-rounds-
 FE, CU, STEEL, BRICK, COAL = "iron-plate", "copper-plate", "steel-plate", "stone-brick", "coal"
 AM2, INS, FAST, LONG, POLE = "assembling-machine-2", "inserter", "fast-inserter", "long-handed-inserter", "small-electric-pole"
 AM2_SPEED = 0.75
-DRILL_RATE = 30.0            # coal a minute from one electric mining drill (0.5/s), before productivity
 
 # 6.8 packs/min meet every survival deadline (bin/techplan military, evolution forecast of
 # 2026-12-19); the block is sized for MARGIN times that.
@@ -84,11 +83,31 @@ TURRET_YELLOW_PER_HOUR = 1068
 TURRET_PIERCING = -34                      # the machine's west tile; its output west into the chest
 DEPOT_CHEST, DEPOT_STAND, DEPOT_BAR = (-36, -179), (-37, -179), 2   # bar: 2 stacks = 400 magazines
 
-# --- the coal: one unit of mine_band (4 drills) on the free south rows of the north-west field
-HOME_COAL = (30, -56, 58, -28)    # box of the home coal patch (patch 78): free coal between coal-1's drills
-MIN_FREE_COAL = 8                 # coal tiles no other drill mines under a new drill's area
+# --- the coal: a tap on coal-nw-export's trunk, where it passes under our belt at x = -47
+# 2026-12-20: the grenade machines stood without coal for good. The 3 drills on the home patch
+# included one over copper ore ((51.5,-46.5) mined copper, not coal); the ore reached the belt's
+# end, the sink's stone furnace had no fuel, and an inserter does not fill an unfuelled furnace,
+# so the last tile held only copper ore and the whole belt stood behind it (both grenade
+# inserters faced copper). The home patch is nearly mined out anyway. The north-west coal
+# (coal-nw-export, ~870/min, backed up with 25 drills output-blocked) runs east along y = -157
+# and dives under our belt at x = -47: a splitter in its trunk (spliced into coal-nw-export by
+# agent/pyfeed.SPLICES["military-coal"]), even like the oil blocks' coal taps: our (north) output
+# is a dead end that backs up and so takes only what the grenades use; the trunk keeps the rest,
+# and when the trunk runs short we still get half.
+COAL_SOURCE = "coal-nw-export"
+COAL_TAP = {"plan": COAL_SOURCE, "tl": (-52, -158), "dir": "east", "priority": None, "start": (-51, -158)}
+COAL_JOIN = (-47, -160)      # the branch turns north into the old belt's line here
+# north out of the splitter, round power2-line-north's big pole (-50..-49, -159..-158), then
+# the old belt's line north (x = -47, all plain belt from y = -160) to COAL_END
 NEST_CLEAR = 64                   # no route within 2 chunks of a known nest (runtime/threat-nests.json)
 COAL_END = (-47, N1)         # the coal belt's last tile (east); military-pack dives under the trunk from here
+COAL_PATH = [COAL_TAP["start"], (COAL_TAP["start"][0], COAL_JOIN[1]), COAL_JOIN, COAL_END]
+# What the last version (home-patch drills) laid and this one does not: scrapped by the operator
+# (`bin/military coal` prints the commands). The cut tile first, so no more copper comes north.
+OLD_SCRAP = [(-47.0, -159.0, -46.0, -157.0),     # the old belt below the join (cut it here first)
+             (-47.0, -157.0, -46.0, -66.0),      # x = -47 south to the bend
+             (-46.0, -67.0, 47.0, -66.0),        # y = -67 east to the home patch
+             (34.0, -66.0, 54.0, -40.0)]         # the home patch: 3 drills, feeders, poles
 
 DOC = {
     "military-pack": (
@@ -100,11 +119,10 @@ DOC = {
         "(row -176), copper lane 11 (row -175); coal from military-coal at (-47,-189). A second piercing "
         "machine fills a depot chest at (-35.5,-178.5) for the turret ammo haulers (bin/quartermaster). agent/military.py"),
     "military-coal": (
-        "Coal for military-pack's grenades (%(coal).0f/min used at full rate): %(drills)d electric drills "
-        "(%(made).0f/min) on the coal of the home patch that no other drill mines, and one belt inside the "
-        "defence ring to (-47,-189), where military-pack takes it under the blue trunk. Interim: the free "
-        "coal there (~87k) lasts until the survival research is done; no route within 2 chunks of a known nest. "
-        "agent/military.py"),
+        "Coal for military-pack's grenades (%(coal).0f/min used at full rate) from the north-west coal: a "
+        "splitter in coal-nw-export's trunk at (-51.5,-157) (even; our dead-end side backs up), a belt "
+        "north round power2-line-north's pole and up x=-47 to (-47,-189), where military-pack takes it under "
+        "the blue trunk. At the far end an electric furnace takes any ore that is not coal. agent/military.py"),
 }
 
 
@@ -362,213 +380,67 @@ def safe_route(p, a, b, nests, **kw):
     p.route(a, b, avoid=nest_avoid(a, b, nests), **kw)
 
 
-def drill_sites(p, n, belts=()):
-    """Up to n electric drills on free ground of the home coal patch, best first: the coal
-    under each one's 5x5 area that no other drill (standing or planned) mines, and a free
-    tile in front of it (never another plan's belt: the coal would go where it does not belong)."""
-    world, x1, y1, x2, y2 = p.world, *HOME_COAL
-    taken = set()
-    # what stands of this plan's last version is ours to lay again (p.ignore), not another drill's
-    standing = [(t, ("", i)) for t, i in world.solid.items() if t not in p.ignore]
-    for t, (plan, item) in list(p.reserved.items()) + standing:
-        if item in ("electric-mining-drill", "burner-mining-drill"):
-            taken.update((t[0] + dx, t[1] + dy) for dx in range(-2, 3) for dy in range(-2, 3))
-    coal = lambda t: world.ore.get(t, ("",))[0] == COAL
-    # A drill mines every ore under its 5x5 area: one tile of copper there (the drill at
-    # (51.5,-46.5) on 2026-12-20, 302 copper ore at (53,-49)) puts ore on the coal belt that no
-    # machine takes, and it piles up at the belt's end in front of the last grenade machine.
-    other_ore = lambda t: t in world.ore and world.ore[t][0] != COAL
-    cands = []
-    for x in range(x1, x2 - 2):
-        for y in range(y1, y2 - 2):
-            cells = [(x + i, y + j) for i in range(3) for j in range(3)]
-            if not all(p._can(*c) for c in cells):
-                continue
-            area = {(x + i, y + j) for i in range(-1, 4) for j in range(-1, 4)}
-            if any(other_ore(t) for t in area):
-                continue
-            free = [t for t in area if coal(t) and t not in taken]
-            if len(free) < MIN_FREE_COAL:
-                continue
-            for d, drop in (("north", (x + 1, y - 1)), ("south", (x + 1, y + 3)), ("west", (x - 1, y + 1)), ("east", (x + 3, y + 1))):
-                if p._can(*drop) or drop in belts:     # free, or a belt of ours (no feeder then)
-                    cands.append((len(free), x, y, d, drop, area))
-                    break
-    chosen = []
-    for score, x, y, d, drop, area in sorted(cands, reverse=True):
-        if len(chosen) == n:
-            break
-        cells = {(x + i, y + j) for i in range(3) for j in range(3)}
-        # our drills may share coal (it is free coal either way), not ground or a drop tile
-        if any(cells & c[6] or drop in c[6] or c[4] in cells or c[4] == drop for c in chosen):
-            continue
-        chosen.append((score, x, y, d, drop, area, cells))
-    return chosen
-
-
-DROP_AT = {"north": (1, -1), "south": (1, 3), "west": (-1, 1), "east": (3, 1)}
-
-
-def drill_site(x, y, d):
-    """(score, x, y, dir, drop, area, cells) of a drill with its top-left tile at x, y."""
-    area = {(x + i, y + j) for i in range(-1, 4) for j in range(-1, 4)}
-    cells = {(x + i, y + j) for i in range(3) for j in range(3)}
-    return (0, x, y, d, (x + DROP_AT[d][0], y + DROP_AT[d][1]), area, cells)
-
-
-def mixed(world, site):
-    """True when a drill there mines another ore beside the coal."""
-    return any(t in world.ore and world.ore[t][0] != COAL for t in site[5])
-
-
-# A standing drill that also mines a little other ore stays: the sink at the belt's end (sink())
-# takes that ore off, and no other spot on the home patch fits a drill (2026-12-20: the one
-# at (51.5,-46.5) has 302 copper ore under one corner tile and 8,764 coal).
-KEEP_MIXED = True
-
-
-def keep_layout(p, old):
-    """Lay the last version of the plan again, piece for piece, without the drills that mine
-    another ore beside the coal (their feeders stay: an empty belt does no harm). A fresh
-    layout searches anew and moved the whole 250-tile belt (2026-12-20). Returns the drill
-    sites kept, the trunk's belt tiles and the drills dropped."""
-    sites, dropped = [], []
-    for e in old:
-        if e["item"] == "electric-mining-drill":
-            site = drill_site(round(e["x"] - 1.5), round(e["y"] - 1.5), e.get("dir", "north"))
-            if mixed(p.world, site) and not KEEP_MIXED:
-                dropped.append((e["x"], e["y"]))
-                continue
-            if mixed(p.world, site):
-                p.mixed.append((e["x"], e["y"]))
-            sites.append(site)
-        w, h = p.size(e["item"], e.get("dir", "north"))
-        extra = {k: v for k, v in e.items() if k not in ("item", "x", "y")}
-        p.add(e["item"], round(e["x"] - w / 2), round(e["y"] - h / 2), **extra)
-    trunk = {(round(e["x"] - 0.5), round(e["y"] - 0.5)): e.get("dir") for e in p.entities
-             if e["item"] == "transport-belt"}
-    return sites, trunk, dropped
+def tap_in_source():
+    """True when coal-nw-export's plan holds the tap splitter (agent/pyfeed.SPLICES puts it in:
+    `bin/expand splice coal-nw-export -52 -158 east`). Without it the branch stays empty."""
+    from .expand import splitter_tiles
+    from .layout import base
+    tl, d = COAL_TAP["tl"], COAL_TAP["dir"]
+    w = 2 if d in ("north", "south") else 1
+    centre = (tl[0] + w / 2, tl[1] + (3 - w) / 2)
+    ents = json.loads((PLANS / f"{COAL_SOURCE}.json").read_text(encoding="utf-8"))["entities"]
+    left = splitter_tiles(tl, d)[0]                  # the free output is the left (north) one
+    assert COAL_TAP["start"] == (left[0] + STEP[d][0], left[1] + STEP[d][1])
+    return any(base(e["item"]) == "splitter" and (e["x"], e["y"]) == centre and e.get("dir") == d for e in ents)
 
 
 def coal_plan(coal_need):
-    """Own drills on the free coal of the home patch (inside the defence ring), one belt to
-    COAL_END. Nothing is branched off a coal belt that boilers or furnaces take from. When the
-    plan exists it is kept as it is and only drills are swapped or added (keep_layout)."""
+    """The branch from the tap splitter in coal-nw-export's trunk to COAL_END (COAL_PATH), and
+    the sink at the far end. No drills: the coal is the north-west field's."""
     p = Plan("military-coal", "")
-    p.mixed = []
     nests = nest_tiles()
-    want = max(1, math.ceil(coal_need / DRILL_RATE))
-    path = PLANS / "military-coal.json"
-    old = json.loads(path.read_text(encoding="utf-8"))["entities"] if path.exists() else []
-    if old:
-        sites, trunk, p.dropped = keep_layout(p, old)
-        kept = list(sites)
-        cands = drill_sites(p, 4 * want, belts=trunk)
-        for c in cands:
-            p.held |= c[6]
-    else:
-        kept, p.dropped = [], []
-        cands = drill_sites(p, 4 * want)
-        if not cands:
-            raise SystemExit("military-coal: no drill fits on the home coal patch")
-        for c in cands:                                   # nothing routes over a drill we may still place
-            p.held |= c[6]
-        # the trunk from the best drill nearest the handover; the others side-load into it
-        first = min(cands[:want], key=lambda s: abs(s[4][0] - COAL_END[0]) + abs(s[4][1] - COAL_END[1]))
-        sites = [first]
-        p.held -= first[6]
-        p.add("electric-mining-drill", first[1], first[2], dir=first[3])
-        safe_route(p, first[4], COAL_END, nests, last="east")
-        if p.problems:
-            return p
-        trunk = {(round(e["x"] - 0.5), round(e["y"] - 0.5)): e.get("dir") for e in p.entities
-                 if e["item"] == "transport-belt"}
-    for s in cands:
-        if len(sites) == want:
-            break
-        if s in sites or any(s[6] & o[6] or s[4] in o[6] or o[4] in s[6] or o[4] == s[4] for o in sites):
-            continue
-        drop = s[4]
-        if drop in trunk:                         # it drops straight onto a belt of ours
-            p.held -= s[6]
-            p.add("electric-mining-drill", s[1], s[2], dir=s[3])
-            sites.append(s)
-            continue
-        goals = []
-        for (tx, ty), d in trunk.items():
-            for side, (dx, dy) in STEP.items():
-                if side in (d, OPPOSITE[d]):
-                    continue
-                t = (tx - dx, ty - dy)          # beside the trunk, pointing into it
-                if p._can(*t) or t == drop:
-                    goals.append((abs(t[0] - drop[0]) + abs(t[1] - drop[1]), t, side))
-        n0, done = len(p.entities), False
-        for dist_, t, side in sorted(goals)[:8]:
-            if dist_ > 40:
-                break
-            before = len(p.problems)
-            if t == drop:
-                p.add("transport-belt", *t, dir=side)
-                done = True
-                break
-            safe_route(p, drop, t, nests, last=side)
-            if len(p.problems) == before:
-                done = True
-                break
-            del p.problems[before:]
-        if done and len(p.entities) - n0 <= 2 * (dist_ + 4):    # a feeder about as long as the way
-            p.held -= s[6]
-            p.add("electric-mining-drill", s[1], s[2], dir=s[3])
-            sites.append(s)
-            trunk.update({(round(e["x"] - 0.5), round(e["y"] - 0.5)): e.get("dir") for e in p.entities[n0:]
-                          if e["item"] == "transport-belt"})
-        elif done:
-            del p.entities[n0:], p.order[n0:]
-            p.tiles = {t: i for t, i in p.tiles.items() if i < n0}
-    if len(sites) < want and not kept:
-        p.problems.append(f"only {len(sites)} of {want} drills fit with a feeder")
-    elif len(sites) < want:
-        print(f"military-coal: only {len(sites)} of {want} drills fit with a feeder (kept layout)", file=sys.stderr)
-    for c in cands:
-        p.held -= c[6]
-    # power: small poles beside the drills, wired to the nearest standing pole
-    grid = nearest_pole(p, *sites[0][4])
-    for score, x, y, d, drop, area, cells in [s for s in sites if s not in kept]:
-        ring = sorted(((x + i, y + j) for i in range(-2, 5) for j in range(-2, 5)
-                       if not (0 <= i < 3 and 0 <= j < 3)), key=lambda t: math.dist(t, (x + 1, y + 1)))
-        spot = next((t for t in ring if p._can(*t)), None)
-        if spot is None:
-            p.problems.append(f"drill at {x},{y}: no pole spot")
-            continue
-        p.wire(grid, spot)
+    for a, b in zip(COAL_PATH, COAL_PATH[1:]):
+        for t in (a, b):
+            if near_nest(t, nests):
+                p.problems.append(f"coal branch: {t} is within {NEST_CLEAR} tiles of a nest")
+    p.belt(COAL_PATH, last="east")
     sink(p)
-    made = len(sites) * DRILL_RATE
-    p.description = DOC["military-coal"] % {"coal": coal_need, "drills": len(sites), "made": made}
+    if not tap_in_source():
+        print(f"military-coal: the tap splitter is not in {COAL_SOURCE} yet: "
+              f"bin/expand splice {COAL_SOURCE} {COAL_TAP['tl'][0]} {COAL_TAP['tl'][1]} {COAL_TAP['dir']}"
+              + (f" {COAL_TAP['priority']}" if COAL_TAP["priority"] else ""), file=sys.stderr)
+    p.description = DOC["military-coal"] % {"coal": coal_need}
     return p
 
 
+def old_scrap_commands():
+    return [f"bin/build scrap {x1:g} {y1:g} {x2:g} {y2:g}" for x1, y1, x2, y2 in OLD_SCRAP]
+
+
 # --- the sink at the coal belt's end (east of the last grenade machine's coal inserter)
-# A drill over mixed ore puts that ore on the belt; nothing takes it and it piles up at the
-# end, in front of the last grenade inserter (2026-12-20: copper ore on the last 7 tiles, the
-# east grenade machine starved with the whole belt full of coal behind it). An inserter at the
-# end feeds a stone furnace: it takes coal only while the fuel slot has room (about 1/min while
-# the furnace smelts), and every copper or iron ore that reaches the end. The plates go into a
-# chest. Nothing else is taken off the belt, so no coal is lost.
+# Ore of another kind on the coal belt piles up at its end in front of the last grenade
+# inserter and stops the whole belt (2026-12-20). An inserter at the end feeds an electric
+# furnace: it needs no fuel and takes only what it can smelt (copper or iron ore, stone),
+# never coal; the plates go into a chest. The first sink was a stone furnace: it took coal only
+# for its fuel, and once its fuel ran out with ore on the last tile no inserter filled it.
 SINK_FROM = (-27, N1)                 # the coal belt's last tile (military-pack's N1)
-SINK_INS, SINK_FURNACE, SINK_OUT, SINK_CHEST = (-26, N1), (-25, N1), (-23, N1), (-22, N1)
+SINK_INS, SINK_FURNACE, SINK_OUT, SINK_CHEST = (-26, N1), (-25, N1), (-22, N1), (-21, N1)
+
+
+OLD_SINK = ("stone-furnace", "iron-chest", "inserter")   # the first sink's pieces (2x2 furnace at -25,-189)
 
 
 def sink(p):
-    def once(item, x, y, **kw):
-        if (x, y) not in p.tiles:
-            p.add(item, x, y, **kw)
-    once(INS, *SINK_INS, drop="east")
-    once("stone-furnace", *SINK_FURNACE)
-    once(INS, *SINK_OUT, drop="east")
-    once("iron-chest", *SINK_CHEST)
-    if not any(e["item"] == POLE and abs(e["x"] - 0.5 - SINK_OUT[0]) <= 3 and abs(e["y"] - 0.5 - SINK_OUT[1]) <= 3
-               for e in p.entities):
-        place_poles(p, (SINK_INS[0], N1, SINK_CHEST[0], N1 + 1), nearest_pole(p, *SINK_OUT))
+    def over_old(x, y, w, h):
+        """{"replace": True} where the first sink still stands (the worker takes it down first)."""
+        cells = [(x + i, y + j) for i in range(w) for j in range(h)]
+        stand = {p.world.solid.get(c) for c in cells} - {None}
+        return {"replace": True} if stand and stand <= set(OLD_SINK) and not any(c in p.reserved for c in cells) else {}
+    p.add(INS, *SINK_INS, drop="east")
+    p.add("electric-furnace", *SINK_FURNACE, **over_old(*SINK_FURNACE, 3, 3))   # 3x3: x -25..-23, y -189..-187
+    p.add(INS, *SINK_OUT, drop="east", **over_old(*SINK_OUT, 1, 1))
+    p.add("iron-chest", *SINK_CHEST)
+    place_poles(p, (SINK_INS[0], N1, SINK_CHEST[0], N1 + 2), nearest_pole(p, *SINK_OUT))
 
 
 # ---------------------------------------------------------------- military-labs
@@ -779,6 +651,10 @@ def main():
         if "-q" not in args and p.name in ("military-pack", "military-ammo"):
             print(p.draw())
         print(PLANS / f"{p.name}.json", len(p.entities), "entities:", p.bill())
+        if p.name == "military-coal":
+            print("what the home-patch version left (on no plan's spot once this plan is saved; --dry first):")
+            for line in old_scrap_commands():
+                print("  " + line)
 
 
 if __name__ == "__main__":

@@ -1242,11 +1242,14 @@
   },
   "military-coal": {
    "class": "supply",
+   "needs": [
+    "coal-nw-export"
+   ],
    "gives": {
     "coal": 90
    },
-   "by": "electric-mining-drill",
-   "note": "3 drills on free home-patch coal, belt inside the ring to (-47,-189); interim until survival research is done; bin/military"
+   "by": "transport-belt",
+   "note": "even tap on coal-nw-export's trunk (-51.5,-157), belt up x=-47 to (-47,-189); electric-furnace sink at the end for stray ore; bin/military coal"
   },
   "military-pack": {
    "class": "science",

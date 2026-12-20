@@ -1,28 +1,38 @@
-"""agent/military.py: the coal drills' ore check and the fixed geometry of the ammo row."""
-import types
+"""agent/military.py: the coal branch and sink, and the fixed geometry of the ammo row."""
 import unittest
 
 from agent import military as m
 
 
-class Ore(unittest.TestCase):
-    def world(self, ore):
-        return types.SimpleNamespace(ore=ore)
+class Coal(unittest.TestCase):
+    def test_branch_starts_at_the_taps_free_output(self):
+        from agent.expand import splitter_tiles
+        from agent.layout import STEP
+        t = m.COAL_TAP
+        left, right = splitter_tiles(t["tl"], t["dir"])
+        self.assertIsNone(t["priority"])               # even, like the oil blocks' coal taps
+        self.assertEqual(m.COAL_PATH[0], (left[0] + STEP[t["dir"]][0], left[1] + STEP[t["dir"]][1]))
+        self.assertEqual(m.COAL_PATH[-1], m.COAL_END)
 
-    def test_drill_site_area_and_drop(self):
-        s = m.drill_site(50, -48, "north")
-        self.assertEqual(s[4], (51, -49))
-        self.assertIn((49, -49), s[5])
-        self.assertIn((53, -45), s[5])
-        self.assertEqual(len(s[5]), 25)
-        self.assertEqual(len(s[6]), 9)
+    def test_path_is_straight_legs_and_clears_the_big_pole(self):
+        pole = {(-50, -159), (-49, -159), (-50, -158), (-49, -158)}
+        tiles = []
+        for (ax, ay), (bx, by) in zip(m.COAL_PATH, m.COAL_PATH[1:]):
+            self.assertTrue(ax == bx or ay == by)
+            n = max(abs(bx - ax), abs(by - ay))
+            tiles += [(ax + (bx - ax) * i // n, ay + (by - ay) * i // n) for i in range(n + 1)]
+        self.assertFalse(pole & set(tiles))
+        self.assertNotIn((m.COAL_JOIN[0], m.COAL_JOIN[1] + 1), tiles)   # nothing feeds the join from the south
 
-    def test_one_copper_tile_under_the_corner_is_mixed(self):
-        # 2026-12-20: (53,-49) copper under the drill at (51.5,-46.5) clogged the coal belt
-        ore = {(x, y): ("coal", 100) for x in range(49, 54) for y in range(-49, -44)}
-        ore[(53, -49)] = ("copper-ore", 302)
-        self.assertTrue(m.mixed(self.world(ore), m.drill_site(50, -48, "north")))
-        self.assertFalse(m.mixed(self.world(ore), m.drill_site(49, -48, "north")))
+    def test_sink_is_east_of_the_last_grenade_inserter(self):
+        last = max(x for item, x in m.R1 if item == m.GRENADE) + 1
+        self.assertEqual(m.SINK_FROM, (last, m.N1))
+        self.assertEqual(m.SINK_INS[0], last + 1)
+        furnace = {(m.SINK_FURNACE[0] + i, m.SINK_FURNACE[1] + j) for i in range(3) for j in range(3)}
+        self.assertNotIn(m.SINK_OUT, furnace)
+        self.assertEqual(m.SINK_OUT[0], m.SINK_FURNACE[0] + 3)
+        self.assertEqual(m.SINK_CHEST[0], m.SINK_OUT[0] + 1)
+        self.assertFalse(any(y < m.N1 for _, y in furnace))            # off military-labs' pack belt (y=-190)
 
 
 class AmmoRow(unittest.TestCase):

@@ -545,7 +545,7 @@
   {"item": "transport-belt", "x": -54.5, "y": -156.5, "dir": "east"},
   {"item": "transport-belt", "x": -53.5, "y": -156.5, "dir": "east"},
   {"item": "transport-belt", "x": -52.5, "y": -156.5, "dir": "east"},
-  {"item": "transport-belt", "x": -51.5, "y": -156.5, "dir": "east"},
+  {"item": "splitter", "x": -51.5, "y": -157.0, "dir": "east"},
   {"item": "underground-belt", "x": -50.5, "y": -156.5, "dir": "east", "ug": "input"},
   {"item": "underground-belt", "x": -45.5, "y": -156.5, "dir": "east", "ug": "output"},
   {"item": "transport-belt", "x": -44.5, "y": -156.5, "dir": "east"},
