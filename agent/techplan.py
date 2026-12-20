@@ -470,7 +470,9 @@ def plan_queue(plan, live, stock, progress=0.0, size=QUEUE_SIZE, packs=None):
         # Labs never stand idle while the next packs are missing (2026-12-20: purple and yellow
         # not made yet, the queue ran empty and 112 labs stood): what the made packs can research,
         # survival first, then the rest of the plan's useful picks.
-        for n in FILLER + [m for m in plan.order if m not in FILLER]:
+        others = sorted((m for m in plan.techs if m not in FILLER and m not in plan.order),
+                        key=lambda m: plan.techs[m]["count"] * len(plan.techs[m]["ingredients"]))
+        for n in FILLER + [m for m in plan.order if m not in FILLER] + others:
             if len(queue) >= size:
                 break
             if n in queue or n not in plan.techs or lacks(n) or plan.military_cost(n):
