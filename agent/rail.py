@@ -3,7 +3,8 @@
   bin/rail numbers [TILES [WAGONS]]  train sizes, loading times, trips and items a minute
   bin/rail plans [-q]              generate the example plans (plans/rail/rail-test-*) on empty ground
   bin/rail line east-iron [-q] [--dry]   generate plans/rail-east-iron.json (the first real line)
-  bin/rail line NAME [-q] [--save]  an ore line of LINES (iron-e): drills, loading loop, trunk, unloading loop, trains
+  bin/rail line NAME [-q] [--save] [--refield]  an ore line of LINES (iron-e): drills, loading loop, trunk,
+                                   unloading loop, trains (a saved line keeps its drill field; --refield lays it anew)
   bin/rail size ORE_PER_MIN LAP_TILES   trains, lap time and fuel of a two-station circuit
   bin/rail check PLAN [N]          bin/build check with rail support (read-only): geometry, then the game
   bin/rail run PLAN [N]            bin/build run with rail support (--partial, --detach as there)
@@ -38,10 +39,13 @@ from . import layout
 from .layout import Plan
 from .paths import ROOT
 
+
 D16 = ["north", "northnortheast", "northeast", "eastnortheast", "east", "eastsoutheast", "southeast",
        "southsoutheast", "south", "southsouthwest", "southwest", "westsouthwest", "west", "westnorthwest",
        "northwest", "northnorthwest"]
 NAME = {"S": "straight-rail", "A": "curved-rail-a", "B": "curved-rail-b", "H": "half-diagonal-rail"}
+RAIL_PIECES = set(NAME.values())
+ROLLING_STOCK = {"locomotive", "cargo-wagon", "fluid-wagon", "artillery-wagon"}
 SHORT = {v: k for k, v in NAME.items()}
 COST = {"S": 1, "A": 3, "B": 3, "H": 2}                    # rails each piece costs (items_to_place_this)
 LENGTH = {"S": 2.0, "A": 5.13, "B": 5.08, "H": 4.47}       # tiles of track (diagonal straight: 2.83)
@@ -345,6 +349,15 @@ class RailPlan(Plan):
     def __init__(self, name, description="", **kw):
         super().__init__(name, description, **kw)
         self.laid = set()
+        # Plan.__init__ lets this plan's standing pieces stand in its way no more, by name; a rail
+        # stands as straight-rail, curved-rail-a, ... where the plan says "rail".
+        # Rolling stock is no obstacle: it moves on (the map scan records where a train stood).
+        self.ignore.update(c for c, n in self.world.solid.items() if n in ROLLING_STOCK)
+        mine = layout.PLANS / f"{name}.json"
+        if mine.exists():
+            for e in json.loads(mine.read_text(encoding="utf-8"))["entities"]:
+                if e["item"] == "rail":
+                    self.ignore.update(c for c in cells(e) if self.world.solid.get(c) in RAIL_PIECES)
 
     def _plain(self, e):
         w, h = self.size(e["item"], e.get("dir", "north"))
@@ -516,7 +529,7 @@ def platform(p, line, stop, consist, station, mode="load", sides=(1, -1), insert
     for k, a in enumerate(centres):
         g = line.gap(a)
         for side in set(sides) | ({-line.right} if fuel else set()):
-            if p.add(pole, *line.tile(g, 1, side), optional=True):
+            if _shared_ok(p, pole, *line.tile(g, 1, side)) and p.add(pole, *line.tile(g, 1, side)):
                 out["poles"].append(line.tile(g, 1, side))
         if fuel and consist[k] in "Ll":
             side = -line.right
@@ -524,6 +537,22 @@ def platform(p, line, stop, consist, station, mode="load", sides=(1, -1), insert
             p.add(inserter, *line.tile(t, 1, side), drop=line.toward(side))
             p.add(chest, *line.tile(t, 2, side), put=dict(fuel))
     return out
+
+
+def _shared_ok(p, item, x, y):
+    """An optional 1x1 piece (a pole) may go on (x, y): the tile is free, or another plan lays
+    the same piece there (Plan.add accepts that; its `optional` test does not)."""
+    other = p.reserved.get((x, y), ("", ""))[1]
+    return p._can(x, y) or ((x, y) not in p.tiles and layout.same_family(other, item)
+                            and (p.world.buildable(x, y) or (x, y) in p.ignore))
+
+
+def load_bar(chests=6):
+    """Stacks a loading platform's buffer chest may hold: the six chests beside a wagon hold
+    one wagon load, no more. Unlimited chests (32 stacks, 9,600 ore a wagon) soaked up the
+    belt: the ore filled the chests of the wagons nearest the belt's head for half an hour
+    before any reached the last wagon, which stood empty while the train waited to be full."""
+    return math.ceil(WAGON_SLOTS / chests)
 
 
 def train(p, line, stop, consist, home, schedule, fuel=None):
@@ -1011,7 +1040,12 @@ def fleet(rate, lap, consist=CONSIST, inserter="fast-inserter", sides=1, stack=O
     trains_per_hour = rate * 60 / load
     n = max(1, math.ceil(rate * turn / 60 / load)) + 1        # +1: one always standing at the loading platform
     coal = 2 * mj / FUEL_MJ[fuel]
+    # A train at the loading platform also leaves when nothing has gone in for as long as the
+    # supply takes to bring one wagon's ore: a stalled field sends a part load on, it never
+    # holds the line for ever.
+    idle = max(round(stand) // 4, math.ceil(WAGON_SLOTS * stack * 60 / max(rate, 1)))
     return {"train_load": load, "stand_s": round(stand), "run_s": round(run), "lap_s": round(turn), "trains": n,
+            "load_idle_s": idle,
             "trains_per_hour": round(trains_per_hour, 1), "platform_max_per_min": round(platform_max),
             "fuel_per_lap": round(coal, 1), "fuel_per_hour": math.ceil(coal * trains_per_hour)}
 
@@ -1058,7 +1092,82 @@ def _nearest_pole(p, x, y):
     return best[1] if best else None
 
 
-def ore_line(name, quiet=False, save=True, drop=()):
+def _laid_terminal(name, e, length, block):
+    """The west end of the trunk of the saved version of plans/NAME.json, when the line still
+    ends at x = e (else None: the line moved and its terminal is chosen again)."""
+    path = layout.PLANS / f"{name}.json"
+    if not path.exists():
+        return None
+    trunk = json.loads(path.read_text(encoding="utf-8")).get("line", {}).get("trunk")
+    if not trunk or trunk[1] != e or e - trunk[0] < length + 2 * Q + block:
+        return None
+    return trunk[0]
+
+
+def collectors(p, col, row, head, low=None, high=None, level=False, item="fast-transport-belt"):
+    """The belts that bring the bands to the loading platform's belt on `row`, which runs west
+    from (col - 1, row) (from (col, row) when a band lies on the row itself) to x = head. The
+    bands below the row reach column col (it flows north from y = low), the ones above reach
+    column col - 1 (it flows south from y = high). The south column turns west one row short
+    of the belt row and north again under col - 1, so the two columns side-load the belt's first
+    tile from either side: the south bands' ore goes on the south lane, the north bands' on the
+    north lane, and each lane carries half the belt."""
+    if low is not None and low > row:
+        p.belt([(col, low), (col, row + 1), (col - 1, row + 1)], item=item, last="north")
+    p.belt([(col if level else col - 1, row), (head, row)], item=item)
+    if high is not None and high < row:
+        p.belt([(col - 1, high), (col - 1, row - 1)], item=item)
+
+
+def _saved_field(name, drop=()):
+    """The drill bands of the saved plans/NAME.json: [{"y", "drills": [(x, y, dir)], "belt",
+    "lo", "hi", "poles": [(item, x, y)]}] (top-left tiles), or None when it has none. A band
+    whose row is in `drop` is left out."""
+    path = layout.PLANS / f"{name}.json"
+    if not path.exists():
+        return None
+    plan = json.loads(path.read_text(encoding="utf-8"))
+    rows = plan.get("line", {}).get("bands") or []
+    ents = plan["entities"]
+    out = []
+    for by in rows:
+        if by in drop:
+            continue
+        ds = [(round(e["x"] - 1.5), round(e["y"] - 1.5), e.get("dir", "north")) for e in ents
+              if e["item"] == "electric-mining-drill" and round(e["y"] - 1.5) in (by - 3, by + 1)]
+        if not ds:
+            continue
+        lo, hi = min(d[0] for d in ds), max(d[0] for d in ds) + 2
+        belt = next((e["item"] for e in ents if e["item"] in ("transport-belt", "fast-transport-belt")
+                     and (math.floor(e["x"]), math.floor(e["y"])) == (hi, by)), "transport-belt")
+        poles = sorted((e["item"], math.floor(e["x"]), math.floor(e["y"])) for e in ents
+                 if e["item"] in ("small-electric-pole", "medium-electric-pole")
+                 and math.floor(e["y"]) == by - 1 and lo - 4 <= math.floor(e["x"]) <= hi + 4)
+        poles.sort(key=lambda q: q[1])          # west first: the band's power comes from the west
+        out.append({"y": by, "drills": ds, "belt": belt, "lo": lo, "hi": hi, "poles": poles})
+    return out or None
+
+
+def _lay_field(p, g, saved, ore):
+    """Lay the bands of _saved_field again, piece for piece; returns them as expand.field
+    returns its bands (y, end, belt, poles, drills, ore)."""
+    per = None
+    bands = []
+    for b in saved:
+        for x, y, facing in b["drills"]:
+            p.add("electric-mining-drill", x, y, dir=facing)
+        p.belt([(b["hi"], b["y"]), (b["lo"] - 1, b["y"])], item=b["belt"])
+        poles = [(x, y) for _item, x, y in b["poles"]]      # laid by ore_line after the feeders
+        per = per or g.drill(ore)
+        n = len(b["drills"])
+        side = max(sum(1 for d in b["drills"] if d[2] == f) for f in ("south", "north")) * per
+        cap = g.belt(b["belt"])
+        bands.append({"y": b["y"], "end": (b["lo"] - 1, b["y"]), "belt": b["belt"], "poles": poles, "drills": n,
+                      "ore": min(n * per, cap, 2 * min(side, cap / 2) if side * 2 > n * per else 1e9)})
+    return bands
+
+
+def ore_line(name, quiet=False, save=True, drop=(), refield=False):
     """plans/rail-NAME.json: drills on the patch, the loading loop beside it, the trunk on the
     corridor, the unloading loop at the first free ground to the west, poles from the grid,
     signals, and the trains the ore needs (docs/rail.md, "Ore lines")."""
@@ -1079,16 +1188,25 @@ def ore_line(name, quiet=False, save=True, drop=()):
     cap = g.belt(fast)                              # one platform belt: the line's ceiling
     # Drills: lay the field on a scratch plan, keep the bands nearest the platform belt until
     # they fill it, then lay only those (same rows) - no drill stands idle behind a full belt.
-    parts, keep, have = _group(cfg["ore"], cfg["seed"]), {}, 0.0
+    # A line laid before keeps its drill field as it stands (expand.field's rules change; laid
+    # anew, every drill would move and the standing ones would be in the way): --refield lays it
+    # again from the patch.
+    saved = None if refield else _saved_field(p.name, drop)
+    parts, keep, have = ([], {}, 0.0) if saved else (_group(cfg["ore"], cfg["seed"]), {}, 0.0)
     trial = RailPlan("scratch", reserve=others)
     found = [(abs(b["y"] - main_row), b["y"], k, b["ore"]) for k, part in enumerate(parts)
              for b in expand.field(trial, g, part, "west", pc)]
+    # Each lane of the platform belt has its own side: the bands below the belt row reach its
+    # south lane, the ones above its north lane (step 2), so each side fills half the belt.
+    have = {-1: 0.0, 1: 0.0}
     for _, y, k, ore in sorted(found):
-        if have < cap and y not in drop:
+        sides = (-1, 1) if y == main_row else ((1,) if y > main_row else (-1,))
+        if y not in drop and all(have[sd] < cap / 2 for sd in sides):
             keep.setdefault(k, set()).add(y)
-            have += ore
+            for sd in sides:
+                have[sd] += ore / len(sides)
     p.phase = 3
-    bands = []
+    bands = _lay_field(p, g, saved, cfg["ore"]) if saved else []
     for k, part in enumerate(parts):
         rows = keep.get(k)
         if rows:
@@ -1099,12 +1217,19 @@ def ore_line(name, quiet=False, save=True, drop=()):
     lower = [b for b in bands if b["y"] > main_row]
     upper = [b for b in bands if b["y"] < main_row]
     level = [b for b in bands if b["y"] == main_row]
-    # 2. Collectors: the lower bands into a column flowing north to the platform belt row, the
-    #    upper ones into the column west of it flowing south onto that row (a side-load).
+    # 2. Collectors: the lower bands side-load into a column `col` flowing north, the upper ones
+    #    into the column west of it (col - 1) flowing south. Both columns side-load onto the
+    #    platform belt's first tile (col - 1, main_row), one from each side, so the lower ore
+    #    runs on the south lane and the upper ore on the north lane: the lower column turns west
+    #    one row short of the belt row and north again under col - 1. (Turning it straight into
+    #    the belt row put every band on the north lane: half the belt idle, the upper bands
+    #    blocked.)
     x = min(b["end"][0] for b in bands) - 1
-    span_lo = (main_row, max((b["y"] for b in lower), default=main_row))
+    span_lo = (main_row + 1, max((b["y"] for b in lower), default=main_row))
     span_up = (min((b["y"] for b in upper), default=main_row), main_row - 1)
     while x > 0 and not (_free_column(p, x, *span_lo) and _free_column(p, x - 1, *span_up)
+                         and (not lower or p._can(x - 1, main_row + 1))
+                         and not any(b["y"] == main_row + 1 for b in lower)
                          and all(_free_column(p, xx, b["y"], b["y"]) for b in bands for xx in range(x + 1, b["end"][0]))):
         x -= 1
     col = x
@@ -1113,8 +1238,11 @@ def ore_line(name, quiet=False, save=True, drop=()):
     #    loop fits (its box, the trunk rows, and the rows of its platform's equipment).
     cw, ce = c - 2, c + 2
     ys = ce + 2 * Q
-    w = None
-    for wx in range(scale.GRID["x0"] + Q + 3 + (scale.GRID["x0"] + Q + 3) % 2, e - length - 2 * Q - block, 2):
+    # A line regenerated keeps the terminal it was laid at (what stands of it, and the plans
+    # that took the ore from its handover since, would rule that ground out); anything that
+    # really overlaps shows up as a problem of the plan.
+    w = _laid_terminal(p.name, e, length, block)
+    for wx in ([] if w is not None else range(scale.GRID["x0"] + Q + 3 + (scale.GRID["x0"] + Q + 3) % 2, e - length - 2 * Q - block, 2)):
         box = [(xx, yy) for xx in range(wx - Q - 1, wx + length + 2 * Q + 1) for yy in range(cw - 1, ys + 5)]
         if all(p._can(*t) for t in box[::7]) and all(p._can(*t) for t in box):
             w = wx
@@ -1126,7 +1254,7 @@ def ore_line(name, quiet=False, save=True, drop=()):
     p.lay(t)
     p.phase = 1
     lo = platform(p, Line("west", yn), e - length + 1, CONSIST, load_name, "load", sides=(-1,), inserter="fast-inserter",
-                  belt=fast, bar=None)
+                  belt=fast, bar=load_bar())
     un_line, un_stop = Line("east", ys), w + length - 1
     un = platform(p, un_line, un_stop, CONSIST, unload_name, "unload", sides=(1,), inserter="fast-inserter", belt=fast)
     # fuel: a chest and an inserter into the locomotive standing at the unloading platform
@@ -1134,12 +1262,8 @@ def ore_line(name, quiet=False, save=True, drop=()):
     fa = loco - 2
     # 4. Belts from the collectors to the loading platform's belt (it starts at its east end).
     start = lo["belts"][-1][0]
-    if lower:
-        p.belt([(col, span_lo[1]), (col, main_row), (start[0] + 1, main_row)], item=fast)
-    else:
-        p.belt([(col, main_row), (start[0] + 1, main_row)], item=fast)
-    if upper:
-        p.belt([(col - 1, span_up[0]), (col - 1, main_row - 1)], item=fast)
+    collectors(p, col, main_row, start[0] + 1, span_lo[1] if lower else None, span_up[0] if upper else None,
+               level=bool(level), item=fast)
     for b in bands:
         ex, ey = b["end"]
         to = col + 1 if b in lower or b in level else col
@@ -1162,6 +1286,11 @@ def ore_line(name, quiet=False, save=True, drop=()):
     for b in bands:
         if b["poles"]:
             p.wire(lo["poles"][-1], b["poles"][0], reach=7, item="medium-electric-pole")
+    # A kept field's own poles go in after the feeders: where a feeder took a pole's tile, the
+    # feeder's pole (the better kind) stands for both.
+    for b in saved or ():
+        for item, x, y in b["poles"]:
+            p.add(item, x, y, optional=True)
     # 7. Trains on the eastbound trunk, one block apart, front first toward the patch.
     p.phase = 4
     east = Line("east", ce)
@@ -1171,7 +1300,8 @@ def ore_line(name, quiet=False, save=True, drop=()):
         if east.carriages(stop, CONSIST)[-1] - 3 < info["a0"]:
             break
         train(p, east, stop, CONSIST, unload_name,
-              [record(load_name, "full"), record(unload_name, "empty", ("inactivity", f["stand_s"] // 4))],
+              [record(load_name, "full", ("inactivity", f["load_idle_s"])),
+               record(unload_name, "empty", ("inactivity", f["stand_s"] // 4))],
               {"coal": ORE_STACK})
         placed += 1
     hand = (un["belts"][1][1][0] - 1, un["belts"][1][1][1])
@@ -1408,7 +1538,8 @@ def main():
     elif cmd == "line" and len(args) == 2 and args[1] in LINES:
         drop = set()
         for _ in range(4):
-            p, meta = ore_line(args[1], quiet="-q" in flags, save="--save" in flags, drop=drop)
+            p, meta = ore_line(args[1], quiet="-q" in flags, save="--save" in flags, drop=drop,
+                               refield="--refield" in flags)
             if "--save" not in flags:
                 break
             # A band whose drills no builder can walk to is dropped and the plan laid again.

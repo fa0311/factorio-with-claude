@@ -2,6 +2,7 @@
 hook, the east iron line and the grid's rules. Offline: no game, nothing written outside a
 temporary directory (the saved plans in plans/ are only read)."""
 import json
+import math
 import types
 import unittest
 
@@ -300,6 +301,67 @@ class OreLine(unittest.TestCase):
         self.assertGreaterEqual(far["trains"], big["trains"])
         self.assertGreater(far["fuel_per_lap"], big["fuel_per_lap"])
         self.assertGreater(big["platform_max_per_min"], 1800)        # one platform carries a fast belt
+
+
+class OreLineLoading(unittest.TestCase):
+    """The loading end of an ore line (2026-12-20: rail-iron-e loaded one lane and one wagon)."""
+
+    def test_columns_feed_both_lanes(self):
+        with Sandbox():
+            p = rail.RailPlan("ore", world=FakeWorld())
+            rail.collectors(p, 30, -66, 10, low=-41, high=-83)
+        self.assertEqual(p.problems, [])
+        at = {(math.floor(e["x"]), math.floor(e["y"])): e["dir"] for e in p.entities}
+        self.assertEqual(at[(29, -66)], "west")            # the belt's first tile ...
+        self.assertNotIn((30, -66), at)                    # ... fed from nothing behind it,
+        self.assertEqual(at[(29, -65)], "north")           # the south column from the south
+        self.assertEqual(at[(29, -67)], "south")           # and the north column from the north
+        self.assertEqual(at[(30, -65)], "west")            # the south column's turn under col - 1
+        self.assertEqual(at[(30, -42)], "north")
+        self.assertEqual(at[(10, -66)], "west")
+
+    def test_one_column_only(self):
+        with Sandbox():
+            p = rail.RailPlan("ore", world=FakeWorld())
+            rail.collectors(p, 30, -66, 10, high=-83)
+        at = {(math.floor(e["x"]), math.floor(e["y"])) for e in p.entities}
+        self.assertNotIn((29, -65), at)
+        self.assertIn((29, -67), at)
+
+    def test_buffer_chests_hold_one_wagon(self):
+        a_wagon = rail.WAGON_SLOTS * rail.ORE_STACK
+        held = 6 * rail.load_bar() * rail.ORE_STACK
+        self.assertGreaterEqual(held, a_wagon)
+        self.assertLess(held, 2 * a_wagon)
+
+    def test_loading_never_waits_for_ever(self):
+        f = rail.fleet(1512, 551)
+        self.assertEqual(f["load_idle_s"], 80)               # one wagon of ore at 1,512/min
+        self.assertGreaterEqual(rail.fleet(60000, 551)["load_idle_s"], f["stand_s"] // 4)
+        self.assertLess(rail.fleet(0, 551)["load_idle_s"], 10 ** 7)
+
+    def test_platform_chests_get_the_bar(self):
+        with Sandbox():
+            p = rail.RailPlan("ore", world=FakeWorld())
+            rail.platform(p, rail.Line("west", -61), 1, rail.CONSIST, "a", "load", sides=(-1,), inserter="fast-inserter", bar=rail.load_bar())
+        bars = {e.get("bar") for e in p.entities if e["item"] == "iron-chest"}
+        self.assertEqual(bars, {rail.load_bar()})
+
+    def test_saved_field_is_kept(self):
+        with Sandbox() as box:
+            drills = [{"item": "electric-mining-drill", "x": 726.5, "y": -59.5, "dir": "north"},
+                      {"item": "electric-mining-drill", "x": 729.5, "y": -63.5, "dir": "south"}]
+            belts = [{"item": "transport-belt", "x": x + 0.5, "y": -61.5, "dir": "west"} for x in range(724, 732)]
+            poles = [{"item": "small-electric-pole", "x": 731.5, "y": -62.5}, {"item": "small-electric-pole", "x": 723.5, "y": -62.5}]
+            (box.plans / "rail-x.json").write_text(json.dumps(
+                {"name": "rail-x", "line": {"bands": [-62, -55]}, "entities": drills + belts + poles}))
+            saved = rail._saved_field("rail-x")
+            self.assertEqual(len(saved), 1)                   # band -55 has no drill
+            b = saved[0]
+            self.assertEqual((b["y"], b["lo"], b["hi"], b["belt"]), (-62, 725, 730, "transport-belt"))
+            self.assertEqual([q[1] for q in b["poles"]], [723, 731])   # west first
+            self.assertIsNone(rail._saved_field("rail-x", drop={-62}))
+            self.assertIsNone(rail._saved_field("rail-none"))
 
 
 if __name__ == "__main__":
