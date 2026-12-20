@@ -1148,9 +1148,12 @@ end
 -- riding state (the game's own acceleration, turning, fuel and collisions), fires the vehicle's
 -- selected gun with the shooting state, reloads gun and burner from its own inventory, and
 -- throws capsules from the seat (the game allows a driver that; its own guns it cannot use).
---   board  {x, y, fuel?, ammo?, capsule?}  get into the vehicle standing at x,y (from within the
---                                    game's enter distance); fuel and ammunition go from the
---                                    worker's inventory into the vehicle, now and as they run low
+--   board  {x, y, radius?, fuel?, ammo?, capsule?}  get into the nearest vehicle without a driver
+--                                    within `radius` (3) of x,y. A worker farther off than the
+--                                    game's enter distance walks straight at the vehicle first (from
+--                                    at most CAR.approach tiles; no walk command has to hit a spot
+--                                    beside it). Fuel and ammunition go from the worker's inventory
+--                                    into the vehicle, now and as they run low
 --   drive  {x, y, radius?, speed?, pass?}  path-find for the vehicle's own box and drive there,
 --                                    firing at any enemy in gun range on the way; pass: do not
 --                                    stop at the goal (a waypoint)
@@ -1161,9 +1164,19 @@ end
 --                                    hurt | no ammo | timeout | stuck, and for all but clear the
 --                                    vehicle drives to `back` first
 --   alight {}                        stop and get out
--- A worker in a vehicle never flees (it is `brave` until it gets out).
+--   hold   {seconds?}                stay as it is until the next order or for `seconds` (600): in a
+--                                    vehicle the brake is on, the gun fires at what comes in range
+--                                    and is kept loaded. The tool's drivers end every queue with it,
+--                                    so a waiting driver is never "idle" (the director takes idle
+--                                    workers off the roster home on foot)
+--   need   {item, count}             the worker must carry `count` of `item`: else its queue ends
+--                                    with the number missing in the error
+-- A worker in a vehicle never flees (it is `brave` until it gets out). Any other command given to
+-- a worker in a vehicle first puts the brake on (an order that replaced a drive left the throttle
+-- open and the tank ran on, 2026-12-21); walk and leave fail there: alight first.
 local CAR = {
   enter = 3,          -- game: tiles a character may be from a vehicle to get in (character prototype)
+  approach = 40,      -- tiles: from farther off than this, board fails instead of walking at the vehicle
   turn = 0.008,       -- orientation (1 = a full turn) off the heading before the driver steers
   swing = 0.1,        -- off by more than this: brake and turn on the spot before going on
   near = 3,           -- tiles: a waypoint counts as passed
@@ -1218,10 +1231,17 @@ local function car_supply(w, car)
   end
   local ammo = car.get_inventory(defines.inventory.car_ammo)
   if ammo and kit.ammo and ammo.get_item_count(kit.ammo) < CAR.ammo_low then
-    local have = main.get_item_count(kit.ammo)
+    -- From the main inventory; when that is empty, from the driver's own ammunition slots (`arm`
+    -- puts a stack of the same magazines there, and a driver cannot use its own gun).
+    local from = main
+    local have = from.get_item_count(kit.ammo)
+    if have == 0 then
+      from = w.entity.get_inventory(defines.inventory.character_ammo)
+      have = from and from.get_item_count(kit.ammo) or 0
+    end
     if have > 0 then
       local moved = ammo.insert{name = kit.ammo, count = have}
-      if moved > 0 then main.remove{name = kit.ammo, count = moved} end
+      if moved > 0 then from.remove{name = kit.ammo, count = moved} end
     end
   end
 end
@@ -1230,7 +1250,9 @@ local function car_rounds(w, car)
   local kit = w.car
   if not (kit and kit.ammo) then return 0 end
   local ammo = car.get_inventory(defines.inventory.car_ammo)
+  local own = w.entity.get_inventory(defines.inventory.character_ammo)
   return (ammo and ammo.get_item_count(kit.ammo) or 0) + w.entity.get_main_inventory().get_item_count(kit.ammo)
+    + (own and own.get_item_count(kit.ammo) or 0)
 end
 
 -- Fire the selected gun at the nearest enemy in its range (looked up every 15 ticks, bounded by
@@ -1396,18 +1418,51 @@ end
 local function car_board(w, cmd)
   local e = w.entity
   if not e.vehicle then
-    local car = e.surface.find_entities_filtered{type = "car", force = e.force, position = {cmd.x, cmd.y}, radius = 3, limit = 1}[1]
-    if not car then return fail(w, "no vehicle") end
-    if car.get_driver() then return fail(w, "the vehicle has a driver") end
-    local box = car.prototype.collision_box
-    if dist(e.position, car.position) > CAR.enter + math.max(box.right_bottom.x, box.right_bottom.y) then
-      return fail(w, "too far")
+    local car = cmd.car
+    if not (car and car.valid) then
+      local at = {x = cmd.x, y = cmd.y}
+      local gap
+      car = nil
+      for _, c in pairs(e.surface.find_entities_filtered{type = "car", force = e.force, position = at,
+          radius = math.min(cmd.radius or 3, 10), limit = 8}) do
+        local g = dist(c.position, at)
+        if not c.get_driver() and (not gap or g < gap) then car, gap = c, g end
+      end
+      if not car then return fail(w, string.format("no vehicle without a driver at %.0f,%.0f", cmd.x, cmd.y)) end
+      cmd.car = car
     end
+    if car.get_driver() then
+      stop(w)
+      return fail(w, "the vehicle has a driver")
+    end
+    local p, q = e.position, car.position
+    local gap = dist(p, q)
+    local box = car.prototype.collision_box
+    if gap > CAR.enter + math.max(box.right_bottom.x, box.right_bottom.y) then
+      -- Too far to get in: walk straight at the vehicle, as a player does (the walk command's
+      -- goal would be the vehicle's own tile: "walk: blocked", 2026-12-21).
+      local tick = game.tick
+      if not cmd.give_up then
+        if gap > CAR.approach then
+          return fail(w, string.format("too far (%.0f tiles from the vehicle: walk to within %d first)", gap, CAR.approach))
+        end
+        cmd.give_up = tick + 120 + math.ceil(gap / 0.1)   -- a worker runs 0.15 tiles a tick
+      end
+      if tick > cmd.give_up then
+        stop(w)
+        return fail(w, string.format("could not reach the vehicle at %.0f,%.0f (%.1f tiles off, something in the way)", q.x, q.y, gap))
+      end
+      return steer(e, p, q)
+    end
+    if cmd.give_up then stop(w) end
     car.set_driver(e)
     if not e.vehicle then return fail(w, "could not get in") end
   end
   local car = e.vehicle
-  w.car = {fuel = cmd.fuel, ammo = cmd.ammo, capsule = cmd.capsule, brave = w.brave or false}
+  cmd.car = nil
+  local brave = w.brave or false          -- what it was before it first got in (alight gives it back)
+  if w.car then brave = w.car.brave end
+  w.car = {fuel = cmd.fuel, ammo = cmd.ammo, capsule = cmd.capsule, brave = brave}
   w.brave, w.car_result = true, nil
   if cmd.ammo then
     local index, range = car_gun(car, cmd.ammo)
@@ -1506,10 +1561,70 @@ local function car_guard(fn)
   end
 end
 
+-- The driver's bookkeeping when its vehicle is gone (destroyed under it): it is a worker on foot again.
+local function car_lost(w)
+  if w.car then w.brave = w.car.brave or nil end
+  w.car, w.car_enemy = nil, nil
+end
+
+local function car_hold(w, cmd)
+  local e, tick = w.entity, game.tick
+  cmd.started = cmd.started or tick
+  if tick - cmd.started > (cmd.seconds or 600) * 60 then return done(w) end
+  local car = e.vehicle
+  if not car then
+    if w.car then car_lost(w) end
+    return
+  end
+  if math.abs(car.speed) > 0.01 or not cmd.braked then
+    car_brake(e, car)
+    cmd.braked = true
+  end
+  if (tick + phase(w)) % 60 == 0 then car_supply(w, car) end
+  car_fire(w, car, tick)
+end
+
+local function car_need(w, cmd)
+  local have = w.entity.get_item_count(cmd.item)
+  if have < cmd.count then
+    return fail(w, string.format("%d %s missing (has %d of %d)", cmd.count - have, cmd.item, have, cmd.count))
+  end
+  done(w)
+end
+
+-- Every other command, given to a worker that sits in a vehicle: the brake first (the riding state
+-- stays as the last drive left it: a tank whose driver was ordered to walk ran on with the
+-- throttle open). Walking and leaving the game are not done from a seat. Workers that never
+-- boarded pay one table lookup.
+local CAR_OWN = {board = true, alight = true, drive = true, engage = true, hold = true, need = true}
+for name, fn in pairs(handlers) do
+  if not CAR_OWN[name] then
+    local unseated = name == "walk" or name == "leave"
+    handlers[name] = function(w, cmd)
+      if w.car then
+        local e = w.entity
+        local car = e.vehicle
+        if car then
+          if math.abs(car.speed) > 0.01 or not cmd.car_braked then
+            car_brake(e, car)
+            cmd.car_braked = true
+          end
+          if unseated then return fail(w, "in a vehicle (alight first)") end
+        else
+          car_lost(w)
+        end
+      end
+      return fn(w, cmd)
+    end
+  end
+end
+
 handlers.board = car_guard(car_board)
 handlers.alight = car_guard(car_alight)
 handlers.drive = car_guard(car_drive)
 handlers.engage = car_guard(car_engage)
+handlers.hold = car_guard(car_hold)
+handlers.need = car_guard(car_need)
 
 -- A character with a player charts the ground around it; one driven by script does not.
 -- The user allows making up for that (and only that): every 3 seconds a worker charts the 3
@@ -1838,7 +1953,7 @@ end
 -- vehicles(json): {names = [...]}: each named worker's place, health, command and, when it sits in
 -- a vehicle, the vehicle's health, speed, fuel and rounds (agent/heavy.py). VEHICLE_VERSION tells
 -- the tool that the handlers board / drive / engage / alight are loaded.
-local VEHICLE_VERSION = 1
+local VEHICLE_VERSION = 2
 M.vehicle_version = function() return "ok " .. VEHICLE_VERSION end
 
 M.vehicles = function(json)

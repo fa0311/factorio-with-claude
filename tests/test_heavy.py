@@ -3,8 +3,10 @@ tests/heavy_facts.json is facts() as the game gave it on 2026-12-21 (evolution 0
 import json
 import math
 import pathlib
+import tempfile
 import unittest
 from collections import Counter
+from unittest import mock
 
 from agent import assault as a
 from agent import heavy as h
@@ -183,7 +185,7 @@ class Wiring(unittest.TestCase):
 
     def test_the_crew_module_has_the_handlers_this_tool_orders(self):
         lua = (pathlib.Path(h.ROOT) / "lua" / "modules" / "crew.lua").read_text(encoding="utf-8")
-        for name in ("board", "alight", "drive", "engage"):
+        for name in ("board", "alight", "drive", "engage", "hold", "need"):
             self.assertIn(f"handlers.{name} = ", lua)
         self.assertIn(f"local VEHICLE_VERSION = {h.VEHICLE_VERSION}\n", lua)
         self.assertIn("M.vehicles = function", lua)
@@ -194,3 +196,291 @@ class Wiring(unittest.TestCase):
         self.assertFalse(h.enough(F, {"ok": True, "worst": hp * (1 - h.RETREAT) / h.SAFETY + 1}))
         self.assertFalse(h.enough(F, {"ok": False, "worst": 0}))
         self.assertTrue(math.isfinite(h.SAFETY))
+
+
+MAG = h.MAG
+
+
+class Magazines(unittest.TestCase):
+    def test_a_tank_needs_its_share_of_the_fight_with_the_safety_factor(self):
+        self.assertEqual(h.need_each({"magazines": 217, "tanks": 4}), math.ceil(217 / 4 * h.MAG_SAFETY))
+
+    def test_carry_gives_the_need_first_and_names_the_number_missing(self):
+        each, short = h.carry(4 * (82 + h.OWN_MAGS) - 30, 4, 82, 400)
+        self.assertEqual((each, short), ([82] * 4, 30))
+        each, short = h.carry(4 * (82 + h.OWN_MAGS), 4, 82, 400)
+        self.assertEqual((each, short), ([82] * 4, 0))
+        each, short = h.carry(1200, 4, 82, 400)                            # more in the chests: shared out
+        self.assertEqual((each, short), ([280] * 4, 0))
+        self.assertEqual(h.carry(10 ** 5, 4, 82, 400)[0], [400] * 4)       # never beyond the full load
+
+    def test_a_standing_tank_with_rounds_needs_fewer(self):
+        each, short = h.carry(82 + 2 * h.OWN_MAGS, 2, 82, 400, [{"rounds": 100}])
+        self.assertEqual((each, short), ([0, 82], 0))
+
+    def test_the_magazines_are_the_first_thing_a_driver_takes_and_are_checked(self):
+        chests = [{"steel-plate": 100, "iron-gear-wheel": 30, "advanced-circuit": 20, "engine-unit": 64, "repair-pack": 80,
+                   "submachine-gun": 2, "solid-fuel": 40, "poison-capsule": 20}, {MAG: 500}]
+        kits, problem = h.kits_for(info(chests), 1, 300, "solid-fuel", 20, 10)
+        self.assertIsNone(problem)
+        where = [{"chest": [1.5, 2.5], "stand": [1.5, 3.5]}, {"chest": [9.5, 2.5], "stand": [9.5, 3.5]}]
+        cmds = h.kit_cmds(kits[0], where, need=82)
+        self.assertEqual([c["type"] for c in cmds[:3]], ["walk", "take", "need"])
+        self.assertEqual((cmds[1]["item"], cmds[1]["count"], cmds[1]["need"]), (MAG, 300 + h.OWN_MAGS, False))
+        self.assertEqual(cmds[2], {"type": "need", "item": MAG, "count": 82})
+        first_craft = next(i for i, c in enumerate(cmds) if c["type"] == "craft")
+        self.assertTrue(all(c.get("item") != MAG for c in cmds[3:]))
+        self.assertGreater(first_craft, 2)
+        self.assertTrue(all(c["need"] for c in cmds[3:] if c["type"] == "take"))   # everything else must be complete
+        self.assertEqual(h.ammo_cmds(kits[0], where, 82), cmds[:3])
+        self.assertEqual(h.rest_cmds(kits[0], where), cmds[3:])
+
+    def test_a_driver_of_a_standing_tank_takes_no_tank_and_no_parts(self):
+        chests = [dict(Kits.FULL, **{"steel-plate": 100, "iron-gear-wheel": 30, "advanced-circuit": 20, "engine-unit": 64})]
+        kits, problem = h.kits_for(info(chests), 2, [0, 300], "solid-fuel", 20, 10, standing=[{"x": 1, "y": 2, "rounds": 100}])
+        self.assertIsNone(problem)
+        self.assertNotIn("tank", kits[0].need)
+        self.assertEqual(kits[0].crafts, Counter())
+        self.assertEqual(kits[0].takes[(0, MAG)], h.OWN_MAGS)
+        self.assertEqual(kits[1].crafts["tank"], 1)
+
+    def test_ready_wants_every_driver_in_a_tank_with_rounds(self):
+        ok = {"a": {"car": {"rounds": 60}}, "b": {"car": {"rounds": 55}}}
+        self.assertIsNone(h.ready(ok, 55))
+        self.assertIn("0 rounds", h.ready({"a": {"car": {"rounds": 0}}}, 0))
+        self.assertIn("54 rounds", h.ready(dict(ok, b={"car": {"rounds": 54}}), 55))
+        self.assertIn("not in a tank", h.ready({"a": {"x": 1, "y": 1}}, 55))
+
+
+class Parks(unittest.TestCase):
+    U = (0.0, 1.0)      # home is to the south
+
+    def test_tanks_without_a_driver_nearest_the_deploy_point_are_used_again(self):
+        tanks = [{"x": 50, "y": 0}, {"x": 3, "y": 0, "driver": True}, {"x": 10, "y": 0}, {"x": -4, "y": 0}]
+        self.assertEqual([t["x"] for t in h.reusable(tanks, (0, 0), 2)], [-4, 10])
+        self.assertEqual(h.reusable([], (0, 0), 2), [])
+
+    def test_parks_need_free_ground_a_walkable_stand_and_room(self):
+        cands = h.park_candidates((0, -100), (0, -300), self.U, 2)
+        self.assertEqual(len(cands), 12)
+        self.assertEqual(sorted(cands, key=lambda q: math.dist(q, (0, -100))), cands)
+        free = [{"free": True, "near": False}] * len(cands)
+        walk = [{"walk": True}] * len(cands)
+        parks, problem = h.pick_parks(cands, free, walk, 2)
+        self.assertEqual((parks, problem), (cands[:2], None))
+        no_stand = [{"walk": i != 0} for i in range(len(cands))]             # the stand of the first is in a wood
+        self.assertEqual(h.pick_parks(cands, free, no_stand, 2)[0], cands[1:3])
+        taken = [{"free": i != 1, "near": i == 2} for i in range(len(cands))]
+        self.assertEqual(h.pick_parks(cands, taken, walk, 2)[0], [cands[0], cands[3]])
+        parks, problem = h.pick_parks(cands, free, walk, 2, taken=[(cands[0][0] + 1, cands[0][1])])   # a tank stands there
+        self.assertNotIn(cands[0], parks)
+        parks, problem = h.pick_parks(cands, [{"free": False}] * len(cands), walk, 2)
+        self.assertIn("only 0 of 2", problem)
+        for a_, b_ in zip(*[iter(h.pick_parks(cands, free, walk, 6)[0])] * 2):
+            self.assertGreaterEqual(math.dist(a_, b_), h.PARK_APART)
+
+    def test_the_stand_is_three_tiles_on_the_home_side(self):
+        self.assertEqual(h.stand_of((10, -100), self.U), (10, -97))
+
+    def test_no_walk_aims_at_the_tank_itself(self):
+        plan = {"parks": [(5, -90), (0, -100)], "old": [{"x": 5, "y": -90}], "u": self.U, "via": [(1, -150)]}
+        board = {"type": "board", "ammo": MAG}
+        old = h.deploy_cmds(0, plan, board, (0, -300))
+        self.assertEqual([c["type"] for c in old], ["walk", "board", "drive", "drive"])
+        self.assertGreaterEqual(old[0]["radius"], 5)                        # near the tank, not onto it
+        new = h.deploy_cmds(1, plan, board, (0, -300))
+        self.assertEqual([c["type"] for c in new], ["walk", "place", "board", "drive", "drive"])
+        self.assertEqual((new[0]["x"], new[0]["y"]), (0, -97))
+        self.assertEqual((new[2]["x"], new[2]["y"]), (0, -100))             # board walks the last tiles itself
+
+
+STATE = {"nest": [-83, -441], "centre": [-83, -441], "names": ["a", "b", "c", "d"], "deploy": [0, -250], "rally": [-70, -380],
+         "homes": {"a": [0, -250], "b": [6, -250], "c": [12, -250], "d": [18, -250]},
+         "board": {"type": "board", "fuel": "solid-fuel", "ammo": MAG, "capsule": None}}
+
+
+class WayHome(unittest.TestCase):
+    def setUp(self):
+        patch = mock.patch.object(h.safepath, "load", return_value=[(-83.0, -441.0, 80), (-40.0, -320.0, 40)])
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_a_driver_in_a_tank_drives_home_and_gets_out_and_never_walks(self):
+        rows = {"a": {"x": -70, "y": -380, "car": {"hp": 900}, "doing": "hold"}}
+        cmds = h.home_orders(rows, STATE, [{"x": -70, "y": -380, "driver": True}])["a"]
+        self.assertEqual({c["type"] for c in cmds}, {"drive", "alight"})
+        self.assertEqual(cmds[-1], {"type": "alight"})
+        self.assertEqual((cmds[-2]["x"], cmds[-2]["y"]), (0, -250))
+        self.assertGreater(len(cmds), 2)                                    # round the other nest on the way
+        for c in cmds[:-2]:
+            self.assertGreaterEqual(math.dist((c["x"], c["y"]), (-40, -320)), 40)
+
+    def test_a_driver_on_foot_beside_its_tank_far_out_gets_in_first(self):
+        rows = {"a": {"x": -70, "y": -380}, "b": {"x": -66, "y": -380}}
+        tanks = [{"x": -68, "y": -381, "driver": False}]
+        got = h.home_orders(rows, STATE, tanks)
+        self.assertEqual([c["type"] for c in got["a"]][:2], ["board", "drive"])
+        self.assertEqual(got["a"][-1], {"type": "alight"})
+        self.assertEqual(got["b"], [])                                      # one tank, one driver: the other holds
+
+    def test_a_driver_on_foot_at_home_holds_for_the_pick_up(self):
+        rows = {"a": {"x": 1, "y": -247}, "b": {"x": 8, "y": -40}}
+        got = h.home_orders(rows, STATE, [{"x": 0, "y": -250, "driver": False}])
+        self.assertEqual(got, {"a": [], "b": []})
+
+    def test_last_orders_pick_up_every_tank_beside_a_driver_and_report_the_rest(self):
+        rows = {"a": {"x": 1, "y": -247}, "b": {"x": 8, "y": -40}, "c": {"x": -200, "y": -300, "car": {"hp": 5}}}
+        tanks = [{"x": 0, "y": -250, "driver": False}, {"x": 30, "y": -246, "driver": False}, {"x": -200, "y": -300, "driver": True}]
+        with mock.patch.object(h, "DEPOTS", [{"item": "returns", "chest": [4.5, -31.5], "stand": [3.5, -31.5], "returns": True},
+                                              {"item": "iron-plate", "chest": [9.5, -31.5], "stand": [9.5, -30.5]}]):
+            orders, left = h.last_orders(rows, tanks)
+        self.assertEqual(orders["a"][0], {"type": "unbuild", "x": 0, "y": -250, "name": "tank"})
+        self.assertEqual([c["type"] for c in orders["a"]], ["unbuild", "walk", "store", "leave"])
+        self.assertEqual([c["type"] for c in orders["b"]], ["walk", "store", "leave"])
+        self.assertEqual([c["type"] for c in orders["c"]][:2], ["alight", "unbuild"])   # the drive failed: out, tank in the pocket
+        self.assertEqual(left, [tanks[1]])
+
+    def test_a_holding_driver_is_idle_for_the_tool(self):
+        self.assertTrue(h.idle({"doing": "hold", "queued": 0}))
+        self.assertTrue(h.idle({}))
+        self.assertFalse(h.idle({"doing": "hold", "queued": 2}))
+        self.assertFalse(h.idle({"doing": "walk", "queued": 0}))
+
+    def test_orders_end_in_a_hold_and_the_first_walk_goes_round_the_nests(self):
+        sent = []
+        with mock.patch.object(h.crew, "order", side_effect=lambda n, cmds, rep: sent.append((n, cmds, rep))):
+            h.order("a", [{"type": "walk", "x": -40, "y": -250, "radius": 1}], at=(-40, -400))
+            h.order("b", [{"type": "leave"}], hold=False)
+        name, cmds, replace = sent[0]
+        self.assertTrue(replace)
+        self.assertEqual(cmds[-1]["type"], "hold")
+        self.assertGreater(len(cmds), 2)
+        for c in cmds[:-2]:
+            self.assertTrue(c["via"])
+            self.assertGreaterEqual(math.dist((c["x"], c["y"]), (-40, -320)), 40)
+        self.assertEqual(sent[1][1], [{"type": "leave"}])
+
+
+class Game:
+    """The game as run() and go_home() see it: drivers that do what they are ordered at once."""
+
+    def __init__(self, short=None, rounds=300):
+        self.rows, self.orders, self.tanks, self.short, self.rounds = {}, [], [], short, rounds
+
+    def spawn(self, name, x, y, color=None):
+        self.rows[name] = {"x": x, "y": y, "hp": 250, "queued": 0}
+        return "ok"
+
+    def status(self):
+        return dict(self.rows)
+
+    def call(self, fn, *args, **kw):
+        if fn == "vehicle_version":
+            return f"ok {h.VEHICLE_VERSION}"
+        if fn == "vehicles":
+            return json.dumps({n: self.rows[n] for n in args[0]["names"] if n in self.rows})
+        raise AssertionError(fn)
+
+    def order(self, name, cmds, replace=False, loop=False):
+        self.orders.append((name, cmds))
+        r = self.rows[name]
+        r.pop("error", None)
+        r["doing"] = None
+        for c in cmds:
+            kind = c["type"]
+            if kind == "need" and name == self.short:
+                r["error"] = f"need: 37 {MAG} missing (has 45 of 82)"
+                return "ok"
+            if kind == "place":
+                self.tanks.append({"x": c["x"], "y": c["y"], "hp": 2000, "fuel": 0, "rounds": 0, "driver": False})
+            if kind == "board":
+                tank = min(self.tanks, key=lambda t: math.dist((t["x"], t["y"]), (c["x"], c["y"])))
+                tank["driver"], r["tank"] = True, tank
+                r["car"] = {"hp": 2000, "rounds": self.rounds}
+            if kind in ("walk", "drive"):
+                r["x"], r["y"] = c["x"], c["y"]
+                if r.get("car"):
+                    r["tank"]["x"], r["tank"]["y"] = c["x"], c["y"]
+            if kind == "engage":
+                r["result"] = {"why": "clear"}
+            if kind == "alight" and r.pop("car", None):
+                r["tank"]["driver"] = False
+            if kind == "unbuild":
+                self.tanks[:] = [t for t in self.tanks if math.dist((t["x"], t["y"]), (c["x"], c["y"])) > 0.1]
+            if kind == "leave":
+                del self.rows[name]
+                return "ok"
+            if kind == "hold":
+                r["doing"] = "hold"
+        return "ok"
+
+
+class Run(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        d = pathlib.Path(self.tmp.name)
+        self.said = []
+        chests = [dict(Kits.FULL, **{"steel-plate": 200, "iron-gear-wheel": 60, "advanced-circuit": 40, "engine-unit": 128})]
+        kits, problem = h.kits_for(info(chests), 2, [300, 300], "solid-fuel", 20, 10, standing=[{"x": 6, "y": -250, "rounds": 0}])
+        self.assertIsNone(problem)
+        self.plan = {"nest": (-83.0, -441.0), "c": (-83.0, -441.0), "u": (0.0, 1.0), "rally": (-70.0, -380.0),
+                     "rallies": [(-73.0, -380.0), (-67.0, -380.0)], "deploy": (0.0, -250.0),
+                     "old": [{"x": 6, "y": -250, "rounds": 0}], "parks": [(6.0, -250.0), (0.0, -250.0)], "via": [],
+                     "tanks": 2, "result": {"magazines": 110, "tanks": 2}, "capsules": 10, "fuel": "solid-fuel",
+                     "need": 82, "kits": kits, "chests": [{"chest": [1.5, 2.5], "stand": [1.5, 3.5]}], "problems": []}
+        self.game = Game()
+        self.game.tanks.append({"x": 6, "y": -250, "hp": 2000, "fuel": 0, "rounds": 0, "driver": False})
+        for target, value in ((h, {"STATE": d / "heavy.json", "TANKS": d / "tanks.json", "crew": self.game,
+                                   "log": self.said.append, "draft": lambda *a, **k: self.plan, "describe": lambda p: True,
+                                   "standing": lambda pts, margin=0: [dict(t) for t in self.game.tanks],
+                                   "DEPOTS": [{"item": "returns", "chest": [4.5, -31.5], "stand": [3.5, -31.5], "returns": True}]}),
+                              (h.safepath, {"load": lambda: []}), (h.time, {"sleep": lambda s: None}),
+                              (h.A, {"survey": lambda x, y: {"spawners": [], "worms": []}})):
+            for key, v in value.items():
+                patch = mock.patch.object(target, key, v)
+                patch.start()
+                self.addCleanup(patch.stop)
+
+    def kinds(self, name):
+        return [[c["type"] for c in cmds] for n, cmds in self.game.orders if n == name]
+
+    def test_a_run_short_of_magazines_ends_before_anything_is_crafted(self):
+        self.game.short = h.NAMES[1]
+        self.assertFalse(h.run((-83.0, -441.0), (5, -13)))
+        all_kinds = [k for n, cmds in self.game.orders for k in (c["type"] for c in cmds)]
+        self.assertNotIn("craft", all_kinds)
+        self.assertNotIn("place", all_kinds)
+        self.assertNotIn("board", all_kinds)
+        text = "\n".join(self.said)
+        self.assertIn(f"37 {MAG} missing", text)
+        self.assertIn("nothing was crafted", text)
+        self.assertEqual(self.game.rows, {})                                # both went home and left
+        self.assertEqual(len(json.loads(h.TANKS.read_text())["tanks"]), 1)  # the old tank still stands, on record
+        self.assertFalse(h.STATE.exists())
+
+    def test_a_tank_without_rounds_at_the_rally_point_withdraws_before_round_one(self):
+        self.game.rounds = 0
+        self.assertFalse(h.run((-83.0, -441.0), (5, -13)))
+        text = "\n".join(self.said)
+        self.assertIn("0 rounds at the rally point", text)
+        self.assertNotIn("round 1", text)
+        for name in h.NAMES[:2]:                                            # from the rally: drive, out; then pick up, never a walk from the seat
+            self.assertIn(["drive", "alight", "hold"], self.kinds(name))
+            self.assertEqual(self.kinds(name)[-1][0], "unbuild")
+        self.assertEqual(self.game.tanks, [])
+        self.assertIn("no tank is left standing", text)
+
+    def test_a_full_run_uses_the_standing_tank_fights_and_brings_every_tank_home(self):
+        self.assertTrue(h.run((-83.0, -441.0), (5, -13)))
+        first, second = h.NAMES[:2]
+        self.assertEqual(self.kinds(first)[0], ["walk", "take", "need", "hold"])     # magazines before all else
+        self.assertNotIn("place", self.kinds(first)[1])                              # the standing tank: no tank set down
+        self.assertNotIn("craft", self.kinds(first)[1])
+        self.assertIn("place", self.kinds(second)[1])
+        self.assertTrue(all(k[-1] in ("hold", "leave") for n, _ in self.game.orders for k in [self.kinds(n)[-1]]))
+        self.assertTrue(all(cmds[-1]["type"] in ("hold", "leave") for _, cmds in self.game.orders))
+        self.assertIn(["engage", "hold"], self.kinds(first))
+        self.assertEqual(self.game.tanks, [])
+        self.assertEqual(self.game.rows, {})
+        self.assertEqual(json.loads(h.TANKS.read_text())["tanks"], [])

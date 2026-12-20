@@ -4,14 +4,23 @@
   bin/assault run  NEST --mode heavy [--workers N] [--from X,Y] [--deploy X,Y]   do it and follow it
   bin/assault compare [NEST]          the candidate weapons against this evolution's enemies
   python3 -m agent.heavy stop         the running heavy assault drives home and ends
+  python3 -m agent.heavy recall [X,Y] the drivers of a run that died drive home, pick up, store, leave
+  python3 -m agent.heavy tanks X,Y    our tanks standing without a driver around X,Y (one bounded read)
+  python3 -m agent.heavy board X,Y [NAME]   test: one driver walks out to the standing tank at X,Y,
+                                      gets in, drives 30 tiles and back, gets out and goes home
 
-Each worker takes a tank (made, or its parts: it is hand-crafted), piercing magazines, fuel, repair
-packs and poison capsules from the chests, walks under our own cover to the last building on the
-way, sets the tank down there, gets in and drives to the rally point. From there the tanks fight
+Each worker first takes its piercing magazines (without MAG_SAFETY times the fight's own use the
+run ends there, before anything is crafted), then a tank (one of ours that stands without a driver
+near the deploy point, else a made one, else its parts: it is hand-crafted), fuel, repair packs and
+poison capsules from the chests, walks under our own cover to the last building on the way, sets
+the tank down there, gets in and drives to the rally point. From there the tanks fight
 the nest (lua/modules/crew.lua: board, drive, engage, alight): the machine gun on whatever is in
 range, a poison capsule on every pack, the nearest spawner or worm approached until it dies. A tank
 below RETREAT of its health drives back to the rally point, is mended with repair packs and
-goes in again. At the end the tanks drive back, are picked up and brought home with the rest.
+goes in again. At the end, however the run ended, every driver that sits in a tank drives it back
+and gets out, the tanks are picked up and brought home with the rest, and a tank that could not be
+is written to runtime/heavy-tanks.json (the next plan uses it). A waiting driver holds (`hold`):
+it is never idle, so the director does not take it home on foot.
 
 Only gameplay: the driver is a character in a vehicle, the gun fires the magazines it was given,
 the capsule leaves the inventory, the tank burns its fuel. Nothing is spawned but the workers.
@@ -48,7 +57,12 @@ CAPSULES = 20           # poison capsules per tank (taken made, the rest hand-cr
 ROLL = 6.0              # tiles a second a tank makes between two targets inside a nest (speed 0.12, turns)
 CRUISE = 9.0            # ASSUMED: tiles a second on the way out (speed limit 0.2 = 12, less for turns)
 LIMIT = 600             # seconds: a fight the sim has not finished by then is lost
-MAGS_MIN, MAGS_MAX = 400, 3000   # magazines one tank carries
+MAGS_MIN, MAGS_MAX = 400, 3000   # magazines one tank carries when the chests have them
+MAG_SAFETY = 1.5        # ratio: magazines a tank must have over its share of the fight's own use, or the run does not start
+TANK_NEAR = 160         # tiles round the deploy point in which a tank of ours without a driver is used again
+PARK_APART = 5.0        # tiles between two tanks set down
+REACH = 8.0             # tiles: a tank this near a driver on foot is the one it picks up or gets into
+HOLD = 1800             # seconds a driver holds before it counts as idle (the tool orders again long before)
 REPAIR = 40             # repair packs per driver
 OWN_MAGS = 20           # for the driver's own submachine gun (on foot only)
 FUELS = ["rocket-fuel", "solid-fuel", "coal", "wood"]   # the best the chests hold
@@ -60,8 +74,10 @@ CONTESTED = ("steel-plate",)
 CONTESTED_FULL = 300    # a chest with this many is the one to take from
 EXTRA_NEAR = 200        # tiles from the spawn: farther chests are not the base's
 STATE = RUNTIME / "heavy.json"
+TANKS = RUNTIME / "heavy-tanks.json"    # tanks the last run left standing (the game is asked again by every plan)
 LOG = RUNTIME / "logs" / "heavy.log"
-VEHICLE_VERSION = 1     # lua/modules/crew.lua VEHICLE_VERSION
+VEHICLE_VERSION = 2     # lua/modules/crew.lua VEHICLE_VERSION
+MAG = "piercing-rounds-magazine"
 
 ASSUMED = ("kill times x%.1f (aim, traverse, overkill), %.1f s per change of target, spitter acid x%.1f "
            "(pool), poison cloud %d s on %.0f%% of units and worms, one tank draws at most %.0fx its even share of the fire"
@@ -539,11 +555,25 @@ def extra_chests(known):
     return out
 
 
+def reserve_chests():
+    """The assault's own chests (config/arsenal.json "reserve": [{chest, stand}]), which the
+    ammunition haulers do not draw from (docs/heavy.md, 弾の備蓄). None until the operator sets one."""
+    try:
+        rows = json.loads((ROOT / "config" / "arsenal.json").read_text(encoding="utf-8")).get("reserve") or []
+    except (OSError, ValueError, AttributeError):
+        return []
+    return [{"chest": list(r["chest"]), "stand": list(r.get("stand") or r["chest"]), "reserve": True}
+            for r in rows if isinstance(r, dict) and r.get("chest")]
+
+
 def stock_info():
-    """(info for agent.build.Stock, the chests in its order): the depots, the armoury, then the
-    chests only world.db knows, of which EXTRA_SHARE may be taken. One bounded read of the game."""
+    """(info for agent.build.Stock, the chests in its order): the assault's reserve, the depots, the
+    armoury, then the chests only world.db knows, of which EXTRA_SHARE may be taken. One bounded
+    read of the game."""
     refresh_depots()
-    chests = list(DEPOTS) + A.armoury_chests()
+    chests = reserve_chests()
+    seen = {tuple(c["chest"]) for c in chests}
+    chests += [c for c in list(DEPOTS) + A.armoury_chests() if tuple(c["chest"]) not in seen]
     chests += extra_chests([c["chest"] for c in chests])
     info = A.build_json(H_STOCK % json.dumps({"chests": [c["chest"] for c in chests], "items": KIT_ITEMS}))
     info["stock"] = A._list(info["stock"])
@@ -571,14 +601,38 @@ def pick_fuel(have):
     return next((x for x in FUELS if have.get(x, 0) > 0), None)
 
 
-def kits_for(info, tanks, mags, fuel, fuel_n, capsules):
-    """One Kit per driver: a tank (made, or hand-crafted from the chests' parts), `mags` piercing
-    magazines, fuel, repair packs, capsules, a submachine gun with OWN_MAGS. (kits, problem)."""
+def need_each(result):
+    """Magazines one tank must have before the run starts: its share of the fight's own use
+    (fight()) times MAG_SAFETY."""
+    return math.ceil(MAG_SAFETY * result["magazines"] / result["tanks"])
+
+
+def carry(have, tanks, need, full, standing=()):
+    """Magazines for each tank from `have` in the chests: (per-tank counts, magazines missing).
+    Every tank must get `need` (less what a standing tank still holds); what the chests hold beyond
+    that is shared out up to `full` each. OWN_MAGS per driver for its own gun come on top."""
+    held = [int(standing[k].get("rounds") or 0) if k < len(standing) else 0 for k in range(tanks)]
+    least = [max(0, need - h) for h in held]
+    short = sum(least) + OWN_MAGS * tanks - have
+    if short > 0:
+        return least, short
+    more = (-short) // tanks
+    return [n + max(0, min(more, full - h - n)) for n, h in zip(least, held)], 0
+
+
+def kits_for(info, tanks, mags, fuel, fuel_n, capsules, standing=()):
+    """One Kit per driver: a tank (made, or hand-crafted from the chests' parts; none for the first
+    len(standing) drivers, who get into a tank that stands already), `mags` piercing magazines (a
+    number, or one per driver), fuel, repair packs, capsules, a submachine gun with OWN_MAGS.
+    The magazines are reserved first. (kits, problem)."""
     stock, kits = Stock(info), []
-    for _ in range(tanks):
+    each = list(mags) if isinstance(mags, (list, tuple)) else [mags] * tanks
+    for k in range(tanks):
         kit = Kit(stock)
-        wanted = [({"item": "tank"}, 1), ({"item": "piercing-rounds-magazine"}, mags + OWN_MAGS),
-                  ({"item": "repair-pack"}, REPAIR), ({"item": "submachine-gun"}, 1)]
+        wanted = [({"item": MAG}, each[k] + OWN_MAGS)]
+        if k >= len(standing):
+            wanted.append(({"item": "tank"}, 1))
+        wanted += [({"item": "repair-pack"}, REPAIR), ({"item": "submachine-gun"}, 1)]
         if fuel:
             wanted.append(({"item": fuel}, fuel_n))
         if capsules:
@@ -595,21 +649,38 @@ def kits_for(info, tanks, mags, fuel, fuel_n, capsules):
     return kits, None
 
 
-def kit_cmds(kit, chests):
+def take_cmds(kit, chests, only=None, without=()):
+    """Walk to each chest of the kit and take from it: the items `only`, or all but `without`."""
     cmds, at = [], None
     for (i, item), n in sorted(kit.takes.items()):
+        if (only is not None and item not in only) or item in without:
+            continue
         (cx, cy), stand = chests[i]["chest"], chests[i]["stand"]
         if stand != at:
             at = stand
             cmds.append({"type": "walk", "x": stand[0], "y": stand[1], "radius": 1.5 if chests[i].get("extra") else 1})
-        # Magazines are shared with the ammunition haulers, who empty the same chests between the
-        # plan and the take: the driver takes what is there (the kit is twice the fight's use and
-        # a tank out of rounds drives back), everything else must be complete.
-        cmds.append({"type": "take", "x": cx, "y": cy, "item": item, "count": n,
-                     "need": item != "piercing-rounds-magazine"})
-    for recipe, runs in kit.ordered_crafts():
-        cmds.append({"type": "craft", "recipe": recipe, "count": runs})
-    return cmds + [{"type": "arm"}]
+        # The magazines' chests are shared with the ammunition haulers, who empty them between the
+        # plan and the take: each take brings what is there and `need` (ammo_cmds) judges the sum.
+        cmds.append({"type": "take", "x": cx, "y": cy, "item": item, "count": n, "need": item != MAG})
+    return cmds
+
+
+def ammo_cmds(kit, chests, need):
+    """The first thing a driver does: its magazines, and the check that it carries `need` of them
+    (lua: need). Fewer ends its queue there, with the number missing, before any part is taken or
+    crafted: a tank without rounds reached the rally point twice on 2026-12-21."""
+    return take_cmds(kit, chests, only=(MAG,)) + ([{"type": "need", "item": MAG, "count": need}] if need > 0 else [])
+
+
+def rest_cmds(kit, chests):
+    """Everything else of the kit: the other takes, the crafts, the driver's own gun loaded."""
+    return take_cmds(kit, chests, without=(MAG,)) + \
+        [{"type": "craft", "recipe": recipe, "count": runs} for recipe, runs in kit.ordered_crafts()] + [{"type": "arm"}]
+
+
+def kit_cmds(kit, chests, need=0):
+    """The whole shopping of one driver, magazines first."""
+    return ammo_cmds(kit, chests, need) + rest_cmds(kit, chests)
 
 
 # --- ground -------------------------------------------------------------------------------------
@@ -625,6 +696,7 @@ for i, q in ipairs(p.points) do
               type = {"character", "car", "construction-robot", "logistic-robot", "combat-robot", "entity-ghost",
                       "tile-ghost", "character-corpse", "corpse"}} > 0,
             free = s.can_place_entity{name = "tank", position = q, force = "player"},
+            walk = s.find_non_colliding_position("character", q, 1.5, 0.5) ~= nil,
             near = s.find_nearest_enemy{position = q, max_distance = 40, force = "player"} ~= nil}
 end
 rcon.print(helpers.table_to_json(out))
@@ -649,6 +721,70 @@ def pick_deploy(points, rows, tanks):
         if rows[i].get("free") and not rows[i].get("near"):
             return i, None
     return None, "no free, quiet ground for the tanks beyond our last building on the line (give --deploy X,Y)"
+
+
+H_TANKS = r'''
+local p = helpers.json_to_table([==[
+%s]==])
+local out = {}
+for _, c in pairs(game.surfaces[1].find_entities_filtered{name = "tank", force = "player",
+    area = {{p.box[1], p.box[2]}, {p.box[3], p.box[4]}}, limit = 60}) do
+  local fuel, ammo = c.get_fuel_inventory(), c.get_inventory(defines.inventory.car_ammo)
+  out[#out + 1] = {x = c.position.x, y = c.position.y, hp = math.floor(c.health), driver = c.get_driver() ~= nil,
+    fuel = fuel and fuel.get_item_count() or 0, rounds = ammo and ammo.get_item_count(p.ammo) or 0}
+end
+rcon.print(helpers.table_to_json(out))
+'''
+
+
+def box_of(points, margin):
+    xs, ys = [q[0] for q in points], [q[1] for q in points]
+    return [math.floor(min(xs) - margin), math.floor(min(ys) - margin), math.ceil(max(xs) + margin), math.ceil(max(ys) + margin)]
+
+
+def standing(points, margin=TANK_NEAR):
+    """Our tanks in the box round `points` (one bounded read, at most 60): [{x, y, hp, driver,
+    fuel, rounds}]. The game is the record of where tanks stand; no file is trusted for it."""
+    box = box_of(points, margin)
+    if box[2] - box[0] > 1500 or box[3] - box[1] > 1500:
+        raise RuntimeError(f"standing(): the box {box} is too large for one read")
+    return A._list(A.build_json(H_TANKS % json.dumps({"box": box, "ammo": MAG})))
+
+
+def reusable(tanks, deploy, n):
+    """The n tanks without a driver nearest the deploy point, nearest first."""
+    free = [t for t in tanks if not t.get("driver")]
+    return sorted(free, key=lambda t: math.dist((t["x"], t["y"]), deploy))[:n]
+
+
+def stand_of(park, u):
+    """Where a driver stands to set its tank down at `park`: 3 tiles on the home side (the walk
+    there has a radius of 1.5; board then walks at the tank itself)."""
+    return (round(park[0] + u[0] * 3, 1), round(park[1] + u[1] * 3, 1))
+
+
+def park_candidates(deploy, rally, u, n):
+    """Places for n new tanks: a row across the way at the deploy point and one 8 tiles behind it
+    (on the home side), wider than needed, the nearest to the deploy point first."""
+    cands = spots(deploy, rally, n + 4) + spots((deploy[0] + u[0] * 8, deploy[1] + u[1] * 8), rally, n + 4)
+    return sorted(cands, key=lambda q: math.dist(q, deploy))
+
+
+def pick_parks(cands, park_rows, stand_rows, n, taken=()):
+    """The first n candidates on which a tank can be set down (free, no enemy within 40 tiles),
+    whose stand a worker can walk to, PARK_APART from each other and from `taken` (tanks that
+    stand already). (parks, problem)."""
+    out = []
+    for q, pr, sr in zip(cands, park_rows, stand_rows):
+        if len(out) == n:
+            break
+        if pr.get("free") and not pr.get("near") and sr.get("walk") \
+                and all(math.dist(q, o) >= PARK_APART for o in list(out) + list(taken)):
+            out.append(q)
+    if len(out) < n:
+        return out, (f"only {len(out)} of {n} tanks can be set down round {cands[0] if cands else '?'} "
+                     f"(ground not free, the stand beside it not walkable, or an enemy within 40 tiles; give --deploy X,Y)")
+    return out, None
 
 
 def spots(point, toward, n, gap=6.0):
@@ -701,34 +837,44 @@ def draft(nest, origin, tanks=None, deploy=None, probe=True):
     fuel_n = fuel_each(f, fuel, tiles, result["seconds"]) if fuel else 0
     if not fuel:
         plan["problems"].append("the chests hold no fuel (" + ", ".join(FUELS) + ")")
-    mags = magazines_each(result)
-    made = have.get("piercing-rounds-magazine", 0) // tanks - OWN_MAGS
-    if made < mags:                                          # made magazines only: none is crafted for a tank
-        if made < math.ceil(result["magazines"] / tanks):
-            plan["problems"].append(f"the chests hold {have.get('piercing-rounds-magazine', 0)} piercing magazines, "
-                                    f"the fight takes {result['magazines']} (bin/arsenal order piercing-rounds-magazine)")
-        mags = max(0, made // 100 * 100)
+    # Tanks of ours that stand without a driver near the deploy point (earlier runs left six on
+    # 2026-12-21) are used before a new one is crafted: one bounded read.
+    old = reusable(standing([deploy]), deploy, tanks) if probe else []
+    full, need = magazines_each(result), need_each(result)
+    mags, short = carry(have.get(MAG, 0), tanks, need, full, old)
+    if short:                                                # made magazines only: none is crafted for a tank
+        plan["problems"].append(
+            f"{short} piercing magazines missing: the chests hold {have.get(MAG, 0)}, {tanks} tank(s) need "
+            f"{sum(mags) + OWN_MAGS * tanks} ({need} each = {MAG_SAFETY:g}x their share of the fight's {result['magazines']}"
+            + (f", less the {sum(int(t.get('rounds') or 0) for t in old)} in the standing tanks" if old else "")
+            + f", and {OWN_MAGS} per driver). bin/arsenal order {MAG}, and see docs/heavy.md (弾の備蓄)")
     # Capsules carried: twice the fight's own use shared out (one tank may throw more than its
     # share), not the full CAPSULES each: 5 tanks x 20 asked for 600 coal when the depot held 400.
     if capsules:
         capsules = min(CAPSULES, max(8, math.ceil(2 * result.get("capsules", capsules * tanks) / tanks)))
-    kits, problem = kits_for(info, tanks, mags, fuel, fuel_n, capsules)
-    if problem:
+    kits, problem = kits_for(info, tanks, mags, fuel, fuel_n, capsules, old)
+    if problem and not (short and MAG in problem):
         plan["problems"].append("kit: " + problem)
     if not f["enabled"].get("tank"):
         plan["problems"].append("the tank is not researched")
     if have.get("poison-capsule", 0) < capsules * tanks:
         plan["notes"].append(f"the chests hold {have.get('poison-capsule', 0)} poison capsules of {capsules * tanks}: the drivers "
                              f"craft the rest by hand (8 s each); bin/arsenal order poison-capsule 200 saves that")
-    parks = spots(deploy, rally, tanks)
-    if probe:
-        rows = A._list(A.build_json(H_LINE % json.dumps({"points": [list(p) for p in parks]})))
-        bad = [str(p) for p, r in zip(parks, rows) if not r.get("free")]
-        if bad:
-            plan["problems"].append("a tank cannot be set down at " + ", ".join(bad) + " (give --deploy X,Y)")
-    plan.update(c=c, u=u, rally=rally, rallies=spots(rally, c, tanks), deploy=deploy,
-                parks=parks, via=route(deploy, rally, c), tanks=tanks, result=result,
-                capsules=capsules, fuel=fuel, fuel_n=fuel_n, mags=mags, kits=kits, chests=chests, have=have,
+    new = tanks - len(old)
+    cands = park_candidates(deploy, rally, u, new) if new else []
+    parks = cands[:new]
+    if probe and new:
+        stands = [stand_of(q, u) for q in cands]
+        rows = A._list(A.build_json(H_LINE % json.dumps({"points": [list(q) for q in cands + stands]})))
+        rows += [{}] * (2 * len(cands) - len(rows))
+        parks, problem = pick_parks(cands, rows[:len(cands)], rows[len(cands):], new, [(t["x"], t["y"]) for t in old])
+        if problem:
+            plan["problems"].append(problem)
+    # Driver k < len(old) gets into the standing tank old[k]; the others set a new one down at a park.
+    homes = [(round(t["x"], 1), round(t["y"], 1)) for t in old] + list(parks)
+    plan.update(c=c, u=u, rally=rally, rallies=spots(rally, c, tanks), deploy=deploy, old=old,
+                parks=homes, via=route(deploy, rally, c), tanks=tanks, result=result,
+                capsules=capsules, fuel=fuel, fuel_n=fuel_n, mags=mags, need=need, kits=kits, chests=chests, have=have,
                 without=fight(f, sv, tanks, 0) if capsules else None)
     return plan
 
@@ -762,20 +908,27 @@ def describe(plan):
         if n != plan["tanks"]:
             o = fight(f, sv, n, plan["capsules"])
             print(f"    with {n} tank(s): {o['seconds']:.0f} s, worst tank {o['worst']}" + ("" if o["ok"] else f", {o['left']} structures left (lost)"))
-    print(f"route: workers walk to {plan['deploy']} (beyond our last building on the line), set the tanks at "
-          f"{', '.join(str(p) for p in plan['parks'])}, drive {math.dist(plan['deploy'], plan['rally']):.0f} tiles"
+    old = plan.get("old") or []
+    print(f"tanks: {len(old)} standing tank(s) reused" + (" (" + ", ".join(
+        f"({t['x']:.0f},{t['y']:.0f}) {t['hp']} HP, {t['rounds']} rounds" for t in old) + ")" if old else "")
+        + f", {plan['tanks'] - len(old)} new (taken made or crafted)")
+    print(f"route: workers walk to {plan['deploy']} (beyond our last building on the line), "
+          + (f"set the new tanks at {', '.join(str(p) for p in plan['parks'][len(old):])}, " if plan["tanks"] > len(old) else "")
+          + f"drive {math.dist(plan['deploy'], plan['rally']):.0f} tiles"
           + (f" via {plan['via']}" if plan["via"] else "") + f" to the rally points {', '.join(str(p) for p in plan['rallies'])} "
           f"({math.dist(plan['rally'], plan['c']):.0f} tiles from the nest centre ({plan['c'][0]:.0f},{plan['c'][1]:.0f}))")
     need = Counter()
     for kit in plan["kits"]:
         need.update(kit.need)
-    per = (f"per driver: tank 1, piercing-rounds-magazine {plan['mags'] + OWN_MAGS}, {plan['fuel']} {plan['fuel_n']}, "
+    per = (f"per driver: a tank, {MAG} {'/'.join(str(m + OWN_MAGS) for m in plan['mags'])} (taken first; the run "
+           f"ends unless each tank has {plan['need']}), {plan['fuel']} {plan['fuel_n']}, "
            f"repair-pack {REPAIR}, poison-capsule {plan['capsules']}, submachine-gun 1")
     print("kit " + per)
     takes, crafts = Counter(), Counter()
     for kit in plan["kits"]:
         for (i, item), n in kit.takes.items():
-            takes[(item, "world.db chest" if plan["chests"][i].get("extra") else "armoury" if plan["chests"][i].get("armoury") else "depot")] += n
+            ch = plan["chests"][i]
+            takes[(item, "reserve" if ch.get("reserve") else "world.db chest" if ch.get("extra") else "armoury" if ch.get("armoury") else "depot")] += n
         crafts.update(kit.crafts)
     if takes:
         print("  from the chests: " + ", ".join(f"{n} {item} ({src})" for (item, src), n in sorted(takes.items())))
@@ -838,8 +991,44 @@ def await_(names, done, timeout, what, lost_ok=0):
         time.sleep(1.0)
 
 
+def settle(names, timeout, what):
+    """Wait until every living driver is idle or stopped with an error; never raises (the way home
+    must go on whatever one driver does). Returns the last rows."""
+    deadline = time.time() + timeout
+    rows = {}
+    while True:
+        try:
+            rows = vehicles(names)
+        except Withdraw as e:
+            log(f"  {what}: {e}")
+            return rows
+        if all(idle(r) or r.get("error") for r in rows.values()):
+            break
+        if time.time() > deadline:
+            log(f"  {what}: not finished after {timeout} s: " + ", ".join(
+                f"{n} {r.get('doing')}" for n, r in rows.items() if not idle(r) and not r.get("error")))
+            break
+        time.sleep(1.0)
+    for n, r in rows.items():
+        if r.get("error"):
+            log(f"  {what}: {n}: {r['error']}")
+    return rows
+
+
 def idle(r):
-    return not r.get("doing") and not r.get("queued")
+    """Nothing left to do: a driver that holds (its queue's last command) counts as idle here, and
+    as busy for the director, which would take an idle worker off the roster home on foot."""
+    return r.get("doing") in (None, "hold") and not r.get("queued")
+
+
+HOLD_CMD = {"type": "hold", "seconds": HOLD}
+
+
+def order(name, cmds, at=None, hold=True):
+    """Replace the driver's queue. Walks are led round the nests from `at`, where the driver is
+    (crew.order knows no start and leaves the first leg as it is); the queue ends in a hold."""
+    cmds = safepath.walks(cmds, tuple(at) if at else None)
+    return crew.order(name, cmds + ([dict(HOLD_CMD)] if hold else []), True)
 
 
 def drive_cmds(via, goal, radius=4):
@@ -847,42 +1036,86 @@ def drive_cmds(via, goal, radius=4):
         [{"type": "drive", "x": goal[0], "y": goal[1], "radius": radius}]
 
 
+def deploy_cmds(k, plan, board, rally):
+    """What driver k does after its shopping: to its tank (a standing one: walk near it; a new one:
+    walk to the stand and set it down), in (board walks the last tiles itself), out to the rally."""
+    home = plan["parks"][k]
+    if k < len(plan.get("old") or ()):
+        cmds = [{"type": "walk", "x": home[0], "y": home[1], "radius": 6}]
+    else:
+        stand = stand_of(home, plan["u"])
+        cmds = [{"type": "walk", "x": stand[0], "y": stand[1], "radius": 1.5},
+                {"type": "place", "item": "tank", "x": home[0], "y": home[1]}]
+    return cmds + [dict(board, x=home[0], y=home[1])] + drive_cmds(plan["via"], rally)
+
+
+def save_state(state):
+    write_atomic(STATE, json.dumps(state, ensure_ascii=False) + "\n")
+
+
+def ready(rows, least):
+    """Before round 1: every driver sits in a tank that has `least` rounds (its share of the
+    fight's own use). The first problem, or None."""
+    for n, r in rows.items():
+        car = r.get("car")
+        if not car:
+            return f"{n} is not in a tank at the rally point"
+        if (car.get("rounds") or 0) < max(1, least):
+            return f"{n}'s tank has {car.get('rounds') or 0} rounds at the rally point (the fight takes {least} of each)"
+    return None
+
+
 def run(nest, origin, tanks=None, deploy=None):
     if crew.call("vehicle_version") != f"ok {VEHICLE_VERSION}":
-        raise SystemExit("the game's crew module has no vehicle handlers yet: bin/crew load, then run again")
+        raise SystemExit(f"the game's crew module is not vehicle version {VEHICLE_VERSION}: bin/crew load, then run again")
     plan = draft(nest, origin, tanks, deploy)
     if not describe(plan):
         raise SystemExit("not started")
     busy = crew.status()
     names = [n for n in NAMES if n not in busy][:plan["tanks"]]
     if len(names) < plan["tanks"]:
-        raise SystemExit("the drivers of an earlier heavy assault are still in the game: " + ", ".join(n for n in NAMES if n in busy))
-    write_atomic(STATE, json.dumps({"nest": list(nest), "names": names, "started": time.time()}, ensure_ascii=False) + "\n")
-    c, park, rally = plan["c"], dict(zip(names, plan["parks"])), dict(zip(names, plan["rallies"]))
-    board = {"type": "board", "fuel": plan["fuel"], "ammo": "piercing-rounds-magazine",
-             "capsule": "poison-capsule" if plan["capsules"] else None}
+        raise SystemExit("the drivers of an earlier heavy assault are still in the game ("
+                         + ", ".join(n for n in NAMES if n in busy) + "): python3 -m agent.heavy recall")
+    c, rally = plan["c"], dict(zip(names, plan["rallies"]))
+    board = {"type": "board", "fuel": plan["fuel"], "ammo": MAG, "capsule": "poison-capsule" if plan["capsules"] else None}
+    state = {"nest": list(nest), "centre": [round(c[0], 1), round(c[1], 1)], "names": names, "started": time.time(),
+             "deploy": list(plan["deploy"]), "rally": list(plan["rally"]),
+             "homes": {n: list(h) for n, h in zip(names, plan["parks"])}, "board": board}
+    save_state(state)
     engage = {"type": "engage", "x": round(c[0], 1), "y": round(c[1], 1), "radius": A.SURVEY_RADIUS, "retreat": RETREAT,
               "standoff": STANDOFF, "seconds": LIMIT, "every": POISON_EVERY * 60, "pack": PACK}
+    each = math.ceil(plan["result"]["magazines"] / plan["tanks"])
+    old = plan.get("old") or []
     reason, rounds = None, 0
     try:
+        spawn = {}
         for k, (name, kit) in enumerate(zip(names, plan["kits"])):
-            p = park[name]
-            stand = (round(p[0] + plan["u"][0] * 3, 1), round(p[1] + plan["u"][1] * 3, 1))   # on the home side
-            got = crew.spawn(name, A.SPAWN[0] + k, A.SPAWN[1])
+            spawn[name] = (A.SPAWN[0] + k, A.SPAWN[1])
+            got = crew.spawn(name, *spawn[name])
             if not str(got).startswith("ok"):
                 raise Withdraw(f"could not start {name}: {got}")
-            crew.order(name, kit_cmds(kit, plan["chests"])
-                       + [{"type": "walk", "x": stand[0], "y": stand[1], "radius": 1.5},
-                          {"type": "place", "item": "tank", "x": p[0], "y": p[1]},
-                          dict(board, x=p[0], y=p[1])]
-                       + drive_cmds(plan["via"], rally[name]), True)
-        log(f"heavy assault on {nest}: {', '.join(names)} shop, craft and drive out")
-        await_(names, idle, 1500, "getting to the rally points")
+            # The magazines first, and nothing else until every driver has its own: the haulers
+            # empty the same chests, and a run short of rounds ends here with nothing crafted.
+            held = int(old[k].get("rounds") or 0) if k < len(old) else 0
+            order(name, ammo_cmds(kit, plan["chests"], max(0, plan["need"] - held)), spawn[name])
+        log(f"heavy assault on {nest}: {', '.join(names)} take their magazines ({plan['need']} for each tank at least)")
+        try:
+            rows = await_(names, idle, 600, "taking the magazines")
+        except Withdraw as e:
+            raise Withdraw(f"{e}; nothing was crafted (docs/heavy.md, 弾の備蓄)")
+        for k, (name, kit) in enumerate(zip(names, plan["kits"])):
+            at = (rows[name]["x"], rows[name]["y"]) if name in rows else spawn[name]
+            order(name, rest_cmds(kit, plan["chests"]) + deploy_cmds(k, plan, board, rally[name]), at)
+        log(f"  the magazines are there: {', '.join(names)} shop, craft and drive out")
+        rows = await_(names, idle, 1500, "getting to the rally points")
+        problem = ready(rows, each)
+        if problem:
+            raise Withdraw(problem)
         while True:
             rounds += 1
             rows = vehicles(names)
             for n in rows:
-                crew.order(n, [dict(engage, back={"x": rally[n][0], "y": rally[n][1]})], True)
+                order(n, [dict(engage, back={"x": rally[n][0], "y": rally[n][1]})])
             log(f"round {rounds}: {len(rows)} tank(s) go in")
             rows = await_(list(rows), idle, LIMIT + 240, "the fight", lost_ok=len(rows) - 1)
             why = {n: (r.get("result") or {}).get("why") for n, r in rows.items()}
@@ -895,45 +1128,202 @@ def run(nest, origin, tanks=None, deploy=None):
             if rounds >= 4 or all(v in ("no ammo", "timeout", "stuck") for v in why.values()):
                 raise Withdraw(f"after {rounds} round(s): {why}")
             for n, r in rows.items():            # mend the tanks at the rally point, then go again
-                crew.order(n, [{"type": "alight"}, {"type": "repair", "x": r["x"], "y": r["y"]},
-                               dict(board, x=r["x"], y=r["y"])], True)
+                if r.get("car"):
+                    order(n, [{"type": "alight"}, {"type": "repair", "x": r["x"], "y": r["y"]},
+                              dict(board, x=r["x"], y=r["y"])])
             await_(list(rows), idle, 300, "mending")
     except Withdraw as e:
         reason = str(e)
     except KeyboardInterrupt:
         reason = "interrupted"
     log("withdrawing: " + reason if reason else "going home")
-    try:
-        go_home(names, plan)
-    finally:
-        STATE.unlink(missing_ok=True)
+    go_home(state)
     return reason is None
 
 
-def go_home(names, plan):
-    """Drive back to where the tanks were set down, get out, pick the tank up, store, leave."""
-    rows = vehicles(names)
-    back = list(reversed(plan["via"]))
-    parks = dict(zip(names, plan["parks"]))
+def returns_cmds(limit=4):
+    """Walk to the return chests nearest the spawn and store everything there."""
+    chests = sorted((dp for dp in DEPOTS if dp.get("returns")), key=lambda dp: math.dist(dp["stand"], A.SPAWN))[:limit]
+    cmds, at = [], None
+    for dp in chests:
+        if dp["stand"] != at:
+            at = dp["stand"]
+            cmds.append({"type": "walk", "x": at[0], "y": at[1], "radius": 1})
+        cmds.append({"type": "store", "x": dp["chest"][0], "y": dp["chest"][1], "skip": True})
+    return cmds
+
+
+def nearest_tank(tanks, at, used, reach=REACH):
+    """The tank without a driver nearest `at` within `reach` that no other driver was given: (index, tank)."""
+    best = None
+    for i, t in enumerate(tanks):
+        gap = math.dist((t["x"], t["y"]), at)
+        if not t.get("driver") and i not in used and gap <= reach and (best is None or gap < best[2]):
+            best = (i, t, gap)
+    return best[:2] if best else None
+
+
+def home_orders(rows, state, tanks):
+    """The first orders of the way home, whatever stage the run ended in: {name: commands}.
+    A driver in a tank drives it to its home spot (round the other nests) and gets out there. A
+    driver on foot far from home with a tank of ours beside it (it was mending, or had just set
+    it down) gets in and does the same. Everybody else on foot holds where it is (the pick-up and
+    the walk home come next); a driver never walks while it sits in a vehicle."""
+    out, used = {}, set()
+    centre, deploy = tuple(state.get("centre") or state["nest"]), tuple(state["deploy"])
     for n, r in rows.items():
+        at = (r["x"], r["y"])
+        home = tuple((state.get("homes") or {}).get(n) or deploy)
+        back = drive_cmds(route(at, home, centre), home) + [{"type": "alight"}]
         if r.get("car"):
-            crew.order(n, drive_cmds(back, parks[n]) + [{"type": "alight"}], True)
-    try:
-        rows = await_(list(rows), idle, 900, "driving home", lost_ok=len(rows))
-    except Withdraw as e:
-        log(f"  {e}")
-        rows = vehicles(names)
-    returns = sorted((dp for dp in DEPOTS if dp.get("returns") or "item" not in dp), key=lambda dp: not dp.get("returns"))
+            out[n] = back
+            continue
+        near = nearest_tank(tanks, at, used)
+        if near and math.dist(at, home) > 30:
+            used.add(near[0])
+            out[n] = [dict(state["board"], x=round(near[1]["x"], 1), y=round(near[1]["y"], 1))] + back
+        else:
+            out[n] = []
+    return out
+
+
+def last_orders(rows, tanks):
+    """After the drive home: {name: commands}. A driver still in a tank (the drive failed) gets
+    out where it is; each driver picks up the tank beside it (with what is in it), then all walk
+    to the return chests, store and leave. Returns (orders, the tanks nobody picks up)."""
+    out, used = {}, set()
     for n, r in rows.items():
-        cmds = [] if r.get("car") else [{"type": "unbuild", "x": r["x"], "y": r["y"], "name": "tank"}]
-        at = None
-        for dp in returns:
-            if dp["stand"] != at:
-                at = dp["stand"]
-                cmds.append({"type": "walk", "x": at[0], "y": at[1], "radius": 1})
-            cmds.append({"type": "store", "x": dp["chest"][0], "y": dp["chest"][1], "skip": True})
-        crew.order(n, cmds + [{"type": "leave"}], True)
-    log("home: " + ", ".join(rows))
+        at = (r["x"], r["y"])
+        cmds = [{"type": "alight"}] if r.get("car") else []
+        near = nearest_tank([dict(t, driver=False) if r.get("car") and math.dist((t["x"], t["y"]), at) < 1 else t
+                             for t in tanks], at, used)
+        if near:
+            used.add(near[0])
+            cmds.append({"type": "unbuild", "x": round(near[1]["x"], 2), "y": round(near[1]["y"], 2), "name": "tank"})
+        out[n] = cmds + returns_cmds() + [{"type": "leave"}]
+    return out, [t for i, t in enumerate(tanks) if i not in used]
+
+
+def look(points):
+    try:
+        return standing(points)
+    except Exception as e:          # the way home goes on without the look
+        log(f"  could not look for standing tanks: {e}")
+        return []
+
+
+def go_home(state, names=None):
+    """Bring every driver and every tank of the run home, whatever stage it ended in (see
+    home_orders, last_orders). Tanks that stay are written to runtime/heavy-tanks.json and logged:
+    the next plan uses them (draft asks the game). The state file stays until the end, so
+    `python3 -m agent.heavy recall` can do this again for a run that died."""
+    names = names or state["names"]
+    spots_ = [tuple(state["deploy"]), tuple(state.get("rally") or state["deploy"])]
+    left = []
+    try:
+        rows = vehicles(names)
+        tanks = look(spots_ + [(r["x"], r["y"]) for r in rows.values()])
+        for n, cmds in home_orders(rows, state, tanks).items():
+            order(n, cmds, (rows[n]["x"], rows[n]["y"]))
+        rows = settle(list(rows), 900, "driving home")
+        tanks = look(spots_ + [(r["x"], r["y"]) for r in rows.values()])
+        orders, left = last_orders(rows, tanks)
+        for n, cmds in orders.items():
+            order(n, cmds, (rows[n]["x"], rows[n]["y"]), hold=False)
+        log("home: " + (", ".join(rows) or "nobody is left"))
+        # The pick-ups take a moment; then the game says what still stands (a driver that died,
+        # a full inventory): that is the record.
+        deadline = time.time() + 60
+        while rows and time.time() < deadline and any(
+                r.get("doing") in ("alight", "unbuild") for r in vehicles(list(rows)).values()):
+            time.sleep(1.0)
+        left = [t for t in look(spots_ + [(r["x"], r["y"]) for r in rows.values()]) if not t.get("driver")]
+    except Withdraw as e:
+        log(f"  the way home stopped: {e} (python3 -m agent.heavy recall does it again)")
+        return
+    record = {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "nest": state["nest"], "deploy": state["deploy"],
+              "tanks": [{"x": round(t["x"], 1), "y": round(t["y"], 1), "hp": t["hp"], "fuel": t["fuel"], "rounds": t["rounds"]}
+                        for t in left]}
+    write_atomic(TANKS, json.dumps(record, ensure_ascii=False) + "\n")
+    if left:
+        log(f"  {len(left)} tank(s) stand without a driver (the next plan uses them): "
+            + ", ".join(f"({t['x']:.0f},{t['y']:.0f})" for t in left))
+    else:
+        log("  no tank is left standing")
+    STATE.unlink(missing_ok=True)
+
+
+def recall(to=None):
+    """The way home for the drivers of a run whose process died (they hold in their tanks).
+    `to`: where the tanks drive when no state of the run is left."""
+    try:
+        state = json.loads(STATE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        state = None
+    here = [n for n in NAMES if n in crew.status()]
+    if not here:
+        STATE.unlink(missing_ok=True)
+        raise SystemExit("no driver of a heavy assault is in the game")
+    if not state or "deploy" not in state:
+        # No record of the run: a driver on foot stays where it is for the pick-up, a tank needs a spot.
+        rows = vehicles(here)
+        if to is None and any(r.get("car") for r in rows.values()):
+            raise SystemExit("no state of the run is left and a driver sits in a tank: say where the tanks "
+                             "drive to (outside the factory): python3 -m agent.heavy recall X,Y")
+        state = {"nest": [0, 0], "names": here, "deploy": list(to or A.SPAWN),
+                 "homes": {n: [r["x"], r["y"]] for n, r in rows.items() if not r.get("car")},
+                 "board": {"type": "board", "ammo": MAG, "fuel": None, "capsule": None}}
+    log(f"recall: {', '.join(here)}")
+    go_home(state, here)
+
+
+def board_test(at, name=None):
+    """One driver and one standing tank near the base: walk out to it, board (the driver walks the
+    last tiles at the tank itself), drive 30 tiles towards home and back, alight, hold; then the
+    way home as after a run (the tank is picked up and stored)."""
+    if crew.call("vehicle_version") != f"ok {VEHICLE_VERSION}":
+        raise SystemExit(f"the game's crew module is not vehicle version {VEHICLE_VERSION}: bin/crew load, then run again")
+    tanks = [t for t in standing([at], 12) if not t.get("driver")]
+    if not tanks:
+        raise SystemExit(f"no tank of ours without a driver within 12 tiles of {at}")
+    t = min(tanks, key=lambda t: math.dist((t["x"], t["y"]), at))
+    home = (round(t["x"], 1), round(t["y"], 1))
+    busy = crew.status()
+    name = name or next((n for n in NAMES if n not in busy), None)
+    if not name or name in busy:
+        raise SystemExit("no free driver name (python3 -m agent.heavy recall)")
+    u = A.unit(A.SPAWN[0] - home[0], A.SPAWN[1] - home[1])
+    out = (round(home[0] + u[0] * 30, 1), round(home[1] + u[1] * 30, 1))
+    # Fuel for the drive (a tank that was set down and never boarded is empty): 5 pieces from the chests.
+    info, chests = stock_info()
+    fuel, kit = pick_fuel(A.stock_totals(info)), Kit(Stock(info))
+    if not fuel or kit._obtain(fuel, 5, True):
+        raise SystemExit("the chests hold no fuel for the test")
+    board = {"type": "board", "fuel": fuel, "ammo": MAG, "capsule": None}
+    state = {"nest": [0, 0], "names": [name], "started": time.time(), "deploy": list(home), "homes": {name: list(home)}, "board": board}
+    save_state(state)
+    got = crew.spawn(name, *A.SPAWN)
+    if not str(got).startswith("ok"):
+        raise SystemExit(f"could not start {name}: {got}")
+    # 12 tiles short of the tank on purpose: the board command has to walk the rest.
+    order(name, take_cmds(kit, chests) + [{"type": "walk", "x": home[0] + u[0] * 12, "y": home[1] + u[1] * 12, "radius": 3},
+                 dict(board, x=home[0], y=home[1])] + drive_cmds([], out) + drive_cmds([], home) + [{"type": "alight"}], A.SPAWN)
+    log(f"board test: {name} walks to the tank at {home} ({t['fuel']} fuel, {t['rounds']} rounds), boards, drives to {out} and back")
+    ok = True
+    try:
+        rows = await_([name], idle, 600, "board test")
+        r = rows.get(name) or {}
+        log(f"  {name} is at ({r.get('x')},{r.get('y')}), " + ("still in the tank" if r.get("car") else "out of the tank"))
+    except (Withdraw, KeyboardInterrupt) as e:
+        ok = False
+        log(f"  board test failed: {e or 'interrupted'}")
+    go_home(state)
+    return ok
+
+
+def _xy(text):
+    x, y = text.split(",")
+    return float(x), float(y)
 
 
 def main(argv=None):
@@ -947,6 +1337,15 @@ def main(argv=None):
         write_atomic(STATE, json.dumps(s, ensure_ascii=False) + "\n")
         print("stop flagged: the tanks drive home (runtime/logs/heavy.log)")
         return
+    if args[:1] == ["recall"] and len(args) <= 2:
+        return recall(_xy(args[1]) if len(args) == 2 else None)
+    if args[:1] == ["tanks"] and len(args) == 2:
+        for t in standing([_xy(args[1])]):
+            print(f"({t['x']:.1f},{t['y']:.1f}) {t['hp']} HP, fuel {t['fuel']}, rounds {t['rounds']}"
+                  + (", has a driver" if t.get("driver") else ""))
+        return
+    if args[:1] == ["board"] and len(args) in (2, 3):
+        sys.exit(0 if board_test(_xy(args[1]), args[2] if len(args) == 3 else None) else 1)
     sys.exit(__doc__)
 
 
