@@ -1825,6 +1825,54 @@ def feed(save=True, quiet=False):
 
 # --- the game: coverage, ghosts, status ---------------------------------------------------
 
+ENEMY_REACH = 50         # tiles from a spawner or worm where no robot is sent (behemoth worm 48)
+
+
+def enemy_grid(path=None):
+    """Spawners and worms the map knows (world.db, kept by the game's journal: new nests arrive
+    as they are built), in ENEMY_REACH cells. safepath's list holds only the nests walkers'
+    routes pass (5 of 2,400 spawners on 2026-12-21), so it does not serve here."""
+    grid = {}
+    try:
+        con = sqlite3.connect(f"file:{path or DB}?mode=ro", uri=True)
+        rows = con.execute("select x, y from entity where force = 'enemy' and type in ('unit-spawner', 'turret')").fetchall()
+        con.close()
+    except sqlite3.Error:
+        return grid
+    for x, y in rows:
+        grid.setdefault((math.floor(x / ENEMY_REACH), math.floor(y / ENEMY_REACH)), []).append((x, y))
+    return grid
+
+
+def unsafe(pt, grid):
+    """Is pt within ENEMY_REACH of a spawner or worm of enemy_grid()?"""
+    cx, cy = math.floor(pt[0] / ENEMY_REACH), math.floor(pt[1] / ENEMY_REACH)
+    return any(math.dist(pt, q) < ENEMY_REACH
+               for i in (cx - 1, cx, cx + 1) for j in (cy - 1, cy, cy + 1) for q in grid.get((i, j), ()))
+
+
+def hub():
+    """Where the robots and the building items start from: the robot fab's roboport, or None."""
+    try:
+        return next(((e["x"], e["y"]) for e in json.loads((PLANS / f"{FAB_NAME}.json").read_text(encoding="utf-8"))["entities"]
+                     if e["item"] == "roboport"), None)
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+def unsafe_flight(pt, grid, start):
+    """Is pt, or the straight flight to it from `start` (robots fly straight, over nests too),
+    within ENEMY_REACH of a spawner or worm? (2026-12-21: robots from the base to ghosts 1,000
+    tiles north crossed the nest at (45,-490) one after another.)"""
+    if unsafe(pt, grid):
+        return True
+    if start is None:
+        return False
+    n = int(math.dist(pt, start) // (ENEMY_REACH / 2))
+    return any(unsafe((start[0] + (pt[0] - start[0]) * k / (n + 1), start[1] + (pt[1] - start[1]) * k / (n + 1)), grid)
+               for k in range(1, n + 1))
+
+
 def roboport_sites():
     """Roboport centres: what plans/robots-*.json lay out and what the map (world.db) shows."""
     out = set()
@@ -2081,10 +2129,20 @@ def ghost(plan, indices=None, dry=True, assume=False, sites=None):
     from .build import STANDING, lua_json
     indices = robot_entities(plan) if indices is None else list(indices)
     sites = roboport_sites() if sites is None else sites
+    # No ghost within a worm's reach of a nest, or behind one as the robot flies from the hub:
+    # a robot flies to it and is shot, and the next one follows. They count as uncovered, so walkers and the assault have them.
+    # (2026-12-21: 223 robots lost in 30 min after the north ring joined.)
+    grid = enemy_grid()
+    start = hub()
+    unsafe_i = [i for i in indices if unsafe_flight((plan["entities"][i]["x"], plan["entities"][i]["y"]), grid, start)]
+    if unsafe_i:
+        gone = set(unsafe_i)
+        indices = [i for i in indices if i not in gone]
     items = sorted({plan["entities"][i]["item"] for i in indices}
                    | {k for i in indices for k in (plan["entities"][i].get("put") or {})})
     merged = {k: [] for k in KEYS}
     merged.update({"wild": 0, "ports": 0, "stock": {}, "researched": False, "set": 0, "tiles": 0})
+    merged["uncovered"] += unsafe_i
     order = sorted(indices, key=lambda i: (plan["entities"][i]["x"], plan["entities"][i]["y"]))
     tiles = plan.get("tiles") or []
     for k in range(0, max(len(order), 1), CHUNK):
@@ -2411,6 +2469,32 @@ def print_stray(names=STRAY_NAMES, dry=True):
     return rep
 
 
+def unsafe_ghosts(dry=True, call=None, sites=None, grid=None):
+    """Cancel every entity-ghost within a worm's reach of a nest (read like stray(): one box per
+    standing roboport). Returns {"read", "unsafe": {name: n}, "cancelled"}."""
+    if call is None:
+        from . import rcon
+        from .build import lua_json
+
+        def call(lua, arg):
+            return lua_json(lua % json.dumps(arg)) if lua is STRAY_READ_LUA else rcon.lua(lua % json.dumps(arg))
+    grid = enemy_grid() if grid is None else grid
+    sites = roboport_sites() if sites is None else sites
+    got = call(STRAY_READ_LUA, {"sites": [list(s) for s in sites], "limit": STRAY_LIMIT})
+    ghosts = got.get("ghosts") if isinstance(got.get("ghosts"), list) else []
+    start = hub()
+    bad = [g for g in ghosts if unsafe_flight((g[1], g[2]), grid, start)]
+    rep = {"read": len(ghosts), "unsafe": dict(Counter(g[0] for g in bad)), "cancelled": 0}
+    if not dry:
+        for i in range(0, len(bad), STRAY_BATCH):
+            out = call(STRAY_CANCEL_LUA, [[g[0], g[1], g[2]] for g in bad[i:i + STRAY_BATCH]])
+            try:
+                rep["cancelled"] += int(str(out).strip() or 0)
+            except ValueError:
+                pass
+    return rep
+
+
 def stray_tick(state, log, now=None):
     """The director's hourly call: cancel stray ghosts of STRAY_NAMES. state keeps 'stray_next'."""
     import time
@@ -2418,6 +2502,9 @@ def stray_tick(state, log, now=None):
     if now < state.get("stray_next", 0):
         return None
     state["stray_next"] = now + STRAY_EVERY
+    danger = unsafe_ghosts(dry=False)
+    if danger["cancelled"]:
+        log(f"unsafe ghosts: cancelled {danger['cancelled']} within a worm's reach of a nest ({danger['unsafe']})")
     rep = stray(STRAY_NAMES, dry=False)
     if rep["cancelled"] or rep["stray"]:
         log(f"stray ghosts: cancelled {rep['cancelled']} of {sum(rep['stray'].values())} ({rep['stray']}), "
