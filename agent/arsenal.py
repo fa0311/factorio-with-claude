@@ -55,6 +55,10 @@ DEFAULTS = {
     # can be made by hand now, and for a gridded one its shields and generators (assault.suit_layout).
     # These orders come on their own as research allows; an entry under "orders" for the same item wins.
     "suits": 4,
+    # The provide order: crafters carry armoury stock into the logistic chests (storage or passive
+    # provider) nearest the armoury, so robots can take it, until the network holds items[item].
+    # per_hour bounds what a sink (ghosts nobody wants) can draw: at most per_hour x target an hour.
+    "provide": {"items": {}, "radius": 40, "per_hour": 3.0, "every": 60},
 }
 # What the crafters take from the depots as it is. advanced-circuit is a machine product the
 # depots hold by the thousand: modular armour and every shield take it, hand-made it would need
@@ -150,7 +154,8 @@ def save_config(cfg, path=None):
 
 def new_state():
     return {"chests": [], "crew": {}, "cap": None, "curve": [], "history": [], "taken": {}, "recipes": {},
-            "stock": {}, "depot": {}, "health": {}, "milestones": {}, "notes": {}, "made": {}, "mine": []}
+            "stock": {}, "depot": {}, "health": {}, "milestones": {}, "notes": {}, "made": {}, "mine": [],
+            "provide": {}, "provided": []}
 
 
 def load_state(path=None):
@@ -472,6 +477,65 @@ def home_trip(block, chests, carried, spare):
     return {"kind": "home", "cmds": cmds, "takes": [], "take_end": 0}
 
 
+# --- the provide order: armoury stock into the logistic network ------------------------------
+
+def provide_inflight(crew, workers, before=None):
+    """{item: units} on their way to a logistic chest (provide trips not over; with `before`, only
+    trips handed out before that time)."""
+    out = {}
+    for name, c in crew.items():
+        trip, w = c.get("trip"), workers.get(name)
+        if before is not None and (trip or {}).get("t", 0) >= before:
+            continue
+        if trip and w and trip.get("kind") == "provide" and not trip_over(trip, w):
+            out[trip["item"]] = out.get(trip["item"], 0) + trip["units"]
+    return out
+
+
+def provided_since(provided, since):
+    """{item: units} handed out to provide trips since `since` ([[t, item, n], ...])."""
+    out = {}
+    for t, item, n in provided:
+        if t >= since:
+            out[item] = out.get(item, 0) + n
+    return out
+
+
+def provide_needs(pcfg, net, stock, flying, sent_hour, recipes=None):
+    """{item: units} to carry now: the network's shortfall against the target, less what is on its
+    way, bounded by the armoury's stock, one crafter's load and the hourly cap."""
+    out = {}
+    per_hour = float(pcfg.get("per_hour", 3.0))
+    for item, target in (pcfg.get("items") or {}).items():
+        target = int(target)
+        short = target - int(net.get(item, 0)) - int(flying.get(item, 0))
+        room = int(per_hour * target) - int(sent_hour.get(item, 0))
+        n = min(short, int(stock.get(item, 0)), room, stack(recipes or {}, item) * SLOTS_OUT)
+        if target > 0 and n > 0:
+            out[item] = n
+    return out
+
+
+def provide_dest(chests, item, units, recipes=None, centre=(0, 0)):
+    """The logistic chest nearest `centre` with room for `units` of `item`, or None."""
+    need = math.ceil(units / stack(recipes or {}, item))
+    fits = [c for c in chests if c.get("e", 0) >= need]
+    return min(fits, key=lambda c: math.dist((c["x"], c["y"]), centre)) if fits else None
+
+
+def provide_trip(item, units, takes, dest, extra=()):
+    """Take from the armoury chests, walk to the logistic chest, store there."""
+    cmds = walk_takes(takes)
+    take_end = len(cmds)
+    cmds.append({"type": "walk", "x": dest["x"], "y": dest["y"], "radius": 3})
+    cmds.append({"type": "store", "x": dest["x"], "y": dest["y"], "item": item})
+    cmds += list(extra)
+    cmds.append({"type": "wait", "ticks": WAIT})
+    # taken: the armoury is not a depot, so these takes never count as raw inflow
+    return {"kind": "provide", "item": item, "units": int(units), "dest": [dest["x"], dest["y"]],
+            "takes": [t[:4] for t in takes], "take_end": take_end, "cmds": cmds, "taken": True}
+
+
 def suit_orders(cfg, recipes):
     """{item: {"target": n}} for cfg["suits"] suits: the best armour of SUIT_ARMOURS that can be made
     by hand now (researched, every ingredient a RAW item or hand-made), and when it has a grid
@@ -633,6 +697,29 @@ end
 rcon.print(helpers.table_to_json({tick = game.tick, chests = out}))
 '''
 
+PROVIDE_LUA = r'''
+local p = helpers.json_to_table([==[
+%s]==])
+local s, f = game.surfaces[1], game.forces.player
+local c, R, out, best, bd = p.centre, p.radius, {chests = {}, net = {}}, nil, nil
+for _, e in pairs(s.find_entities_filtered{area = {{c[1] - R, c[2] - R}, {c[1] + R, c[2] + R}},
+                                          type = "logistic-container", force = f, limit = 200}) do
+  local m = e.prototype.logistic_mode
+  local n = e.logistic_network
+  if n and (m == "storage" or m == "passive-provider") then
+    local d = (e.position.x - c[1]) ^ 2 + (e.position.y - c[2]) ^ 2
+    out.chests[#out.chests + 1] = {x = e.position.x, y = e.position.y, mode = m, id = n.network_id,
+                                   e = e.get_inventory(defines.inventory.chest).count_empty_stacks()}
+    if not bd or d < bd then best, bd = n, d end
+  end
+end
+if best then
+  out.id = best.network_id
+  for _, it in ipairs(p.items) do out.net[it] = best.get_item_count(it) end
+end
+rcon.print(helpers.table_to_json(out))
+'''
+
 INTERMEDIATES = ["iron-gear-wheel", "copper-cable", "electronic-circuit", "pipe", "iron-stick", "firearm-magazine",
                  "iron-chest", "wooden-chest"]
 
@@ -665,6 +752,17 @@ def look(points):
         if not isinstance(c.get("c"), dict):
             c["c"] = {}
     return {"tick": got["tick"], "chests": chests}
+
+
+def provide_look(centre, radius, items):
+    """Logistic chests (storage, passive provider) within `radius` of `centre`, and the counts of
+    `items` in the network of the nearest: {"chests": [...], "net": {item: n}, "id": n}."""
+    from . import rcon
+    got = json.loads(rcon.lua(PROVIDE_LUA % json.dumps({"centre": list(centre), "radius": radius, "items": list(items)})))
+    got["chests"] = [c for c in got.get("chests") or [] if isinstance(c, dict) and c.get("id") == got.get("id")] \
+        if isinstance(got.get("chests"), list) else []
+    got["net"] = got.get("net") if isinstance(got.get("net"), dict) else {}
+    return got
 
 
 def spawn_with(name, at, cmds):
@@ -716,6 +814,7 @@ class Supervisor:
         self.curve_at = 0
         self.cap_at = time.time()
         self.wanted = 0
+        self.provide_at = 0
         self.foreign = foreign_names()
 
     # sources: every depot chest and the spare chest of the armoury
@@ -974,6 +1073,9 @@ class Supervisor:
                 if not hand_out(make) or virtual:
                     break
 
+            # the provide order: armoury stock to the logistic network (robots take only from there)
+            self.provide(crew, workers, held, hand_out, now, virtual)
+
             # then the orders, least advanced first, until nothing more can be paid for
             for _ in range(400):
                 flying, to_chest = inflight(crew, workers_plus(workers, crew))
@@ -1048,6 +1150,63 @@ class Supervisor:
                 crew_api.order(name, [{"type": "wait", "ticks": WAIT}], replace=True)
 
         self.account(now, workers, avail)
+
+    def provide(self, crew, workers, held, hand_out, now, virtual):
+        """Hand out provide trips (docs/arsenal.md): one per item short in the network, reading the
+        logistic chests near the armoury at most every provide.every seconds."""
+        pcfg, state = self.cfg.get("provide") or {}, self.state
+        items = {k: v for k, v in (pcfg.get("items") or {}).items() if int(v) > 0}
+        state["notes"].pop("provide", None)
+        if not items:
+            return
+        if now - self.provide_at >= float(pcfg.get("every", 60)) or not state.get("provide"):
+            b = self.block
+            got = provide_look((b.x + b.w / 2, b.y + b.h / 2), float(pcfg.get("radius", 40)), list(items))
+            state["provide"] = {"at": round(now), "id": got.get("id"), "net": got["net"], "chests": got["chests"]}
+            self.provide_at = now
+        look = state["provide"]
+        if not look.get("chests"):
+            state["notes"]["provide"] = f"provide: no storage or passive-provider chest within {pcfg.get('radius', 40)} tiles"
+            return
+        state["provided"] = [p for p in state.get("provided", []) if now - p[0] < 3600]
+        # on its way or delivered since the network was read: trips handed out before the look that
+        # are still walking, and everything handed out after it (the count does not show it yet)
+        flying = provide_inflight(crew, workers, before=look["at"])
+        for k, v in provided_since(state["provided"], look["at"]).items():
+            flying[k] = flying.get(k, 0) + v
+        needs = provide_needs({**pcfg, "items": items}, look["net"], state["stock"], flying,
+                              provided_since(state["provided"], now - 3600), state["recipes"])
+        b = self.block
+        centre = (b.x + b.w / 2, b.y + b.h / 2)
+        for item, units in needs.items():
+            dest = provide_dest(look["chests"], item, units, state["recipes"], centre)
+            if not dest:
+                state["notes"]["provide"] = f"provide: no logistic chest near the armoury has room for {units} {item}"
+                continue
+            homes = [{"chest": [c["x"], c["y"]], "stand": b.door([c["x"], c["y"]]), "contents": c.get("contents") or {}}
+                     for c in state["chests"] if c["item"] == item and c.get("placed")]
+
+            made = []
+
+            def make(carried, own, item=item, units=units, dest=dest, homes=homes, made=made):
+                have = carried.get(item, 0)
+                takes = allocate(homes, held, item, units - have, [dest["x"], dest["y"]]) if units > have else []
+                got = have + sum(t[3] for t in takes)
+                if got <= 0:
+                    return None
+                for t in takes:
+                    held[(t[0], t[1], t[2])] = held.get((t[0], t[1], t[2]), 0) + t[3]
+                extra = deliveries(self.block, state["chests"],
+                                   {k: v for k, v in carried.items() if k not in RAW and k != item})
+                made.append(dict(provide_trip(item, min(got, units), takes, dest, extra), t=round(now)))
+                return made[-1]
+
+            queued = len(virtual)
+            if hand_out(make) and len(virtual) == queued and made:
+                units = made[-1]["units"]
+                state["provided"].append([round(now), item, units])
+                log(f"provide: {units} {item} to the logistic chest at {dest['x']},{dest['y']} "
+                    f"(network {look.get('id')} holds {look['net'].get(item, 0)} of {items[item]})")
 
     def bad_spot(self, trip, worker, now=None):
         """A chest could not be placed: the spot the error names (crew.lua: "blocked at X,Y",
@@ -1248,6 +1407,12 @@ def cmd_status():
             why = (f"no chest yet ({len(mine)} assigned, building)" if mine else "no chest (the block is full)") + "; then " + why
         cost_text = " ".join(f"{v:g} {k.replace('-plate', '')}" for k, v in raw.items())
         print(f"{item:26} {have:7} {target:7} {flying.get(item, 0):6} {seconds:6.1f}  {fmt_minutes(m)}: {why}  [{cost_text}]")
+    pcfg = cfg.get("provide") or {}
+    if pcfg.get("items"):
+        look, sent = state.get("provide") or {}, provided_since(state.get("provided") or [], time.time() - 3600)
+        print(f"provide (network {look.get('id')}, {len(look.get('chests') or [])} logistic chests near): "
+              + ", ".join(f"{k} {(look.get('net') or {}).get(k, 0)}/{v} (sent {sent.get(k, 0)} in 1 h)"
+                          for k, v in pcfg["items"].items()))
     print("still needed for all orders: " + ", ".join(f"{k} {v:.0f}" for k, v in sorted(need.items())))
     for k, v in state.get("notes", {}).items():
         print(f"note: {v}")

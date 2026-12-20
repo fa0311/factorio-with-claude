@@ -45,5 +45,14 @@
  "block": {
   "x": -7,
   "y": 4
+ },
+ "provide": {
+  "items": {
+   "gun-turret": 20,
+   "repair-pack": 200
+  },
+  "radius": 40,
+  "per_hour": 3.0,
+  "every": 60
  }
 }

@@ -25,6 +25,11 @@
   bin/robots extend PLAN... [--save=NAME] [--max=N]   rings toward any plans
   bin/robots grid I J ...             roboport sites of v2 grid cells (docs/scale.md lattice)
   bin/robots status                   roboports, robots (free, charging), ghosts and missing materials
+  bin/robots stray [--dry] [--names=A,B | --all]
+                                      cancel entity-ghosts (gun-turret unless named) that no plan of the
+                                      build queue, the plan graph or a fresh plan file has within 1.5 tiles,
+                                      read in one box per standing roboport (the deconstruction planner's
+                                      cancel; the director runs it hourly). --dry only counts
   bin/robots fab [--dry] [-q]         plans/robots-fab.json: the robot factory (frames, electric engines,
                                       batteries, circuits, advanced circuits for roboports) east of the
                                       bus; robots go by inserter into its roboport
@@ -2192,6 +2197,195 @@ def print_status():
     return r
 
 
+# --- stray ghosts: orders no plan stands behind --------------------------------------------
+
+STRAY_NAMES = ("gun-turret",)   # ghost names `stray` looks at unless told otherwise
+STRAY_MATCH = 1.5               # tiles: a ghost this close to a plan entity of its name is the plan's
+STRAY_BATCH = 200               # ghosts cancelled in one RCON call
+STRAY_LIMIT = 5000              # ghosts read at most in one call
+STRAY_EVERY = 3600              # seconds between two runs from the director
+STRAY_FRESH = 7200              # plan files this new are kept like queued ones (not scheduled yet)
+QUEUE = ROOT / "config" / "build-queue.json"
+GRAPH = ROOT / "config" / "plan-graph.json"
+
+STRAY_READ_LUA = r'''
+local p = helpers.json_to_table([==[%s]==])
+local s, f = game.surfaces[1], game.forces.player
+local out, seen, R = {ghosts = {}, ports = 0, full = false}, {}, 55
+for _, q in ipairs(p.sites) do
+  local r = s.find_entity("roboport", q)
+  if r then
+    out.ports = out.ports + 1
+    local filt = {area = {{q[1] - R, q[2] - R}, {q[1] + R, q[2] + R}}, type = "entity-ghost", force = f, limit = p.limit}
+    if p.names then filt.ghost_name = p.names end
+    for _, g in pairs(s.find_entities_filtered(filt)) do
+      local k = g.unit_number or (g.position.x .. "," .. g.position.y)
+      if not seen[k] then
+        seen[k] = true
+        if #out.ghosts >= p.limit then out.full = true break end
+        local it = g.ghost_prototype.items_to_place_this
+        out.ghosts[#out.ghosts + 1] = {g.ghost_name, g.position.x, g.position.y, it and it[1] and it[1].name or ""}
+      end
+    end
+  end
+end
+rcon.print(helpers.table_to_json(out))
+'''
+
+STRAY_CANCEL_LUA = r'''
+local p = helpers.json_to_table([==[%s]==])
+local s, f = game.surfaces[1], game.forces.player
+local gone = 0
+for _, g in ipairs(p) do
+  for _, e in pairs(s.find_entities_filtered{position = {g[2], g[3]}, radius = 0.5, type = "entity-ghost",
+                                             ghost_name = g[1], force = f, limit = 1}) do
+    e.destroy()
+    gone = gone + 1
+  end
+end
+rcon.print(gone)
+'''
+
+
+def protected_plans(queue_path=QUEUE, graph_path=GRAPH):
+    """(queued, graphed): the plans whose ghosts are never stray, the build queue's and the plan
+    graph's. Raises when the queue cannot be read or is empty: then nothing is known to be stray."""
+    try:
+        queue = json.loads(Path(queue_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as why:
+        raise SystemExit(f"stray: the build queue cannot be read ({why}); nothing is cancelled")
+    queued = [q if isinstance(q, str) else (q or {}).get("name") for q in queue]
+    queued = [n for n in queued if n]
+    if not queued:
+        raise SystemExit("stray: the build queue is empty; nothing is cancelled")
+    try:
+        graphed = [n for n in json.loads(Path(graph_path).read_text(encoding="utf-8")).get("plans") or {}
+                   if n not in queued]
+    except (OSError, ValueError):
+        graphed = []
+    # plans written in the last STRAY_FRESH seconds that the scheduler has not queued yet
+    import time
+    for path in PLANS.glob("*.json"):
+        try:
+            if time.time() - path.stat().st_mtime < STRAY_FRESH and path.stem not in queued and path.stem not in graphed:
+                graphed.append(path.stem)
+        except OSError:
+            pass
+    return queued, graphed
+
+
+def plan_index(queued, graphed=(), plans_dir=None):
+    """{entity or item name: [(x, y), ...]} over the plans. A queued plan whose file cannot be read
+    stops the run (its ghosts could not be told apart); a graph-only plan without a file is skipped."""
+    plans_dir = Path(plans_dir or PLANS)
+    queued = list(queued)
+    index = {}
+    for name in queued + [n for n in graphed if n not in queued]:
+        path = plans_dir / f"{name}.json"
+        try:
+            ents = json.loads(path.read_text(encoding="utf-8"))["entities"]
+        except FileNotFoundError:
+            if name in queued:
+                raise SystemExit(f"stray: queued plan {name} has no file; nothing is cancelled")
+            continue
+        except (OSError, ValueError, KeyError) as why:
+            raise SystemExit(f"stray: plan {name} cannot be read ({why}); nothing is cancelled")
+        for e in ents:
+            for key in {e.get("name"), e.get("item")} - {None}:
+                index.setdefault(key, []).append((float(e["x"]), float(e["y"])))
+    return index
+
+
+def split_stray(ghosts, index, match=STRAY_MATCH):
+    """(stray, owned): ghosts [name, x, y, item] with and without a plan entity of their name
+    (or item) within `match` tiles on both axes."""
+    buckets = {}
+    for key, pts in index.items():
+        b = buckets.setdefault(key, {})
+        for x, y in pts:
+            b.setdefault((math.floor(x / 4), math.floor(y / 4)), []).append((x, y))
+    stray, owned = [], []
+    for g in ghosts:
+        name, x, y = g[0], float(g[1]), float(g[2])
+        hit = False
+        for key in {name, g[3] if len(g) > 3 else None} - {None, ""}:
+            b = buckets.get(key)
+            if not b:
+                continue
+            cx, cy = math.floor(x / 4), math.floor(y / 4)
+            for dx in (-1, 0, 1):
+                for dy in (-1, 0, 1):
+                    for px, py in b.get((cx + dx, cy + dy), ()):
+                        if abs(px - x) <= match and abs(py - y) <= match:
+                            hit = True
+                            break
+                    if hit:
+                        break
+                if hit:
+                    break
+            if hit:
+                break
+        (owned if hit else stray).append(g)
+    return stray, owned
+
+
+def stray(names=STRAY_NAMES, dry=True, call=None, sites=None, index=None):
+    """Cancel entity-ghosts that belong to no queued or graphed plan, read in one 110 x 110 box per
+    standing roboport (what a player's deconstruction planner does to a ghost). names=None: every
+    ghost name. Returns {"ports", "read", "owned", "stray": {name: n}, "cancelled", "full", "where"}."""
+    if call is None:
+        from . import rcon
+        from .build import lua_json
+
+        def call(lua, arg):
+            return lua_json(lua % json.dumps(arg)) if lua is STRAY_READ_LUA else rcon.lua(lua % json.dumps(arg))
+    if index is None:
+        index = plan_index(*protected_plans())
+    sites = roboport_sites() if sites is None else sites
+    got = call(STRAY_READ_LUA, {"sites": [list(s) for s in sites], "limit": STRAY_LIMIT,
+                                **({"names": list(names)} if names else {})})
+    ghosts = got.get("ghosts") if isinstance(got.get("ghosts"), list) else []
+    bad, owned = split_stray(ghosts, index)
+    rep = {"ports": got.get("ports", 0), "read": len(ghosts), "owned": len(owned), "full": bool(got.get("full")),
+           "stray": dict(Counter(g[0] for g in bad)), "cancelled": 0, "where": None}
+    if bad:
+        xs, ys = [g[1] for g in bad], [g[2] for g in bad]
+        rep["where"] = (math.floor(min(xs)), math.floor(min(ys)), math.ceil(max(xs)), math.ceil(max(ys)))
+    if not dry:
+        for i in range(0, len(bad), STRAY_BATCH):
+            out = call(STRAY_CANCEL_LUA, [[g[0], g[1], g[2]] for g in bad[i:i + STRAY_BATCH]])
+            try:
+                rep["cancelled"] += int(str(out).strip() or 0)
+            except ValueError:
+                pass
+    return rep
+
+
+def print_stray(names=STRAY_NAMES, dry=True):
+    rep = stray(names, dry=dry)
+    total = sum(rep["stray"].values())
+    print(f"stray ghosts ({', '.join(names) if names else 'all names'}): read {rep['read']} in {rep['ports']} roboport boxes"
+          + (" (limit reached)" if rep["full"] else "") + f"; {rep['owned']} belong to a plan; {total} stray"
+          + (": " + ", ".join(f"{k} {v}" for k, v in sorted(rep["stray"].items(), key=lambda kv: -kv[1])) if total else "")
+          + (f" in {rep['where']}" if rep["where"] else ""))
+    print("dry run: nothing cancelled" if dry else f"cancelled {rep['cancelled']}")
+    return rep
+
+
+def stray_tick(state, log, now=None):
+    """The director's hourly call: cancel stray ghosts of STRAY_NAMES. state keeps 'stray_next'."""
+    import time
+    now = now or time.time()
+    if now < state.get("stray_next", 0):
+        return None
+    state["stray_next"] = now + STRAY_EVERY
+    rep = stray(STRAY_NAMES, dry=False)
+    if rep["cancelled"] or rep["stray"]:
+        log(f"stray ghosts: cancelled {rep['cancelled']} of {sum(rep['stray'].values())} ({rep['stray']}), "
+            f"{rep['owned']} kept for their plans")
+    return rep
+
+
 # --- the foreman's ghost mode -------------------------------------------------------------
 
 DECON_LUA = r'''
@@ -2405,6 +2599,9 @@ def main():
         print_ghost(args[1], dry="--dry" in flags, assume="--assume-covered" in flags)
     elif cmd == "status":
         print_status()
+    elif cmd == "stray":
+        names = None if "--all" in flags else (opt["--names"].split(",") if "--names" in opt else STRAY_NAMES)
+        print_stray(names, dry="--dry" in flags)
     elif cmd == "mall":
         print_mall(logistic="--logistic" in flags, quiet="-q" in flags, save="--dry" not in flags)
     elif cmd == "cover":

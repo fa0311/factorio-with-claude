@@ -288,5 +288,77 @@ class Spots(unittest.TestCase):
         self.assertIsNone(a.failed_spot("place: no iron-chest in hand"))
 
 
+class Provide(unittest.TestCase):
+    """The provide order: armoury stock into the logistic network, bounded."""
+    P = {"items": {"gun-turret": 20, "repair-pack": 200}, "per_hour": 3.0}
+    REC = {"gun-turret": {"stack": 10}, "repair-pack": {"stack": 100}}
+
+    def test_needs_fill_the_shortfall_only(self):
+        n = a.provide_needs(self.P, {"gun-turret": 5, "repair-pack": 200}, {"gun-turret": 120, "repair-pack": 1000},
+                            {}, {}, self.REC)
+        self.assertEqual(n, {"gun-turret": 15})
+
+    def test_needs_bounded_by_stock_flight_and_hour(self):
+        stock = {"gun-turret": 7, "repair-pack": 1000}
+        n = a.provide_needs(self.P, {}, stock, {"repair-pack": 150}, {}, self.REC)
+        self.assertEqual(n, {"gun-turret": 7, "repair-pack": 50})
+        # a sink that ate 60 turrets this hour gets no more (3 x 20)
+        n = a.provide_needs(self.P, {}, {"gun-turret": 120}, {}, {"gun-turret": 60}, self.REC)
+        self.assertEqual(n, {})
+        n = a.provide_needs({"items": {"gun-turret": 0}}, {}, {"gun-turret": 120}, {}, {}, self.REC)
+        self.assertEqual(n, {})
+
+    def test_dest_is_the_nearest_with_room(self):
+        chests = [{"x": 1, "y": 1, "e": 1}, {"x": 30, "y": 0, "e": 48}, {"x": 50, "y": 0, "e": 48}]
+        self.assertEqual(a.provide_dest(chests, "gun-turret", 20, self.REC)["x"], 30)
+        self.assertEqual(a.provide_dest(chests, "gun-turret", 10, self.REC)["x"], 1)
+        self.assertIsNone(a.provide_dest([], "gun-turret", 10, self.REC))
+
+    def test_trip_takes_walks_stores_and_never_counts_as_raw_inflow(self):
+        t = a.provide_trip("gun-turret", 20, [[1.5, 9.5, "gun-turret", 20, [1.5, 8.5]]], {"x": 26.5, "y": -11.5})
+        kinds = [c["type"] for c in t["cmds"]]
+        self.assertEqual(kinds, ["walk", "take", "walk", "store", "wait"])
+        self.assertEqual(t["cmds"][3], {"type": "store", "x": 26.5, "y": -11.5, "item": "gun-turret"})
+        self.assertTrue(t["taken"])
+        self.assertEqual(t["take_end"], 2)
+
+    def test_inflight_and_hourly_count(self):
+        crew = {"a": {"trip": {"kind": "provide", "item": "gun-turret", "units": 20, "cmds": [1, 2]}},
+                "b": {"trip": {"kind": "make", "item": "gun-turret", "units": 5, "cmds": [1]}}}
+        workers = {"a": {"queued": 1, "doing": "walk"}, "b": {"queued": 1}}
+        self.assertEqual(a.provide_inflight(crew, workers), {"gun-turret": 20})
+        self.assertEqual(a.provided_since([[10, "gun-turret", 20], [100, "gun-turret", 5]], 50), {"gun-turret": 5})
+
+    def test_supervisor_hands_out_one_trip_per_short_item(self):
+        s = a.Supervisor.__new__(a.Supervisor)
+        s.cfg = a.merged(CFG, {"suits": 0, "cols": 3, "rows": 1, "provide": dict(self.P, every=60)})
+        s.state = a.new_state()
+        s.state["recipes"] = self.REC
+        b = a.Block(0, 0, 3, 1)
+        s.block = a.block_of(s.cfg)
+        s.state["chests"] = [{"item": "gun-turret", "x": b.chest(0)[0], "y": b.chest(0)[1], "placed": True,
+                              "contents": {"gun-turret": 120}}]
+        s.state["stock"] = {"gun-turret": 120}
+        s.provide_at = 0
+        looks = []
+
+        def fake_look(centre, radius, items):
+            looks.append(items)
+            return {"id": 2, "net": {"gun-turret": 0, "repair-pack": 500}, "chests": [{"x": 26.5, "y": -11.5, "e": 48}]}
+
+        trips, virtual = [], []
+        orig_look, orig_log = a.provide_look, a.log
+        a.provide_look, a.log = fake_look, lambda text: None
+        try:
+            s.provide({}, {}, {}, lambda make: trips.append(make({}, None)) or True, 1000, virtual)
+            s.provide({}, {}, {}, lambda make: trips.append(make({}, None)) or True, 1010, virtual)
+            # within `every`: no new look, and the 20 sent since the last look count as on their way
+        finally:
+            a.provide_look, a.log = orig_look, orig_log
+        self.assertEqual(len(looks), 1)
+        self.assertEqual([(t["item"], t["units"]) for t in trips], [("gun-turret", 20)])
+        self.assertEqual(s.state["provided"][0][1:], ["gun-turret", 20])
+
+
 if __name__ == "__main__":
     unittest.main()

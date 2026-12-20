@@ -1128,6 +1128,9 @@ def endgame(state):
         from . import defense3
         state["guard_next"] = now + defense3.GUARD_EVERY
         defense3.guard_tick(lambda line: log("defense3 guard: " + line))
+    # Ghosts no plan stands behind (destroyed scattered turrets): cancelled hourly (bin/robots stray).
+    from . import robots
+    robots.stray_tick(state, lambda line: log(line))
 
 
 def part(name, fn, *args):
