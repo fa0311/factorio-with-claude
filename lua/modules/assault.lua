@@ -3,7 +3,8 @@
 -- The plan and the stage logic live in agent/assault.py; the workers are ordinary crew
 -- workers and get ordinary crew orders. This module adds what has to happen inside the game:
 --   ping()                "ok VERSION" (agent/assault.py loads the module again when it differs)
---   survey(x, y, r)       bounded read of a nest: spawners, worms (with their range), units
+--   survey(x, y, r)       bounded read of a nest: spawners, worms (with their range), units (by
+--                         name and where each stands: units_at), fallen workers' corpses and their kit
 --   sites(json)           for each [x, y]: whether a gun turret can stand there
 --   begin(json)           register an assault {nest = {x, y, r}, workers = {...}, rally = {x, y}}
 --   claim(json)           turret spots of ours [{x, y, sx, sy, owner}] (sx, sy: where to stand)
@@ -31,7 +32,7 @@ local M = {}
 
 local AFIELD = 60   -- tiles beyond the nest radius inside which a worker counts as in the field
 local HOLD = 72000 -- ticks of the wait that keeps a worker "busy"
-local VERSION = 4   -- agent/assault.py MODULE_VERSION: an older module in the game is loaded again
+local VERSION = 5   -- agent/assault.py MODULE_VERSION: an older module in the game is loaded again
 
 local function state()
   local s = storage.claude.assault
@@ -54,6 +55,7 @@ local function dist(a, b)
 end
 
 local function round(v) return math.floor(v * 10 + 0.5) / 10 end
+local UNITS_AT = 400   -- unit positions a survey or a state() returns at most (bounded output)
 
 local function box(x, y, r)
   return {{x - r, y - r}, {x + r, y + r}}
@@ -64,7 +66,7 @@ M.ping = function() return "ok " .. VERSION end
 M.survey = function(x, y, r)
   r = math.min(r or 50, 80)
   local s, enemy = game.surfaces[1], game.forces.enemy
-  local out = {spawners = {}, worms = {}, units = {}, tick = game.tick}
+  local out = {spawners = {}, worms = {}, units = {}, units_at = {}, corpses = {}, tick = game.tick}
   for _, e in pairs(s.find_entities_filtered{force = enemy, area = box(x, y, r)}) do
     local p = e.position
     if e.type == "unit-spawner" then
@@ -74,7 +76,18 @@ M.survey = function(x, y, r)
         range = e.prototype.attack_parameters.range})
     elseif e.type == "unit" then
       out.units[e.name] = (out.units[e.name] or 0) + 1
+      if #out.units_at < UNITS_AT then table.insert(out.units_at, {e.name, round(p.x), round(p.y)}) end
     end
+  end
+  -- Fallen workers' corpses and what they hold (the kit a loot run brings back).
+  for _, c in pairs(s.find_entities_filtered{type = "character-corpse", area = box(x, y, r)}) do
+    local inv = c.get_inventory(defines.inventory.character_corpse)
+    local row = {x = round(c.position.x), y = round(c.position.y), stacks = 0, items = {}}
+    if inv then
+      row.stacks = #inv - inv.count_empty_stacks()
+      for _, stack in pairs(inv.get_contents()) do row.items[stack.name] = (row.items[stack.name] or 0) + stack.count end
+    end
+    table.insert(out.corpses, row)
   end
   local turret, character = prototypes.entity["gun-turret"], prototypes.entity["character"]
   out.turret = {range = turret.attack_parameters.range, hp = turret.get_max_health()}
@@ -250,7 +263,7 @@ M.state = function()
     kills = s.kills, lost = s.lost, errors = s.errors, retreats = s.retreats, abort = s.abort,
     nest = s.nest, rally = s.rally, names = s.workers,
     evolution = enemy.get_evolution_factor(surface), evolution0 = s.evolution0,
-    spawners = {}, worms = {}, turrets = {}, workers = {}, corpses = {}, units = 0, litter = 0}
+    spawners = {}, worms = {}, turrets = {}, workers = {}, corpses = {}, units = 0, units_at = {}, litter = 0}
   if not s.nest then return helpers.table_to_json(out) end
   local n = s.nest
   local units = {}
@@ -264,6 +277,7 @@ M.state = function()
     elseif e.type == "unit" then
       out.units = out.units + 1
       table.insert(units, p)
+      if #out.units_at < UNITS_AT then table.insert(out.units_at, {e.name, round(p.x), round(p.y)}) end
     end
   end
   -- How close the nearest enemy unit is to anything of ours in the field.
@@ -340,6 +354,14 @@ local function retreat(s, name, w, why)
   local to = (s.cover and s.cover[name]) or s.rally
   w.queue = {{type = "walk", x = to.x, y = to.y, radius = 1.5}, {type = "wait", ticks = HOLD, hold = true}}
   s.retreats[name] = {tick = game.tick, why = why}
+end
+
+-- A worker counts as covered when a gun turret of ours stands within COVER tiles (bounded: one
+-- small area search, at most once in 15 ticks and only for a worker that has been hit).
+local COVER, UNCOVERED_HP = 12, 0.85
+local function covered(e)
+  return e.surface.count_entities_filtered{name = "gun-turret", force = e.force, position = e.position,
+    radius = COVER, limit = 1} > 0
 end
 
 -- The health a raw fish gives back, from its capsule action (a negative damage).
@@ -424,6 +446,11 @@ M.on_tick = function()
         if not afield then
         elseif e.health < e.max_health * 0.5 then
           retreat(s, name, w, "hurt")
+        elseif e.health < e.max_health * UNCOVERED_HP and not covered(e) then
+          -- Hit with no turret of ours close: the garrison came at the worker before its turrets
+          -- stood (2026-12-20 12:36, east nest: four workers, no turret, dead in 16 s). Back to
+          -- the stage at once, not at half health: a pack of spitters takes 125 HP in a second.
+          retreat(s, name, w, "under fire without cover")
         elseif ammo.is_empty() and e.get_inventory(defines.inventory.character_guns).get_item_count() > 0
             and dist(e.position, s.rally) > 6
             and surface.find_nearest_enemy{position = e.position, max_distance = 8, force = e.force} then
