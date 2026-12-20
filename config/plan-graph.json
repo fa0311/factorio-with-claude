@@ -1135,7 +1135,10 @@
    "needs": [
     "power2-line-uranium"
    ],
-   "note": "after bin/assault at (848,838); acid barrels by hand-off"
+   "note": "after bin/assault at (848,838); acid barrels by hand-off",
+   "gives": {
+    "trigger": "uranium-processing"
+   }
   },
   "oil-block-0": {
    "class": "science",
