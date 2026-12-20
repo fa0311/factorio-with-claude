@@ -852,6 +852,9 @@ SALVAGE_PER_TRIP = 6     # corpses one helper visits before it comes home (a cor
 SALVAGE_NEST_GAP = 90    # tiles: corpses this near a nest wait until the nest is gone (worms 25-38, biters aggro)
 
 
+SALVAGE_GUN = 16     # a corpse is looted only with a turret of ours this near (a gun turret reaches 18)
+
+
 def salvage_targets(nests=None):
     """Character corpses (world.db) not near a nest, nearest to home first: [(x, y)]."""
     from .world import World
@@ -868,6 +871,14 @@ def salvage_targets(nests=None):
     grid, pins = robots.enemy_grid(), autopilot.read_pins()
     far = [c for c in corpses if all(math.dist(c, (n["x"], n["y"])) > SALVAGE_NEST_GAP for n in nests)
            and not robots.unsafe(c, grid) and not autopilot.held_at(c[0], c[1], pins)]
+    # ... and only under our guns: helpers looting at the open north edge fell to passing attack
+    # groups and left corpses of their own (five in three minutes, 2026-12-21 07:14).
+    guns = {}
+    for x, y in db.execute("select x, y from entity where force = 'player' and type in ('ammo-turret', 'electric-turret')"):
+        guns.setdefault((int(x // SALVAGE_GUN), int(y // SALVAGE_GUN)), []).append((x, y))
+    far = [c for c in far if any(math.dist(c, g) <= SALVAGE_GUN
+                                 for i in (-1, 0, 1) for j in (-1, 0, 1)
+                                 for g in guns.get((int(c[0] // SALVAGE_GUN) + i, int(c[1] // SALVAGE_GUN) + j), ()))]
     return sorted(far, key=lambda c: math.dist(c, SPAWN))
 
 
