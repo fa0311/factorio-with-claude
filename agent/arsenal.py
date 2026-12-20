@@ -50,8 +50,20 @@ DEFAULTS = {
     "chest": "iron-chest", "chest_slots": 32,
     "near": [0, -10],                 # the block is sought near this point (the depot rows)
     "pass_seconds": 5,
+    # Suits for the turret assault squad (agent/assault.py MAX_SQUAD workers): the best armour that
+    # can be made by hand now, and for a gridded one its shields and generators (assault.suit_layout).
+    # These orders come on their own as research allows; an entry under "orders" for the same item wins.
+    "suits": 4,
 }
-RAW = {"iron-plate", "copper-plate", "steel-plate", "stone-brick", "stone", "wood", "coal", "plastic-bar"}
+# What the crafters take from the depots as it is. advanced-circuit is a machine product the
+# depots hold by the thousand: modular armour and every shield take it, hand-made it would need
+# 6 s each and plastic (2026-12-20).
+RAW = {"iron-plate", "copper-plate", "steel-plate", "stone-brick", "stone", "wood", "coal", "plastic-bar",
+       "advanced-circuit"}
+SUIT_ARMOURS = ["power-armor-mk2", "power-armor", "modular-armor", "heavy-armor"]           # best first
+SUIT_SHIELDS = ["energy-shield-mk2-equipment", "energy-shield-equipment"]
+SUIT_GENERATORS = ["fission-reactor-equipment", "solar-panel-equipment"]
+SUIT_ITEMS = SUIT_ARMOURS + SUIT_SHIELDS + SUIT_GENERATORS
 MARGIN = 3              # free tiles left and right of the chest strip
 REACH = 8.5             # a crafter stores from this far at most (the game allows 10)
 SLOTS_RAW, SLOTS_OUT = 40, 30   # stacks of materials and of products a crafter carries at most
@@ -456,11 +468,43 @@ def home_trip(block, chests, carried, spare):
     return {"kind": "home", "cmds": cmds, "takes": [], "take_end": 0}
 
 
+def suit_orders(cfg, recipes):
+    """{item: {"target": n}} for cfg["suits"] suits: the best armour of SUIT_ARMOURS that can be made
+    by hand now (researched, every ingredient a RAW item or hand-made), and when it has a grid
+    (recipes[item]["grid"]) the best such shield and generator in the counts assault.suit_layout
+    fits. Nothing when suits is 0."""
+    n = int(cfg.get("suits") or 0)
+    if n <= 0:
+        return {}
+    can = lambda i: i in recipes and expand(recipes, i) is not None   # noqa: E731
+    armour = next((a for a in SUIT_ARMOURS if can(a)), None)
+    if not armour:
+        return {}
+    out = {armour: {"target": n, "suit": True}}
+    grid = recipes[armour].get("grid")
+    shield = next((i for i in SUIT_SHIELDS if can(i) and recipes[i].get("shape")), None)
+    gen = next((i for i in SUIT_GENERATORS if can(i) and recipes[i].get("shape")), None)
+    if grid and shield and gen:
+        from .assault import suit_layout
+        k_s, k_g = suit_layout(grid, recipes[shield]["shape"], recipes[gen]["shape"])
+        if k_s and k_g:
+            out[shield] = {"target": n * k_s, "suit": True}
+            out[gen] = {"target": n * k_g, "suit": True}
+    return out
+
+
+def all_orders(cfg, recipes):
+    """The suit orders and config's orders (config's win for the same item)."""
+    out = suit_orders(cfg, recipes)
+    out.update(cfg["orders"])
+    return out
+
+
 def open_orders(cfg, recipes, stock, flying):
     """Orders that are researched, hand-craftable and short, least advanced first:
     [(item, target, have, raw per unit, seconds per unit)]."""
     out = []
-    for item, o in cfg["orders"].items():
+    for item, o in all_orders(cfg, recipes).items():
         target = int(o.get("target", 0)) if isinstance(o, dict) else int(o)
         weight = float(o.get("weight", 1.0)) if isinstance(o, dict) else 1.0
         cost = expand(recipes, item)
@@ -551,8 +595,11 @@ for _, n in ipairs(helpers.json_to_table([==[
     for _, i in pairs(r.ingredients) do ing[i.name] = i.amount; if i.type == "fluid" then by_hand = false end end
     for _, p in pairs(r.products) do if p.name == n then y = p.amount end end
     local it = prototypes.item[n]
+    local g = it and it.equipment_grid
+    local eq = it and it.place_as_equipment_result
     out[n] = {enabled = r.enabled, seconds = r.energy, hand = by_hand, ingredients = ing, yield = y,
-              stack = it and it.stack_size or nil}
+              stack = it and it.stack_size or nil, grid = g and {g.width, g.height} or nil,
+              shape = eq and {eq.shape.width, eq.shape.height} or nil}
   end
 end
 for _, n in ipairs({"iron-plate", "copper-plate", "steel-plate", "stone-brick", "stone", "wood", "coal"}) do
@@ -677,7 +724,7 @@ class Supervisor:
     def refresh_recipes(self):
         if time.time() - self.recipes_at < 300 and self.state["recipes"]:
             return
-        self.state["recipes"] = read_recipes(list(self.cfg["orders"]) + [self.cfg["chest"]])
+        self.state["recipes"] = read_recipes(list(self.cfg["orders"]) + [self.cfg["chest"]] + SUIT_ITEMS)
         self.recipes_at = time.time()
 
     def observe(self):
@@ -1109,7 +1156,7 @@ def cmd_status():
             flying[t["item"]] = flying.get(t["item"], 0) + t["units"]
     print(f"{'item':26} {'stock':>7} {'target':>7} {'made':>6} {'s/unit':>6}  ETA / what limits")
     need = {}
-    for item, o in cfg["orders"].items():
+    for item, o in all_orders(cfg, recipes).items():
         target = int(o.get("target", 0)) if isinstance(o, dict) else int(o)
         have = stock.get(item, 0)
         cost = expand(recipes, item)

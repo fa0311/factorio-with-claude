@@ -12,12 +12,15 @@
 --   cover(name, json)     [x, y]: where this worker steps back to when hurt (behind its strike's
 --                         turrets, outside every worm's range); the rally point when none is set
 --   order(name, json)     a replacing crew order (clears the recorded error)
---   equip(name)           gun, ammunition and armour from the inventory into the slots
+--   equip(name)           gun, ammunition and armour from the inventory into the slots, then the
+--                         equipment it carries (shields first, then generators) into the armour's
+--                         grid, as a player puts it there (it starts uncharged)
 --   throw(name, json)     {x, y, item, count}: the worker throws `count` grenades or capsules of
 --                         `item` from its own inventory at (x, y), as a player's throw: only when
 --                         the target is within the capsule's range (prototype), one per the
 --                         capsule's cooldown (prototype); the game's own projectile does the damage
---   disarm(name)          ... and back, so that nothing is lost when the worker goes home
+--   disarm(name)          ... and back, so that nothing is lost when the worker goes home (the
+--                         grid's equipment comes out as items first: an armour moved by name is new)
 --   state()               everything the planner polls, one JSON
 --   focus(x, y)           wave mode: the worm or spawner everybody shoots at
 --   finish()              stop watching (the kill counts stay readable through state())
@@ -32,7 +35,7 @@ local M = {}
 
 local AFIELD = 60   -- tiles beyond the nest radius inside which a worker counts as in the field
 local HOLD = 72000 -- ticks of the wait that keeps a worker "busy"
-local VERSION = 5   -- agent/assault.py MODULE_VERSION: an older module in the game is loaded again
+local VERSION = 6   -- agent/assault.py MODULE_VERSION: an older module in the game is loaded again
 
 local function state()
   local s = storage.claude.assault
@@ -176,6 +179,30 @@ M.equip = function(name)
       if moved > 0 then main.remove{name = stack.name, count = moved} end
     end
   end
+  -- Equipment into the worn armour's grid: shields first, then the rest, the largest first, each
+  -- at the first free spot (the grid's own placement, as shift-clicking it in does).
+  local grid = e.grid
+  if grid then
+    local kit = {}
+    for _, stack in pairs(main.get_contents()) do
+      local eq = prototypes.item[stack.name].place_as_equipment_result
+      if eq then
+        table.insert(kit, {item = stack.name, eq = eq.name, n = stack.count,
+          shield = eq.type == "energy-shield-equipment" and 1 or 0, size = eq.shape.width * eq.shape.height})
+      end
+    end
+    table.sort(kit, function(a, b)
+      if a.shield ~= b.shield then return a.shield > b.shield end
+      if a.size ~= b.size then return a.size > b.size end
+      return a.item < b.item
+    end)
+    for _, k in ipairs(kit) do
+      for _ = 1, k.n do
+        if not grid.put{name = k.eq} then break end
+        main.remove{name = k.item, count = 1}
+      end
+    end
+  end
   return "ok"
 end
 
@@ -235,11 +262,30 @@ M.disarm = function(name)
   if not w then return "unknown" end
   local e = w.entity
   local main = e.get_main_inventory()
-  for _, id in pairs(SLOT) do
+  -- The equipment out of the grid first, as items: an armour moved by name (here, crew take and
+  -- store) is a new item with an empty grid, so equipment left in it would be lost. A piece that
+  -- does not fit in the inventory stays in the grid, and the armour stays worn.
+  local keep_armour = false
+  local grid = e.grid
+  if grid then
+    for _, eq in pairs(grid.equipment) do
+      local item = eq.prototype.take_result and eq.prototype.take_result.name or eq.name
+      if main.can_insert{name = item} then
+        local got = grid.take{equipment = eq}
+        if got then main.insert{name = got.name or item, count = got.count or 1, quality = got.quality} end
+      else
+        keep_armour = true
+      end
+    end
+  end
+  for kind, id in pairs(SLOT) do
     local slot = e.get_inventory(id)
+    if kind == "armor" and keep_armour then slot = nil end
+    if slot then
     for _, stack in pairs(slot.get_contents()) do
       local moved = main.insert{name = stack.name, count = stack.count}
       if moved > 0 then slot.remove{name = stack.name, count = moved} end
+    end
     end
   end
   return "ok"
@@ -311,6 +357,7 @@ M.state = function()
         mags = e.get_item_count("firearm-magazine") + e.get_item_count("piercing-rounds-magazine"),
         doing = w.cmd and w.cmd.type or nil, hold = w.cmd and w.cmd.hold or nil, queued = #w.queue,
         error = s.errors[name], items = items,
+        shield = e.grid and round(e.grid.shield) or 0, max_shield = e.grid and round(e.grid.max_shield) or 0,
         throws = s.throws and s.throws[name] and {left = s.throws[name].left, thrown = s.throws[name].thrown,
           why = s.throws[name].why} or nil}
       watch(e.position)
