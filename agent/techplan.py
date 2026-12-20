@@ -393,6 +393,12 @@ def fetch_packs():
     return {k for k, v in (kv.split("=") for kv in out.split()) if float(v) > 0}
 
 
+# Researched when nothing on the plan can be (its packs are not made yet), in this order.
+FILLER = ["heavy-armor", "laser", "laser-turret", "research-speed-3", "inserter-capacity-bonus-3",
+          "efficiency-module", "explosives", "stronger-explosives-1", "laser-weapons-damage-1",
+          "laser-shooting-speed-1", "electric-energy-distribution-2"]
+
+
 def plan_queue(plan, live, stock, progress=0.0, size=QUEUE_SIZE, packs=None):
     """The research queue we want, from the live one (head = current research) and the military
     packs in stock. Pure: returns (queue, added).
@@ -460,6 +466,17 @@ def plan_queue(plan, live, stock, progress=0.0, size=QUEUE_SIZE, packs=None):
     queue = head + rest[:1] + foreign + rest[1:]
     if demote:
         queue.insert(min(1, len(queue)), demote)
+    if packs is not None and len(queue) < size:
+        # Labs never stand idle while the next packs are missing (2026-12-20: purple and yellow
+        # not made yet, the queue ran empty and 112 labs stood): what the made packs can research,
+        # survival first, then the rest of the plan's useful picks.
+        for n in FILLER + [m for m in plan.order if m not in FILLER]:
+            if len(queue) >= size:
+                break
+            if n in queue or n not in plan.techs or lacks(n) or plan.military_cost(n):
+                continue
+            if plan.ready(n, queue):
+                queue.append(n)
     queue = queue[:size]
     return queue, [n for n in queue if n not in live]
 
