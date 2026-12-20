@@ -2170,7 +2170,22 @@ def wanted_ties():
     from .extent import frac
     remote = frac(REMOTE_SHARE)
     small = SMALL_SHARE * grid_capacity_w()
-    return [t for t in ties if not (t["dist"] > remote and (t.get("if_all_ran_w") or 0) <= small)]
+    return [t for t in ties if not (t["dist"] > remote and (t.get("if_all_ran_w") or 0) <= small)
+            and not crosses_gate(t)]
+
+
+def crosses_gate(t):
+    """A tie from a pole of the north-west plant (outposts.NW_SITE, island side of its black-start
+    switch) to a base-side pole: it would wire the plant past the switch for good (the gate's own
+    two poles, 9.9 tiles apart, were tied so on 2026-12-20, and power2-nw-3 by (-346,-380)). The
+    plant's pieces are joined on the island side by their own plans instead."""
+    from . import outposts
+    x1, y1, x2, y2 = outposts.NW_SITE
+    def side(c):
+        inside = x1 <= c[0] <= x2 + 12 and y1 <= c[1] <= y2
+        return None if not inside else outposts.on_base_side((int(c[0] // 1), int(c[1] // 1)))
+    a, b = side(t["a"][:2]), side(t["b"][:2])
+    return a is not None and b is not None and a != b or (a is False and b is None)
 
 
 def grid_capacity_w():

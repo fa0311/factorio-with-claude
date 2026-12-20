@@ -812,6 +812,33 @@ def defence(state):
     state["defence_last"] = [a["verdict"]]
 
 
+WOOD_LOW = 40      # wood in the depots below which a helper cuts trees (a small pole: 1 wood -> 2 poles)
+WOOD_TREES = 30    # trees per trip (4 wood each)
+WOOD_EVERY = 300   # seconds between two looks
+
+
+def wood(state):
+    """Every 5 minutes: wood in the depots (world.db stock of the depot chests). Below WOOD_LOW a
+    helper cuts the WOOD_TREES nearest trees (build.lumber); what it carries is handed in when it
+    finishes, like every helper's load. Small poles, mall-1/-2 and the NW plant stood for hours
+    on 'wood 2/10' (2026-12-20) because nothing cut trees by itself."""
+    from . import build, schedule
+    now = time.time()
+    if now < state.get("wood_next", 0):
+        return
+    state["wood_next"] = now + WOOD_EVERY
+    if any(n in crew.status() for n in state.get("wood_crew", ())):
+        return
+    have = schedule.World().depot["wood"]
+    if have >= WOOD_LOW:
+        return
+    try:
+        state["wood_crew"] = build.lumber(WOOD_TREES) or []
+        log(f"wood: depots hold {have} (< {WOOD_LOW}): {', '.join(state['wood_crew'])} cuts {WOOD_TREES} trees")
+    except SystemExit as why:
+        log(f"wood: depots hold {have}; {why}")
+
+
 def ammo(state):
     """Every minute: the quartermaster samples the turrets, warns about those running low, and
     rewrites the ammo haulers' loops in the roster when the turrets changed (quartermaster.py)."""
@@ -1064,7 +1091,8 @@ def main():
             part("sentinel", watch, status, building)
         part("guard", guard, threats, building)
         part("defence", defence, building)
-        aside("ammo", ammo, building)   # 50 s with ~1000 turrets: never holds up the foreman
+        aside("ammo", ammo, building)
+        aside("wood", wood, building)   # 50 s with ~1000 turrets: never holds up the foreman
         if ok:
             part("foreman", foreman, status, building)
             part("returns", returns_room, status, building)
