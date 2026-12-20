@@ -29,8 +29,9 @@
 -- Nothing here damages or removes an enemy: all killing is done by turrets and guns.
 local M = {}
 
+local AFIELD = 60   -- tiles beyond the nest radius inside which a worker counts as in the field
 local HOLD = 72000 -- ticks of the wait that keeps a worker "busy"
-local VERSION = 3   -- agent/assault.py MODULE_VERSION: an older module in the game is loaded again
+local VERSION = 4   -- agent/assault.py MODULE_VERSION: an older module in the game is loaded again
 
 local function state()
   local s = storage.claude.assault
@@ -417,7 +418,11 @@ M.on_tick = function()
           if moved > 0 then main.remove{name = kind, count = moved} end
         end
         eat(w)
-        if e.health < e.max_health * 0.5 then
+        -- Only in the field: a worker still shopping at the base was sent to the rally point
+        -- beside the nest, alone, and died there (2026-12-20, たける, east nest).
+        local afield = dist(e.position, s.nest) < (s.nest.r or 0) + AFIELD
+        if not afield then
+        elseif e.health < e.max_health * 0.5 then
           retreat(s, name, w, "hurt")
         elseif ammo.is_empty() and e.get_inventory(defines.inventory.character_guns).get_item_count() > 0
             and dist(e.position, s.rally) > 6

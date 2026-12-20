@@ -132,7 +132,7 @@ def _list(v):
     return v if isinstance(v, list) else []  # an empty Lua table arrives as {}
 
 
-MODULE_VERSION = 3   # lua/modules/assault.lua VERSION
+MODULE_VERSION = 4   # lua/modules/assault.lua VERSION
 READ_VERSION = 2     # the oldest module whose survey/state a dry plan can read
 
 
