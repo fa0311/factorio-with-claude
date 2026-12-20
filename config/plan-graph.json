@@ -1573,6 +1573,17 @@
      "power2-nw-3"
     ]
    }
+  },
+  "coal-nw-blackstart": {
+   "class": "power",
+   "needs": [
+    "coal-nw-2"
+   ],
+   "gives": {
+    "mw": 0
+   },
+   "by": "burner-mining-drill",
+   "note": "12 burner drills + burner inserters on the NW coal: 153 coal/min onto the collector head with no power, so the NW plant restarts after a blackout (docs/outposts.md)"
   }
  }
 }

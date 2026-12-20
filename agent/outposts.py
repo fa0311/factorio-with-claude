@@ -385,6 +385,104 @@ STAGES.update({"coal-nw-1": lambda: nw_stage("coal-nw-1"), "coal-nw-2": lambda: 
 STAGES["coal-nw-1"].__doc__ = "NW coal: band y=-380, 10 boilers / 20 engines on the coal, pole line to the base"
 STAGES["coal-nw-2"].__doc__ = "NW coal: band y=-371, 10 more boilers / 20 engines (36 MW in all)"
 
+# --- north-west coal: the black-start unit ----------------------------------------------------
+# The NW plant's drills are electric: with its boilers dry nothing puts coal on the trunk, and coal
+# carried by hand burns out before the belt fills (user, 2026-12-20). Burner mining drills on the
+# free coal south of band y=-371 put coal on the collector's head (-388,-369) with no power at all;
+# it reaches boiler 0, 1, 2, ... first (burner inserters, power.BOILER_FEED). Each drill is fed
+# from the unit's own belt by a burner inserter, so the unit never stops while its ore lasts, and
+# a burner inserter on band y=-371's belt end gives it its first coal while the plant runs.
+#
+#   y-1  leg 1 >>>>>>>>>>>>>>>>v        (east; drills A drop on it)
+#   y,1  A A A   A A A         v        burner drills facing north (an aisle for the worker)
+#   y+2   i i i i i i          v        burner inserters: leg 2 -> drill A
+#   y+3  v<<<<<<<<<<<<<<<<<<<<<<<<<<<<  leg 2 (west), the tap's coal joins from the east
+#   y+4  v B B B B B B ...              burner drills facing north (drop on leg 2)
+#   y+6  v  i i i i i i                 burner inserters: leg 3 -> drill B
+#   y+7  >>>>>>>>>>>>>>>>>>>>>>>>>>^    leg 3 (east) to x=-388, north into the collector's head
+#
+# Prototypes (2.1.25, read from the game): burner-mining-drill mining speed 0.25, 150 kW,
+# coal mining time 1 -> 15 coal/min mined, 150 kW / 4 MJ = 2.25 coal/min burnt, 12.75 net.
+# Boiler 1.8 MW = 27 coal/min. Electric mining drill 90 kW.
+NW_UNIT = "coal-nw-blackstart"
+NW_UNIT_LEG1 = -367      # leg 1's row (band y=-371's south drills end at -368)
+NW_UNIT_EAST = -394      # leg 1 turns south, leg 2 starts on this column
+NW_UNIT_PER_ROW = 7      # at most this many burner drills in each of the two rows (row B is thin: 5)
+NW_UNIT_TAP = (-389, -370)   # burner inserter under band y=-371's last belt tile (-389,-371)
+# Columns kept free in both drill rows: a worker stands there (agent/build.py stands(): a spot one
+# tile clear of every footprint within 7.5 tiles; the packed unit had none near leg 1's middle).
+NW_UNIT_AISLE = (-403, -401)
+NW_UNIT_MIN_COAL = 10000   # coal under a drill's 2 x 2: 11 h at 15/min (the patch's east edge has 3,000)
+# Where the unit's burner drills stand (tiles x1, y1, x2, y2): the sentinel reads them (a bounded area).
+NW_UNIT_BOX = (NW_PATCH[0], NW_UNIT_LEG1 + 1, NW_UNIT_EAST, NW_UNIT_LEG1 + 7)
+BURNER_DRILL = {"mined": 15.0, "burnt": 2.25}   # coal/min of one burner drill on coal
+ELECTRIC_DRILL_MW = 0.09
+
+
+def nw_unit_numbers(drills, island_drills=None, other_mw=0.0):
+    """The unit's coal and what it keeps running: {net coal/min, MW, boilers, island load MW,
+    margin}. `island_drills`: the plant's electric drills (coal-nw-1 + coal-nw-2 plans);
+    `other_mw`: other island loads at their worst (a roboport recharging)."""
+    net = drills * (BURNER_DRILL["mined"] - BURNER_DRILL["burnt"])
+    mw = net / BOILER * 1.8
+    load = (island_drills or 0) * ELECTRIC_DRILL_MW + other_mw
+    return {"net": net, "mw": mw, "boilers": net / BOILER, "load": load,
+            "margin": mw / load if load else None}
+
+
+def nw_unit_layout(p, per_row=NW_UNIT_PER_ROW):
+    """Lay the unit on plan p (any layout.Plan). Returns the number of burner drills."""
+    y1 = NW_UNIT_LEG1
+    cells = lambda x, y: [p.world.ore.get((x + i, y + j), ("", 0)) for i in (0, 1) for j in (0, 1)]
+    ore = lambda x, y: (all(c[0] == "coal" for c in cells(x, y))
+                        and sum(c[1] for c in cells(x, y) if len(c) > 1) >= NW_UNIT_MIN_COAL)
+    xs = {"A": [], "B": []}
+    for row, top in (("A", y1 + 1), ("B", y1 + 5)):
+        x = NW_UNIT_EAST - 2
+        while len(xs[row]) < per_row and x >= NW_PATCH[0]:
+            if NW_UNIT_AISLE[0] <= x + 1 and x <= NW_UNIT_AISLE[1]:
+                x = NW_UNIT_AISLE[0] - 2
+                continue
+            if ore(x, top) and p.add("burner-mining-drill", x, top, optional=True, dir="north"):
+                xs[row].append(x)
+                # its feed: from the leg below it into the drill's south-east tile
+                p.add("burner-inserter", x + 1, top + 2, drop="north")
+            x -= 2
+    if not xs["A"] or not xs["B"]:
+        p.problems.append(f"{NW_UNIT}: no free 2x2 coal for burner drills on rows {y1 + 1} / {y1 + 5}")
+        return 0
+    west = min(xs["B"] + xs["A"]) - 1
+    p.belt([(min(xs["A"]), y1), (NW_UNIT_EAST, y1), (NW_UNIT_EAST, y1 + 4), (west, y1 + 4), (west, y1 + 8),
+            (NW_COLLECT_X, y1 + 8), (NW_COLLECT_X, NW_BANDS["coal-nw-2"] + 3)])
+    # The first coal: while the plant runs, a burner inserter takes coal off band y=-371's belt
+    # end and puts it on leg 2 (it backs up and stops once the unit's belts are full).
+    tx, ty = NW_UNIT_TAP
+    p.add("burner-inserter", tx, ty, drop="south")
+    p.belt([(tx, ty + 1), (tx, y1 + 4), (NW_UNIT_EAST + 1, y1 + 4)])
+    return len(xs["A"]) + len(xs["B"])
+
+
+def nw_unit_stage():
+    from .oil import FluidPlan
+    island = sum(1 for n in ("coal-nw-1", "coal-nw-2") if (PLANS / f"{n}.json").exists()
+                 for e in json.loads((PLANS / f"{n}.json").read_text(encoding="utf-8"))["entities"]
+                 if e["item"] == "electric-mining-drill")
+    others = {q.stem for q in PLANS.glob("*.json") if not q.stem.startswith("coal-2") and q.stem != NW_UNIT}
+    p = regenerable(FluidPlan(NW_UNIT, "", reserve=others))
+    p.drills = nw_unit_layout(p)
+    num = nw_unit_numbers(p.drills, island)
+    p.description = (
+        f"North-west coal, black start: {p.drills} burner mining drills on the free coal south of band y=-371, "
+        f"each fed by a burner inserter from the unit's own belt, put {num['net']:.0f} coal/min (net) on the "
+        f"collector's head (-388,-369) with no power: {num['boilers']:.1f} boilers = {num['mw']:.1f} MW, against "
+        f"{island} electric drills = {num['load']:.1f} MW on the island. A burner inserter on band y=-371's belt "
+        f"end gives it its first coal. agent/outposts.py nw_unit_layout")
+    return p
+
+
+STAGES[NW_UNIT] = nw_unit_stage
+STAGES[NW_UNIT].__doc__ = "NW coal: burner drills that restart the plant after a blackout, no power needed"
+
 # --- numbers -------------------------------------------------------------------------------
 
 BOILER = 27.0          # coal/min at 1.8 MW
@@ -460,7 +558,7 @@ def main():
 
 
 GUARDS = {"east-iron-guard": (("east-iron-1", "east-iron-2"), lambda b: b[0] > 300),
-          "coal-nw-guard": (("coal-nw-1", "coal-nw-2", "power2-nw-3"), lambda b: b[0] < -300)}
+          "coal-nw-guard": (("coal-nw-1", "coal-nw-2", "power2-nw-3", "coal-nw-blackstart"), lambda b: b[0] < -300)}
 
 
 def guard_plan(quiet=False):
