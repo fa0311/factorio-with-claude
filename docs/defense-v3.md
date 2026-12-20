@@ -375,3 +375,22 @@ Wiki の「敵」「タレット」を読み、今の設計と突き合わせた
    - ゲームクリア後は長距離砲で近い巣を自動で潰す。
    - 劣化ウラン弾(ベヒーモス対策)。
    - レーザーは、原子力で電力に余裕ができてから。
+
+## 8. 死者ブレーカー(`agent/casualty.py`、`bin/casualty`)
+
+2026-12-20 14:54-15:54 に作業者 202 人が死んだ(歩き 59、現場 82、どの計画にも近くない 50。y < -400 が 142)。
+北の発電所(power2-steam/feed-north-1/2)へ行く途中と、coal-nw と北の電柱線の現場が多い。殺したのは
+中型/大型バイター(101)、大型/中型スピッター(45)、ワーム(6)。今わかっている巣の 80 マス以内で死んだのは 61 人だけで、
+残りは汚染に向かう攻撃隊とうろつく群れ。だから迂回(safepath)だけでは止まらない。
+
+決まり:
+- 死(director.log の sentinel 行「a worker died at X,Y」)が計画の実体から `SITE`(32) マス以内なら「現場」、
+  その計画への歩く線(近いデポ → safepath の巣よけ経由点 → 計画のいちばん手前の実体)から `LANE`(32) マス以内なら「途中」。
+  デポのまわり(線の最初の `LANE_FREE` = 64 マス)は数えない。plans/ の全部の計画が対象(保留中の計画も)。
+- 前回の作動より後の死が `WINDOW`(1 時間)で `TRIP`(3) 人になると作動し、その計画には **歩く作業者を送らない**。
+  期間は 30 分、4 時間以内にまた作動すると倍(最大 4 時間)。ロボット網のある所はゴーストだけ置く(robots.prepare)。
+- 守る側の計画(`EXEMPT`: bastion-, defense-, assault-, returns-, robots-ring)は止めない。
+- 作動中は attention に 1 件(巣を潰す `bin/assault order X,Y` / `bin/defense site PLAN --save` / `bin/robots frontier`)。
+  直したら `bin/casualty clear PLAN`。`bin/casualty` が作動中の計画と理由、`bin/casualty deaths [分]` が死の内訳。
+- 数字は config/plan-graph.json の `budget.casualty`(例 `{"trip": 4, "bar": 3600}`)で変えられる。
+- director の foreman が毎パス `casualty.tick` を呼ぶ(60 秒ごとにログの末尾 2.5 MB を読む。RCON なし)。

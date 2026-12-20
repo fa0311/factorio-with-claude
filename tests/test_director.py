@@ -22,7 +22,16 @@ def sandbox_autopilot(root):
         ("HEAL_DIR", rt / "heal"), ("HEAL_LOG", rt / "logs" / "heal.log"), ("NESTS", rt / "threat-nests.json"),
         ("ASSAULT_LOG", rt / "logs" / "assault.log"), ("ASSAULT_STATE", rt / "assault-manager.json"), ("ASSAULT_OUT", rt / "logs" / "assault-campaign.out"))] + [
         mock.patch.object(attention, "FILE", rt / "attention.json"), mock.patch.object(attention, "LOCK", rt / "attention.lock"),
-        mock.patch("agent.guards.runtime", lambda *a, **k: None)]
+        mock.patch("agent.guards.runtime", lambda *a, **k: None)] + sandbox_casualty(root)
+
+
+def sandbox_casualty(root):
+    """Patches that keep agent/casualty.py (the death breaker) inside the temporary root."""
+    from agent import casualty
+    rt = root / "runtime"
+    return [mock.patch.object(casualty, name, value) for name, value in (
+        ("LOG", rt / "logs" / "director.log"), ("STATE", rt / "casualty.json"), ("PLANS", root / "plans"),
+        ("DEPOTS", root / "config" / "depots.json"), ("GRAPH", root / "config" / "plan-graph.json"))] + [mock.patch.dict(casualty.cache, {}, clear=True)]
 
 
 class QueueTest(unittest.TestCase):

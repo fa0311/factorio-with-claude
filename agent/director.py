@@ -471,6 +471,11 @@ def foreman(status, state):
     if now < state.get("next", 0):
         return account(state, status, out, now, state.get("build_limit"))
     state["next"] = now + PASS
+    from . import casualty   # plans whose workers keep dying get no walkers (docs/defense-v3.md)
+    try:
+        casualty.tick(now, log)
+    except Exception as error:
+        log(f"error in casualty: {error!r}"[:300])
     names = set(build.NAMES)
     here = sum(1 for n in status if n in names)            # every builder in the game, also on its way home
     busy = [n for n in out if n in status and not out[n]["failed"]]
@@ -537,6 +542,10 @@ def foreman(status, state):
             why[name] = f"starved for {starved[name] - state['surveys']} more surveys"
             continue
         path = ROOT / "plans" / f"{name}.json"
+        bar = casualty.barred(name, now)
+        if bar and pipeline() != "robots":
+            why[name] = bar
+            continue
         try:
             stamp = path.stat().st_mtime
             seen = stands.get(name)
@@ -554,6 +563,12 @@ def foreman(status, state):
             if failure(name, problem, state, now):
                 log(f"build {name}: {' '.join(str(problem).split())[:300]}")
             continue  # the plans behind it are not held up
+        if bar and any(cmds for _, _, cmds in jobs):
+            jobs, left = casualty.no_walkers(jobs), left + sum(len(part) for part, _, cmds in jobs if cmds)
+            if not jobs:   # nothing for robots: looked at again after every other plan
+                starved[name] = state["surveys"] + len(order)
+                why[name] = bar
+                continue
         placing = sum(len(part) for part, _, _ in jobs)
         if not placing and not left and isinstance(plan, dict) and plan.get("_pending"):
             continue  # robots are building it
