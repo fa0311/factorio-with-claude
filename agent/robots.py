@@ -2499,12 +2499,15 @@ def stray_tick(state, log, now=None):
     """The director's hourly call: cancel stray ghosts of STRAY_NAMES. state keeps 'stray_next'."""
     import time
     now = now or time.time()
+    # Every 5 minutes: ghosts a robot would die for (a nest grew, or the ghost is older than the rule).
+    if now >= state.get("unsafe_next", 0):
+        state["unsafe_next"] = now + 300
+        danger = unsafe_ghosts(dry=False)
+        if danger["cancelled"]:
+            log(f"unsafe ghosts: cancelled {danger['cancelled']} within a worm's reach of a nest ({danger['unsafe']})")
     if now < state.get("stray_next", 0):
         return None
     state["stray_next"] = now + STRAY_EVERY
-    danger = unsafe_ghosts(dry=False)
-    if danger["cancelled"]:
-        log(f"unsafe ghosts: cancelled {danger['cancelled']} within a worm's reach of a nest ({danger['unsafe']})")
     rep = stray(STRAY_NAMES, dry=False)
     if rep["cancelled"] or rep["stray"]:
         log(f"stray ghosts: cancelled {rep['cancelled']} of {sum(rep['stray'].values())} ({rep['stray']}), "

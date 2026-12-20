@@ -43,6 +43,7 @@ BASE = (0.0, -60.0)
 
 CH = 32
 PASS = 4.0                 # seconds between passes
+IDLE_PASS = 60.0           # the same with no scout alive and no open chunk to send one to
 WINDOW = 20.0              # seconds of one health measurement
 UPS_GOOD, UPS_BAD = 59.0, 57.0
 RT_GOOD, RT_BAD = 0.15, 0.30
@@ -1044,7 +1045,10 @@ def supervise(fresh=False, top=CAP_MAX, reach=REACH, want=10):
                         "waiting": waiting, "standing": standing, "health": gov.state, "nest_r": round(field.nest_r), "new": fresh_cells,
                         "counts": counts, "big": big, "iron": iron, "tables": tables, "reach": field.reach}
         save_state(state)
-        time.sleep(max(0.5, PASS - (time.time() - loop_at)))
+        # Nobody out and nowhere open to send anyone: one pass a minute. (2026-12-21: with 0 scouts
+        # and 0 open chunks the 690-chunk frontier was still asked every 4 s, 9 s of Lua a minute.)
+        quiet = not workers and not state["now"]["open"]
+        time.sleep(max(0.5, (IDLE_PASS if quiet else PASS) - (time.time() - loop_at)))
 
 
 # --- commands --------------------------------------------------------------------------------
