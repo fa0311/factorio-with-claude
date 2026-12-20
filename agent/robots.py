@@ -434,7 +434,11 @@ def extend(names, name, sites=None, limit=40, extra_points=(), chests=1):
     p = Plan(name, f"roboport ring(s) toward {', '.join(names)}: every port within {LINK} of one standing or "
                    "planned, so robots build it; each with a pole wired to the grid")
     world = p.world
-    poles = [t for t, n in world.solid.items() if n in POLES] + sorted(planned_poles() | plan_poles(names))
+    # Wire only to poles that stand or belong to a roboport plan (built before this one). Never
+    # to a pole of the plans the ring is for: the ring exists so that robots build those, so its
+    # ports need power first. (2026-12-20: five ports at x=-159 were wired toward the unbuilt
+    # pole line of oil-f-m166-m1380 and stood without power, 15 tiles from the grid.)
+    poles = [t for t, n in world.solid.items() if n in POLES] + sorted(planned_poles())
     size = ROBOPORT["size"]
     ring = lambda x, y: ([(x - 1, y + k) for k in range(size)] + [(x + size, y + k) for k in range(size)]
                          + [(x + k, y - 1) for k in range(size)] + [(x + k, y + size) for k in range(size)])

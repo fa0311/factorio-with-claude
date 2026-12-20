@@ -456,7 +456,7 @@ GENERATING = ("generator", "solar-panel", "burner-generator")   # a network with
 
 
 def networks(ents, protos, flows=None):
-    """Electric networks of a scan: ([info, main network first (largest capacity)], entities
+    """Electric networks of a scan: ([info, main network first (most poles and users)], entities
     outside any pole's supply area). Solar panels count as generators: a remote radar on its
     own panels is not a dead island."""
     nets = defaultdict(lambda: {"poles": [], "gens": [], "users": []})
@@ -482,7 +482,12 @@ def networks(ents, protos, flows=None):
         box = (min(p["x"] for p in pts), min(p["y"] for p in pts), max(p["x"] for p in pts), max(p["y"] for p in pts))
         info.append({"id": nid, "poles": len(n["poles"]), "generators": len(n["gens"]), "users": len(n["users"]),
                      "capacity_w": cap, "made_w": made, "used_w": used, "if_all_ran_w": want, "box": box, "_n": n})
-    info.sort(key=lambda i: (-i["capacity_w"], -i["poles"]))
+    # The grid is the network with the most poles and users on it, not the one with the largest
+    # generators: the north-west plant (166 poles, 59 MW behind its black-start switch) outgrew
+    # the base's own engines (45 MW on 4,700 poles) and became "main", so the base counted as an
+    # island and every tie was drawn to the plant's site and refused there (2026-12-20: no tie
+    # built for a day, five roboports and two copper fields stood without power).
+    info.sort(key=lambda i: (-(i["poles"] + i["users"]), -i["capacity_w"]))
     return info, loose
 
 

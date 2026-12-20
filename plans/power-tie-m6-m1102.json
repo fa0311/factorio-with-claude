@@ -1,0 +1,11 @@
+{
+ "name": "power-tie-m6-m1102",
+ "description": "Wire the pole island at x=-6.5..1.5 y=-1111.5..-1102.5 (1 machines) to the main network: 37.5 tiles from (-6.5,-1102.5) to (-31.5,-1074.5).",
+ "entities": [
+  {"item": "small-electric-pole", "x": -10.5, "y": -1097.5},
+  {"item": "small-electric-pole", "x": -14.5, "y": -1093.5},
+  {"item": "small-electric-pole", "x": -18.5, "y": -1088.5},
+  {"item": "small-electric-pole", "x": -23.5, "y": -1083.5},
+  {"item": "small-electric-pole", "x": -27.5, "y": -1079.5}
+ ]
+}
