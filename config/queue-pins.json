@@ -3,7 +3,6 @@
  "manual": false,
  "builder": "robots",
  "first": [
-  "fix-battery-depot",
   "fort-nw-south",
   "robots-ring-north",
   "oil2-coal",
@@ -114,7 +113,8 @@
   "power2-steam-north-2",
   "power2-feed-north-2",
   "power2-steam-north-1",
-  "power2-feed-north-1"
+  "power2-feed-north-1",
+  "bastion-hit-8"
  ],
  "weights": {},
  "hold_area": [
