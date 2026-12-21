@@ -315,12 +315,13 @@ class Sentinel:
 
     def send(self, name, cmds, kind, status, leaving):
         from . import build
-        if name in status:
-            out = crew.order(name, cmds, replace=True)
-            if out != "ok":
-                raise RuntimeError(f"could not order {name}: {out}")
-        else:
+        out = crew.order(name, cmds, replace=True) if name in status else "unknown"
+        if out == "unknown":
+            # not there (never out, or gone since the status was read: it left or died; that
+            # raised "could not order ...: unknown" 118 times on 2026-12-21 and ended the pass)
             build.start([(None, None, cmds)], pool=[name])
+        elif out != "ok":
+            raise RuntimeError(f"could not order {name}: {out}")
         leaving.discard(name)
         self.tasked[name] = kind
         self.dirty = True
