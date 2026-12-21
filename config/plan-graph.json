@@ -894,6 +894,41 @@
    },
    "note": "bin/fort: second laser fort, at (-373,-448) facing north where bastion-hit-28 stands. 216 batteries from the depot."
   },
+  "fort-east-rail": {
+   "class": "defence",
+   "needs": [
+    "fix-battery-depot"
+   ],
+   "tech": [
+    "laser-turret",
+    "electric-energy-distribution-2",
+    "logistic-system"
+   ],
+   "gives": {
+    "covers": [
+     "rail-iron-e"
+    ]
+   },
+   "note": "bin/fort: laser fort at (727,-33) facing east on rail-iron-e's front (163 entities lost there in 2 h)"
+  },
+  "fort-nw-west": {
+   "class": "defence",
+   "needs": [
+    "fix-battery-depot"
+   ],
+   "tech": [
+    "laser-turret",
+    "electric-energy-distribution-2",
+    "logistic-system"
+   ],
+   "gives": {
+    "covers": [
+     "coal-nw-mine",
+     "coal-nw-1"
+    ]
+   },
+   "note": "bin/fort: laser fort at (-454,-347) facing west where bastion-hit-20 stands"
+  },
   "fix-engine-depot": {
    "class": "supply",
    "needs": [

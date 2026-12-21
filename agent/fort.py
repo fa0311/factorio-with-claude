@@ -59,8 +59,8 @@ LASERS = 16                 # 60 big biters in 8.3 s, a mixed 40 + 20 group in 7
 RINGS = (3, 4, 5)           # three wall layers: 9.5 s of three big biters on one spot (wall_seconds())
 STOCK = {"repair-pack": 100, "stone-wall": 100, "laser-turret": 2}     # the storage chest's first fill
 REQUEST = {"repair-pack": 100, "stone-wall": 100, "laser-turret": 4}   # the buffer chest's standing request
-NEST_SAFE = 50              # tiles from the fort's centre to the nearest spawner or worm at least:
-                            # a big worm reaches 38, the block is 8 deep, lasers reach 24 (no duel with a nest)
+NEST_SAFE = 70              # tiles from the fort's centre to the nearest spawner or worm at least:
+                            # robots.ENEMY_REACH (50: no walker, no robot goes nearer) plus the fort's own depth to its front wall
 LINK = 50                   # two roboports whose centres differ by at most this in x and in y are one network
 FEED_SEP = 30               # tiles between the two grid poles the fort is wired to (two routes)
 FEED_REACH = 160            # tiles: grid poles farther than this are not looked at

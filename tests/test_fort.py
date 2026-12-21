@@ -271,10 +271,10 @@ class PlanOnAFakeMap(unittest.TestCase):
         from tests.fakes import Sandbox
         world = self.world(solid={(x, y): "assembling-machine-2" for x in range(-2, 2) for y in range(-2, 2)})
         with Sandbox(world):
-            p, info = F.fort_plan("fort-m", 0, 0, "south", world=world, generators=[(0, -204)], enemies=[(0, 52)])
+            p, info = F.fort_plan("fort-m", 0, 0, "south", world=world, generators=[(0, -204)], enemies=[(0, F.NEST_SAFE + 2)])
             self.assertIsNotNone(p, info)
             self.assertNotEqual(info["at"], (0, 0))
-            self.assertGreaterEqual(math.dist(info["at"], (0, 52)), F.NEST_SAFE)
+            self.assertGreaterEqual(math.dist(info["at"], (0, F.NEST_SAFE + 2)), F.NEST_SAFE)
             b = F.box(*info["at"], "south")
             self.assertFalse(any(F.in_box((x, y), b) for x in range(-2, 2) for y in range(-2, 2)))
 
