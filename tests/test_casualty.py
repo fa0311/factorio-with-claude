@@ -16,6 +16,19 @@ def stamp(t):
     return time.strftime("%H:%M:%S", time.localtime(t))
 
 
+class Reach(unittest.TestCase):
+    def test_walkers_are_not_sent_within_a_worms_reach(self):
+        from agent import robots
+        grid = {}
+        grid.setdefault((850 // robots.ENEMY_REACH, 830 // robots.ENEMY_REACH), []).append((850, 830))
+        plan = {"entities": [{"item": "transport-belt", "x": 600.5, "y": 800.5}, {"item": "electric-mining-drill", "x": 838.5, "y": 829.5},
+                             {"item": "transport-belt", "x": 601.5, "y": 800.5}]}
+        jobs = [([0, 2], None, ["walk"]), ([1], None, ["walk"]), ([1], None, [])]      # the last is a robot's ghost
+        keep, cut, at = C.out_of_reach(plan, jobs, grid)
+        self.assertEqual((keep, cut, at), ([jobs[0], jobs[2]], 1, (838, 830)))
+        self.assertEqual(C.out_of_reach(plan, jobs, {}), (jobs, 0, None))
+
+
 class Parse(unittest.TestCase):
     def test_death_lines_with_their_age(self):
         now = time.mktime((2026, 12, 20, 15, 0, 0, 0, 0, -1))

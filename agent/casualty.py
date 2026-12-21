@@ -342,6 +342,30 @@ def no_walkers(jobs):
     return [j for j in jobs if not j[2]]
 
 
+def out_of_reach(plan, jobs, grid):
+    """The team's jobs without the walking builders whose pieces stand within a worm's reach of a
+    nest the map knows (robots.ENEMY_REACH of a spawner or worm in world.db): (jobs, pieces cut,
+    one such spot). The breaker above trips after the deaths; this keeps the walk from starting
+    (2026-12-21: 30 workers an hour, among them power2-uranium-mine's under medium worms)."""
+    from . import robots
+    ents = plan.get("entities") or [] if isinstance(plan, dict) else []
+    keep, cut, at = [], 0, None
+    for job in jobs:
+        todo, _, cmds = job
+        bad = None
+        if cmds:
+            for i in todo:
+                e = ents[i] if isinstance(i, int) and i < len(ents) else i if isinstance(i, dict) else None
+                if e and robots.unsafe((e["x"], e["y"]), grid):
+                    bad = (round(e["x"]), round(e["y"]))
+                    break
+        if bad:
+            cut, at = cut + len(todo), at or bad
+        else:
+            keep.append(job)
+    return keep, cut, at
+
+
 def notify(state, now):
     from . import attention
     bars = {n: r for n, r in (state.get("plans") or {}).items() if r.get("until", 0) > now}

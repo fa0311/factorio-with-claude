@@ -485,6 +485,7 @@ def foreman(status, state):
         return account(state, status, out, now, state.get("build_limit"))
     state["next"] = now + PASS
     from . import casualty   # plans whose workers keep dying get no walkers (docs/defense-v3.md)
+    from . import robots
     try:
         casualty.tick(now, log)
     except Exception as error:
@@ -547,6 +548,7 @@ def foreman(status, state):
     shares = dict(planned)
     short += len(alloc.get("short") or {})
     why = {}   # plan -> why this pass did not send it (logged every WHY_EVERY seconds)
+    nests = None   # the map's spawners and worms, read once a pass when a walking team is at hand
     for name in order:
         if room <= 0:
             break
@@ -576,6 +578,20 @@ def foreman(status, state):
             if failure(name, problem, state, now):
                 log(f"build {name}: {' '.join(str(problem).split())[:300]}")
             continue  # the plans behind it are not held up
+        if not name.startswith(casualty.EXEMPT) and not casualty.power_exempt(name) and any(cmds for _, _, cmds in jobs):
+            if nests is None:
+                nests = robots.enemy_grid()
+            jobs, cut, spot = casualty.out_of_reach(plan, jobs, nests)
+            if cut:
+                left += cut
+                if name not in state.setdefault("reach_told", set()):
+                    state["reach_told"].add(name)
+                    log(f"build {name}: {cut} pieces within a worm's reach of a nest (e.g. {spot[0]},{spot[1]}): no walking builders "
+                        f"there (bin/assault order {spot[0]},{spot[1]}, or robots)")
+                if not jobs:
+                    starved[name] = state["surveys"] + len(order)
+                    why[name] = f"{cut} pieces within a worm's reach of a nest at {spot[0]},{spot[1]}"
+                    continue
         if bar and any(cmds for _, _, cmds in jobs):
             jobs, left = casualty.no_walkers(jobs), left + sum(len(part) for part, _, cmds in jobs if cmds)
             if not jobs:   # nothing for robots: looked at again after every other plan
