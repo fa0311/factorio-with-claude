@@ -639,6 +639,27 @@ local function wire_switch(w, switch, wires)
   end
 end
 
+-- Wire a pole's copper to the poles at wires[i], as a player does with a copper cable in hand
+-- (one per wire). A pole built beside the ghost of a fallen pole is wired to the ghost by the
+-- game and to nothing that carries power (2026-12-21: a tie pole stood between two networks,
+-- unwired, and the stone patch stayed dark). Wires that stand are left alone.
+local function wire_pole(w, pole, wires)
+  local e = w.entity
+  local mine = pole.get_wire_connector(defines.wire_connector_id.pole_copper, true)
+  for _, at in ipairs(wires or {}) do
+    local other = e.surface.find_entities_filtered{type = "electric-pole", position = {at[1], at[2]}, radius = 0.6, force = e.force}[1]
+    if not other then return "no pole at " .. at[1] .. "," .. at[2] end
+    local theirs = other.get_wire_connector(defines.wire_connector_id.pole_copper, true)
+    if not mine.is_connected_to(theirs, defines.wire_origin.player) then
+      if e.get_item_count("copper-cable") < 1 then return "no copper-cable" end
+      if not mine.connect_to(theirs, true, defines.wire_origin.player) then
+        return "cannot wire the pole to the pole at " .. at[1] .. "," .. at[2]
+      end
+      e.remove_item{name = "copper-cable", count = 1}
+    end
+  end
+end
+
 handlers.place = function(w, cmd)
   local e = w.entity
   local position = {x = cmd.x, y = cmd.y}
@@ -726,6 +747,10 @@ handlers.place = function(w, cmd)
     built.power_switch_state = true
     if missing then note(w, "switch at " .. cmd.x .. "," .. cmd.y .. ": " .. missing) end
   end
+  if cmd.wires and built.type == "electric-pole" then
+    local missing = wire_pole(w, built, cmd.wires)
+    if missing then note(w, "pole at " .. cmd.x .. "," .. cmd.y .. ": " .. missing) end
+  end
   -- drop {side}: turn an inserter so that it drops toward that side, whatever the
   -- direction convention of this game version is.
   if cmd.drop and built.type == "inserter" then
@@ -767,6 +792,11 @@ handlers.rotate = function(w, cmd)
   if not w.entity.can_reach_entity(target) then return fail(w, "too far") end
   if cmd.wires and target.type == "power-switch" then
     local missing = wire_switch(w, target, cmd.wires)
+    if missing then return fail(w, missing) end
+    return done(w)
+  end
+  if cmd.wires and target.type == "electric-pole" then
+    local missing = wire_pole(w, target, cmd.wires)
     if missing then return fail(w, missing) end
     return done(w)
   end

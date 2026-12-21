@@ -179,6 +179,16 @@ for i, ent in ipairs(p.entities) do
           if not c or c.connection_count == 0 then r.rotate = true end
         end
       end
+      if ent.wires and here.type == "electric-pole" then
+        -- a tie pole the game wired to a fallen pole's ghost only: the wires the plan names are checked
+        local mine = here.get_wire_connector(defines.wire_connector_id.pole_copper, true)
+        for _, at in ipairs(ent.wires) do
+          local other = s.find_entities_filtered{type = "electric-pole", position = {at[1], at[2]}, radius = 0.6, force = f}[1]
+          if other and not mine.is_connected_to(other.get_wire_connector(defines.wire_connector_id.pole_copper, true), defines.wire_origin.player) then
+            r.rotate = true
+          end
+        end
+      end
       if ent.recipe and here.type == "assembling-machine" then
         local now = here.get_recipe()
         if not now or now.name ~= ent.recipe then r.recipe = true end

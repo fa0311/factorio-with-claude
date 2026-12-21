@@ -2532,7 +2532,10 @@ def tie(t, dry=False):
             if spot is None:
                 p.problems.append(f"no free tile for a pole near ({ix:.0f},{iy:.0f})")
                 return p
-            p.add("small-electric-pole", *spot)
+            # wired by hand to the pole before it and, the last one, to the grid's pole: beside a
+            # fallen pole's ghost the game wires a new pole to the ghost alone (crew.lua wire_pole)
+            wires = [list(last)] + ([list(b)] if k == steps - 1 else [])
+            p.add("small-electric-pole", *spot, wires=wires)
             last = (spot[0] + 0.5, spot[1] + 0.5)
         if math.dist(last, b) > min(7.5, rb) - 0.1:
             p.problems.append(f"last pole {last} is out of reach of {b}")
