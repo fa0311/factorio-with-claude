@@ -691,11 +691,12 @@ def site_bastions(site, front=FRONT, standoff=STANDOFF, margin=LOSS_MARGIN):
 
 
 def bastion_centres(plans):
-    """{plan: (x, y)}: the turret centre of every bastion plan ({name: entities})."""
+    """{plan: (x, y)}: the turret centre of every bastion and fort plan ({name: entities}): a
+    front a laser fort (bin/fort) holds gets no gun bastion beside it."""
     out = {}
     for n, ents in plans.items():
-        if n.startswith("bastion-"):
-            ts = [(e["x"], e["y"]) for e in ents if e.get("item") == "gun-turret"]
+        if n.startswith(("bastion-", "fort-")):
+            ts = [(e["x"], e["y"]) for e in ents if e.get("item") in ("gun-turret", "laser-turret")]
             if ts:
                 out[n] = (sum(t[0] for t in ts) / len(ts), sum(t[1] for t in ts) / len(ts))
     return out

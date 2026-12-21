@@ -12,7 +12,8 @@
   bin/build salvage [N]           send N helpers (default 3) to loot fallen workers' corpses away from nests
   bin/build scrap X1 Y1 X2 Y2 [N] take down what stands in the area on no plan's spot
                                   (--dry lists only; --keep=name,name spares those; defences, big poles,
-                                  depot chests and roster chests always stay; --turrets takes gun turrets too)
+                                  depot chests and roster chests always stay; --turrets takes gun turrets too,
+                                  --walls stone walls too: a retired position's)
 
   --partial   build as far as the depot stock reaches instead of refusing (run again later)
   --detach    start the workers and return
@@ -1036,7 +1037,7 @@ def helpers_free():
     return HELPERS_OUT - sum(1 for n in crew.status() if n in HELPERS)
 
 
-def scrap(x1, y1, x2, y2, workers=2, dry=False, keep=(), turrets=False, only=None):
+def scrap(x1, y1, x2, y2, workers=2, dry=False, keep=(), turrets=False, only=None, walls=False):
     """Take down everything of ours in the area that stands on no plan's spot or on a spot
     planned for another kind of entity, except the KEEP kinds, depot and roster chests
     (protected) and whatever is named in `keep` (unless it stands on a spot a plan holds for
@@ -1048,7 +1049,8 @@ def scrap(x1, y1, x2, y2, workers=2, dry=False, keep=(), turrets=False, only=Non
     if x2 - x1 > AREA_MAX or y2 - y1 > AREA_MAX:
         raise SystemExit(f"scrap: the area is over {AREA_MAX} tiles a side")
     spots = protected()
-    spare = (KEEP - {"gun-turret"} if turrets else KEEP) | set(keep)
+    # `walls`: the stone walls of a retired position go too (bastion-hit-28's wall shut the door of the fort that replaced it)
+    spare = (KEEP - ({"gun-turret"} if turrets else set()) - ({"stone-wall"} if walls else set())) | set(keep)
     found = lua_json(f"""
 local out = {{}}
 for _, e in pairs(game.surfaces[1].find_entities_filtered{{area = {{{{{x1}, {y1}}}, {{{x2}, {y2}}}}}, force = "player"}}) do
@@ -1268,7 +1270,7 @@ def main():
     if args[:1] == ["scrap"]:
         keep = next((a[7:].split(",") for a in flags if a.startswith("--keep=")), ())
         print(scrap(*map(float, args[1:5]), workers=int(args[5]) if len(args) > 5 else 2, dry="--dry" in flags,
-                    keep=keep, turrets="--turrets" in flags))
+                    keep=keep, turrets="--turrets" in flags, walls="--walls" in flags))
         return
     if args[:1] == ["repair"]:
         print(repair(int(args[1]) if len(args) > 1 else 2, dry="--dry" in flags))

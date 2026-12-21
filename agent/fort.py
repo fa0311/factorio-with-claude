@@ -358,6 +358,43 @@ def generators_near(at, reach=400):
         return []
 
 
+WALKABLE = ("transport-belt", "underground-belt", "splitter", "gate", "rail", "straight-rail", "curved-rail-a", "curved-rail-b", "half-diagonal-rail")
+DOOR_MARGIN = 8     # tiles beyond the walls a builder must get through to count as outside
+
+
+def door_open(ents, solid, reserved, water, clear=(), retires=()):
+    """Can a walker get from outside to the fort's inside once it stands? A flood from DOOR_MARGIN
+    tiles outside the walls over every tile that holds nothing standing or planned (belts and gates
+    are walked over; what the fort clears, and the plans it retires, do not count) must reach a tile
+    beside the roboport. fort-nw-north (2026-12-21) had its door on the wall of the bastion it
+    replaces: 11 pieces inside were never placed (walk: no path)."""
+    foot = {(e["x"] + i, e["y"] + j) for e in ents if e["item"] != "gate" for i in range(e["w"]) for j in range(e["h"])}
+    xs, ys = [t[0] for t in foot], [t[1] for t in foot]
+    x1, x2, y1, y2 = min(xs) - DOOR_MARGIN, max(xs) + DOOR_MARGIN, min(ys) - DOOR_MARGIN, max(ys) + DOOR_MARGIN
+
+    def shut(t):
+        if t in foot or t in water:
+            return True
+        if t in solid and t not in clear and not any(w in solid[t] for w in WALKABLE):
+            return True
+        r = reserved.get(t)
+        return bool(r) and r[0] not in retires and not any(w in r[1] for w in WALKABLE)
+    port = next((e for e in ents if e["item"] == "roboport"), None) or next(e for e in ents if e["item"] != "stone-wall")
+    goal = {(port["x"] + i, port["y"] + j) for i in range(-1, port["w"] + 1) for j in range(-1, port["h"] + 1)} - foot
+    edge = [(x, y) for x in range(x1, x2 + 1) for y in (y1, y2)] + [(x, y) for y in range(y1, y2 + 1) for x in (x1, x2)]
+    seen = {t for t in edge if not shut(t)}
+    todo = list(seen)
+    while todo:
+        x, y = todo.pop()
+        if (x, y) in goal:
+            return True
+        for t in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+            if t not in seen and x1 <= t[0] <= x2 and y1 <= t[1] <= y2 and not shut(t):
+                seen.add(t)
+                todo.append(t)
+    return False
+
+
 def fort_plan(name, x, y, facing, lasers=LASERS, flamers=0, rings=RINGS, gate=False, fluid="crude-oil",
               shift=16, world=None, reserve=None, cleared=CLEARED, covers=(), retires=(), nests=(),
               generators=None, enemies=None, safe=NEST_SAFE):
@@ -409,6 +446,9 @@ def fort_plan(name, x, y, facing, lasers=LASERS, flamers=0, rings=RINGS, gate=Fa
                 foot = {(e["x"] + i, e["y"] + j) for e in ents for i in range(e["w"]) for j in range(e["h"])}
                 p.clear = sorted(t for t in foot if world.solid.get(t) in cleared)
                 p.ignore.update(p.clear)
+                if not door_open(ents, world.solid, ground[0], world.water, set(p.clear), retires):
+                    last = "the door opens onto something standing or planned: nobody gets in"
+                    continue
                 inside = [e for e in ents if e["item"] not in ("stone-wall", "gate")]
                 shell = [e for e in ents if e["item"] in ("stone-wall", "gate")]
                 p.phase = 0
