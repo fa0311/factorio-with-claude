@@ -1,9 +1,8 @@
 {
  "name": "v2-feed-p-iron-1",
  "description": "Iron for v2-purple-1 from rail-iron-e: its ore drop (490, -1) (1,512 ore/min) round the south of x-chain-01's idle furnace column into its ore belt at (281, -10) (36 coal-fueled steel furnaces, 900 ore/min on its yellow belt; the rest backs up at the station), the column's plates through a splitter in steel-3's plate belt at (268, 39) (this feed first, steel-3 gets the rest) south on x ~262 and west on y ~278 into the free input (-23, 253) of v2-feed-p-iron-0's even splitter: its iron gate side backs up at what the cell takes, the rest goes to the 34 steel furnaces. With these 900 plates alone about 17 purple/min (iron 185.7, steel 142.9). No new machines. agent/pyfeed.py",
- "x": {"kind": "feed", "cell": "v2-purple-1", "item": "iron-plate", "gates": ["iron-plate", "steel-plate"], "from": "steel-3", "ore_in": [490, -1], "start": [269, 40], "splice": [{"plan": "steel-3", "tl": [268, 39], "dir": "south", "priority": "left", "prefer": "feed", "start": [269, 40]}], "into": {"plan": "v2-feed-p-iron-0", "tile": [-23, 253]}, "furnaces": 0, "kw_added": 0, "ore": 1512, "plates": 900, "gives": {"iron-plate": 185.7, "steel-plate": 142.9}, "purple_per_min": 17.1, "need": {"iron-plate": 704.2, "steel-plate": 541.7}, "entities": 820, "iron": 1506, "copper": 0, "kw": 0, "tiering": {"lane": 450.0, "belt": "yellow", "swing": 0, "inserter": "inserter"}},
+ "x": {"kind": "feed", "cell": "v2-purple-1", "item": "iron-plate", "gates": ["iron-plate", "steel-plate"], "from": "steel-3", "ore_in": [490, -1], "start": [269, 40], "splice": [{"plan": "steel-3", "tl": [268, 39], "dir": "south", "priority": "left", "prefer": "feed", "start": [269, 40]}], "into": {"plan": "v2-feed-p-iron-0", "tile": [-23, 253]}, "furnaces": 0, "kw_added": 0, "ore": 1512, "plates": 900, "gives": {"iron-plate": 185.7, "steel-plate": 142.9}, "purple_per_min": 17.1, "need": {"iron-plate": 704.2, "steel-plate": 541.7}, "entities": 822, "iron": 1553, "copper": 22, "kw": 0, "tiering": {"lane": 450.0, "belt": "yellow", "swing": 0, "inserter": "inserter"}},
  "entities": [
-  {"item": "transport-belt", "x": 490.5, "y": -0.5, "dir": "west"},
   {"item": "transport-belt", "x": 489.5, "y": -0.5, "dir": "west"},
   {"item": "transport-belt", "x": 488.5, "y": -0.5, "dir": "west"},
   {"item": "transport-belt", "x": 487.5, "y": -0.5, "dir": "west"},
@@ -822,6 +821,9 @@
   {"item": "underground-belt", "x": -18.5, "y": 253.5, "dir": "west", "ug": "input"},
   {"item": "underground-belt", "x": -20.5, "y": 253.5, "dir": "west", "ug": "output"},
   {"item": "transport-belt", "x": -21.5, "y": 253.5, "dir": "west"},
-  {"item": "transport-belt", "x": -22.5, "y": 253.5, "dir": "west"}
+  {"item": "transport-belt", "x": -22.5, "y": 253.5, "dir": "west"},
+  {"item": "fast-splitter", "x": 490.5, "y": -1.0, "dir": "west"},
+  {"item": "transport-belt", "x": 489.5, "y": -1.5, "dir": "west"},
+  {"item": "transport-belt", "x": 488.5, "y": -1.5, "dir": "south"}
  ]
 }

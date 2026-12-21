@@ -717,11 +717,24 @@ def feed_p_iron_1():
     name = "v2-feed-p-iron-1"
     p = _feed_plan(name)
     p.held.add(P_IRON_0_FREE_IN)
-    legs_via(p, RAIL_E_DROP, P_IRON_1_ORE_VIA, (CHAIN_ORE_IN, "east"), ns)
+    # The station's inserters fill one lane of its fast belt (900/min); a yellow lane takes 450, so
+    # the column got half its ore (2026-12-21: 4/0 ore a tile all the way, 12 of 36 furnaces lit).
+    # A fast splitter on the drop tile halves the stream; the north half comes back in from the
+    # side one tile on, onto the empty lane: 900/min on both lanes of the yellow route.
+    dx, dy = RAIL_E_DROP
+    bal = [(dx, dy - 1), (dx - 1, dy - 1), (dx - 2, dy - 1)]
+    for t in [RAIL_E_DROP] + bal:
+        p.held.add(t)
+    legs_via(p, (dx - 1, dy), P_IRON_1_ORE_VIA, (CHAIN_ORE_IN, "east"), ns)
+    for t in [RAIL_E_DROP] + bal:
+        p.held.discard(t)
     p.held.discard(P_IRON_0_FREE_IN)
     tap = _taps(name)[0]
     legs_via(p, tap["start"], P_IRON_1_VIA, (P_IRON_0_FREE_IN, "west"), ns)
     tiered(p, lane=CHAIN_RATE / 2, swing=0)
+    p.add("fast-splitter", dx, dy - 1, dir="west")          # tiles (dx, dy-1) and (dx, dy): after tiered, it stays fast
+    p.add(BELT, dx - 1, dy - 1, dir="west")
+    p.add(BELT, dx - 2, dy - 1, dir="south")                # side-loads the route's second tile from the north
     i, s = (v / 65 for v in IRON_PER_PURPLE)
     r = purple_rate(CHAIN_RATE)
     gives = {"iron-plate": round(r * i, 1), "steel-plate": round(r * s / 5, 1)}
