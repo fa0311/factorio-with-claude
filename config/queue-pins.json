@@ -3,6 +3,7 @@
  "manual": false,
  "builder": "robots",
  "first": [
+  "fort-nw-corner",
   "robots-ring-north",
   "oil2-coal",
   "coal-nw-2",
@@ -116,7 +117,10 @@
   "bastion-hit-8",
   "rocket-kit",
   "rocket-silo",
-  "bastion-hit-34"
+  "bastion-hit-34",
+  "bastion-hit-35",
+  "bastion-hit-36",
+  "bastion-hit-20"
  ],
  "weights": {},
  "hold_area": [

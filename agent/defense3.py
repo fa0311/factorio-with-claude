@@ -765,6 +765,10 @@ def guard(save=False, log=print, minutes=LOSS_WINDOW, n=LOSS_MIN, lines=None, no
             if save:
                 name = next_name(plans, GUARD_PREFIX)
                 p, at = place_pushed(name, b, world=world)
+                if p is not None and in_nest_reach(at):
+                    # bastion-hit-35/36 (2026-12-21) were laid 25 tiles from a big worm: 13 builders
+                    # died there in 20 minutes and no turret stood. That ground is bin/assault's.
+                    p, at = None, f"({at[0]:.0f},{at[1]:.0f}) lies within a nest's reach: nobody builds there (bin/assault order {s['source'][0]:.0f},{s['source'][1]:.0f})"
                 if p is None:
                     line += f"  -> {name}: {at}"
                     rec["why"] = at
@@ -780,6 +784,18 @@ def guard(save=False, log=print, minutes=LOSS_WINDOW, n=LOSS_MIN, lines=None, no
             log(line)
             out.append(rec)
     return out
+
+
+NEST_KEEP = 12           # tiles a bastion's pieces reach out from its centre
+
+
+def in_nest_reach(at, grid=None):
+    """Would a bastion centred here have a piece within robots.ENEMY_REACH of a spawner or worm the
+    map knows (where no builder is sent)?"""
+    from . import robots
+    grid = robots.enemy_grid() if grid is None else grid
+    return any(robots.unsafe((at[0] + dx, at[1] + dy), grid)
+               for dx in (-NEST_KEEP, 0, NEST_KEEP) for dy in (-NEST_KEEP, 0, NEST_KEEP))
 
 
 _GUARD = {"thread": None}

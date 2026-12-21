@@ -929,6 +929,23 @@
    },
    "note": "bin/fort: laser fort at (-454,-347) facing west where bastion-hit-20 stands"
   },
+  "fort-nw-corner": {
+   "class": "defence",
+   "needs": [
+    "fix-battery-depot"
+   ],
+   "tech": [
+    "laser-turret",
+    "electric-energy-distribution-2",
+    "logistic-system"
+   ],
+   "gives": {
+    "covers": [
+     "coal-nw-mine"
+    ]
+   },
+   "note": "bin/fort: laser fort at the NW plant's north-west corner, where bastion-pc-1 and bastion-hit-34 were hand-fed"
+  },
   "fix-engine-depot": {
    "class": "supply",
    "needs": [
