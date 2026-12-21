@@ -875,6 +875,25 @@
    },
    "note": "bin/fort: 16 laser turrets, 3 wall layers, roboport + stocked chest, two pole lines; peak 52 MW on the NW steam. Replaces bastion-hit-8. Needs 216 batteries in a builder depot."
   },
+  "fort-nw-north": {
+   "class": "defence",
+   "needs": [
+    "fix-battery-depot",
+    "fort-nw-south"
+   ],
+   "tech": [
+    "laser-turret",
+    "electric-energy-distribution-2",
+    "logistic-system"
+   ],
+   "gives": {
+    "covers": [
+     "coal-nw-mine",
+     "coal-nw-export"
+    ]
+   },
+   "note": "bin/fort: second laser fort, at (-373,-448) facing north where bastion-hit-28 stands. 216 batteries from the depot."
+  },
   "fix-engine-depot": {
    "class": "supply",
    "needs": [
