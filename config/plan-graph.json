@@ -1640,18 +1640,6 @@
     ]
    }
   },
-  "bastion-nw2": {
-   "class": "defence",
-   "gives": {
-    "covers": [
-     "coal-nw-1",
-     "coal-nw-2",
-     "power2-nw-3",
-     "coal-nw-blackstart",
-     "coal-nw-mine"
-    ]
-   }
-  },
   "coal-nw-blackstart": {
    "class": "power",
    "needs": [

@@ -11,7 +11,6 @@
   "coal-nw-blackstart",
   "coal-nw-mine",
   "bastion-nw1",
-  "bastion-nw2",
   "x-east-plant",
   "coal-nw-export",
   "x-east-trunk",
@@ -119,8 +118,7 @@
   "rocket-silo",
   "bastion-hit-34",
   "bastion-hit-35",
-  "bastion-hit-36",
-  "bastion-hit-20"
+  "bastion-hit-36"
  ],
  "weights": {},
  "hold_area": [

@@ -78,14 +78,16 @@ class Stray(unittest.TestCase):
 
     def test_tick_runs_once_an_hour(self):
         state, seen = {}, []
-        orig = r.stray
+        orig, orig_unsafe = r.stray, r.unsafe_ghosts
         r.stray = lambda names, dry: seen.append(dry) or {"cancelled": 0, "stray": {}, "owned": 0}
+        # without this the test cancelled ghosts in the running game over RCON (2026-12-21)
+        r.unsafe_ghosts = lambda dry=True, **kw: {"read": 0, "unsafe": {}, "cancelled": 0}
         try:
             r.stray_tick(state, print, now=1000)
             r.stray_tick(state, print, now=1000 + r.STRAY_EVERY - 1)
             r.stray_tick(state, print, now=1000 + r.STRAY_EVERY)
         finally:
-            r.stray = orig
+            r.stray, r.unsafe_ghosts = orig, orig_unsafe
         self.assertEqual(seen, [False, False])
 
 

@@ -968,14 +968,17 @@ FAMILIES = [
 FAMILY = {name: fam for fam in FAMILIES for name in fam}
 
 
-def protected():
+def protected(named=()):
     """Positions (in half tiles) that an area scrap never touches whatever stands there, and
     what may stand on them: {spot: set of entity names, or None for anything}. A plan's spot
     keeps the planned entity and every tier of its family (verify counts another tier as
     standing); anything else there is in the plan's way and may go. Every depot chest
     (config/depots.json: the builders' stock is in them) and every chest or machine a roster
-    job takes from or stores in keeps whatever stands on it (None)."""
+    job takes from or stores in keeps whatever stands on it (None), except the spots in `named`
+    (half tiles): a turret a scrap names one by one goes although a hauler still feeds it (the
+    turrets of three bastions retired for fort-nw-sw stayed, 2026-12-21)."""
     spots = {}
+    named = set(named)
 
     def claim(x, y, names):
         key = (round(x * 2), round(y * 2))
@@ -1000,7 +1003,8 @@ def protected():
         raise SystemExit("scrap: cannot read config/roster.json; nothing scrapped, try again")
     for spec in roster.values():
         for c in spec.get("job", []):
-            if c.get("type") in ("take", "store", "put") and "x" in c:
+            if c.get("type") in ("take", "store", "put") and "x" in c \
+                    and (round(c["x"] * 2), round(c["y"] * 2)) not in named:
                 claim(c["x"], c["y"], None)
     return spots
 
@@ -1058,7 +1062,7 @@ def scrap(x1, y1, x2, y2, workers=2, dry=False, keep=(), turrets=False, only=Non
     pole that bridges a power switch). The list is always printed; `dry` stops there."""
     if x2 - x1 > AREA_MAX or y2 - y1 > AREA_MAX:
         raise SystemExit(f"scrap: the area is over {AREA_MAX} tiles a side")
-    spots = protected()
+    spots = protected({(round(x * 2), round(y * 2)) for n, x, y in only or () if n == "gun-turret"})
     # `walls`: the stone walls of a retired position go too (bastion-hit-28's wall shut the door of the fort that replaced it)
     spare = (KEEP - ({"gun-turret"} if turrets else set()) - ({"stone-wall"} if walls else set())) | set(keep)
     found = lua_json(f"""
