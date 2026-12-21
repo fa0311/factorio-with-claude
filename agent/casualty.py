@@ -58,7 +58,7 @@ TAIL = 2_500_000   # bytes of the log read (about 2.5 hours on 2026-12-20)
 FIGHT_TRIP = 3     # deaths at the site of a fighting plan (EXEMPT) within FIGHT_WINDOW that pause its builders
 FIGHT_WINDOW = 600
 FIGHT_BAR = 900
-EXEMPT = ("bastion-", "defense-", "assault-", "returns-", "robots-ring")
+EXEMPT = ("bastion-", "fort-", "defense-", "assault-", "returns-", "robots-ring")
 CELL = 64          # tiles: the grid that finds the entities near a death
 
 DIED = re.compile(r"^(\d\d):(\d\d):(\d\d) sentinel: a worker died at (-?\d+),(-?\d+) \(([^)]*)\)")
