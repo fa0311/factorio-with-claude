@@ -10,6 +10,7 @@
   bin/rail run PLAN [N]            bin/build run with rail support (--partial, --detach as there)
   bin/rail verify PLAN             which entities stand; signals and stops report their rail
   bin/rail trains PLAN             the trains that call at the plan's stations (read-only)
+  bin/rail fuel [--dry]            every locomotive's fuel; a helper brings coal to the dry ones (the director does it every 5 min)
   bin/rail load                    (re)load lua/modules/rail.lua into the running game
 
 Plan entities (docs/rail.md has the details):
@@ -1525,6 +1526,62 @@ def numbers(tiles=266, wagons=4, stack=100):
     print("the two belts of a station (one a side) carry 2 x 900/min (yellow) or 2 x 1,800 (red): past that the belts limit, not the train")
 
 
+FUEL_LOW = 10        # fuel items in a locomotive below which a helper brings coal
+FUEL_GIVE = 50       # coal a locomotive gets
+FUEL_LUA = r'''local o = {}
+for _, t in pairs(game.train_manager.get_trains{surface = game.surfaces[1], force = "player"}) do
+  for _, l in pairs(t.locomotives.front_movers) do o[#o + 1] = l end
+  for _, l in pairs(t.locomotives.back_movers) do o[#o + 1] = l end
+end
+local r = {}
+for _, l in pairs(o) do
+  local inv = l.get_fuel_inventory()
+  r[#r + 1] = {x = l.position.x, y = l.position.y, fuel = inv and inv.get_item_count() or 0, moving = l.train.speed ~= 0}
+end
+rcon.print(helpers.table_to_json(r))'''
+
+
+def locomotives():
+    """Every locomotive of ours: [{x, y, fuel, moving}] (one cheap read of the train manager)."""
+    from . import rcon
+    out = json.loads(rcon.lua(FUEL_LUA) or "[]")
+    return out if isinstance(out, list) else []
+
+
+def refuel(dry=False, locos=None, sources=None, log=print):
+    """One helper carries coal to the locomotives that stand with fewer than FUEL_LOW fuel items
+    (crew.lua `refuel`). A line's fuel chest is filled once when it is built and by nobody after:
+    both trains of rail-iron-e stood dry on the trunk with 8,000 ore each and every steel furnace
+    behind them starved (2026-12-21). Returns the helper's name(s)."""
+    from . import autopilot, build, robots, sentinel
+    locos = locomotives() if locos is None else locos
+    grid, pins = robots.enemy_grid(), autopilot.read_pins()
+    dry_ones = [l for l in locos if l["fuel"] < FUEL_LOW and not l["moving"]
+                and not robots.unsafe((l["x"], l["y"]), grid) and not autopilot.held_at(l["x"], l["y"], pins)]
+    if not dry_ones:
+        return []
+    cx, cy = sum(l["x"] for l in dry_ones) / len(dry_ones), sum(l["y"] for l in dry_ones) / len(dry_ones)
+    chests = (sentinel.fuel_sources(None) if sources is None else sources)[0]
+    want = FUEL_GIVE * len(dry_ones)
+    coal = sorted(((x, y, n) for x, y, it, n in chests if it == "coal" and n >= want),
+                  key=lambda c: math.dist((c[0], c[1]), (cx, cy)))
+    if not coal:
+        log(f"rail fuel: {len(dry_ones)} locomotives stand dry and no chest holds {want} coal")
+        return []
+    x, y, _ = coal[0]
+    cmds = [{"type": "walk", "x": x, "y": y, "radius": 3}, {"type": "take", "x": x, "y": y, "item": "coal", "count": want}]
+    for l in sorted(dry_ones, key=lambda l: math.dist((l["x"], l["y"]), (x, y))):
+        cmds += [{"type": "walk", "x": l["x"], "y": l["y"] + 3, "radius": 2},
+                 {"type": "refuel", "x": l["x"], "y": l["y"], "radius": 6, "item": "coal", "min": FUEL_LOW, "give": FUEL_GIVE}]
+    log(f"rail fuel: {len(dry_ones)} locomotives dry (" + ", ".join(f"{l['x']:.0f},{l['y']:.0f}" for l in dry_ones)
+        + f"); a helper brings {want} coal from ({x:g},{y:g})")
+    if dry:
+        return []
+    if build.helpers_free() <= 0:
+        return []
+    return build.start([(None, None, cmds)], build.HELPERS)
+
+
 def main():
     from . import build
     args = sys.argv[1:]
@@ -1565,6 +1622,10 @@ def main():
     elif cmd == "load":
         crew.load("rail")
         print("loaded")
+    elif cmd == "fuel":
+        for l in locomotives():
+            print(f"  locomotive ({l['x']:.0f},{l['y']:.0f}) fuel {l['fuel']}" + (" moving" if l["moving"] else " standing"))
+        print(refuel(dry="--dry" in sys.argv))
     elif cmd in ("check", "run", "verify", "trains") and len(args) > 1:
         install(build)
         path = load_plan(args[1])

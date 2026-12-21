@@ -871,6 +871,21 @@ def defence(state):
     state["defence_last"] = [a["verdict"]]
 
 
+TRAIN_FUEL_EVERY = 300
+
+
+def train_fuel(state):
+    """Every 5 minutes: coal for the locomotives that stand dry (agent/rail.py refuel)."""
+    from . import rail
+    now = time.time()
+    if now < state.get("train_fuel_next", 0):
+        return
+    state["train_fuel_next"] = now + TRAIN_FUEL_EVERY
+    names = rail.refuel(log=log)
+    if names:
+        log(f"rail fuel: {', '.join(names)} sent")
+
+
 WOOD_LOW = 40      # wood in the depots below which a helper cuts trees (a small pole: 1 wood -> 2 poles)
 WOOD_TREES = 30    # trees per trip (4 wood each)
 WOOD_EVERY = 300   # seconds between two looks
@@ -1247,6 +1262,7 @@ def main():
         part("research", research, building)
         part("frontier", robot_frontier, building)
         part("power", power, building)
+        part("train fuel", train_fuel, building)
         aside("ties", power_ties, building)
         if PERIMETER_RING:
             aside("perimeter", perimeter, building)

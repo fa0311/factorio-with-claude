@@ -1005,7 +1005,7 @@ handlers.refuel = function(w, cmd)
   local best, best_distance
   local machines = e.surface.find_entities_filtered{
     force = e.force, position = {cmd.x, cmd.y}, radius = cmd.radius or 40,
-    type = {"mining-drill", "furnace", "boiler", "inserter", "lab", "assembling-machine"},
+    type = {"mining-drill", "furnace", "boiler", "inserter", "lab", "assembling-machine", "locomotive"},
   }
   for _, machine in pairs(machines) do
     local fuel = machine.burner and machine.get_fuel_inventory()
