@@ -498,10 +498,6 @@
   {"item": "transport-belt", "x": 277.5, "y": 66.5, "dir": "west"},
   {"item": "transport-belt", "x": 276.5, "y": 66.5, "dir": "west"},
   {"item": "transport-belt", "x": 275.5, "y": 66.5, "dir": "west"},
-  {"item": "transport-belt", "x": 274.5, "y": 66.5, "dir": "north"},
-  {"item": "transport-belt", "x": 274.5, "y": 65.5, "dir": "north"},
-  {"item": "transport-belt", "x": 274.5, "y": 64.5, "dir": "north"},
-  {"item": "transport-belt", "x": 274.5, "y": 63.5, "dir": "north"},
   {"item": "transport-belt", "x": 328.5, "y": 62.5, "dir": "west"},
   {"item": "transport-belt", "x": 327.5, "y": 62.5, "dir": "west"},
   {"item": "transport-belt", "x": 326.5, "y": 62.5, "dir": "west"},
@@ -556,7 +552,6 @@
   {"item": "transport-belt", "x": 277.5, "y": 62.5, "dir": "west"},
   {"item": "transport-belt", "x": 276.5, "y": 62.5, "dir": "west"},
   {"item": "transport-belt", "x": 275.5, "y": 62.5, "dir": "west"},
-  {"item": "transport-belt", "x": 274.5, "y": 62.5, "dir": "west"},
   {"item": "small-electric-pole", "x": 263.5, "y": 54.5},
   {"item": "small-electric-pole", "x": 263.5, "y": 61.5},
   {"item": "small-electric-pole", "x": 263.5, "y": 68.5},
@@ -799,6 +794,12 @@
   {"item": "underground-belt", "x": 267.5, "y": -22.5, "dir": "north", "ug": "output"},
   {"item": "transport-belt", "x": 267.5, "y": -23.5, "dir": "north"},
   {"item": "transport-belt", "x": 267.5, "y": -24.5, "dir": "east"},
-  {"item": "transport-belt", "x": 268.5, "y": -24.5, "dir": "north"}
+  {"item": "transport-belt", "x": 268.5, "y": -24.5, "dir": "north"},
+  {"item": "transport-belt", "x": 274.5, "y": 66.5, "dir": "north"},
+  {"item": "transport-belt", "x": 274.5, "y": 65.5, "dir": "north"},
+  {"item": "transport-belt", "x": 274.5, "y": 64.5, "dir": "east"},
+  {"item": "transport-belt", "x": 275.5, "y": 64.5, "dir": "north"},
+  {"item": "transport-belt", "x": 275.5, "y": 63.5, "dir": "west"},
+  {"item": "splitter", "x": 274.5, "y": 63.0, "dir": "west"}
  ]
 }
