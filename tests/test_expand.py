@@ -1,4 +1,5 @@
 """agent.expand units on a synthetic map (no game, no world.db, nothing written outside a temp dir)."""
+import json
 import unittest
 from unittest import mock
 
@@ -98,9 +99,31 @@ class Units(unittest.TestCase):
             self.assertEqual(belts[(10, 1)], "east")
             self.assertEqual(belts[(10, 8)], "west")
             self.assertEqual(belts[(10, 19)], "west")         # the ore comes back along the second row
-            self.assertEqual(belts[(9, 9)], "north")          # the second row's plates join the first's
+            # The second row's plates come up beside the first's and both enter a splitter, a row each
+            # on its own lane (a side-load put both on one lane: half the column's plates).
+            self.assertEqual([belts[t] for t in ((9, 12), (9, 11), (9, 10), (10, 10), (10, 9))],
+                             ["north", "north", "east", "north", "west"])
+            split = [e for e in p.entities if e["item"] == "splitter"]
+            self.assertEqual([(e["x"], e["y"], e["dir"]) for e in split], [(9.5, 9.0, "west")])
+            self.assertNotIn((8, 9), belts)                   # its second output stands blocked
             taken = {(int(e["x"]), int(e["y"])) for e in p.entities if e["item"] != "small-electric-pole"}
-            self.assertFalse(any((x, yy) in taken for x in range(10, 22) for yy in (9, 10, 11)))   # the walkway
+            self.assertFalse(any((x, yy) in taken for x in range(11, 22) for yy in (9, 10, 11)))   # the walkway
+            self.assertNotIn((10, 11), taken)
+
+    def test_two_lanes_rewrites_a_saved_side_load(self):
+        with Sandbox():
+            doc = {"name": "x-old-01", "description": "", "x": {"smelt": {"rows": 2, "n": 4, "entry": "west", "x": 10, "y": 0, "out_dir": "west"}},
+                   "entities": [{"item": "transport-belt", "x": 9.5, "y": yy + .5, "dir": "north"} for yy in (12, 11, 10, 9)]
+                   + [{"item": "transport-belt", "x": 9.5, "y": 8.5, "dir": "west"}, {"item": "transport-belt", "x": 10.5, "y": 8.5, "dir": "west"}]}
+            expand.save_plan(expand.layout.PLANS / "x-old-01.json", doc)
+            self.assertTrue(expand.two_lanes("x-old-01", quiet=True))
+            got = json.loads((expand.layout.PLANS / "x-old-01.json").read_text())["entities"]
+            at = {(e["x"], e["y"]): (e["item"], e["dir"]) for e in got}
+            self.assertEqual(at[(9.5, 9.0)], ("splitter", "west"))
+            self.assertEqual((at[(9.5, 10.5)], at[(10.5, 10.5)], at[(10.5, 9.5)]),
+                             (("transport-belt", "east"), ("transport-belt", "north"), ("transport-belt", "west")))
+            self.assertEqual(len(got), 7)
+            self.assertFalse(expand.two_lanes("x-old-01", quiet=True))    # done once
 
     def test_smelt_rate_names_the_limit(self):
         s = {"tier": "stone-furnace", "furnaces": 48}

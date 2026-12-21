@@ -408,8 +408,14 @@ def smelt(p, g, x0, y, n, rows=1, tier="stone-furnace", entry="west", belt="tran
         if rows == 2:
             p.belt([(a, y + 1), (b + step, y + 1), (b + step, y + 19), (a, y + 19)], item=belt)
             p.belt([(a, y), (b + 2 * step, y), (b + 2 * step, y + 20), (a, y + 20)], item=belt)
-            p.belt([(b, y + 12), (a - step, y + 12), (a - step, y + 9)], item=belt)
-            p.belt([(b, y + 8), (a - step, y + 8)], item=belt)
+            # The two rows' output inserters fill the two inner lanes, which face each other: a
+            # side-load joined both on one lane and the column gave half its plates (x-chain-01,
+            # 2026-12-21: 24 of 36 furnaces output-blocked). The second row comes up beside the
+            # first and both enter a splitter whose other output stands blocked: lanes are kept.
+            for (mx, my, md), kind in merge_pieces(a, step, y, back):
+                p.add(belt.replace("transport-belt", "splitter") if kind == "splitter" else belt, mx, my, dir=md)
+            p.belt([(b, y + 12), (a, y + 12)], item=belt)
+            p.belt([(b, y + 8), (a, y + 8)], item=belt)
             out_x = a - 2 * step
         else:
             p.belt([(a, y + 1), (b, y + 1)], item=belt)
@@ -420,6 +426,58 @@ def smelt(p, g, x0, y, n, rows=1, tier="stone-furnace", entry="west", belt="tran
             "ore_in": [a - step, y + 1], "coal_in": [a - step, y], "plates_out": [out_x, y + 8],
             "into": fwd, "out_dir": back, "pole": [X(x0 + 2), y + 2],
             "box": [x0 - 3, y, x0 + width + 2, y + (21 if rows == 2 else 9)]}
+
+
+def merge_pieces(a, step, y, back):
+    """The pieces that join a two-row column's plate belts at its entry end, as [((x, y, dir), kind)]:
+    the second row's belt (row y+12) turns up the column beside the furnaces, jogs one tile towards
+    them and comes back facing `back` on row y+9; a splitter on rows y+8..9 takes it and the first
+    row's belt in. Its second output (row y+9) meets no belt, so everything leaves on row y+8 with
+    each row on its own lane."""
+    fwd = "east" if back == "west" else "west"
+    c = a - step
+    return [((c, y + 12, "north"), "belt"), ((c, y + 11, "north"), "belt"), ((c, y + 10, fwd), "belt"),
+            ((a, y + 10, "north"), "belt"), ((a, y + 9, back), "belt"), ((c, y + 8, back), "splitter")]
+
+
+def two_lanes(name, dry=False, quiet=False):
+    """bin/expand lanes PLAN: rewrite the plate merge of a saved two-row column (the plan's
+    x.smelt) to merge_pieces. For plans laid before 2026-12-21, whose merge was a side-load."""
+    q = layout.PLANS / f"{name}.json"
+    doc = json.loads(q.read_text(encoding="utf-8"))
+    sm = (doc.get("x") or {}).get("smelt") or {}
+    if sm.get("rows") != 2:
+        raise SystemExit(f"{name}: no two-row column (x.smelt)")
+    step = 1 if sm["entry"] == "west" else -1
+    width = 3 * sm["n"]
+    a = sm["x"] if sm["entry"] == "west" else sm["x"] + width - 1
+    y, back, c = sm["y"], sm["out_dir"], None
+    c = a - step
+    old = {(c, y + 8), (c, y + 9), (c, y + 10), (c, y + 11), (c, y + 12), (a, y + 9), (a, y + 10)}
+    ents = doc["entities"]
+    here = [e for e in ents if (math.floor(e["x"]), math.floor(e["y"])) in old and layout.base(e["item"]) in ("transport-belt", "splitter")]
+    if any(layout.base(e["item"]) == "splitter" for e in here):
+        if not quiet:
+            print(f"{name}: the merge is a splitter already")
+        return False
+    if len(here) != 5:
+        raise SystemExit(f"{name}: expected the 5 belts of the old merge at column x={c}, found {len(here)}")
+    tier = here[0]["item"].replace("transport-belt", "")
+    taken = [e for e in ents if e not in here and (math.floor(e["x"]), math.floor(e["y"])) in old]
+    if taken:
+        raise SystemExit(f"{name}: {taken[0]['item']} stands on the merge's ground at ({taken[0]['x']},{taken[0]['y']})")
+    new = []
+    for (x_, y_, d_), kind in merge_pieces(a, step, y, back):
+        if kind == "splitter":
+            new.append({"item": tier + "splitter", "x": x_ + 0.5, "y": y_ + 1.0, "dir": d_})
+        else:
+            new.append({"item": tier + "transport-belt", "x": x_ + 0.5, "y": y_ + 0.5, "dir": d_})
+    doc["entities"] = [e for e in ents if e not in here] + new
+    if not dry:
+        save_plan(q, doc)
+    if not quiet:
+        print(f"{name}: " + ("(dry) " if dry else "") + f"merge at column x={c}, rows {y + 8}..{y + 12}: 5 belts -> 5 belts and a splitter at ({c},{y + 8})")
+    return True
 
 
 def smelt_rate(g, s, product="iron-plate", ore_in=None, coal_in=None, belt="transport-belt"):
@@ -2953,6 +3011,9 @@ def main(argv=None):
         _, _, problems = share(args[0], dry="--dry" in args)
         if problems:
             sys.exit("; ".join(problems))
+        return
+    if cmd == "lanes":             # bin/expand lanes PLAN [--dry]: a two-row column's plates on both lanes
+        two_lanes(args[0], dry="--dry" in args)
         return
     if cmd == "splice":            # bin/expand splice PLAN X Y DIR [left|right] [--dry]: a splitter into a belt
         rest = [a for a in args if not a.startswith("--")]

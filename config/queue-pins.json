@@ -3,6 +3,7 @@
  "manual": false,
  "builder": "robots",
  "first": [
+  "x-chain-01",
   "robots-ring-north",
   "oil2-coal",
   "coal-nw-2",
