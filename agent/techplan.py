@@ -73,6 +73,7 @@ OPTIONAL = {
     "military-3": (True, "poison capsules: 20 s of damage over an area, stacking; the wiki's answer to worms before a turret strike (100)"),
     "heavy-armor": (True, "heavy armour, physical 6/30%: small biters barely hurt the assault workers (light armour: 3/20%); cheap"),
     "flamethrower": (True, "one flamethrower turret among the gun turrets of a bastion multiplies it (wiki タレット: damage over time, armour does not stop it)"),
+    "artillery": (True, "the only weapon that out-ranges big worms (38): the nest 20-40 tiles off the base's north edge takes turrets and robots every few minutes and bin/assault has no mode for it (2026-12-21)"),
     # inserters (the rows are limited by single inserters, bin/doctor); red and green only
     "bulk-inserter": (True, "prerequisite of inserter-capacity-bonus; bulk inserters for chest and furnace lines"),
     "inserter-capacity-bonus-1": (True, "bulk inserters +1 item; prerequisite of -2"),
@@ -93,7 +94,10 @@ OPTIONAL = {
 # The research order by the user's priority. A tech in no tier is the rocket path (tier "rocket").
 # Within "survival" the list order is the order; elsewhere the stage and cost decide.
 TIERS = {
-    "survival": ["heavy-armor", "physical-projectile-damage-3", "physical-projectile-damage-4", "weapon-shooting-speed-3", "weapon-shooting-speed-4", "military-3", "flamethrower", "laser", "laser-turret", "physical-projectile-damage-5", "weapon-shooting-speed-5", "laser-weapons-damage-1", "laser-shooting-speed-1", "laser-weapons-damage-2", "laser-shooting-speed-2"],
+    "survival": ["heavy-armor", "physical-projectile-damage-3", "physical-projectile-damage-4", "weapon-shooting-speed-3", "weapon-shooting-speed-4", "military-3", "flamethrower", "laser", "laser-turret", "physical-projectile-damage-5", "weapon-shooting-speed-5", "laser-weapons-damage-1", "laser-shooting-speed-1", "laser-weapons-damage-2", "laser-shooting-speed-2",
+                 # a nest of 13 spawners and 12 worms stands 20-40 tiles off the base's north edge (-45,-300): big worms
+                 # out-range gun turrets, lasers and the tank's machine gun (bin/assault plan: mode none), 2026-12-21
+                 "artillery"],
     # the user (2026-12-19): growing the factory comes before research; these speed growth now
     "growth": ["mining-productivity-2", "bulk-inserter", "inserter-capacity-bonus-1", "inserter-capacity-bonus-2",
                "advanced-material-processing-2", "worker-robots-speed-2", "worker-robots-storage-1",
@@ -528,7 +532,10 @@ def fill_queue(tree, stock=None):
     except Exception:          # noqa: BLE001 - without the read every lab is taken to hold all
         labs = None
     queue, added = plan_queue(plan, live, stock, tree.get("progress") or 0.0, packs=packs, labs=labs)
-    if queue == live:
+    if queue == live or (live and not queue):
+        # never write an empty queue over a standing one: when the labs run dry for a moment no
+        # lab holds a full set, every technology "lacks" its packs and the queue was emptied
+        # about once a minute (2026-12-21: 2 of 112 labs working, "research queued" every pass)
         return [], live
     names = ",".join(json.dumps(n) for n in queue)
     out = rcon.lua(
