@@ -35,12 +35,48 @@ STEP = 40          # degrees between two waypoints round one circle (chord sag: 
 WAYPOINT_RADIUS = 6
 
 
-def load(path=NESTS):
-    """[(x, y, clearance)] of every known nest."""
+MAP_REACH = 40      # tiles round the outermost spawner or worm of a nest the map knows (worms reach 25-48)
+MAP_GROUP = 32      # spawners and worms this near a nest's first one are that nest
+MAP_RANGE = 1200    # tiles from the origin: farther nests are nobody's way
+MAP_TTL = 60        # seconds the map's nests are kept
+_map = {"at": 0.0, "nests": []}
+
+
+def map_nests(path=None, now=None):
+    """[(x, y, clearance)] of the nests world.db knows: every spawner and worm, grouped, each
+    group's circle reaching MAP_REACH beyond its outermost piece. threat-nests.json holds only the
+    12 nests nearest our buildings; on 2026-12-21 workers died one after another at (-270,-492),
+    33 tiles from a spawner of a nest that was not among them."""
+    import time
+    now = time.time() if now is None else now
+    if path is None and now - _map["at"] < MAP_TTL:
+        return list(_map["nests"])
+    from . import robots
+    pts = sorted(q for cell in robots.enemy_grid(path).values() for q in cell if math.hypot(*q) < MAP_RANGE)
+    groups = []
+    for q in pts:
+        for g in groups:
+            if math.dist(q, g[0]) < MAP_GROUP:
+                g.append(q)
+                break
+        else:
+            groups.append([q])
+    out = []
+    for g in groups:
+        cx, cy = sum(q[0] for q in g) / len(g), sum(q[1] for q in g) / len(g)
+        out.append((cx, cy, max(math.dist(q, (cx, cy)) for q in g) + MAP_REACH))
+    if path is None:
+        _map.update(at=now, nests=out)
+    return list(out)
+
+
+def load(path=NESTS, db=None):
+    """[(x, y, clearance)] of every known nest: the ones bin/threat watches (wide where the cloud
+    reaches them) and every other nest on the map (map_nests)."""
     try:
         rows = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return []
+        rows = []
     out = []
     for n in rows if isinstance(rows, list) else []:
         if not isinstance(n, dict) or "x" not in n:
@@ -48,12 +84,22 @@ def load(path=NESTS):
         gap = n.get("cloud_gap")
         hot = gap is not None and gap <= 1
         out.append((float(n["x"]), float(n["y"]), CLEAR_HOT if hot else CLEAR_QUIET))
+    try:
+        out += map_nests(db)
+    except Exception:
+        pass
     return merge(out)
 
 
+MERGE_MAX = 160     # tiles: no merged circle grows beyond this radius
+
+
 def merge(nests):
-    """Nests whose circles hold each other's centres become one circle around both: a detour
-    around one would otherwise lead into the next."""
+    """Nests whose circles meet become one circle around both: a detour around one would
+    otherwise lead into the next. Never beyond MERGE_MAX: joined without a limit, the 115 nests
+    round the base became one circle of 946 tiles with the base in it, and a goal inside a circle
+    is not walked around at all. Circles left overlapping are each walked round as far as
+    detour()'s depth goes."""
     nests = list(nests)
     joined = True
     while joined:
@@ -62,9 +108,14 @@ def merge(nests):
             for j in range(i + 1, len(nests)):
                 (ax, ay, ar), (bx, by, br) = nests[i], nests[j]
                 d = math.dist((ax, ay), (bx, by))
-                if d < ar + br:          # the circles meet: no way between them
-                    r = (d + ar + br) / 2
-                    k = 0.5 if d == 0 else (r - ar) / d
+                r = (d + ar + br) / 2
+                if d + min(ar, br) <= max(ar, br):                # one lies inside the other: the larger stays
+                    nests[i] = nests[i] if ar >= br else nests[j]
+                    del nests[j]
+                    joined = True
+                    break
+                if d < ar + br and r <= MERGE_MAX:                # the circles meet: no way between them
+                    k = (r - ar) / d
                     nests[i] = (ax + (bx - ax) * k, ay + (by - ay) * k, r)
                     del nests[j]
                     joined = True

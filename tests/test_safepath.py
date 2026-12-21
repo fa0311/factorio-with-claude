@@ -37,6 +37,18 @@ class Detour(unittest.TestCase):
         self.assertTrue(r >= 64 + 10 - 1e-6)
         self.assertTrue(math.dist((x, y), (0, 0)) + 64 <= r + 1e-6)
 
+    def test_a_nest_inside_another_keeps_the_larger_circle(self):
+        self.assertEqual(S.merge([(0, 0, 100), (30, 0, 40)]), [(0, 0, 100)])
+        self.assertEqual(S.merge([(30, 0, 40), (0, 0, 100)]), [(0, 0, 100)])
+
+    def test_merged_circles_stay_under_the_limit(self):
+        ring = [(math.cos(k / 20 * 2 * math.pi) * 400, math.sin(k / 20 * 2 * math.pi) * 400, 80) for k in range(20)]
+        merged = S.merge(ring)
+        self.assertTrue(all(n[2] <= S.MERGE_MAX for n in merged))
+        self.assertIsNone(S.near((0, 0), merged))                 # the base in the middle is in no circle
+        for x, y, r in ring:                                      # and every nest is still in one
+            self.assertTrue(any(math.dist((x, y), n[:2]) + r <= n[2] + 1e-6 for n in merged))
+
     def test_random_legs_stay_out(self):
         rnd = random.Random(7)
         for _ in range(300):
