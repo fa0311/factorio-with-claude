@@ -2018,6 +2018,46 @@
     ]
    },
    "note": "bin/fort: laser fort at (-218,-454) facing north, where hand-fed turrets around (-239,-437) cost haulers"
+  },
+  "artillery-concrete": {
+   "class": "supply",
+   "needs": [
+    "oil-advanced"
+   ],
+   "tech": [
+    "concrete"
+   ],
+   "gives": {},
+   "note": "bin/artillery concrete: 200 concrete into a builders' depot chest (65,-122); artillery turrets take 60 each, not hand-craftable"
+  },
+  "artillery-cell": {
+   "class": "defence",
+   "needs": [
+    "oil-advanced",
+    "oil2-coal",
+    "oil2-plastic",
+    "v2-feed-sulfur-1"
+   ],
+   "tech": [
+    "explosives",
+    "military-3"
+   ],
+   "gives": {
+    "artillery-shell": 1.9
+   },
+   "note": "bin/artillery cell: shells at the oil block, 480 steel + 60 radars stocked by builders, belt to the magazine (49,-139); the shell assembler (last) waits for artillery"
+  },
+  "artillery-home": {
+   "class": "defence",
+   "needs": [
+    "artillery-cell",
+    "artillery-concrete"
+   ],
+   "tech": [
+    "artillery"
+   ],
+   "gives": {},
+   "note": "bin/artillery home: 2 artillery turrets beside the magazine; the nest at (-45,-300) wholly in range (206 of 224)"
   }
  }
 }

@@ -1,0 +1,10 @@
+{
+ "name": "artillery-home",
+ "description": "Home artillery battery: 2 artillery turret(s) at 48..50, y -143..-135, loaded by inserters from the cell's magazine chest (49,-139); 32 enemy buildings in automatic range (224), the nearest 164 tiles off. No electricity but the inserters'. agent/artillery.py home(), docs/artillery.md",
+ "entities": [
+  {"item": "inserter", "x": 49.5, "y": -137.5, "drop": "south"},
+  {"item": "inserter", "x": 49.5, "y": -139.5, "drop": "north"},
+  {"item": "artillery-turret", "x": 49.5, "y": -135.5},
+  {"item": "artillery-turret", "x": 49.5, "y": -141.5}
+ ]
+}

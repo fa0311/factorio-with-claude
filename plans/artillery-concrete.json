@@ -1,0 +1,17 @@
+{
+ "name": "artillery-concrete",
+ "description": "Concrete for artillery turrets (60 each; concrete takes water, so no builder crafts it): one assembler at 61..63,-123..-121, water from the oil block's pipe at 62,-128, 100 bricks and 20 iron ore in a stocked chest, 200 concrete into the depot chest at 65,-122. agent/artillery.py concrete(), docs/artillery.md",
+ "depots": [{"item": "concrete", "chest": [65.5, -121.5], "stand": [65.5, -122.5], "plan": "artillery-concrete"}],
+ "entities": [
+  {"item": "medium-electric-pole", "x": 60.5, "y": -120.5},
+  {"item": "medium-electric-pole", "x": 64.5, "y": -120.5},
+  {"item": "pipe", "x": 62.5, "y": -126.5, "fluid": "water"},
+  {"item": "pipe-to-ground", "x": 62.5, "y": -125.5, "dir": "north", "fluid": "water"},
+  {"item": "pipe-to-ground", "x": 62.5, "y": -123.5, "dir": "south", "fluid": "water"},
+  {"item": "assembling-machine-3", "x": 62.5, "y": -121.5, "recipe": "concrete"},
+  {"item": "iron-chest", "x": 59.5, "y": -121.5, "put": {"stone-brick": 100, "iron-ore": 20}, "role": "stock"},
+  {"item": "inserter", "x": 60.5, "y": -121.5, "drop": "east"},
+  {"item": "inserter", "x": 64.5, "y": -121.5, "drop": "east"},
+  {"item": "iron-chest", "x": 65.5, "y": -121.5, "role": "depot", "stand": [65.5, -122.5]}
+ ]
+}
