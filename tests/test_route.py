@@ -94,9 +94,107 @@ class Plan(unittest.TestCase):
     def test_cache_reuses_a_route(self):
         db = make_db()
         a = route.cached_plan(db, (0, 0), (100, 0), now=1000)
-        db.executemany("insert into water values (?, ?)", [(x, y) for x in (50, 51) for y in range(-100, 100)])
+        far = route.WIDE * route.MARGIN + 50     # a wall longer than the wide search's margin
+        db.executemany("insert into water values (?, ?)", [(x, y) for x in (50, 51) for y in range(-far, far)])
         self.assertEqual(route.cached_plan(db, (0.5, 0), (100, 0), now=1010), a)
         self.assertIsNone(route.cached_plan(db, (0, 0), (100, 0), now=1000 + route.CACHE_TTL + 1))
+
+    def test_a_wall_longer_than_the_margin_is_walked_round_in_the_wide_search(self):
+        db = make_db(water=[(x, y) for x in (50, 51) for y in range(-100, 100)])
+        points = route.plan(db, (0, 0), (100, 0))
+        self.assertIsNotNone(points)
+        self.assertFalse(blocked_by(db, points, (0, 0), (100, 0)))
+
+
+def spawner(x, y):
+    return ("biter-spawner", "unit-spawner", "enemy", x - 2.5, y - 2.5, x + 2.5, y + 2.5)
+
+
+def worm(x, y):
+    return ("big-worm-turret", "turret", "enemy", x - 1.5, y - 1.5, x + 1.5, y + 1.5)
+
+
+def nearest(points, start, goal, pieces):
+    """The least distance of the walk start -> points -> goal from any of `pieces` (sampled)."""
+    path = [start] + points + [goal]
+    best = math.inf
+    for a, b in zip(path, path[1:]):
+        n = max(1, int(math.dist(a, b)))
+        for k in range(n + 1):
+            q = (a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n)
+            best = min(best, min(math.dist(q, p) for p in pieces))
+    return best
+
+
+class Nests(unittest.TestCase):
+    """Ground within NEST_REACH of a spawner or worm (2026-12-21: 60 workers died 21-50 tiles from
+    the spawner at -295,-515, on the routes round the end of the cliff band beside it)."""
+
+    def setUp(self):
+        route._cache.clear()
+
+    def test_a_nest_on_the_way_is_walked_round_beyond_its_reach(self):
+        db = make_db(entities=[spawner(100, 0), worm(104, 6)])
+        found = route.survey(db, (0, 0), (200, 0))
+        self.assertEqual(found["danger"], 0)
+        self.assertGreaterEqual(nearest(found["via"], (0, 0), (200, 0), [(100, 0), (104, 6)]), route.NEST_REACH - 2 * route.CELL)
+
+    def test_the_gap_beside_a_nest_is_not_taken_when_the_wall_has_an_end(self):
+        # The cliff band of -242,-425 .. -281,-497: its near end lies 20 tiles from a spawner, the
+        # far end 150 tiles on. Before, the way led round the near end.
+        cliffs = [("cliff", "cliff", "neutral", 99, y, 101, y + 4) for y in range(-150, 0, 4)]
+        db = make_db(entities=cliffs + [spawner(100, 20)])
+        found = route.survey(db, (60, -40), (140, -40))
+        self.assertEqual(found["danger"], 0)
+        self.assertGreaterEqual(nearest(found["via"], (60, -40), (140, -40), [(100, 20)]), route.NEST_REACH - 2 * route.CELL)
+        self.assertTrue(any(y < -150 for _, y in found["via"]))       # round the far end
+
+    def test_the_only_way_through_a_nest_is_given_and_reported(self):
+        # Water from far north to far south, a ford 10 tiles wide, a spawner at the ford.
+        far = route.WIDE * 100 + 200
+        wall = [(x, y) for x in (100, 101) for y in range(-far, far) if not -5 <= y < 5]
+        db = make_db(water=wall, entities=[spawner(100, 15)])
+        found = route.survey(db, (0, 0), (200, 0))
+        self.assertIsNotNone(found["via"])
+        self.assertGreater(found["danger"], route.NEST_REACH)
+        out = route.answer(db, [{"name": "a", "id": 7, "from": [0, 0], "to": [200, 0]}])
+        self.assertEqual(out["a"]["danger"], found["danger"])
+
+    def test_a_safe_route_carries_no_danger(self):
+        out = route.answer(make_db(entities=[spawner(100, 0)]), [{"name": "a", "id": 7, "from": [0, 0], "to": [200, 0]}])
+        self.assertNotIn("danger", out["a"])
+
+    def test_a_goal_inside_the_reach_is_reached_without_a_report(self):
+        # A turret post that fights the nest: the way in is the walk's own business.
+        db = make_db(entities=[spawner(100, 0)])
+        found = route.survey(db, (0, 0), (70, 0))
+        self.assertIsNotNone(found["via"])
+        self.assertEqual(found["danger"], 0)
+
+    def test_a_start_inside_the_reach_leaves_it_and_goes_round(self):
+        # Straightening must not run on through the nest's ground because the path began in it.
+        db = make_db(entities=[spawner(100, 0)])
+        start, goal = (100 - route.NEST_REACH + 6, 0), (200, 0)
+        found = route.survey(db, start, goal)
+        self.assertEqual(found["danger"], 0)
+        self.assertGreaterEqual(nearest(found["via"], start, goal, [(100, 0)]), route.NEST_REACH - 8)
+
+    def test_a_nest_outside_the_box_still_reaches_into_it(self):
+        # The spawner stands beyond the search box; its reach covers ground inside.
+        db = make_db(entities=[spawner(100, -route.MARGIN - 30)])
+        g = route.build_grid(db, (0, 0), (200, 0))
+        self.assertEqual(g.nest[g.index(100, -route.MARGIN + 10)], 2)
+        self.assertEqual(g.nest[g.index(100, 0)], 0)
+        self.assertEqual(route.build_grid(db, (0, 0), (200, 0), nests=False).nest[g.index(100, -route.MARGIN + 10)], 0)
+
+    def test_straightening_adds_no_nest_ground(self):
+        db = make_db(entities=[spawner(100, 30)])
+        g, cells = route._search(db, (0, 0), (200, 0), ())
+        self.assertFalse(any(g.nest[c] == 2 for c in cells))
+        kept = route.smooth(g, cells)
+        self.assertLess(len(kept), len(cells))
+        line = [c for a, b in zip(kept, kept[1:]) for c in route._line(g, a, b)]
+        self.assertFalse(any(g.nest[c] == 2 for c in line))
 
 
 class Serve(unittest.TestCase):

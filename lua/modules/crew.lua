@@ -454,6 +454,10 @@ handlers.walk = function(w, cmd)
     if cmd.route_id and game.tick < cmd.route_until then return end -- the router has not answered yet
     if cmd.route_id then
       cmd.route_id = nil
+      -- A router that is alive and late is asked again (3 times): the goal asked directly is the
+      -- game's shortest way, through a nest if it lies there (2026-12-21: 1 walk in 12 went direct).
+      cmd.route_tries = (cmd.route_tries or 0) + 1
+      if cmd.route_tries <= 3 and want_route(w, cmd) then return end
       cmd.via, cmd.vi = {}, 1 -- no answer in time: ask the goal directly
     end
     cmd.phase = "leg"

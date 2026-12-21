@@ -15,12 +15,16 @@ in world.db.
     blocked (belts, rails, pipe-to-ground and the like are walked over and cost nothing);
   - trees and rocks cost nothing here: the pathfinder walks round them and a worker mines the
     one in its way;
-  - ground near enemy nests and worms costs NEST_COST more per cell;
+  - ground within NEST_REACH tiles of a spawner or worm (where its worms and guards kill a worker)
+    costs NEST_COST times as much: a way round is taken however long it is within the search box,
+    and the box is widened once before a way through is given. A way through nest ground that
+    neither end lies in is reported (`danger`, tiles of it) so that the walk can be refused;
+    the ring out to NEST_EDGE costs a little, so a route does not hug the reach;
   - points the game found no way to (`avoid`, reported by crew.lua) block a disk of AVOID tiles;
   - ground never scanned counts as open: the pathfinder sees it when a leg gets there.
 
 The cells of the path are pulled straight where the line between them crosses nothing blocked
-and costs no more, then cut into legs of at most SEGMENT tiles. Only indexed, bounded queries
+and costs no more in all than the cells it replaces, then cut into legs of at most SEGMENT tiles. Only indexed, bounded queries
 (the box around start and goal) are used, and no RCON call goes beyond two small ones per pass.
 """
 import heapq
@@ -36,8 +40,13 @@ MARGIN = 64              # tiles around the start-goal box that the search may u
 MAX_CELLS = 300_000      # beyond this the cells are made coarser (a very long walk)
 SEGMENT = 32             # tiles: the longest leg the pathfinder is asked for
 MIN_LEG = 6              # tiles: a corner nearer than this to the last one is dropped
-NEST_RADIUS = 24         # tiles around a spawner or worm that cost more
-NEST_COST = 6            # extra cost per cell near enemies
+NEST_REACH = 50          # tiles round a spawner or worm where a worker dies: big worms reach 38, behemoths 48,
+                         # and the guards of a nest come out as far (2026-12-21: 60 workers died 21-50 tiles
+                         # from the spawner at -295,-515, on the route round the cliff's end at -279,-501)
+NEST_EDGE = 70           # tiles: the ring beyond the reach that costs a little (parties gather there)
+NEST_COST = 40           # extra cost per cell within the reach: 10 tiles of it weigh as much as 400 round
+EDGE_COST = 2            # extra cost per cell in the ring
+WIDE = 4                 # times the margin of the second search, when the first found only a way through a nest
 AVOID = 3                # tiles: radius blocked around a point the game found no way to
 OPEN = 3                 # tiles round the start and the goal that are never blocked
 BUILDING_COST = 4        # extra cost of a cell fully covered by buildings (when not blocked)
@@ -73,6 +82,7 @@ class Grid:
         self.blocked = bytearray(n)
         self.cover = [0.0] * n     # tiles covered by buildings
         self.water = [0] * n       # water tiles
+        self.nest = bytearray(n)   # 2 within a nest's reach, 1 in the ring round it
         self.extra = [0.0] * n     # nest cost
 
     def index(self, x, y):
@@ -100,6 +110,19 @@ class Grid:
                 if ox > 0:
                     yield cy * self.w + cx, ox * oy
 
+    def disk(self, x, y, r, value):
+        """Mark the cells whose centre lies within r tiles of (x, y) in `nest`."""
+        c, w = self.cell, self.w
+        for cy in range(max(0, math.floor((y - r) / c) - self.y0), min(self.h, math.floor((y + r) / c) - self.y0 + 1)):
+            dy = (cy + self.y0 + 0.5) * c - y
+            if abs(dy) > r:
+                continue
+            half = math.sqrt(r * r - dy * dy)
+            a = max(0, math.ceil((x - half) / c - 0.5) - self.x0)
+            b = min(w, math.floor((x + half) / c - 0.5) - self.x0 + 1)
+            if b > a:
+                self.nest[cy * w + a:cy * w + b] = bytes((value,)) * (b - a)
+
     def finish(self):
         """Turn the counts into blocked cells and costs."""
         area = self.cell * self.cell
@@ -108,13 +131,16 @@ class Grid:
             if self.water[i] > WATER_TILES * area or self.cover[i] >= BLOCKED_COVER * area:
                 self.blocked[i] = 1
             else:
+                self.extra[i] = (0.0, EDGE_COST, NEST_COST)[self.nest[i]]
                 self.cost[i] = 1.0 + BUILDING_COST * min(1.0, self.cover[i] / area) + self.extra[i]
 
 
-def build_grid(db, start, goal, avoid=(), cell=CELL):
+def build_grid(db, start, goal, avoid=(), cell=CELL, margin=None, nests=True):
+    """The grid over the box round start and goal. `nests` False leaves nest ground at its plain
+    cost (for a caller that plans inside a nest by its own rules)."""
     x1, x2 = sorted((start[0], goal[0]))
     y1, y2 = sorted((start[1], goal[1]))
-    margin = max(MARGIN, 0.25 * math.dist(start, goal))
+    margin = max(MARGIN, 0.25 * math.dist(start, goal)) if margin is None else margin
     x1, y1, x2, y2 = x1 - margin, y1 - margin, x2 + margin, y2 + margin
     while ((x2 - x1) / cell) * ((y2 - y1) / cell) > MAX_CELLS:
         cell *= 2
@@ -128,12 +154,6 @@ def build_grid(db, start, goal, avoid=(), cell=CELL):
         if kind == "cliff":
             for i, _ in g.cells_of(bx1, by1, bx2, by2):
                 g.blocked[i] = 1
-        elif force == "enemy":
-            if kind in ENEMY_TYPES:
-                for i, _ in g.cells_of(x - NEST_RADIUS, y - NEST_RADIUS, x + NEST_RADIUS, y + NEST_RADIUS):
-                    g.extra[i] = NEST_COST
-            for i, a in g.cells_of(bx1, by1, bx2, by2):
-                g.cover[i] += a
         else:
             for i, a in g.cells_of(bx1, by1, bx2, by2):
                 g.cover[i] += a
@@ -142,6 +162,15 @@ def build_grid(db, start, goal, avoid=(), cell=CELL):
         i = g.index(x + 0.5, y + 0.5)
         if i is not None:
             g.water[i] += 1
+    if nests:
+        # Every spawner and worm whose ring reaches into the box, also those standing outside it.
+        kinds = ",".join("?" * len(ENEMY_TYPES))
+        pieces = db.execute(
+            f"select x, y from entity where x between ? and ? and y between ? and ? and force = 'enemy' and type in ({kinds})",
+            (x1 - NEST_EDGE, x2 + NEST_EDGE, y1 - NEST_EDGE, y2 + NEST_EDGE, *ENEMY_TYPES)).fetchall()
+        for r, value in ((NEST_EDGE, 1), (NEST_REACH, 2)):   # the reach is drawn over the rings
+            for x, y in pieces:
+                g.disk(x, y, r, value)
     g.finish()
     for ax, ay in avoid or ():
         for i, _ in g.cells_of(ax - AVOID, ay - AVOID, ax + AVOID, ay + AVOID):
@@ -216,17 +245,27 @@ def _line(g, i, j):
 
 def smooth(g, cells):
     """Pull the path straight: from each kept cell, the furthest later cell that a straight line
-    reaches over nothing blocked and at no more cost per cell than the path itself."""
+    reaches over nothing blocked and at no more cost in all than the cells it replaces (A*'s own
+    measure: length times the mean cost of the cells under the line). A line that is merely no
+    dearer per cell than the dearest cell of the path would run on through a nest's ground once
+    the path touches its edge."""
     if len(cells) <= 2:
         return cells
+    w, cost, blocked = g.w, g.cost, g.blocked
+    acc = [0.0]   # cost of the path up to each cell
+    for a, b in zip(cells, cells[1:]):
+        step = 1.4142 if (a % w != b % w and a // w != b // w) else 1.0
+        acc.append(acc[-1] + step * (cost[a] + cost[b]) / 2)
     out, i = [cells[0]], 0
     while i < len(cells) - 1:
         best = i + 1
-        worst = max(g.cost[c] for c in cells[i:i + 2])
         for j in range(i + 2, len(cells)):
-            worst = max(worst, g.cost[cells[j]])
             line = _line(g, cells[i], cells[j])
-            if any(g.blocked[c] for c in line) or max(g.cost[c] for c in line) > worst + 1e-9:
+            if any(blocked[c] for c in line):
+                continue
+            a, b = cells[i], cells[j]
+            length = math.hypot(a % w - b % w, a // w - b // w)
+            if length * sum(cost[c] for c in line) / len(line) > acc[j] - acc[i] + 1e-6:
                 continue
             best = j
         out.append(cells[best])
@@ -234,10 +273,21 @@ def smooth(g, cells):
     return out
 
 
-def plan(db, start, goal, avoid=()):
-    """Waypoints (x, y) between start and goal, without either, every at most SEGMENT tiles
-    apart: [] when a straight leg reaches the goal, None when the known map has no way."""
-    g = build_grid(db, start, goal, avoid)
+def exposure(g, cells):
+    """Tiles of the path inside a nest's reach, not counting the way out of a reach the start
+    stands in nor the way into one that holds the goal (those cannot be walked round)."""
+    inside = [g.nest[c] == 2 for c in cells]
+    a = 0
+    while a < len(inside) and inside[a]:
+        a += 1
+    b = len(inside)
+    while b > a and inside[b - 1]:
+        b -= 1
+    return sum(inside[a:b]) * g.cell
+
+
+def _search(db, start, goal, avoid, margin=None):
+    g = build_grid(db, start, goal, avoid, margin=margin)
     s, t = g.index(*start), g.index(*goal)
     # The ground right round the worker and the goal is left to the pathfinder: the worker may
     # stand pressed against a cliff, and the goal may be a chest, a turret or a cliff's corner
@@ -247,9 +297,32 @@ def plan(db, start, goal, avoid=()):
             if not g.water[i] * 2 > g.cell * g.cell:
                 g.blocked[i] = 0
     g.blocked[s] = g.blocked[t] = 0
-    cells = astar(g, s, t)
+    return g, astar(g, s, t)
+
+
+def survey(db, start, goal, avoid=()):
+    """{"via": waypoints as plan() gives them (None: no way on the known map), "danger": tiles of
+    the way that lie within a nest's reach although neither end does (0: a safe way)}."""
+    g, cells = _search(db, start, goal, avoid)
+    if cells is None or exposure(g, cells):
+        # No way, or only one through a nest: look once in a wider box (a cliff band or a lake
+        # whose other end lies beyond the margin).
+        margin = WIDE * max(MARGIN, 0.25 * math.dist(start, goal))
+        g2, cells2 = _search(db, start, goal, avoid, margin)
+        if cells2 is not None and (cells is None or exposure(g2, cells2) < exposure(g, cells)):
+            g, cells = g2, cells2
     if cells is None:
-        return None
+        return {"via": None, "danger": 0}
+    return {"via": _legs(g, cells, start, goal), "danger": exposure(g, cells)}
+
+
+def plan(db, start, goal, avoid=()):
+    """Waypoints (x, y) between start and goal, without either, every at most SEGMENT tiles
+    apart: [] when a straight leg reaches the goal, None when the known map has no way."""
+    return survey(db, start, goal, avoid)["via"]
+
+
+def _legs(g, cells, start, goal):
     corners = [start]
     inner = [g.centre(c) for c in smooth(g, cells)[1:-1]] + [goal]
     for k, p in enumerate(inner):
@@ -267,27 +340,35 @@ def plan(db, start, goal, avoid=()):
 
 
 def cached_plan(db, start, goal, avoid=(), now=None):
+    return cached_survey(db, start, goal, avoid, now)["via"]
+
+
+def cached_survey(db, start, goal, avoid=(), now=None):
     now = time.time() if now is None else now
     key = (round(start[0] / CELL), round(start[1] / CELL), round(goal[0] / CELL), round(goal[1] / CELL),
            tuple(tuple(a) for a in avoid or ()))
     hit = _cache.get(key)
     if hit and now - hit[0] < CACHE_TTL:
         return hit[1]
-    points = plan(db, start, goal, avoid)
+    found = survey(db, start, goal, avoid)
     if len(_cache) > 500:
         _cache.clear()
-    _cache[key] = (now, points)
-    return points
+    _cache[key] = (now, found)
+    return found
 
 
 def answer(db, wants, budget=SERVE_BUDGET):
-    """{name: {id, via}} for the walks in `wants` (route_wanted's list), as far as the time budget goes."""
+    """{name: {id, via}} for the walks in `wants` (route_wanted's list), as far as the time budget
+    goes; `danger` (tiles) is added when the only way leads through a nest's reach."""
     out, until = {}, time.monotonic() + budget
     for want in wants:
         if time.monotonic() > until:
             break
-        via = cached_plan(db, tuple(want["from"]), tuple(want["to"]), want.get("avoid") or ())
+        found = cached_survey(db, tuple(want["from"]), tuple(want["to"]), want.get("avoid") or ())
+        via = found["via"]
         out[want["name"]] = {"id": want["id"]} if via is None else {"id": want["id"], "via": [list(p) for p in via]}
+        if found["danger"]:
+            out[want["name"]]["danger"] = found["danger"]
     return out
 
 
@@ -319,9 +400,9 @@ def main():
     x1, y1, x2, y2 = map(float, args)
     t0 = time.monotonic()
     with world.reading() as db:
-        points = plan(db, (x1, y1), (x2, y2))
+        found = survey(db, (x1, y1), (x2, y2))
     ms = (time.monotonic() - t0) * 1000
-    print(json.dumps(points), f"({ms:.0f} ms)")
+    print(json.dumps(found["via"]), f"({ms:.0f} ms)" + (f"  DANGER: {found['danger']} tiles within a nest's reach" if found["danger"] else ""))
 
 
 if __name__ == "__main__":
