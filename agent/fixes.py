@@ -12,6 +12,8 @@ queued through config/plan-graph.json. Nothing here is placed by hand.
   fix-engine-depot   a chest of engine units beside the engine lane: builders cannot hand-craft
                      engine units (advanced crafting), so every plan with a pump or a car part
                      in it (oil-west: 1 pump) waited for a depot nobody filled.
+  fix-battery-depot  a chest of batteries beside robots-fab's battery lane: laser turrets and
+                     accumulators are hand-crafted from them (bin/fort), and no chest held one.
 """
 import json
 import sys
@@ -45,7 +47,34 @@ def engine_depot_entries():
     return [{"item": ENGINE, "chest": [x + 2.5, y + 0.5], "stand": [x + 2.5, y + 1.5]}]
 
 
-FIXES = {"fix-engine-depot": (engine_depot, engine_depot_entries)}
+BATTERY = "battery"
+# robots-fab's battery plant (98.5,-186.5) drops on the belt that runs east along y = -183
+# (tile row; the batteries stood on it, the frame row behind being short of lubricant).
+BATTERY_TILE = (100, -183)
+BATTERY_STACKS = 3         # 600 batteries: two forts' lasers; then the lane has them again
+
+
+def battery_depot():
+    """A chest of batteries for the builders, filled from the robot fab's battery lane."""
+    p = Plan("fix-battery-depot", battery_depot.__doc__)
+    x, y = BATTERY_TILE
+    lane = p.reserved.get((x, y))
+    if not lane or lane[1] != "transport-belt":
+        p.problems.append(f"no plan lays the battery lane at {x},{y}: regenerate after bin/robots")
+        return p
+    p.add("inserter", x, y + 1, drop="south")
+    p.add("iron-chest", x, y + 2, bar=BATTERY_STACKS)
+    p.add("small-electric-pole", x - 1, y + 1)    # 3 tiles from the plant's pole at (99, -185)
+    return p
+
+
+def battery_depot_entries():
+    x, y = BATTERY_TILE
+    return [{"item": BATTERY, "chest": [x + 0.5, y + 2.5], "stand": [x + 1.5, y + 2.5]}]
+
+
+FIXES = {"fix-engine-depot": (engine_depot, engine_depot_entries),
+         "fix-battery-depot": (battery_depot, battery_depot_entries)}
 
 
 def depots():

@@ -1,0 +1,9 @@
+{
+ "name": "fix-battery-depot",
+ "description": "A chest of batteries for the builders, filled from the robot fab's battery lane.",
+ "entities": [
+  {"item": "inserter", "x": 100.5, "y": -181.5, "drop": "south"},
+  {"item": "iron-chest", "x": 100.5, "y": -180.5, "bar": 3},
+  {"item": "small-electric-pole", "x": 99.5, "y": -181.5}
+ ]
+}

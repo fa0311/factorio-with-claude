@@ -75,6 +75,7 @@
  {"item": "returns", "chest": [26.5, -0.5], "stand": [24, -1.5], "returns": true},
  {"item": "returns", "chest": [27.5, -0.5], "stand": [24, -1.5], "returns": true},
  {"item": "engine-unit", "chest": [55.5, -165.5], "stand": [55.5, -164.5]},
+ {"item": "battery", "chest": [100.5, -180.5], "stand": [101.5, -180.5]},
  {"item": "returns", "chest": [30.5, -2.5], "stand": [34, -1.5], "returns": true},
  {"item": "returns", "chest": [31.5, -2.5], "stand": [34, -1.5], "returns": true},
  {"item": "returns", "chest": [32.5, -2.5], "stand": [34, -1.5], "returns": true},

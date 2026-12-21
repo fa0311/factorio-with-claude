@@ -846,6 +846,35 @@
    "by": "steam-engine",
    "note": "19 more drills, 10 more boilers / 20 engines on the same pump"
   },
+  "fix-battery-depot": {
+   "class": "supply",
+   "needs": [
+    "robots-fab"
+   ],
+   "gives": {},
+   "note": "battery depot for the builders (laser turrets, accumulators are hand-crafted from it)"
+  },
+  "fort-nw-south": {
+   "class": "defence",
+   "needs": [
+    "fix-battery-depot"
+   ],
+   "tech": [
+    "laser-turret",
+    "electric-energy-distribution-2",
+    "logistic-system"
+   ],
+   "gives": {
+    "covers": [
+     "coal-nw-1",
+     "coal-nw-2",
+     "power2-nw-3",
+     "coal-nw-blackstart",
+     "coal-nw-mine"
+    ]
+   },
+   "note": "bin/fort: 16 laser turrets, 3 wall layers, roboport + stocked chest, two pole lines; peak 52 MW on the NW steam. Replaces bastion-hit-8. Needs 216 batteries in a builder depot."
+  },
   "fix-engine-depot": {
    "class": "supply",
    "needs": [
