@@ -2013,6 +2013,23 @@
    ],
    "gives": {},
    "note": "bin/oil tie: 2 pipe-to-ground join oil-west's crude to the trunk of oil-f-m166-m1380 on the input side of the pump at (-239.5,-144); west crude 73.5/s reaches oil-block-1 while the north field is held"
+  },
+  "fort-nw-sw": {
+   "class": "defence",
+   "needs": [
+    "fix-battery-depot"
+   ],
+   "tech": [
+    "laser-turret",
+    "electric-energy-distribution-2",
+    "logistic-system"
+   ],
+   "gives": {
+    "covers": [
+     "robots-ring-02"
+    ]
+   },
+   "note": "bin/fort: laser fort at (-218,-454) facing north, where hand-fed turrets around (-239,-437) cost haulers"
   }
  }
 }
