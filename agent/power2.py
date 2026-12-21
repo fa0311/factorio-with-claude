@@ -2628,7 +2628,10 @@ def ties_tick(state=None, log=print):
         if not old.exists() or json.loads(old.read_text(encoding="utf-8"))["entities"] != p.entities:
             save(p, False)
         wanted.append(p.name)
-        if any((e["item"], float(e["x"]), float(e["y"])) not in keys for e in p.entities):
+        # The island is still one (it is on the list): a tie whose poles all stand is not wired
+        # through (a pole wired to a fallen pole's ghost alone): it is asked for until the scan
+        # finds one network.
+        if any((e["item"], float(e["x"]), float(e["y"])) not in keys for e in p.entities) or any(e.get("wires") for e in p.entities):
             pending.append(p.name)
     out = {"islands": len(ties), "wanted": wanted, "skipped": skipped, "pending": pending}
     state["ties"] = out
