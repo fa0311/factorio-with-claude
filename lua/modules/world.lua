@@ -255,6 +255,24 @@ M.live = function(a)
     end
   end
   if g then out[#out + 1] = string.format("n %d %.1f %.1f", main, g.position.x, g.position.y) end
+  -- Networks joined through a closed power switch (a.gates: the switches' positions) share one
+  -- statistics object, so the capacity that stands against power:used_kw is the sum of both sides.
+  if a.sample and a.gates then
+    for _, p in pairs(a.gates) do
+      for _, sw in pairs(s.find_entities_filtered{position = p, radius = 2, type = "power-switch"}) do
+        if sw.power_switch_state then
+          local ids = {}
+          for _, c in pairs(sw.get_wire_connectors(false)) do
+            for _, k in pairs(c.connections) do
+              local e = k.target.owner
+              if e.valid and e.type == "electric-pole" then ids[#ids + 1] = e.electric_network_id end
+            end
+          end
+          if #ids >= 2 then out[#out + 1] = string.format("j %d %d", ids[1], ids[2]) end
+        end
+      end
+    end
+  end
   if a.sample then
     out[#out + 1] = string.format("s research:progress %.4f", f.current_research and f.research_progress or 0)
     out[#out + 1] = "s evolution " .. game.forces.enemy.get_evolution_factor(s)

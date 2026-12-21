@@ -186,6 +186,7 @@ def rebuild_water_chunks(db, box=None):
     db.executemany("insert or replace into water_chunk values (?, ?, ?)", rows)
 
 
+GATES = [(-362, -411)]   # power switches whose two sides count as one network while closed (outposts.NW_GATE's switch)
 STRIP_LOAD = 600     # machines one live sync looks at (about 5 ms of game time a hundred)
 SAMPLE_EVERY = 15    # seconds between two samples of the flows, power and research
 SAMPLE_KEEP = 48 * 3600
@@ -232,14 +233,16 @@ def sync_live(db, now=None):
     header = (f"local AREA = {{{{{sx1}, {y1}}}, {{{sx2}, {y2}}}}}\n"
               f"local BOX = {{{{{x1}, {y1}}}, {{{x2}, {y2}}}}}\n"
               + (f"local GEN, NET = {{{float(gen[1])}, {float(gen[2])}}}, {int(gen[0])}\n" if len(gen) == 3 else "local GEN, NET = nil, nil\n")
-              + f"local SAMPLE, ALL_GENS = {'true' if sample else 'false'}, {'true' if all_gens else 'false'}\n")
+              + f"local SAMPLE, ALL_GENS = {'true' if sample else 'false'}, {'true' if all_gens else 'false'}\n"
+              + "local GATES = {" + ", ".join(f"{{{g[0]}, {g[1]}}}" for g in GATES) + "}\n")
+    args["gates"] = [list(g) for g in GATES]
     reply = game_call("live", f"[==[{json.dumps(args)}]==]", header,
-                      "{area = AREA, box = BOX, gen = GEN, net = NET, sample = SAMPLE, all_gens = ALL_GENS}")
+                      "{area = AREA, box = BOX, gen = GEN, net = NET, sample = SAMPLE, all_gens = ALL_GENS, gates = GATES}")
     rows = [line.split(" ") for line in reply.split("\n") if line]
     if not any(r[0] == "t" for r in rows):
         raise RuntimeError(f"live sync: no answer from the game: {reply[:200]}")
     tick = next(int(r[1]) for r in rows if r[0] == "t")
-    machines, stock, gens, gens_all, samples, main = [], [], [], [], [], None
+    machines, stock, gens, gens_all, samples, main, joined = [], [], [], [], [], None, []
     for r in rows:
         kind = r[0]
         if kind == "m":
@@ -252,6 +255,8 @@ def sync_live(db, now=None):
             samples.append((now, tick, r[1], float(r[2])))
         elif kind == "n":
             main = (int(r[1]), r[2], r[3])
+        elif kind == "j":
+            joined.append((int(r[1]), int(r[2])))
     research = next((r[1] for r in rows if r[0] == "r"), None)
     with db:
         db.execute("delete from machine where x >= ? and x < ?", (sx1, sx2))
@@ -272,7 +277,13 @@ def sync_live(db, now=None):
             db.execute("insert or replace into meta values ('power_gen', ?)", (" ".join(map(str, main)),))
         if sample:
             if main:
-                cap = db.execute("select coalesce(sum(kw), 0) from generator where net = ?", (main[0],)).fetchone()[0]
+                nets = {main[0]}           # the main network and what closed power switches join to it
+                for _ in joined:
+                    for a, b in joined:
+                        if a in nets or b in nets:
+                            nets |= {a, b}
+                cap = db.execute(f"select coalesce(sum(kw), 0) from generator where net in ({','.join('?' * len(nets))})",
+                                 tuple(nets)).fetchone()[0]
                 samples.append((now, tick, "power:capacity_kw", round(cap, 1)))
             db.executemany("insert into sample values (?, ?, ?, ?)", samples)
             db.execute("insert or replace into meta values ('sampled', ?)", (str(now),))
