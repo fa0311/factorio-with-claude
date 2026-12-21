@@ -44,6 +44,11 @@ NEST_REACH = 50          # tiles round a spawner or worm where a worker dies: bi
                          # and the guards of a nest come out as far (2026-12-21: 60 workers died 21-50 tiles
                          # from the spawner at -295,-515, on the route round the cliff's end at -279,-501)
 NEST_EDGE = 70           # tiles: the ring beyond the reach that costs a little (parties gather there)
+RAIL_COST = 6            # extra cost per cell a rail lies in: a track is crossed, never walked along (the open
+                         # corridor of rail-iron-e at y=-35 was the cheapest way east and its trains ran over
+                         # 8 workers on 2026-12-21, which barred the east copper feeds from being rebuilt)
+RAIL_TYPES = ("straight-rail", "curved-rail-a", "curved-rail-b", "half-diagonal-rail", "legacy-straight-rail",
+              "legacy-curved-rail")
 NEST_COST = 40           # extra cost per cell within the reach: 10 tiles of it weigh as much as 400 round
 EDGE_COST = 2            # extra cost per cell in the ring
 WIDE = 4                 # times the margin of the second search, when the first found only a way through a nest
@@ -84,6 +89,7 @@ class Grid:
         self.water = [0] * n       # water tiles
         self.nest = bytearray(n)   # 2 within a nest's reach, 1 in the ring round it
         self.extra = [0.0] * n     # nest cost
+        self.rail = bytearray(n)   # 1 where a rail lies
 
     def index(self, x, y):
         """Cell index of tile position (x, y), or None outside the grid."""
@@ -132,7 +138,8 @@ class Grid:
                 self.blocked[i] = 1
             else:
                 self.extra[i] = (0.0, EDGE_COST, NEST_COST)[self.nest[i]]
-                self.cost[i] = 1.0 + BUILDING_COST * min(1.0, self.cover[i] / area) + self.extra[i]
+                self.cost[i] = (1.0 + BUILDING_COST * min(1.0, self.cover[i] / area) + self.extra[i]
+                                + RAIL_COST * self.rail[i])
 
 
 def build_grid(db, start, goal, avoid=(), cell=CELL, margin=None, nests=True):
@@ -162,6 +169,11 @@ def build_grid(db, start, goal, avoid=(), cell=CELL, margin=None, nests=True):
         i = g.index(x + 0.5, y + 0.5)
         if i is not None:
             g.water[i] += 1
+    rails = ",".join("?" * len(RAIL_TYPES))
+    for bx1, by1, bx2, by2 in world.overlapping(db, (x1, y1, x2, y2), columns="x1, y1, x2, y2",
+                                                where=f"type in ({rails})", params=RAIL_TYPES):
+        for i, _ in g.cells_of(bx1, by1, bx2, by2):
+            g.rail[i] = 1
     if nests:
         # Every spawner and worm whose ring reaches into the box, also those standing outside it.
         kinds = ",".join("?" * len(ENEMY_TYPES))

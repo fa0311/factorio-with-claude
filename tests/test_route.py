@@ -106,6 +106,25 @@ class Plan(unittest.TestCase):
         self.assertFalse(blocked_by(db, points, (0, 0), (100, 0)))
 
 
+class Rails(unittest.TestCase):
+    def setUp(self):
+        route._cache.clear()
+
+    def track(self):
+        return [("straight-rail", "straight-rail", "player", x, -1, x + 2, 1) for x in range(0, 200, 2)]
+
+    def test_a_walk_does_not_follow_the_track(self):
+        db = make_db(entities=self.track())
+        points = route.plan(db, (2, 0), (198, 0))
+        on = [p for p in points if abs(p[1]) < 2 and 20 < p[0] < 180]
+        self.assertTrue(points)
+        self.assertEqual(on, [])
+
+    def test_a_track_is_crossed(self):
+        db = make_db(entities=self.track())
+        self.assertIsNotNone(route.plan(db, (100, -40), (100, 40)))
+
+
 def spawner(x, y):
     return ("biter-spawner", "unit-spawner", "enemy", x - 2.5, y - 2.5, x + 2.5, y + 2.5)
 

@@ -67,6 +67,8 @@ HOME = (5, -16)    # build.SPAWN: where a walk starts when no depot is known
 cache = {}
 
 
+TRAINS = ("locomotive", "cargo-wagon", "fluid-wagon", "artillery-wagon")
+
 # --- deaths ------------------------------------------------------------------------------------
 
 def parse(lines, now):
@@ -77,8 +79,8 @@ def parse(lines, now):
     out = []
     for line in lines:
         m = DIED.match(line)
-        if not m:
-            continue
+        if not m or m[6] in TRAINS:
+            continue    # run over on a track: says nothing of the plan's site (route.RAIL_COST keeps walks off rails)
         age = (now_s - (int(m[1]) * 3600 + int(m[2]) * 60 + int(m[3]))) % 86400
         out.append((now - age, int(m[4]), int(m[5]), m[6]))
     return out
