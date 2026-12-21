@@ -957,6 +957,40 @@
    },
    "note": "bin/pyfeed gen v2-feed-bus-copper-1: x-copper-01's backed-up plates off mall-feed's trunk (even splitter at (160,-24)) west along y=-23 into the head (52,-24) of the home copper plate belt and the bus copper lane x=11; 399/min at least, up to 849; 93 entities, iron 226, 0 kW"
   },
+  "fort-east-copper": {
+   "class": "defence",
+   "needs": [
+    "fix-battery-depot"
+   ],
+   "tech": [
+    "laser-turret",
+    "electric-energy-distribution-2",
+    "logistic-system"
+   ],
+   "gives": {
+    "covers": [
+     "defense-ring-e"
+    ]
+   },
+   "note": "bin/fort: laser fort at (542,-70) facing north on the east copper field's front (268 entities lost there)"
+  },
+  "fort-nw-east": {
+   "class": "defence",
+   "needs": [
+    "fix-battery-depot"
+   ],
+   "tech": [
+    "laser-turret",
+    "electric-energy-distribution-2",
+    "logistic-system"
+   ],
+   "gives": {
+    "covers": [
+     "robots-ring-02"
+    ]
+   },
+   "note": "bin/fort: laser fort at (-218,-454) facing north, where hand-fed turrets around (-239,-437) cost haulers"
+  },
   "fix-engine-depot": {
    "class": "supply",
    "needs": [

@@ -7,7 +7,7 @@ turrets only where oil is piped. No magazine, no hauler, no builder after the fi
   bin/fort numbers [LASERS]                 the arithmetic: damage, kill times, power, item cost
   bin/fort layout X Y FACING [--lasers N] [--flamers N]     one fort's entities (text)
   bin/fort plan X Y FACING [--save] [--name NAME] [--lasers N] [--flamers N] [--fluid NAME]
-                [--gate] [--shift N] [--covers PLAN,PLAN] [--retires PLAN,PLAN]
+                [--gate] [--near] [--shift N] [--covers PLAN,PLAN] [--retires PLAN,PLAN]
                                             plans/fort-NAME.json (without --save: checked, printed, not written)
   bin/fort sites [--box X1 Y1 X2 Y2] [--minutes N]
                                             3-6 fort sites for a front (default: the north-west), with the reasons
@@ -730,7 +730,8 @@ def main(argv=None):
     if cmd == "plan":
         save = "--save" in args
         gate = "--gate" in args
-        args = [a for a in args if a not in ("--save", "--gate")]
+        near = "--near" in args    # wire to the nearest grid poles (two lines FEED_SEP apart), not to far ones with separate ways to a generator
+        args = [a for a in args if a not in ("--save", "--gate", "--near")]
         name = _opt(args, "--name")
         fluid = _opt(args, "--fluid", "crude-oil")
         shift = int(_opt(args, "--shift", 16))
@@ -741,7 +742,7 @@ def main(argv=None):
             sys.exit(f"FACING is one of {', '.join(DIRS)}")
         name = "fort-" + (name or f"{'m' if x < 0 else ''}{abs(x)}-{'m' if y < 0 else ''}{abs(y)}")
         p, info = fort_plan(name, x, y, facing, lasers, flamers, gate=gate, fluid=fluid, shift=shift,
-                            covers=covers, retires=retires)
+                            covers=covers, retires=retires, generators=[] if near else None)
         if p is None:
             sys.exit(f"{name}: no fort at ({x},{y}) facing {facing}: {info}")
         b = info["bill"]

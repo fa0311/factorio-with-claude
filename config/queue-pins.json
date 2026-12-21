@@ -3,6 +3,8 @@
  "manual": false,
  "builder": "robots",
  "first": [
+  "fort-east-copper",
+  "fort-nw-east",
   "mall-feed",
   "robots-ring-north",
   "oil2-coal",
