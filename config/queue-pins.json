@@ -3,7 +3,6 @@
  "manual": false,
  "builder": "robots",
  "first": [
-  "artillery-concrete",
   "artillery-cell",
   "mall-feed",
   "robots-ring-north",
