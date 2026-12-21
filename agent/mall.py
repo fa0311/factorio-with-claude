@@ -940,6 +940,11 @@ def feed(quiet=False):
     rows = scale.GRID["crossing"]          # in, out, in, out from the corridor's south edge
     for k, dy in enumerate(rows[:-1]):     # the last piece is mall-1's gate
         p.add("underground-belt", CU_GATE, scale.GRID["y0"] + dy, dir="north", ug="input" if k % 2 == 0 else "output")
+    from .expand import splice
+    from .pyfeed import taps_into   # pyfeed's taps survive a regeneration (v2-feed-bus-copper-1)
+    for tl, d, prio in taps_into("mall-feed"):
+        p.entities, msgs = splice(p.entities, tl, d, prio, tiles=p.tiles)
+        p.problems += [f"the tap at {tl} for agent/pyfeed.py no longer fits: {m}" for m in msgs]
     return p
 
 

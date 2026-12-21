@@ -3,6 +3,8 @@
  "manual": false,
  "builder": "robots",
  "first": [
+  "mall-feed",
+  "v2-feed-bus-copper-1",
   "robots-ring-north",
   "oil2-coal",
   "coal-nw-2",
@@ -24,7 +26,6 @@
   "power-tie-472-12",
   "builder-copper",
   "steel-tap",
-  "mall-feed",
   "mine-stone-1",
   "oil-advanced",
   "military-coal",

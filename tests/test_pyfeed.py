@@ -125,10 +125,69 @@ class SavedFeeds(unittest.TestCase):
             if x["cell"].startswith("oil-block-"):          # an oil block's coal or battery gate
                 self.assertTrue(x["gate"] if "gate" in x else True, name)
                 continue
+            if x["cell"] == "home-bus":                     # ends on the bus lane's head, no gate
+                self.assertEqual(x["gates"], [], name)
+                continue
             self.assertIn(x["cell"], (pyfeed.PURPLE, pyfeed.YELLOW), name)
             keys = set(cellfeed.gates(x["cell"]))
             for g in x["gates"]:
                 self.assertIn(g, keys, name)
+
+
+class BusCopper(unittest.TestCase):
+    NAME = "v2-feed-bus-copper-1"
+
+    def test_rate_is_what_the_cell_and_the_mall_leave_of_a_yellow_belt(self):
+        self.assertEqual(pyfeed.bus_copper_rate(), 849)                  # the cell's side backed up: 900 - the mall's 51
+        self.assertEqual(pyfeed.bus_copper_rate(other=900), 399)         # the cell takes its half
+        self.assertEqual(pyfeed.bus_copper_rate(other=200), 649)
+        self.assertEqual(pyfeed.bus_copper_rate(source=300, other=900), 99)
+        self.assertLessEqual(pyfeed.bus_copper_rate(source=5000, mall=0), pyfeed.BUS_COPPER_RATE)
+
+    def test_the_tail_goes_under_the_coal_column_and_enters_the_head_from_the_south(self):
+        hx, hy = pyfeed.BUS_COPPER_HEAD
+        tail = pyfeed.bus_copper_tail()
+        tiles = [(x, y) for _, x, y, _, _ in tail]
+        self.assertEqual(len(set(tiles)), len(tiles))
+        self.assertNotIn((hx + 1, hy + 1), tiles)                         # the coal column's tile: passed under
+        self.assertNotIn((hx, hy + 2), tiles)                             # the pole south of the entry
+        self.assertFalse([t for t in tiles if t[1] == hy], "nothing on the plate belt's own row")
+        ugs = [(x, y, d, ug) for it, x, y, d, ug in tail if it == pyfeed.UG]
+        self.assertEqual([u[3] for u in ugs], ["input", "output"])
+        self.assertLessEqual(ugs[0][0] - ugs[1][0], 5)                    # a yellow underground's reach
+        self.assertEqual(tail[-1][1:4], (hx, hy + 1, "north"))            # the head's only input: a curve
+        # each surface piece after the underground's exit leads onto the next
+        step = pyfeed.cf.STEPS
+        for (_, x, y, d, _), (_, nx, ny, _, _) in zip(tail[1:], tail[2:]):
+            self.assertEqual((x + step[d][0], y + step[d][1]), (nx, ny))
+
+    def test_the_saved_plan_runs_from_its_tap_to_the_head_on_yellow_belts(self):
+        q = PLANS / f"{self.NAME}.json"
+        if not q.exists():
+            self.skipTest("not generated")
+        d = json.loads(q.read_text(encoding="utf-8"))
+        x, ents = d["x"], d["entities"]
+        hx, hy = pyfeed.BUS_COPPER_HEAD
+        at = {(int(e["x"] // 1), int(e["y"] // 1)): e for e in ents}
+        self.assertEqual(tuple(x["start"]), tuple(pyfeed.SPLICES[self.NAME]["start"]))
+        self.assertIn(tuple(x["start"]), at)
+        self.assertNotIn((hx, hy), at)                                    # copper-1's belt: not ours
+        self.assertEqual(at[(hx, hy + 1)].get("dir"), "north")
+        self.assertEqual({e["item"] for e in ents}, {"transport-belt", "underground-belt"})
+        self.assertEqual(x["gives"], {"copper-plate": pyfeed.bus_copper_rate(other=900)})
+        self.assertEqual(sum(1 for e in ents if e.get("ug") == "input"), sum(1 for e in ents if e.get("ug") == "output"))
+        # the home furnaces' plate belt (copper-1, lengthened by mine-copper-2) still starts at the
+        # head and runs west to the lane: nothing behind the head but this feed
+        belt = {(int(e["x"] // 1), int(e["y"] // 1)): e for n in ("copper-1", "mine-copper-2")
+                for e in json.loads((PLANS / f"{n}.json").read_text(encoding="utf-8"))["entities"]
+                if e["item"].endswith("transport-belt")}
+        for bx in range(12, hx + 1):
+            self.assertEqual(belt[(bx, hy)].get("dir"), "west", bx)
+        self.assertEqual(belt[(11, hy)].get("dir"), "north")
+        self.assertNotEqual(belt.get((hx + 1, hy), {}).get("dir"), "west")
+
+    def test_the_tap_is_in_mall_feeds_trunk(self):
+        self.assertIn(((160, -24), "west", None), pyfeed.taps_into("mall-feed"))
 
 
 class GateItems(unittest.TestCase):

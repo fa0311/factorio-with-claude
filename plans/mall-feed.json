@@ -1,6 +1,7 @@
 {
  "name": "mall-feed",
  "description": "Copper for the mall (agent/mall.py; iron comes from x-east-trunk's belt B): x-copper-01's belt on past its depot chests from (166, 149), east of the rocket block, west south of the trunk, under the trunk and the rail corridor to the gate (153,-37).",
+ "x": {},
  "entities": [
   {"item": "transport-belt", "x": 166.5, "y": 149.5, "dir": "west"},
   {"item": "fast-splitter", "x": 165.5, "y": 150.0, "dir": "west"},
@@ -345,7 +346,7 @@
   {"item": "transport-belt", "x": 163.5, "y": -23.5, "dir": "west"},
   {"item": "transport-belt", "x": 162.5, "y": -23.5, "dir": "west"},
   {"item": "transport-belt", "x": 161.5, "y": -23.5, "dir": "west"},
-  {"item": "transport-belt", "x": 160.5, "y": -23.5, "dir": "west"},
+  {"item": "splitter", "x": 160.5, "y": -23.0, "dir": "west"},
   {"item": "transport-belt", "x": 159.5, "y": -23.5, "dir": "west"},
   {"item": "transport-belt", "x": 158.5, "y": -23.5, "dir": "west"},
   {"item": "transport-belt", "x": 157.5, "y": -23.5, "dir": "west"},

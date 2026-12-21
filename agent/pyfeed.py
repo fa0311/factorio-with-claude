@@ -92,6 +92,12 @@ SPLICES = {
     # (found once from near (268, 40) and pinned: a spliced splitter with priority is not found again)
     "v2-feed-p-iron-1": {"plan": "steel-3", "tl": (268, 39), "dir": "south", "priority": "left", "prefer": "feed",
                          "start": (269, 40)},
+    # mall-feed's trunk (x-copper-01's plates past its depot to the mall's copper gate (153,-37),
+    # which takes ~51/min: the belt stands full on both lanes all the way) on its last west-running
+    # stretch (y = -24): even, the mall's side is a dead end that backs up at what the mall uses,
+    # everything else is the home bus copper lane's (v2-feed-bus-copper-1)
+    # (found once from near (160, -24) and pinned: tiles (160,-24) and (160,-23), free output south)
+    "v2-feed-bus-copper-1": {"plan": "mall-feed", "tl": (160, -24), "dir": "west", "priority": None, "start": (159, -23)},
 }
 
 
@@ -833,6 +839,73 @@ def feed_p_coal_1():
                    inlet=((gx - 2, gy + 3), "north"), tail=tail)
 
 
+# ---------------------------------------------------------------- the home bus
+
+# The home copper patch is mined out (2026-12-21: 56 of the 66 drills of copper-1 and
+# mine-copper-2 `no_minable_resources`, 40 of 42 furnaces `no_ingredients`), and the bus copper
+# lane (x = 11, north from (11,-24)) is empty along its whole length. The lane's head is the west
+# end of the home furnaces' plate belt (copper-1's, lengthened east by mine-copper-2): y = -24,
+# west from (52,-24) to (12,-24) between the furnace rows, then north. Its first tile (52,-24) has nothing behind it (the coal column x = 53 runs south
+# past it), so a belt coming up into it from (52,-23) makes it a curve, and a curve keeps both
+# lanes: the old belt carries the feed to the lane, and the few furnaces that still get ore drop
+# onto the same belt. The source is x-copper-01 (48 stone furnaces, 900/min, patch 78: 2.26 M ore):
+# 43 of 48 stood `full_output`, its plates backed up on both lanes of mall-feed's trunk as far as
+# (160,-24). West along the free rows between x-east-trunk (y -28..-26) and the row at y = -22,
+# under the coal column, round a pole into the head.
+BUS_COPPER_HEAD = (52, -24)          # the plate belt's first tile (52.5,-23.5, west; mine-copper-2's piece)
+BUS_COPPER_RATE = 2 * YELLOW_LANE    # mall-feed's trunk and the bus lane are yellow belts
+MALL_COPPER_USE = 51                 # what the mall takes at its gate (config/plan-graph.json mall-2)
+BUS_COPPER_VIA = []
+
+
+def bus_copper_tail(head=BUS_COPPER_HEAD):
+    """[(item, x, y, dir, ug)] from the route's end (hx+3, hy+1) into the head of the plate belt:
+    under the coal column (hx+1) and the two tiles west of it, back east along the next row
+    (the tile south of the head's neighbour is a pole) and up into the head from the south, so
+    that the head's only input is this belt (a curve: both lanes go on)."""
+    hx, hy = head
+    return [(UG, hx + 2, hy + 1, "west", "input"), (UG, hx - 2, hy + 1, "west", "output"),
+            (BELT, hx - 3, hy + 1, "south", None), (BELT, hx - 3, hy + 2, "east", None),
+            (BELT, hx - 2, hy + 2, "east", None), (BELT, hx - 1, hy + 2, "north", None),
+            (BELT, hx - 1, hy + 1, "east", None), (BELT, hx, hy + 1, "north", None)]
+
+
+def bus_copper_rate(source=900, other=0, mall=MALL_COPPER_USE):
+    """Plates a minute the bus lane gets: mall-feed's branch off x-copper-01's belt is one side of
+    an even splitter (the other is v2-feed-copper-0's, taking `other`), the mall's side of this
+    feed's even tap takes `mall`; never more than a yellow belt."""
+    branch, _ = even_split(source, BUS_COPPER_RATE, other)
+    return min(BUS_COPPER_RATE, even_split(branch, BUS_COPPER_RATE, mall)[0])
+
+
+def feed_bus_copper_1():
+    """Copper for the home bus: mall-feed's backed-up trunk (x-copper-01's plates) through an even
+    tap west to the head of the home copper furnaces' plate belt, which runs on into the bus copper lane."""
+    ns = nests()
+    name = "v2-feed-bus-copper-1"
+    p = _feed_plan(name)
+    hx, hy = BUS_COPPER_HEAD
+    tail = bus_copper_tail()
+    for item_, x, y, d, ug in tail:      # first, so the route keeps off them
+        p.add(item_, x, y, dir=d, **({"ug": ug} if ug else {}))
+    tap = _taps(name)[0]
+    legs_via(p, tap["start"], BUS_COPPER_VIA, ((hx + 3, hy + 1), "west"), ns)
+    tiered(p, lane=YELLOW_LANE, swing=0)
+    low, high = bus_copper_rate(other=BUS_COPPER_RATE), bus_copper_rate()
+    info = {"kind": "feed", "cell": "home-bus", "item": "copper-plate", "gates": [], "from": "mall-feed",
+            "source": "x-copper-01", "gives": {"copper-plate": low}, "up_to": high, "start": list(tap["start"]),
+            "head": [hx, hy], "lane": [11, -24], "furnaces": 0, "kw_added": 0,
+            "splice": [{k: (list(v) if isinstance(v, tuple) else v) for k, v in tap.items()}]}
+    p.description = (f"Copper for the home bus (its patch is mined out, the copper lane x = 11 stood empty): x-copper-01's "
+                     f"plates, backed up on mall-feed's trunk, through an even splitter at {tuple(tap['tl'])} (the mall's side "
+                     f"is a dead end taking ~{MALL_COPPER_USE}/min) from {tuple(tap['start'])} west under the coal column x = "
+                     f"{hx + 1} and up into the head {BUS_COPPER_HEAD} of the home copper furnaces' plate belt (its only input: a curve, both "
+                     f"lanes), which runs west between the old furnace rows into the lane at (11,-24): at least {low:g}/min "
+                     f"(v2-cell-1a taking its full half of x-copper-01's 900), up to {high:g} while the cell's side stands "
+                     f"backed up; a yellow belt carries {BUS_COPPER_RATE}. No new machines. agent/pyfeed.py")
+    return p, info
+
+
 # Generation order: the long trunks first (they need the straightest approach to their gates),
 # then the overflow branches and the steel blocks, which route round them. A feed that joins
 # another (v2-feed-y-copper-2 onto v2-feed-y-copper-1) comes after it.
@@ -842,13 +915,13 @@ FEEDS = {"v2-feed-p-copper-1": lambda: feed_cu66("v2-feed-p-copper-1"),
          "v2-feed-y-copper-1": feed_y_copper_1, "v2-feed-y-copper-2": lambda: feed_cu66("v2-feed-y-copper-2"),
          "v2-feed-y-iron-0": feed_y_iron_0, "v2-feed-y-battery-1": feed_y_battery_1,
          "v2-feed-y-coal-1": feed_y_coal_1, "v2-feed-p-coal-1": feed_p_coal_1,
-         "v2-feed-p-iron-1": feed_p_iron_1}
+         "v2-feed-p-iron-1": feed_p_iron_1, "v2-feed-bus-copper-1": feed_bus_copper_1}
 
 
 # ---------------------------------------------------------------- balance and checks
 
 def saved():
-    return sorted(q.stem for q in PLANS.glob("v2-feed-[py]-*.json"))
+    return sorted(q.stem for q in PLANS.glob("v2-feed-*.json") if q.stem in FEEDS)
 
 
 def balance(cell):

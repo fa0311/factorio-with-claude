@@ -946,6 +946,17 @@
    },
    "note": "bin/fort: laser fort at the NW plant's north-west corner, where bastion-pc-1 and bastion-hit-34 were hand-fed"
   },
+  "v2-feed-bus-copper-1": {
+   "class": "supply",
+   "needs": [
+    "mall-feed",
+    "x-copper-01"
+   ],
+   "gives": {
+    "copper-plate": 399
+   },
+   "note": "bin/pyfeed gen v2-feed-bus-copper-1: x-copper-01's backed-up plates off mall-feed's trunk (even splitter at (160,-24)) west along y=-23 into the head (52,-24) of the home copper plate belt and the bus copper lane x=11; 399/min at least, up to 849; 93 entities, iron 226, 0 kW"
+  },
   "fix-engine-depot": {
    "class": "supply",
    "needs": [
